@@ -83,8 +83,9 @@ export class SimModel {
     if (this.dragDemo) {
       this.dragT += dt;
       if (this.dragPhase === 'stop') {
-        throttle = 0; a = -Math.min(8, this.v * 2);
-        if (this.v < 0.1 && this.dragT > 4) { this.dragPhase = 'run'; this.dragT = 0; }
+        throttle = 0; a = -8; // brake to a full stop, then sit still for 3 s so the timer arms
+        if (this.v > 0.3) this.dragT = 0;
+        else if (this.dragT > 3) { this.dragPhase = 'run'; this.dragT = 0; }
       } else if (this.dragPhase === 'run') {
         throttle = 100;
         a = Math.max(1.2, (this.v < 6 ? 6.2 : 8.4 - this.v * 0.13));
