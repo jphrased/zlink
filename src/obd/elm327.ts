@@ -72,6 +72,20 @@ export class Elm327 {
   }
 
   /** Read the "which PIDs do you support" bitmaps: 0100, 0120, 0140 ... */
+  /**
+   * Fast re-init after a Bluetooth dropout: skip protocol search and PID
+   * discovery and reuse what the previous session learned.
+   */
+  async resume(prev: Elm327): Promise<void> {
+    await this.send('ATWS', 1500).catch(() => '');
+    for (const c of ['ATE0', 'ATL0', 'ATS0', 'ATH0', 'ATAT1']) await this.send(c, 800);
+    const proto = prev.protocol.replace(/^A/, '');
+    if (proto) await this.send(`ATSP${proto}`, 800);
+    this.protocol = prev.protocol; this.isStn = prev.isStn; this.isCan = prev.isCan; this.batch = prev.batch;
+    this.supported = new Set(prev.supported);
+    if (this.isCan) await this.send('ATSH7E0', 800);
+  }
+
   private async discover() {
     this.supported.clear();
     for (let base = 0; base <= 0xa0; base += 0x20) {

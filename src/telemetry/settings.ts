@@ -14,12 +14,15 @@ export type Settings = {
   oilWarmC: number; // below this, oil is "still warming up"
   oilHotC: number;
   coolantHotC: number;
-  catHotC: number; // charge-air temp heat-soak threshold
+  catHotC: number; // charge-air temp heat-soak threshold (57 °C = 135 °F)
+  tireColdC: number; // TPMS air temp below this = cold (blue)
+  tireHotC: number; // above this = hot (orange); +15 = overheated (red)
+  stealth: boolean; // dim, low-power Live screen
 };
 
 const DEFAULTS: Settings = {
   units: 'imperial', theme: 'night', transmission: 'MT', tireCircM: 2.09, autoRecord: true, flipLateral: false,
-  driveMode: 'daily', oilWarmC: 80, oilHotC: 130, coolantHotC: 108, catHotC: 55,
+  driveMode: 'daily', oilWarmC: 80, oilHotC: 130, coolantHotC: 108, catHotC: 57, tireColdC: 25, tireHotC: 55, stealth: false,
 };
 
 let current: Settings = DEFAULTS;

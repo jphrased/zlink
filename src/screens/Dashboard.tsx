@@ -3,6 +3,7 @@ import { Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } fr
 import Svg, { Path } from 'react-native-svg';
 import { BarMeter, Button, Chips, GCircle, GearBadge, Icon, SectionTitle, ShiftLights, Tile } from '../ui/components';
 import { BoostGauge, Tach } from '../ui/gauges';
+import { HealthCard, ShiftHud, Stealth, TireCard } from './LiveWidgets';
 import { C, F, RADIUS, themed } from '../ui/theme';
 import { fmt, useUnits } from '../ui/units';
 import { engine } from '../telemetry/engine';
@@ -17,8 +18,8 @@ const MODES: { key: DriveMode; label: string }[] = [
 export function StatusPill() {
   const st = useEngine();
   const d = useS();
-  const color = st.status === 'live' ? C.good : st.status === 'error' ? C.hot : st.status === 'connecting' ? C.accent : C.faint;
-  const label = st.status === 'live' ? `LIVE · ${st.source || 'OBD'}` : st.status === 'connecting' ? 'CONNECTING' : st.status === 'error' ? 'ERROR' : 'OFFLINE';
+  const color = st.reconnecting ? C.accent : st.status === 'live' ? C.good : st.status === 'error' ? C.hot : st.status === 'connecting' ? C.accent : C.faint;
+  const label = st.reconnecting ? 'RECONNECTING' : st.status === 'live' ? `LIVE · ${st.source || 'OBD'}` : st.status === 'connecting' ? 'CONNECTING' : st.status === 'error' ? 'ERROR' : 'OFFLINE';
   return (
     <View style={[d.pill, { borderColor: color }]}>
       <View style={[d.dot, { backgroundColor: color }]} />
@@ -60,14 +61,17 @@ export function Dashboard({ goGarage }: { goGarage: () => void }) {
   const pkT = (key: string, conv: (x: number) => number) => (pk[key] != null ? `PEAK ${conv(pk[key]).toFixed(0)}` : undefined);
 
   // Thermal guardrails
-  const oil = v.oil, cool = v.coolant, cat = v.iat;
+  const oil = v.oil, cool = v.coolant, cat = v.cact ?? v.iat;
   const oilState = oil == null ? null : oil < set.oilWarmC ? 'cold' : oil > set.oilHotC ? 'hot' : 'ok';
   const catHot = cat != null && cat > set.catHotC;
   const alerts: { text: string; color: string }[] = [];
   if (oilState === 'cold') alerts.push({ text: `Oil warming up: Keep under 4,000 RPM until ${fmt.temp(set.oilWarmC, u).toFixed(0)}${fmt.tempUnit(u)}.`, color: C.accent });
   if (oilState === 'hot') alerts.push({ text: 'Oil temperature high. Back off and let it cool.', color: C.hot });
   if (cool != null && cool > set.coolantHotC) alerts.push({ text: 'Coolant temperature high.', color: C.hot });
-  if (catHot) alerts.push({ text: 'Intake air heat soak: power will drop until it cools.', color: C.warn });
+  if (catHot) alerts.push({ text: `Heat Soak - High Charge Temp (${fmt.temp(cat!, u).toFixed(0)}${fmt.tempUnit(u)}). Cruise to cool the intercooler.`, color: C.accent });
+  if (st.knock.retard >= 2) alerts.push({ text: `Timing Retard Detected: -${st.knock.retard.toFixed(1)}° (Fuel/Heat Limit)`, color: C.violet });
+  if (st.reconnecting) alerts.push({ text: 'Adapter dropped out. Reconnecting; the trip keeps recording.', color: C.accent });
+  if (set.stealth) return <Stealth alerts={alerts} />;
   const mode = (m: DriveMode) => { setSettings({ driveMode: m }); engine.setSimDrag(m === 'drag'); };
 
   return (
@@ -81,6 +85,9 @@ export function Dashboard({ goGarage }: { goGarage: () => void }) {
           </View>
           <View style={{ flexDirection: 'row', gap: 8, alignItems: 'center', flexShrink: 1 }}>
             <RecButton />
+            <Pressable onPress={() => setSettings({ stealth: true })} hitSlop={8} style={d.stealthBtn}>
+              <Svg width={14} height={14} viewBox="0 0 24 24"><Path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z" stroke={C.dim} strokeWidth={2} fill="none" strokeLinejoin="round" /></Svg>
+            </Pressable>
             <StatusPill />
           </View>
         </View>
@@ -100,6 +107,7 @@ export function Dashboard({ goGarage }: { goGarage: () => void }) {
           </View>
         </Tach>
       </Pressable>
+      {st.status === 'live' && <ShiftHud width={W - 28} />}
 
       {st.status !== 'live' && (
         <View style={[d.cta, { width: W - 28 }]}>
@@ -137,6 +145,8 @@ export function Dashboard({ goGarage }: { goGarage: () => void }) {
             <Tile style={d.cell} icon="rpm" label="Battery" value={t('voltage', (x) => x, 1)} unit="V" warn={v.voltage != null && v.voltage < 12} />
             <Tile style={d.cell} icon="g" label="Push score" value={s ? Math.round(s.intensity * 100).toString() : '--'} unit="%" color={C.accent} />
           </View>
+          <HealthCard width={W - 28} />
+          <TireCard width={W - 28} />
         </>
       )}
       {alerts.map((a, i) => (
@@ -164,16 +174,23 @@ function DragPanel({ width }: { width: number }) {
         <Text style={[d.dragStatus, { color }]}>{label}</Text>
         <Text style={d.dragTime}>{st.drag.status === 'running' ? st.drag.elapsed.toFixed(2) : '0.00'}<Text style={d.dragS}> s</Text></Text>
         <Text style={d.gSub}>{fmt.dist(st.drag.distM / 1000, u) < 1 && u === 'imperial' ? `${(st.drag.distM * 3.28084).toFixed(0)} ft` : `${st.drag.distM.toFixed(0)} m`}</Text>
+        <View style={{ flexDirection: 'row', gap: 18, marginTop: 10 }}>
+          <Text style={d.gSub}>RPM <Text style={{ color: C.accent }}>{Math.round(st.sample?.rpm ?? 0).toLocaleString()}</Text></Text>
+          <Text style={d.gSub}>WHEEL SLIP <Text style={{ color: (st.sample?.v.slip ?? 0) > 15 ? C.hot : C.good }}>{st.sample?.v.slip != null ? `${st.sample.v.slip.toFixed(0)}%` : '--'}</Text></Text>
+        </View>
       </View>
       <SectionTitle>RESULTS THIS SESSION</SectionTitle>
-      {!recent.length && <Text style={d.note}>Times for 0-30, 0-60, 60 ft, 1/8 and 1/4 mile (with trap speed), plus rolling 30-70 and 40-80, appear here automatically. Only time runs where it's legal and safe.</Text>}
+      {!recent.length && <Text style={d.note}>Times for 0-30, 0-60, 0-100 mph, 60 ft, 1/8 and 1/4 mile (with trap speed and launch RPM), plus rolling 30-70 and 40-80, appear here automatically. Only time runs where it's legal and safe.</Text>}
       {recent.map((r, i) => {
         const steep = r.slopePct != null && Math.abs(r.slopePct) > 1;
         return (
           <View key={i} style={d.runRow}>
             <Text style={d.runKind}>{r.kind}</Text>
             <Text style={d.runSlope}>{r.slopePct == null ? 'slope ?' : `${r.slopePct > 0 ? '+' : ''}${r.slopePct.toFixed(1)}%${steep ? ' ⚠' : ''}`}</Text>
-            <Text style={d.runTime}>{r.seconds.toFixed(2)}s{r.trapKmh ? `  @ ${fmt.speed(r.trapKmh, u).toFixed(0)}` : ''}</Text>
+            <View style={{ alignItems: 'flex-end' }}>
+              <Text style={d.runTime}>{r.seconds.toFixed(2)}s{r.trapKmh ? `  @ ${fmt.speed(r.trapKmh, u).toFixed(0)}` : ''}</Text>
+              {r.launchRpm != null && <Text style={d.gSub}>launch {r.launchRpm.toLocaleString()} rpm{r.slipPct != null ? ` · slip ${r.slipPct.toFixed(0)}%` : ''}</Text>}
+            </View>
           </View>
         );
       })}
@@ -189,6 +206,7 @@ const useS = themed(() => StyleSheet.create({
   dot: { width: 7, height: 7, borderRadius: 4 },
   pillText: { fontSize: 10, fontFamily: F.label, letterSpacing: 1.2, flexShrink: 1 },
   rec: { flexDirection: 'row', alignItems: 'center', gap: 6, borderWidth: 1, borderColor: C.line, borderRadius: 999, paddingHorizontal: 10, paddingVertical: 5 },
+  stealthBtn: { width: 28, height: 28, borderRadius: 14, borderWidth: 1, borderColor: C.line, alignItems: 'center', justifyContent: 'center' },
   recDot: { width: 10, height: 10, borderRadius: 5 },
   recText: { color: C.dim, fontFamily: F.mono, fontSize: 11, letterSpacing: 1, fontVariant: ['tabular-nums'] },
   speed: { color: C.text, fontSize: 96, fontFamily: F.head, fontVariant: ['tabular-nums'], lineHeight: 104, letterSpacing: -2, textShadowColor: 'rgba(255,255,255,0.25)', textShadowRadius: 18 },

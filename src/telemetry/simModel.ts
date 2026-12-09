@@ -36,6 +36,11 @@ export class SimModel {
   private dragPhase: 'stop' | 'run' | 'brake' = 'stop';
   private dragT = 0;
   private dragS = 0;
+  private soak = 0; // intercooler heat soak, builds on back-to-back pulls
+  private knockT = 0;
+  private clutch = 0; // seconds left with the clutch in during a shift
+  private clutchRpm = 0;
+  private tireT = [24, 24, 24, 24];
   st: SimState;
   constructor(private lat0 = 34.0522, private lon0 = -118.2437) {
     const N = 900, R = 1400;
@@ -112,10 +117,19 @@ export class SimModel {
     const wheelRpm = (this.v / TIRE_CIRC) * 60;
     const top = RATIOS.length;
     let rpm = wheelRpm * RATIOS[this.gear - 1] * FINAL;
+    const was = this.gear;
     if (rpm > 6600 && this.gear < top) this.gear++;
     else if (throttle < 30 && rpm > 2800 && this.gear < top) this.gear++;
     else if (rpm < (throttle > 60 ? 3800 : 1500) && this.gear > 1) this.gear--;
+    if (this.gear !== was && this.v > 3) {
+      // Human shift: clutch in for ~0.3 s. Downshifts are blipped well most of the time, sometimes not.
+      this.clutch = 0.3;
+      const target = wheelRpm * RATIOS[this.gear - 1] * FINAL;
+      const r = Math.random();
+      this.clutchRpm = this.gear < was ? (r < 0.6 ? target * (0.97 + Math.random() * 0.05) : r < 0.85 ? target * 0.9 : rpm) : target * (0.96 + Math.random() * 0.06);
+    }
     rpm = Math.max(this.v < 2 && throttle > 50 ? 3500 : 750, wheelRpm * RATIOS[this.gear - 1] * FINAL);
+    if (this.clutch > 0) { this.clutch -= dt; rpm = this.clutchRpm; }
 
     const p = this.dragDemo ? { ...this.at(0), k: 0 } : this.at(this.s), q = this.dragDemo ? this.at(3) : this.at(this.s + 3);
     const heading = Math.atan2(q.y - p.y, q.x - p.x);
@@ -136,12 +150,35 @@ export class SimModel {
     st.gear = this.gear;
     st.coolant += ((88 + st.load * 0.06) - st.coolant) * dt * 0.02;
     st.oil += ((96 + st.load * 0.12) - st.oil) * dt * 0.01;
-    st.iat += ((30 + boostable * throttle * 0.08) - st.iat) * dt * 0.1;
+    const boosting = st.map > 130;
+    this.soak = Math.max(0, Math.min(1, this.soak + (boosting ? dt * 0.03 : -dt * 0.006)));
+    st.iat += ((30 + boostable * throttle * 0.08 + this.soak * 24) - st.iat) * dt * 0.1;
     st.fuel = Math.max(0, st.fuel - dt * 0.0015 * (1 + throttle / 30));
     st.maf = 3 + (rpm / 7000) * (st.map / 100) * 160;
     st.timing = 25 - st.load * 0.18;
+    if (boosting && this.knockT <= 0 && Math.random() < dt * (0.01 + this.soak * 0.05)) this.knockT = 0.6;
+    if (this.knockT > 0) { this.knockT -= dt; st.timing -= 2.5 + this.soak * 2; }
     st.voltage = 14.2 + (Math.random() - 0.5) * 0.1;
     st.runTime += dt;
     st.alt = 120 + 25 * Math.sin(this.s / 900) + 10 * Math.sin(this.s / 230);
+    // tire air temps: warm with cornering and braking load, fronts work harder
+    const work = Math.abs(st.gLat) + Math.max(0, -st.gLon) * 0.8 + (this.v > 2 ? 0.08 : 0);
+    this.tireT = this.tireT.map((t, i) => t + ((22 + work * (i < 2 ? 70 : 55)) - t) * dt * 0.01);
+  }
+
+  extras(): Record<string, number> {
+    const st = this.st, v = st.speed;
+    const launch = this.dragDemo && this.dragPhase === 'run' && this.v < 14 ? Math.max(0, 0.14 - this.v * 0.01) : 0;
+    const cold = 230; // kPa cold (33 psi)
+    const out: Record<string, number> = {
+      smode: 0,
+      wgdc: Math.max(0, Math.min(100, (st.map - 100) * 0.55 + (st.rpm > 5500 ? 8 : 0))),
+      ws_fl: v, ws_fr: v, ws_rl: v * (1 + launch), ws_rr: v * (1 + launch * 1.05),
+    };
+    ['fl', 'fr', 'rl', 'rr'].forEach((k, i) => {
+      out[`tt_${k}`] = this.tireT[i];
+      out[`tp_${k}`] = cold * ((this.tireT[i] + 273) / (22 + 273));
+    });
+    return out;
   }
 }

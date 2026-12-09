@@ -5,6 +5,7 @@ import { C, F, themed } from '../ui/theme';
 import { display, useUnits } from '../ui/units';
 import { engine } from '../telemetry/engine';
 import { customChannels, CustomChannel, evalFormula, saveCustomChannels } from '../telemetry/custom';
+import { SLOTS } from '../telemetry/derived';
 import { useEngine } from './useEngine';
 
 const MODULES = [
@@ -56,7 +57,7 @@ export function AllData() {
             <Button small kind="ghost" title="READ CODES" onPress={() => engine.readDtcs()} style={{ marginTop: 10, alignSelf: 'flex-start' }} />
           </View>
 
-          <Scanner onAdd={(c) => { const next = [...channels, c]; saveCustomChannels(next); setChannels(next); }} />
+          <Scanner onAdd={(c) => { const next = [...channels.filter((x) => x.key !== c.key), c]; saveCustomChannels(next); setChannels(next); }} />
         </>
       )}
     </ScrollView>
@@ -83,6 +84,7 @@ function Scanner({ onAdd }: { onAdd: (c: CustomChannel) => void }) {
   const [name, setName] = useState('');
   const [formula, setFormula] = useState('A');
   const [unit, setUnit] = useState('');
+  const [slot, setSlot] = useState('custom');
 
   const run = async () => {
     const s = parseInt(start, 16), e = parseInt(end, 16);
@@ -112,6 +114,7 @@ function Scanner({ onAdd }: { onAdd: (c: CustomChannel) => void }) {
       <SectionTitle>ENHANCED PID SCANNER (MODE 22)</SectionTitle>
       <View style={a.card}>
         <Text style={a.p}>Nissan keeps turbo-health data (oil pressure, knock retard, wastegate duty, transmission temp) behind its own codes that aren't published for the RZ34. Scan while parked with the engine running, then re-read a hit while revving or warming up to see what it tracks. Live polling pauses during a scan.</Text>
+        <Text style={[a.small, { marginBottom: 8 }]}>Waiting on codes: {SLOTS.filter((x) => !customChannels().some((c) => c.key === x.key)).map((x) => x.key).join(', ') || 'none'}. Until then ZLink estimates knock, intercooler and slip, and shows "needs code" for the rest.</Text>
         <Chips value={mod} options={MODULES.map((m) => ({ key: m.key, label: m.label }))} onChange={setMod} />
         <View style={{ flexDirection: 'row', gap: 8, marginTop: 10, alignItems: 'center' }}>
           <TextInput value={start} onChangeText={setStart} style={a.input} autoCapitalize="characters" maxLength={4} placeholder="1100" placeholderTextColor={C.faint} />
@@ -128,12 +131,17 @@ function Scanner({ onAdd }: { onAdd: (c: CustomChannel) => void }) {
             <Text style={a.hitBytes}>{h.bytes.map((b) => b.toString(16).toUpperCase().padStart(2, '0')).join(' ')}  ({h.bytes.slice(0, 4).join(', ')})</Text>
           </View>
           <Button small kind="ghost" title="RE-READ" onPress={() => reread(h)} />
-          <Button small kind="ghost" title="ADD" onPress={() => { setAdding(h); setName(''); setFormula('A'); setUnit(''); }} />
+          <Button small kind="ghost" title="ADD" onPress={() => { setAdding(h); setName(''); setFormula('A'); setUnit(''); setSlot('custom'); }} />
         </View>
       ))}
       {adding && (
         <View style={a.card}>
           <Text style={a.cardTitle}>New channel from {mod}:{adding.did.toString(16).toUpperCase()}</Text>
+          <Text style={a.small}>Use it for (feeds that feature on the Live and Trip screens):</Text>
+          <View style={{ marginTop: 6 }}>
+            <Chips value={slot} options={[{ key: 'custom', label: 'Just show it' }, ...SLOTS.map((x) => ({ key: x.key, label: x.name.replace(/ \(.*\)/, '') }))]}
+              onChange={(k) => { setSlot(k); const sl = SLOTS.find((x) => x.key === k); if (sl) { setName(sl.name); setUnit(sl.unit); } }} />
+          </View>
           <TextInput value={name} onChangeText={setName} placeholder="Name, e.g. Oil pressure" placeholderTextColor={C.faint} style={[a.input, a.wide]} />
           <TextInput value={formula} onChangeText={setFormula} placeholder="Formula using A B C D, e.g. (A*256+B)/10" placeholderTextColor={C.faint} style={[a.input, a.wide]} autoCapitalize="characters" />
           <TextInput value={unit} onChangeText={setUnit} placeholder="Unit, e.g. psi" placeholderTextColor={C.faint} style={[a.input, a.wide]} />
@@ -141,7 +149,7 @@ function Scanner({ onAdd }: { onAdd: (c: CustomChannel) => void }) {
           <View style={{ flexDirection: 'row', gap: 8, marginTop: 10 }}>
             <Button small title="SAVE CHANNEL" onPress={() => {
               if (!name.trim() || evalFormula(formula.toUpperCase(), adding.bytes) == null) return;
-              onAdd({ key: `c_${mod}_${adding.did}`, name: name.trim(), header: mod, did: adding.did, formula: formula.toUpperCase(), unit: unit.trim() });
+              onAdd({ key: slot !== 'custom' ? slot : `c_${mod}_${adding.did}`, name: name.trim(), header: mod, did: adding.did, formula: formula.toUpperCase(), unit: unit.trim() });
               setAdding(null);
             }} />
             <Button small kind="ghost" title="CANCEL" onPress={() => setAdding(null)} />

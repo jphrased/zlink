@@ -11,6 +11,7 @@ import { Sample, intensityOf } from './types';
 import { gearFrom, settings } from './settings';
 import { RunResult, RunTracker } from './runs';
 import { customChannels, evalFormula } from './custom';
+import { BoostWatch, icEfficiency, KnockGuard, ShiftEvent, ShiftHud, ShiftTracker, wheelSlip } from './derived';
 import { appendSamples, createTrip, finishTrip, recoverOpenTrips } from '../db/trips';
 
 export type Status = 'idle' | 'connecting' | 'live' | 'error';
@@ -34,11 +35,20 @@ export type EngineState = {
   drag: { status: 'idle' | 'armed' | 'running'; elapsed: number; distM: number };
   imuLearned: number;
   adapter: string; // e.g. "STN, 6-PID batching"
+  reconnecting: boolean;
+  dropouts: number; // reconnects this session
+  shiftHud: ShiftHud;
+  shifts: ShiftEvent[]; // this session, newest last
+  knock: { retard: number; estimated: boolean };
+  ic: { eff: number; estimated: boolean } | null;
+  taper: number; // kPa of boost lost from the pull's peak
 };
 
 const initial: EngineState = {
   status: 'idle', source: '', message: '', sample: null, supported: [], recording: false, tripId: null, tripStartedAt: null,
   history: [], dtcs: null, peaks: {}, hz: 0, runs: [], drag: { status: 'idle', elapsed: 0, distM: 0 }, imuLearned: 0, adapter: '',
+  reconnecting: false, dropouts: 0, shiftHud: { upshift: false, revMatch: null, smode: null, last: null }, shifts: [],
+  knock: { retard: 0, estimated: true }, ic: null, taper: 0,
 };
 
 const PEAK_KEYS = ['rpm', 'speed', 'boost', 'throttle', 'gTot', 'gLat', 'gLon', 'oil', 'coolant', 'iat'] as const;
@@ -51,7 +61,11 @@ class TelemetryEngine {
   private simTimer: ReturnType<typeof setInterval> | null = null;
   private imu = new PhoneImu();
   private gps = new PhoneGps();
-  private fix: { lat: number; lon: number; alt: number | null; heading: number | null } | null = null;
+  private fix: { lat: number; lon: number; alt: number | null; heading: number | null; speed: number | null; t: number } | null = null;
+  private kind: ConnectKind | null = null;
+  private shiftT = new ShiftTracker();
+  private knockG = new KnockGuard();
+  private boostW = new BoostWatch();
   private running = false;
   private paused = false; // scanner borrows the adapter
   private values: Record<string, number> = {};
@@ -70,7 +84,8 @@ class TelemetryEngine {
   private set(p: Partial<EngineState>, force = true) {
     this.state = { ...this.state, ...p };
     const now = Date.now();
-    if (force || now - this.lastNotify > 33) { // ~30 fps UI
+    const frame = settings().stealth ? 250 : 33; // stealth mode: 4 fps, saves battery and heat
+    if (force || now - this.lastNotify > frame) { // ~30 fps UI
       this.lastNotify = now;
       this.listeners.forEach((l) => l());
     }
@@ -82,6 +97,7 @@ class TelemetryEngine {
     await this.disconnect();
     await recoverOpenTrips().catch(() => undefined);
     this.set({ ...initial, status: 'connecting', message: 'Connecting to adapter…' });
+    this.kind = kind;
     try {
       let transport: Transport;
       if (kind === 'sim') {
@@ -126,6 +142,9 @@ class TelemetryEngine {
     this.hist = [];
     this.manualStop = false;
     this.runs = new RunTracker();
+    this.shiftT = new ShiftTracker();
+    this.knockG = new KnockGuard();
+    this.boostW = new BoostWatch();
     deactivateKeepAwake('zlink');
     if (reset) this.set({ ...initial });
   }
@@ -165,7 +184,10 @@ class TelemetryEngine {
         }
         failures = 0;
       } catch {
-        if (++failures > 8) {
+        // Two misses in a row usually means the Bluetooth link dropped (bumps, interference).
+        // Reconnect in the background; the trip stays open and simply has a short gap.
+        if (++failures >= 2 && this.kind !== 'sim') {
+          if (await this.reconnect()) { failures = 0; continue; }
           await this.disconnect(false);
           this.set({ status: 'error', message: 'Lost connection to the car.' });
           return;
@@ -179,8 +201,30 @@ class TelemetryEngine {
     }
   }
 
+  /** Re-open the same adapter and resume without re-discovery. Retries with backoff for about a minute. */
+  private async reconnect(): Promise<boolean> {
+    const kind = this.kind, prev = this.elm;
+    if (!kind || kind === 'sim' || !prev) return false;
+    this.set({ reconnecting: true, message: 'Reconnecting…' });
+    await prev.close().catch(() => undefined);
+    for (let i = 0; i < 25 && this.running; i++) {
+      try {
+        const tr = 'ble' in kind ? await connectBle(kind.ble) : await connectClassic(kind.classic);
+        const elm = new Elm327(tr);
+        await elm.resume(prev);
+        this.elm = elm;
+        this.set({ reconnecting: false, dropouts: this.state.dropouts + 1, message: `Protocol ${elm.protocol}` });
+        return true;
+      } catch {
+        await new Promise((r) => setTimeout(r, Math.min(3000, 150 * 2 ** i)));
+      }
+    }
+    this.set({ reconnecting: false });
+    return false;
+  }
+
   private emit(t: number) {
-    const v = this.values;
+    const v = this.sim ? Object.assign(this.values, this.sim.extras()) : this.values;
     const speed = v.speed ?? 0, rpm = v.rpm ?? 0;
     const throttle = v.pedal ?? v.throttle ?? 0;
     const boost = v.map != null ? v.map - (v.baro ?? 101.3) : 0;
@@ -203,6 +247,17 @@ class TelemetryEngine {
     const s: Sample = { t, lat, lon, alt, heading, speed, rpm, throttle, boost, gear: gearFrom(rpm, speed), gLat, gLon, gTot, intensity: 0, v: { ...v } };
     s.intensity = intensityOf(s);
 
+    // Derived channels (recorded with the trip so playback and summaries can use them)
+    const gpsSpeed = this.sim ? this.sim.st.speed : this.fix && t - this.fix.t < 2000 ? this.fix.speed : null;
+    const slip = wheelSlip(v, speed, gpsSpeed);
+    if (slip != null) s.v.slip = slip;
+    const ic = icEfficiency(v, boost);
+    if (ic) s.v.icEff = ic.eff;
+    const knock = this.knockG.feed(s);
+    if (knock >= 0.5) s.v.knockRet = knock;
+    const taper = this.boostW.feed(s);
+    const shift = this.shiftT.feed(s, settings(), settings().driveMode);
+
     // peaks
     const peaks = { ...this.state.peaks };
     for (const k of PEAK_KEYS) {
@@ -215,8 +270,10 @@ class TelemetryEngine {
     this.set({
       sample: s, history: this.hist, peaks, imuLearned: this.sim ? 1 : this.imu.learned,
       drag: { status: this.runs.status, elapsed: this.runs.elapsed, distM: this.runs.distM },
+      shiftHud: this.shiftT.hud, knock: { retard: knock, estimated: this.knockG.estimated }, ic, taper,
+      ...(shift ? { shifts: [...this.state.shifts.slice(-49), shift] } : {}),
       ...(newRuns.length ? { runs: [...this.state.runs, ...newRuns] } : {}),
-    }, newRuns.length > 0);
+    }, newRuns.length > 0 || shift != null);
     this.record(s);
   }
 

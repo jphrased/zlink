@@ -2,7 +2,8 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { WebView } from 'react-native-webview';
 import { MAP_HTML } from '../map/mapHtml';
-import { deleteTrip, getSamples, TripEvent, TripSummary } from '../db/trips';
+import { deleteTrip, getSamples, listTrips, TripEvent, TripSummary } from '../db/trips';
+import { Corner, matchCorners } from '../telemetry/corners';
 import { exportCsv, exportGpx } from '../db/export';
 import { HeatMode, heatValue, Sample } from '../telemetry/types';
 import { useSettings } from '../telemetry/settings';
@@ -19,6 +20,8 @@ const HEAT: { key: HeatMode; label: string }[] = [
 ];
 const EVENT_COLOR: Record<TripEvent['kind'], string> = { topSpeed: '#F5B800', peakBoost: '#00E5FF', hardBrake: '#FF2A3C', peakLateral: '#B57BFF', hardPull: '#00E676' };
 const ZOOMS = [1, 4, 16];
+const Q = { smooth: '#00E676', ok: '#F5B800', rough: '#FF2A3C' } as const;
+const fmtT = (ms: number) => { const sec = Math.max(0, (ms || 0) / 1000); return `${Math.floor(sec / 60)}:${String(Math.floor(sec % 60)).padStart(2, '0')}`; };
 
 export function TripDetail({ trip, back }: { trip: TripSummary; back: () => void }) {
   const u = useUnits();
@@ -35,6 +38,11 @@ export function TripDetail({ trip, back }: { trip: TripSummary; back: () => void
   const mapReady = useRef(false);
 
   useEffect(() => { getSamples(trip.id).then(setSamples); }, [trip.id]);
+  const [best, setBest] = useState<(Corner | null)[]>([]);
+  useEffect(() => {
+    if (!trip.corners?.length) return;
+    listTrips().then((all) => setBest(matchCorners(trip.corners!, all.filter((o) => o.id !== trip.id && o.corners).map((o) => o.corners!)))).catch(() => undefined);
+  }, [trip.id]);
   const post = (o: object) => web.current?.postMessage(JSON.stringify(o));
   const hasGps = useMemo(() => (samples ?? []).some((s) => s.lat != null), [samples]);
 
@@ -51,6 +59,7 @@ export function TripDetail({ trip, back }: { trip: TripSummary; back: () => void
     }
     post({ type: 'track', points: pts });
     post({ type: 'mode', i: HEAT.findIndex((h) => h.key === heatMode) });
+    post({ type: 'corners', corners: (trip.corners ?? []).map((c) => ({ lat: c.lat, lon: c.lon, n: c.n, idx: c.apexIdx })) });
     post({
       type: 'pins',
       pins: trip.events.filter((e) => samples[e.idx]?.lat != null).map((e) => ({ lat: samples[e.idx].lat, lon: samples[e.idx].lon, label: pinLabel(e), idx: e.idx, color: EVENT_COLOR[e.kind] })),
@@ -241,6 +250,62 @@ export function TripDetail({ trip, back }: { trip: TripSummary; back: () => void
             <Therm l="COOLANT" v={T(trip.maxCoolant)} unit={fmt.tempUnit(u)} c={trip.maxCoolant == null ? C.faint : trip.maxCoolant > 108 ? C.hot : trip.maxCoolant > 100 ? C.accent : C.good} f={(trip.maxCoolant ?? 0) / 120} />
             <Therm l="CHARGE AIR" v={T(trip.maxCat)} unit={fmt.tempUnit(u)} c={trip.maxCat == null ? C.faint : trip.maxCat > 55 ? C.hot : trip.maxCat > 45 ? C.accent : C.accent2} f={(trip.maxCat ?? 0) / 70} />
           </View>
+          {trip.health && (
+            <>
+              <SectionTitle>ENGINE HEALTH</SectionTitle>
+              <View style={x.grid}>
+                <Tile style={x.cell} icon="boost" label="Knock events" value={String(trip.health.knockEvents)} color={trip.health.knockEvents ? C.violet : C.good} sub={trip.health.maxKnock >= 2 ? `WORST -${trip.health.maxKnock.toFixed(1)}°` : 'NO RETARD'} />
+                <Tile style={x.cell} icon="temp" label="Intercooler min" value={trip.health.minIcEff != null ? trip.health.minIcEff.toFixed(0) : '--'} unit="%" />
+                <Tile style={x.cell} icon="temp" label="Heat soak" value={String(trip.health.heatSoakSec)} unit="s" color={trip.health.heatSoakSec > 0 ? C.accent : undefined} />
+                <Tile style={x.cell} icon="peak" label="Max WGDC" value={trip.health.maxWgdc != null ? trip.health.maxWgdc.toFixed(0) : '--'} unit="%" />
+                <Tile style={x.cell} icon="g" label="Launch slip" value={trip.health.maxSlip != null ? trip.health.maxSlip.toFixed(0) : '--'} unit="%" />
+              </View>
+            </>
+          )}
+          {trip.shifts && trip.shifts.length > 0 && (() => {
+            const sh = trip.shifts!, n = (q: string) => sh.filter((e) => e.quality === q).length, slips = sh.filter((e) => e.slip).length;
+            return (
+              <>
+                <SectionTitle>SHIFTS · {sh.length}</SectionTitle>
+                <View style={x.shiftBar}>
+                  {(['smooth', 'ok', 'rough'] as const).map((q) => n(q) > 0 && <View key={q} style={{ flex: n(q), backgroundColor: Q[q] }} />)}
+                </View>
+                <Text style={x.shiftSum}>
+                  <Text style={{ color: Q.smooth }}>{n('smooth')} smooth</Text> · <Text style={{ color: Q.ok }}>{n('ok')} ok</Text> · <Text style={{ color: Q.rough }}>{n('rough')} rough</Text>{slips ? ` · ${slips} clutch slip` : ''}
+                </Text>
+                {sh.filter((e) => e.quality === 'rough').slice(0, 6).map((e, i) => (
+                  <Pressable key={i} onPress={() => seek(e.idx)} style={x.runRow}>
+                    <Text style={x.runKind}>{e.from} → {e.to} {e.to < e.from ? 'downshift' : 'upshift'}</Text>
+                    <Text style={x.runSlope}>{e.slip ? 'clutch slip' : `${e.mismatchPct.toFixed(0)}% rpm gap`}</Text>
+                    <Text style={[x.runTime, { color: Q.rough }]}>{fmtT(samples[e.idx]?.t - samples[0].t)}</Text>
+                  </Pressable>
+                ))}
+              </>
+            );
+          })()}
+          {trip.corners && trip.corners.length > 0 && (
+            <>
+              <SectionTitle>CORNERS · {trip.corners.length}</SectionTitle>
+              <View style={x.cornerHead}>
+                <Text style={[x.cH, { width: 34 }]}>#</Text>
+                <Text style={x.cH}>ENTRY</Text><Text style={x.cH}>APEX</Text><Text style={x.cH}>EXIT</Text><Text style={x.cH}>APEX G</Text><Text style={x.cH}>THR</Text>
+              </View>
+              {trip.corners.map((c, i) => {
+                const b = best[i], delta = b ? fmt.speed(c.apexKmh - b.apexKmh, u) : null;
+                return (
+                  <Pressable key={c.n} onPress={() => seek(c.apexIdx)} style={x.cornerRow}>
+                    <Text style={[x.cN, { width: 34 }]}>{c.n}{c.dir}</Text>
+                    <Text style={x.cV}>{fmt.speed(c.entryKmh, u).toFixed(0)}</Text>
+                    <Text style={[x.cV, { color: C.accent }]}>{fmt.speed(c.apexKmh, u).toFixed(0)}{delta != null && Math.abs(delta) >= 1 ? <Text style={{ color: delta >= 0 ? C.good : C.hot, fontSize: 9 }}> {delta > 0 ? '+' : ''}{delta.toFixed(0)}</Text> : null}</Text>
+                    <Text style={x.cV}>{fmt.speed(c.exitKmh, u).toFixed(0)}</Text>
+                    <Text style={[x.cV, { color: C.accent2 }]}>{c.apexG.toFixed(2)}</Text>
+                    <Text style={[x.cV, { color: C.good }]}>{c.apexThrottle.toFixed(0)}%</Text>
+                  </Pressable>
+                );
+              })}
+              <Text style={x.fine}>Speeds in {fmt.speedUnit(u)}. Green or red next to the apex speed compares with your best at the same bend on other trips. Tap a row to jump there.</Text>
+            </>
+          )}
           {trip.runs.length > 0 && <SectionTitle>ACCELERATION RUNS</SectionTitle>}
           {trip.runs.map((r) => (
             <Pressable key={r.kind} onPress={() => seek(Math.max(0, samples.findIndex((s) => s.t >= r.t)))} style={x.runRow}>
@@ -298,6 +363,14 @@ const useS = themed(() => StyleSheet.create({
   grid: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
   cell: { width: '31.5%' },
   thermal: { ...glass, flexDirection: 'row', gap: 14, padding: 12 },
+  shiftBar: { flexDirection: 'row', height: 8, borderRadius: 4, overflow: 'hidden', backgroundColor: C.panel2 },
+  shiftSum: { color: C.dim, fontFamily: F.label, fontSize: 12, marginTop: 6 },
+  cornerHead: { flexDirection: 'row', paddingVertical: 6, borderBottomWidth: 1, borderBottomColor: C.line },
+  cH: { flex: 1, color: C.dim, fontFamily: F.label, fontSize: 9, letterSpacing: 1 },
+  cornerRow: { flexDirection: 'row', paddingVertical: 8, borderBottomWidth: 1, borderBottomColor: C.line, alignItems: 'center' },
+  cN: { color: C.accent2, fontFamily: F.mono, fontSize: 12 },
+  cV: { flex: 1, color: C.text, fontFamily: F.mono, fontSize: 13, fontVariant: ['tabular-nums'] },
+  fine: { color: C.faint, fontFamily: F.label, fontSize: 10, marginTop: 8 },
   runRow: { flexDirection: 'row', alignItems: 'center', paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: C.line },
   runKind: { color: C.text, fontFamily: F.label, letterSpacing: 0.5, flex: 1 },
   runSlope: { color: C.dim, fontSize: 11, fontFamily: F.monoMed, width: 96 },

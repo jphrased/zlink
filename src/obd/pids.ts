@@ -67,6 +67,12 @@ export const PIDS: PidDef[] = [
   { pid: 0x5e, key: 'fuelRate', name: 'Fuel rate', unit: 'L/h', bytes: 2, rate: 'slow', decode: (b) => u16(b) / 20 },
   { pid: 0x61, key: 'torqueDemand', name: 'Driver demand torque', unit: '%', bytes: 1, rate: 'slow', decode: (b) => b[0] - 125 },
   { pid: 0x62, key: 'torqueActual', name: 'Actual engine torque', unit: '%', bytes: 1, rate: 'fast', decode: (b) => b[0] - 125 },
+  // Turbo / charge-air PIDs from SAE J1979 (2006+). The RZ34 may not report them; discovery decides.
+  { pid: 0x68, key: 'iatSensor', name: 'Intake air temp (sensor 1)', unit: '°C', bytes: 7, rate: 'slow', decode: (b) => b[1] - 40 },
+  { pid: 0x72, key: 'wgdc', name: 'Wastegate A commanded', unit: '%', bytes: 5, rate: 'slow', decode: (b) => (b[1] * 100) / 255, min: 0, max: 100 },
+  { pid: 0x74, key: 'turboRpm', name: 'Turbo A speed', unit: 'rpm', bytes: 5, rate: 'slow', decode: (b) => (b[1] * 256 + b[2]) * 10 },
+  { pid: 0x75, key: 'compOut', name: 'Compressor outlet temp', unit: '°C', bytes: 7, rate: 'slow', decode: (b) => b[2] - 40 },
+  { pid: 0x77, key: 'cact', name: 'Charge air cooler temp', unit: '°C', bytes: 5, rate: 'slow', decode: (b) => b[1] - 40 },
   { pid: 0x63, key: 'torqueRef', name: 'Reference torque', unit: 'Nm', bytes: 2, rate: 'slow', decode: u16 },
   { pid: 0xa6, key: 'odometer', name: 'Odometer', unit: 'km', bytes: 4, rate: 'slow', decode: (b) => ((b[0] << 24) + (b[1] << 16) + (b[2] << 8) + b[3]) / 10 },
 ];

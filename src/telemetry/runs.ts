@@ -16,13 +16,16 @@ export type RunResult = {
   distM: number;
   t: number; // when the run started
   endT: number;
+  /** standing runs: engine rpm at launch and worst wheel slip in the first 60 ft */
+  launchRpm?: number;
+  slipPct?: number | null;
 };
 
 const MPH = 1.609344;
 const ROLLING: [number, number][] = [[30, 70], [40, 80]];
 const DIST: [string, number][] = [['60 ft', 18.288], ['1/8 mile', 201.168], ['1/4 mile', 402.336]];
 
-type Standing = { t0: number; alt0: number | null; dist: number; maxV: number; done: Set<string> };
+type Standing = { t0: number; alt0: number | null; dist: number; maxV: number; done: Set<string>; launchRpm: number; slip: number | null };
 type Rolling = { lo: number; hi: number; t0: number; alt0: number | null; dist: number; maxV: number };
 
 export class RunTracker {
@@ -55,7 +58,7 @@ export class RunTracker {
     } else {
       if (this.status === 'armed' && !this.standing) {
         // launch: back-date to when speed left zero
-        this.standing = { t0: p.speed < 0.5 ? cross(0.5) - 80 : p.t, alt0: s.alt, dist: 0, maxV: 0, done: new Set() };
+        this.standing = { t0: p.speed < 0.5 ? cross(0.5) - 80 : p.t, alt0: s.alt, dist: 0, maxV: 0, done: new Set(), launchRpm: Math.round(p.rpm), slip: null };
         this.status = 'running';
       }
       this.stoppedSince = null;
@@ -65,13 +68,15 @@ export class RunTracker {
       const before = st.dist;
       st.dist += ds;
       st.maxV = Math.max(st.maxV, s.speed);
+      if (st.dist < 18.3 && s.v.slip != null) st.slip = Math.max(st.slip ?? 0, s.v.slip);
+      const extra = { launchRpm: st.launchRpm, slipPct: st.slip };
       this.elapsed = (s.t - st.t0) / 1000;
       this.distM = st.dist;
-      for (const [name, mph] of [['0-30 mph', 30], ['0-60 mph', 60], ['0-100 km/h', 100 / MPH]] as [string, number][]) {
+      for (const [name, mph] of [['0-30 mph', 30], ['0-60 mph', 60], ['0-100 km/h', 100 / MPH], ['0-100 mph', 100]] as [string, number][]) {
         const target = mph * MPH;
         if (!st.done.has(name) && p.speed < target && s.speed >= target) {
           st.done.add(name);
-          out.push({ kind: name, seconds: (cross(target) - st.t0) / 1000, slopePct: slope(st.alt0, st.dist), distM: st.dist, t: st.t0, endT: s.t });
+          out.push({ kind: name, seconds: (cross(target) - st.t0) / 1000, slopePct: slope(st.alt0, st.dist), distM: st.dist, t: st.t0, endT: s.t, ...extra });
         }
       }
       for (const [name, d] of DIST) {
@@ -79,7 +84,7 @@ export class RunTracker {
           st.done.add(name);
           const f = (d - before) / (ds || 1);
           const te = p.t + f * (s.t - p.t);
-          out.push({ kind: name, seconds: (te - st.t0) / 1000, trapKmh: p.speed + f * (s.speed - p.speed), slopePct: slope(st.alt0, st.dist), distM: d, t: st.t0, endT: te });
+          out.push({ kind: name, seconds: (te - st.t0) / 1000, trapKmh: p.speed + f * (s.speed - p.speed), slopePct: slope(st.alt0, st.dist), distM: d, t: st.t0, endT: te, ...extra });
         }
       }
       // run over: lifted (lost 5 km/h from peak) or quarter mile done

@@ -1,6 +1,12 @@
 import * as SQLite from 'expo-sqlite';
 import { Sample } from '../telemetry/types';
 import { bestRuns, findRuns, RunResult } from '../telemetry/runs';
+import { Corner, findCorners } from '../telemetry/corners';
+import { ShiftTracker } from '../telemetry/derived';
+import { settings } from '../telemetry/settings';
+
+export type ShiftLog = { idx: number; from: number; to: number; quality: 'smooth' | 'ok' | 'rough'; mismatchPct: number; slip: boolean };
+export type Health = { knockEvents: number; maxKnock: number; minIcEff: number | null; heatSoakSec: number; maxWgdc: number | null; maxSlip: number | null };
 
 export type TripEvent = { kind: 'topSpeed' | 'peakBoost' | 'hardBrake' | 'peakLateral' | 'hardPull'; label: string; idx: number; t: number; value: number };
 
@@ -31,6 +37,10 @@ export type TripSummary = {
   samples: number;
   events: TripEvent[];
   runs: RunResult[];
+  // added in v0.3 (older trips don't have them)
+  shifts?: ShiftLog[];
+  corners?: Corner[];
+  health?: Health;
 };
 
 let dbp: Promise<SQLite.SQLiteDatabase> | null = null;
@@ -167,6 +177,7 @@ export function summarize(id: number, s: Sample[], mode = 'daily'): TripSummary 
     maxOil, maxCoolant: maxCool, maxCat,
     hardScore: pushScore(s),
     shape: routeShape(s),
+    shifts: shiftLog(s, mode), corners: findCorners(s), health: health(s),
     short: dist < 0.8047 || end - start < 120000, samples: s.length, events, runs: bestRuns(findRuns(s)),
   };
 }
@@ -186,4 +197,31 @@ function routeShape(s: Sample[], n = 48): [number, number][] {
   const out: [number, number][] = [];
   for (let i = 0; i < n; i++) { const x = pts[Math.floor((i / (n - 1)) * (pts.length - 1))]; out.push([+(x.lat ?? 0).toFixed(5), +(x.lon ?? 0).toFixed(5)]); }
   return out;
+}
+
+function shiftLog(s: Sample[], mode: string): ShiftLog[] {
+  const tr = new ShiftTracker(), set = settings(), out: ShiftLog[] = [];
+  s.forEach((x, idx) => {
+    const e = tr.feed(x, set, mode);
+    if (e) out.push({ idx, from: e.from, to: e.to, quality: e.quality, mismatchPct: Math.round(e.mismatchPct * 10) / 10, slip: e.slip });
+  });
+  return out;
+}
+
+function health(s: Sample[]): Health {
+  let knockEvents = 0, maxKnock = 0, minIc: number | null = null, soak = 0, maxW: number | null = null, maxSlip: number | null = null, inKnock = false;
+  const hot = settings().catHotC;
+  for (let i = 0; i < s.length; i++) {
+    const v = s[i].v, dt = i ? (s[i].t - s[i - 1].t) / 1000 : 0;
+    const k = v.knockRet ?? 0;
+    if (k >= 2 && !inKnock) knockEvents++;
+    inKnock = k >= 2;
+    maxKnock = Math.max(maxKnock, k);
+    if (v.icEff != null && s[i].boost > 40) minIc = Math.min(minIc ?? 100, v.icEff);
+    const cat = v.cact ?? v.iat;
+    if (cat != null && cat > hot && dt < 5) soak += dt;
+    if (v.wgdc != null) maxW = Math.max(maxW ?? 0, v.wgdc);
+    if (v.slip != null && s[i].speed < 60) maxSlip = Math.max(maxSlip ?? 0, v.slip);
+  }
+  return { knockEvents, maxKnock, minIcEff: minIc, heatSoakSec: Math.round(soak), maxWgdc: maxW, maxSlip };
 }
