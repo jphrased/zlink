@@ -22,7 +22,8 @@ export function Sim(seed, agg = 1, lat0 = 34.0522, lon0 = -118.2437) {
   });
   const L = S + Math.hypot(pts[0].x - pts[N - 1].x, pts[0].y - pts[N - 1].y);
   const at = (s) => { s = ((s % L) + L) % L; let lo = 0, hi = N - 1; while (lo < hi) { const m = (lo + hi + 1) >> 1; if (P[m].s <= s) lo = m; else hi = m - 1; } return P[lo]; };
-  let s = 0, v = 0, g = 1, t = 0, la = 0, dp = 'stop', dt2 = 0, dragS = 0;
+  let s = 0, v = 0, g = 1, t = 0, la = 0, dp = 'stop', dt2 = 0, dragS = 0, soak = 0, knockT = 0, clutch = 0, clutchR = 0;
+  const tt = [24, 24, 24, 24];
   const st = { coolant: 72, oil: 62, iat: 28, fuel: 72, drag: false, speed: 0, rpm: 750, throttle: 0, boost: -70, gLat: 0, gLon: 0, gTot: 0, push: 0, gear: null, heading: 0, alt: 120 };
   st.step = (dt) => {
     t += dt;
@@ -45,10 +46,16 @@ export function Sim(seed, agg = 1, lat0 = 34.0522, lon0 = -118.2437) {
     s = (s + v * dt) % L;
     const wr = (v / TC) * 60;
     let r = wr * RT[g - 1] * FD;
+    const was = g;
     if (r > 6600 && g < 6) g++;
     else if (th < 30 && r > 2800 && g < 6) g++;
     else if (r < (th > 60 ? 3800 : 1500) && g > 1) g--;
+    if (g !== was && v > 3) { // human shift: clutch in ~0.3 s; most downshifts blipped well, some not
+      clutch = 0.3; const tg = wr * RT[g - 1] * FD, rr = Math.random();
+      clutchR = g < was ? (rr < 0.6 ? tg * (0.97 + Math.random() * 0.05) : rr < 0.85 ? tg * 0.9 : r) : tg * (0.96 + Math.random() * 0.06);
+    }
     r = Math.max(v < 2 && th > 50 ? 3500 : 750, wr * RT[g - 1] * FD);
+    if (clutch > 0) { clutch -= dt; r = clutchR; }
     const p = st.drag ? { ...at(0), k: 0 } : at(s), q = st.drag ? at(3) : at(s + 3);
     if (st.drag) dragS += v * dt;
     const px = st.drag ? P[0].x + dragS : p.x, py = st.drag ? P[0].y : p.y;
@@ -63,7 +70,16 @@ export function Sim(seed, agg = 1, lat0 = 34.0522, lon0 = -118.2437) {
     });
     st.coolant += (88 + st.load * 0.06 - st.coolant) * dt * 0.02;
     st.oil += (96 + st.load * 0.12 - st.oil) * dt * 0.01;
-    st.iat += (30 + bo * th * 0.08 - st.iat) * dt * 0.1;
+    const boosting = map > 130;
+    soak = Math.max(0, Math.min(1, soak + (boosting ? dt * 0.03 : -dt * 0.006)));
+    st.iat += (30 + bo * th * 0.08 + soak * 24 - st.iat) * dt * 0.1;
+    if (boosting && knockT <= 0 && Math.random() < dt * (0.01 + soak * 0.05)) knockT = 0.6;
+    if (knockT > 0) { knockT -= dt; st.timing -= 2.5 + soak * 2; }
+    const work = Math.abs(st.gLat) + Math.max(0, -st.gLon) * 0.8 + (v > 2 ? 0.08 : 0);
+    for (let i = 0; i < 4; i++) tt[i] += (22 + work * (i < 2 ? 70 : 55) - tt[i]) * dt * 0.01;
+    const launch = st.drag && dp === 'run' && v < 14 ? Math.max(0, 0.14 - v * 0.01) : 0;
+    st.ex = { smode: 0, wgdc: Math.max(0, Math.min(100, (map - 100) * 0.55 + (r > 5500 ? 8 : 0))), ws_rl: st.speed * (1 + launch), ws_rr: st.speed * (1 + launch * 1.05), ws_fl: st.speed, ws_fr: st.speed };
+    ['fl', 'fr', 'rl', 'rr'].forEach((k, i) => { st.ex['tt_' + k] = tt[i]; st.ex['tp_' + k] = 230 * ((tt[i] + 273) / 295); });
     st.fuel = Math.max(0, st.fuel - dt * 0.0015 * (1 + th / 30));
     st.gTot = Math.hypot(st.gLat, st.gLon);
     st.push = Math.min(1, Math.max(st.gTot, (th / 100) * (0.35 + 0.65 * Math.min(1, st.rpm / 6800))));
@@ -84,7 +100,7 @@ export function record(seed, agg, mins, start) {
   const m = Sim(seed, agg), out = [];
   for (let i = 0; i < mins * 60 * 20; i++) {
     m.step(0.05);
-    if (i % 4 === 0) out.push({ t: start + i * 50, lat: m.lat, lon: m.lon, heading: m.heading, alt: m.alt, gear: m.gear, speed: m.speed, rpm: m.rpm, throttle: m.throttle, boost: m.boost, gLat: m.gLat, gLon: m.gLon, gTot: m.gTot, push: m.push, oil: m.oil, coolant: m.coolant, iat: m.iat });
+    if (i % 4 === 0) out.push({ t: start + i * 50, lat: m.lat, lon: m.lon, heading: m.heading, alt: m.alt, gear: m.gear, speed: m.speed, rpm: m.rpm, throttle: m.throttle, boost: m.boost, gLat: m.gLat, gLon: m.gLon, gTot: m.gTot, push: m.push, oil: m.oil, coolant: m.coolant, iat: m.iat, v: { timing: m.timing, load: m.load, iat: m.iat, ambient: 22, ...m.ex } });
   }
   let dist = 0, bt = 0, wt = 0, gain = 0, ref = out[0].alt;
   const mx = { speed: 0, rpm: 0, boost: -99, g: 0, lat: 0, brake: 0, oil: 0, coolant: 0, iat: 0 };

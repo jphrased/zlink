@@ -1,6 +1,9 @@
 import React, { useEffect, useMemo, useRef, useState, useCallback } from 'react';
 import { createRoot } from 'react-dom/client';
 import { Sim, record, mph, psi, F, REDLINE, pushLabel } from './sim.js';
+import { ShiftTracker, KnockGuard, BoostWatch, icEfficiency, wheelSlip, tireBand } from '../zlink/src/telemetry/derived';
+import { findCorners, matchCorners } from '../zlink/src/telemetry/corners';
+import { settings, gearFrom } from '../zlink/src/telemetry/settings';
 
 const Y = '#F5B800', RED = '#FF2A3C', CY = '#00E5FF', EM = '#00E676', VIO = '#B57BFF';
 const heat = (x) => { x = Math.max(0, Math.min(1, x || 0)); const s = [[0, 230, 118], [245, 184, 0], [255, 120, 30], [255, 42, 60]]; const p = x * 3, i = Math.min(2, Math.floor(p)), f = p - i; return `rgb(${s[i].map((v, k) => Math.round(v + (s[i + 1][k] - v) * f))})`; };
@@ -13,20 +16,32 @@ for (let i = 0; i < 50; i++) live.step(0.02);
 const liveTrail = [];
 const drag = { st: 'idle', still: 0, t0: 0, dist: 0, el: 0, done: {}, res: [], prev: null, max: 0 };
 const peaks = { rpm: 0, boost: -99, g: 0 };
+// Same analysis code as the phone app (imported from its source)
+const der = { shift: new ShiftTracker(), knock: new KnockGuard(), bw: new BoostWatch(), ic: null, slip: null, mode: 'daily', t: 0 };
+const sampleOf = (m, t) => ({ t, lat: m.lat, lon: m.lon, alt: m.alt, heading: m.heading, speed: m.speed, rpm: m.rpm, throttle: m.throttle, boost: m.boost, gear: gearFrom(m.rpm, m.speed), gLat: m.gLat, gLon: m.gLon, gTot: m.gTot, intensity: m.push, v: { timing: m.timing, load: m.load, iat: m.iat, ambient: 22, ...(m.ex || {}) } });
+function derive(t) {
+  if (t - der.t < 50) return; der.t = t;
+  const smp = sampleOf(live, t);
+  der.slip = wheelSlip(smp.v, smp.speed, smp.speed); if (der.slip != null) smp.v.slip = der.slip;
+  der.ic = icEfficiency(smp.v, smp.boost);
+  der.knock.feed(smp); der.bw.feed(smp); der.shift.feed(smp, settings(), der.mode);
+  live.slipNow = der.slip;
+}
 function dragFeed(now) {
   const d = drag, p = d.prev, m = live;
   d.prev = { v: m.speed, t: now };
   if (!p) return;
   const dt = (now - p.t) / 1000;
   if (m.speed < 0.5) { d.still += dt; if (d.st !== 'running' || d.el > 0) d.st = d.still > 0.8 ? 'armed' : 'idle'; return; }
-  if (d.st === 'armed') { d.st = 'running'; d.t0 = p.t; d.dist = 0; d.done = {}; d.max = 0; }
+  if (d.st === 'armed') { d.st = 'running'; d.t0 = p.t; d.dist = 0; d.done = {}; d.max = 0; d.lrpm = Math.round(m.rpm); d.slip = 0; }
+  if (d.st === 'running' && d.dist < 18.3 && m.slipNow != null) d.slip = Math.max(d.slip, m.slipNow);
   d.still = 0;
   if (d.st !== 'running') return;
   d.dist += (((m.speed + p.v) / 2) / 3.6) * dt;
   d.el = (now - d.t0) / 1000;
   const cross = (tg) => p.t + ((tg - p.v) / (m.speed - p.v || 1)) * (now - p.t);
-  [['0–30 MPH', 48.28], ['0–60 MPH', 96.56]].forEach(([n, tg]) => { if (!d.done[n] && p.v < tg && m.speed >= tg) { d.done[n] = 1; d.res.unshift({ n, s: (cross(tg) - d.t0) / 1000 }); } });
-  [['60 FT', 18.288], ['1/8 MILE', 201.17], ['1/4 MILE', 402.34]].forEach(([n, ds]) => { if (!d.done[n] && d.dist >= ds) { d.done[n] = 1; d.res.unshift({ n, s: d.el, trap: m.speed }); } });
+  [['0–30 MPH', 48.28], ['0–60 MPH', 96.56], ['0–100 MPH', 160.93]].forEach(([n, tg]) => { if (!d.done[n] && p.v < tg && m.speed >= tg) { d.done[n] = 1; d.res.unshift({ n, s: (cross(tg) - d.t0) / 1000, lrpm: d.lrpm, slip: d.slip }); } });
+  [['60 FT', 18.288], ['1/8 MILE', 201.17], ['1/4 MILE', 402.34]].forEach(([n, ds]) => { if (!d.done[n] && d.dist >= ds) { d.done[n] = 1; d.res.unshift({ n, s: d.el, trap: m.speed, lrpm: d.lrpm, slip: d.slip }); } });
   d.max = Math.max(d.max, m.speed);
   if (d.done['1/4 MILE'] || m.speed < d.max - 5) { d.st = 'idle'; d.el = 0; }
 }
@@ -36,6 +51,7 @@ function simLoop(t) {
   while (acc > 0.02) { live.step(0.02); acc -= 0.02; }
   liveTrail.push([live.gLat, live.gLon]); if (liveTrail.length > 36) liveTrail.shift();
   peaks.rpm = Math.max(peaks.rpm, live.rpm); peaks.boost = Math.max(peaks.boost, psi(live.boost)); peaks.g = Math.max(peaks.g, live.gTot);
+  derive(t);
   dragFeed(t);
   requestAnimationFrame(simLoop);
 }
@@ -44,7 +60,21 @@ function useTick(fps = 30) { const [, set] = useState(0); useEffect(() => { let 
 
 /* ---------------- recorded demo trips ---------------- */
 const now = Date.now(), day = 864e5;
-const TRIPS = [record(0.4, 1.35, 9, now - 0.2 * day), record(1.3, 1.0, 14, now - 1.1 * day), record(2.6, 0.7, 7, now - 2.4 * day), record(3.7, 1.15, 11, now - 4.3 * day)];
+const TRIPS = [record(0.4, 1.35, 9, now - 0.2 * day), record(1.3, 1.0, 14, now - 1.1 * day), record(2.6, 0.7, 7, now - 2.4 * day), record(3.7, 1.15, 11, now - 4.3 * day)].map(analyze);
+function analyze(t) {
+  const sh = new ShiftTracker(), kg = new KnockGuard(), shifts = [];
+  let knockEv = 0, inK = false, maxK = 0, minIc = null, soak = 0;
+  t.s.forEach((x, i) => {
+    x.gear = gearFrom(x.rpm, x.speed);
+    const e = sh.feed(x, settings(), 'backroad'); if (e) shifts.push({ ...e, idx: i });
+    const k = kg.feed(x); if (k >= 2 && !inK) knockEv++; inK = k >= 2; maxK = Math.max(maxK, k);
+    const ic = icEfficiency(x.v, x.boost); if (ic && x.boost > 40) minIc = Math.min(minIc ?? 100, ic.eff);
+    if (x.iat > 57 && i) soak += (x.t - t.s[i - 1].t) / 1000;
+  });
+  return { ...t, shifts, corners: findCorners(t.s), health: { knockEv, maxK, minIc, soak: Math.round(soak) } };
+}
+// Demo trips are drawn on different loops, so compare each with an earlier lap of the same loop
+TRIPS.forEach((t) => { const half = t.s.slice(0, Math.floor(t.s.length / 2)); t.best = matchCorners(t.corners, [findCorners(half)]); });
 
 /* ---------------- small UI pieces ---------------- */
 const I = {
@@ -198,7 +228,20 @@ function Live() {
   const [recT0] = useState(Date.now());
   const m = live, hot = m.rpm >= REDLINE - 300;
   const choose = (k) => { setMode(k); live.drag = k === 'drag'; drag.res = []; drag.st = 'idle'; };
-  const oilCold = m.oil < 80, catHot = m.iat > 55;
+  const oilCold = m.oil < 80, catHot = m.iat > 57;
+  const [stealth, setStealth] = useState(false);
+  der.mode = mode;
+  const kr = der.knock.retard;
+  if (stealth) return (
+    <div className="screen stealth" onDoubleClick={() => setStealth(false)}>
+      <div className="stS">{Math.round(mph(m.speed))}</div>
+      <div className="stU">MPH · GEAR {m.gear ?? 'N'}</div>
+      <div className="stR">● REC</div>
+      {catHot && <div className="stA" style={{ color: Y }}>Heat Soak - High Charge Temp</div>}
+      {kr >= 2 && <div className="stA" style={{ color: VIO }}>Timing Retard Detected: -{kr.toFixed(1)}°</div>}
+      <button className="stX" onClick={() => setStealth(false)}>Stealth mode · logging continues · tap to exit</button>
+    </div>
+  );
   return (
     <div className="screen">
       <ShiftBar rpm={m.rpm} />
@@ -206,6 +249,7 @@ function Live() {
         <Wordmark />
         <div className="hdr">
           <span className="recp"><i />REC <b className="mono">{fmtT(Date.now() - recT0)}</b></span>
+          <button className="moon" onClick={() => setStealth(true)} aria-label="Stealth mode"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z" /></svg></button>
           <span className="livep">LIVE · DEMO</span>
         </div>
       </div>
@@ -215,6 +259,7 @@ function Live() {
         <div className="spdu">MPH</div>
         <div className="tachrow"><GearBadge gear={m.gear} hot={hot} /><div className="rpmr"><b className="mono" style={{ color: hot ? RED : Y }}>{Math.round(m.rpm).toLocaleString()}</b><span>RPM</span></div></div>
       </Tach>
+      <ShiftHud />
       {mode === 'drag' ? <DragPanel /> : (
         <>
           <div className="row2">
@@ -233,10 +278,58 @@ function Live() {
             <Vital icon="gauge" label="BATTERY" v={m.volt.toFixed(1)} u="V" />
             <Vital icon="target" label="PUSH SCORE" v={Math.round(m.push * 100)} u="%" c={Y} />
           </div>
+          <HealthCard />
+          <TireCard />
+          {catHot && <div className="alert warnb" role="status"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke={Y} strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12 3L2 21h20zM12 10v5M12 18h.01" /></svg>Heat Soak - High Charge Temp ({F(m.iat).toFixed(0)}°F)</div>}
+          {kr >= 2 && <div className="alert warnb" role="status" style={{ borderColor: VIO, color: VIO, background: 'rgba(181,123,255,.1)' }}>Timing Retard Detected: -{kr.toFixed(1)}° (Fuel/Heat Limit)</div>}
           {oilCold && <div className="alert warnb" role="status"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke={Y} strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12 3L2 21h20zM12 10v5M12 18h.01" /></svg>Oil warming up: Keep under 4,000 RPM until 176°F</div>}
           <p className="fine">Red ticks indicate session peaks.</p>
         </>
       )}
+    </div>
+  );
+}
+const ORD = ['', '1ST', '2ND', '3RD', '4TH', '5TH', '6TH'], QC = { smooth: EM, ok: Y, rough: RED };
+function ShiftHud() {
+  const h = der.shift.hud;
+  let main;
+  if (h.upshift) main = <b style={{ color: EM, textShadow: `0 0 10px ${EM}` }}>▲ SHIFT NOW</b>;
+  else if (h.revMatch) main = <b style={{ color: CY, textShadow: `0 0 10px ${CY}` }}>▼ {ORD[h.revMatch.gear]} · BLIP TO <span className="mono">{(Math.round(h.revMatch.rpm / 50) * 50).toLocaleString()}</span></b>;
+  else if (h.last) main = <span style={{ color: QC[h.last.quality] }}>LAST {h.last.from}→{h.last.to} · {h.last.slip ? 'CLUTCH SLIP' : h.last.quality.toUpperCase()} <i className="mono">{h.last.mismatchPct.toFixed(0)}% off</i></span>;
+  else main = <span style={{ color: 'rgba(255,255,255,.3)' }}>SHIFT GUIDE READY</span>;
+  return (
+    <div className="glass shud" style={h.upshift ? { borderColor: EM } : h.revMatch ? { borderColor: CY } : null}>
+      <div className="shm">{main}</div><span className="shtag">SYNCHROREV OFF</span>
+    </div>
+  );
+}
+function HealthCard() {
+  const ic = der.ic, kr = der.knock.retard, w = live.ex?.wgdc, tp = der.bw.taper;
+  const icc = ic == null ? 'rgba(255,255,255,.3)' : ic.eff > 70 ? EM : ic.eff > 50 ? Y : RED;
+  return (
+    <div className="glass pad hcard">
+      <div className="lbl">VR30DDTT HEALTH</div>
+      <div className="hrow">
+        <div><span>INTERCOOLER</span><b className="mono" style={{ color: icc }}>{ic ? `${ic.eff.toFixed(0)}%` : '--'}</b><i>{ic ? 'EST.' : 'NEEDS BOOST'}</i></div>
+        <div><span>KNOCK GUARD</span><b className="mono" style={{ color: kr >= 2 ? VIO : EM }}>{kr >= 2 ? `-${kr.toFixed(1)}°` : 'OK'}</b><i>FROM TIMING</i></div>
+        <div><span>WASTEGATE</span><b className="mono" style={{ color: CY }}>{w != null ? `${w.toFixed(0)}%` : '--'}</b><i>DUTY</i></div>
+        <div><span>BOOST TAPER</span><b className="mono">{tp > 3 ? `-${psi(tp).toFixed(1)}` : '0.0'}</b><i>PSI</i></div>
+      </div>
+    </div>
+  );
+}
+const BAND = { cold: '#4D8DFF', ok: EM, hot: '#FF8A1F', over: RED };
+function TireCard() {
+  const ex = live.ex || {};
+  const T = (k) => { const t = ex['tt_' + k], p = ex['tp_' + k], c = BAND[tireBand(t, settings())] || 'rgba(255,255,255,.3)'; return <div className="tire" style={{ borderColor: c, background: c + '1A', boxShadow: `0 0 10px ${c}33` }}><b className="mono" style={{ color: c }}>{p != null ? (p * 0.145038).toFixed(1) : '--'}</b><span>PSI</span><i className="mono" style={{ color: c }}>{t != null ? `${F(t).toFixed(0)}°F` : '--'}</i></div>; };
+  return (
+    <div className="glass pad tcard">
+      <div className="tch"><span className="lbl">TIRES</span><span className="tleg"><i style={{ background: BAND.cold }} />COLD <i style={{ background: BAND.ok }} />OPTIMAL <i style={{ background: BAND.hot }} />HOT <i style={{ background: BAND.over }} />OVER</span></div>
+      <div className="tgrid">
+        <div className="tcol">{T('fl')}{T('rl')}</div>
+        <svg width="44" height="112" viewBox="0 0 44 112" aria-hidden="true"><rect x="8" y="4" width="28" height="104" rx="12" fill="rgba(255,255,255,.03)" stroke="rgba(255,255,255,.12)" strokeWidth="1.5" /><path d="M12 30h20M12 80h20" stroke="rgba(255,255,255,.12)" strokeWidth="1.5" /><path d="M22 10l-5 8h10z" fill={Y} /></svg>
+        <div className="tcol">{T('fr')}{T('rr')}</div>
+      </div>
     </div>
   );
 }
@@ -250,10 +343,10 @@ function DragPanel() {
       <div className="glass dragc" style={{ borderColor: c, boxShadow: d.st !== 'idle' ? `0 0 24px ${c}33, inset 0 1px 0 rgba(255,255,255,.06)` : undefined }}>
         <div className="dst" style={{ color: c }}>{d.st === 'armed' ? 'ARMED · LAUNCH WHEN READY' : d.st === 'running' ? 'RUNNING' : 'COME TO A FULL STOP TO ARM'}</div>
         <div className="dtm mono">{d.st === 'running' ? d.el.toFixed(2) : '0.00'}<small>s</small></div>
-        <div className="fine mono">{(d.dist * 3.28084).toFixed(0)} FT</div>
+        <div className="fine mono">{(d.dist * 3.28084).toFixed(0)} FT · RPM <b style={{ color: Y }}>{Math.round(live.rpm).toLocaleString()}</b> · SLIP <b style={{ color: (live.slipNow ?? 0) > 10 ? RED : EM }}>{live.slipNow != null ? `${live.slipNow.toFixed(0)}%` : '--'}</b></div>
       </div>
       <div className="sec">RESULTS</div>
-      {d.res.length ? d.res.slice(0, 8).map((r, i) => <div key={i} className="runrow"><span>{r.n}</span><b className="mono">{r.s.toFixed(2)}s{r.trap ? ` @ ${Math.round(mph(r.trap))}` : ''}</b></div>) : <p className="fine">The demo car launches every few seconds. Times appear here.</p>}
+      {d.res.length ? d.res.slice(0, 8).map((r, i) => <div key={i} className="runrow"><span>{r.n}<i className="mono">launch {r.lrpm?.toLocaleString()} rpm · slip {r.slip?.toFixed(0)}%</i></span><b className="mono">{r.s.toFixed(2)}s{r.trap ? ` @ ${Math.round(mph(r.trap))}` : ''}</b></div>) : <p className="fine">The demo car launches every few seconds. Times appear here.</p>}
     </>
   );
 }
@@ -366,6 +459,7 @@ function TacticalMap({ trip, hm, idx, onPin }) {
         <button key={pp.e.k} className="pill" onClick={() => onPin(pp.e.i)} style={{ left: pp.x, top: pp.y, borderColor: pp.e.c + '88' }}><i style={{ background: pp.e.c, boxShadow: `0 0 6px ${pp.e.c}` }} />{pp.e.l}</button>
       ))}
       {box.w > 0 && <svg className="leaders" width={box.w} height={box.h}>{pills.map((pp) => <line key={pp.e.k} x1={pp.ax} y1={pp.ay} x2={pp.x + 50} y2={pp.y + 12} stroke={pp.e.c} strokeOpacity=".55" strokeWidth="1" />)}</svg>}
+      {box.w > 0 && trip.corners && trip.corners.map((c) => { const [x, y] = proj(s[c.apexIdx]); return <button key={'c' + c.n} className="cnum mono" style={{ left: x - 8, top: y - 8 }} onClick={() => onPin(c.apexIdx)}>{c.n}</button>; })}
       <div className="maplbl mono">N ↑ · DEMO ROUTE</div>
       <div className="leg">{hm === 3 ? '1ST' : 'LOW'}{[0, 0.25, 0.5, 0.75, 1].map((q) => <i key={q} style={{ background: hm === 3 ? GEARC[Math.round(q * 5)] : heat(q) }} />)}{hm === 3 ? '6TH' : 'HIGH'}</div>
     </div>
@@ -493,6 +587,30 @@ function TripDetail({ ti, back, toast }) {
           const c = v > lim ? RED : v > lim * 0.85 ? Y : EM;
           return <div key={l}><div className="tl"><Icon n={ic} s={14} c={c} /><span>{l}</span></div><b className="mono" style={{ color: c }}>{F(v).toFixed(0)}<small>°F</small></b><Bar v={v / (lim * 1.15)} color={c} /></div>;
         })}
+      </div>
+      <div className="sec">ENGINE HEALTH</div>
+      <div className="tiles3">
+        <Stat icon="turbo" l="KNOCK EVENTS" v={t.health.knockEv} u="" c={t.health.knockEv ? VIO : EM} />
+        <Stat icon="air" l="INTERCOOLER MIN" v={t.health.minIc != null ? t.health.minIc.toFixed(0) : '--'} u="%" />
+        <Stat icon="therm" l="HEAT SOAK" v={t.health.soak} u="s" c={t.health.soak ? Y : null} />
+      </div>
+      <div className="sec">SHIFTS · {t.shifts.length}</div>
+      {(() => { const n = (q) => t.shifts.filter((e) => e.quality === q).length; return (
+        <div className="glass pad">
+          <div className="qbar">{['smooth', 'ok', 'rough'].map((q) => n(q) ? <i key={q} style={{ flex: n(q), background: QC[q], boxShadow: `0 0 8px ${QC[q]}` }} /> : null)}</div>
+          <div className="qsum"><span style={{ color: EM }}>{n('smooth')} smooth</span><span style={{ color: Y }}>{n('ok')} ok</span><span style={{ color: RED }}>{n('rough')} rough</span></div>
+          {t.shifts.filter((e) => e.quality === 'rough').slice(0, 4).map((e, i) => <button key={i} className="runrow lnk" onClick={() => seek(e.idx)}><span>{e.from} → {e.to} {e.kind === 'down' ? 'downshift' : 'upshift'}<i className="mono">{e.slip ? 'clutch slip' : `${e.mismatchPct.toFixed(0)}% rpm gap, no rev-match`}</i></span><b className="mono" style={{ color: RED }}>{fmtT(s[e.idx].t - s[0].t)}</b></button>)}
+        </div>); })()}
+      <div className="sec">CORNERS · {t.corners.length}</div>
+      <div className="glass pad corners">
+        <div className="crow h"><span>#</span><span>ENTRY</span><span>APEX</span><span>EXIT</span><span>APEX G</span><span>THR</span></div>
+        {t.corners.slice(0, 14).map((c, i) => { const b = t.best[i], dl = b ? mph(c.apexKmh - b.apexKmh) : null; return (
+          <button key={c.n} className={`crow${Math.abs(c.apexIdx - idx) < 15 ? ' on' : ''}`} onClick={() => seek(c.apexIdx)}>
+            <span style={{ color: CY }}>{c.n}{c.dir}</span><span>{Math.round(mph(c.entryKmh))}</span>
+            <span style={{ color: Y }}>{Math.round(mph(c.apexKmh))}{dl != null && Math.abs(dl) >= 1 ? <sup style={{ color: dl > 0 ? EM : RED }}>{dl > 0 ? '+' : ''}{dl.toFixed(0)}</sup> : null}</span>
+            <span>{Math.round(mph(c.exitKmh))}</span><span style={{ color: CY }}>{c.apexG.toFixed(2)}</span><span style={{ color: EM }}>{Math.round(c.apexThrottle)}%</span>
+          </button>); })}
+        <p className="fine">MPH. The small number compares the apex speed with your best at the same bend. Tap a corner to jump to it.</p>
       </div>
       <div className="exports">
         <button className="xbtn" onClick={() => copy(csv(), 'CSV')}><Icon n="dl" s={16} />Export CSV</button>

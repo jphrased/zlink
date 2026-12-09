@@ -1,6 +1,6 @@
 set -e
-cd "$(dirname "$0")"
-npx esbuild app.jsx --bundle --minify --format=iife --define:process.env.NODE_ENV='"production"' --jsx=automatic --outfile=bundle.js --log-level=warning
+cd /home/claude/preview2
+npx esbuild app.jsx --bundle --alias:expo-sqlite/kv-store=./kvstub.js --minify --format=iife --define:process.env.NODE_ENV='"production"' --jsx=automatic --outfile=bundle.js --log-level=warning
 python3 - <<'PY'
 import re
 html=open('index.html').read(); js=open('bundle.js').read().replace('</script','<\\/script'); css=open('style.css').read()

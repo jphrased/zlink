@@ -91,7 +91,7 @@ export class ShiftTracker {
         if (s.throttle > 20) this.loadedUnlockMs += dt;
       }
     } else {
-      if (this.lastLocked && this.lastLocked.gear !== g && (this.unlockedSince == null || s.t - this.unlockedSince < 4000)) {
+      if (this.lastLocked && this.lastLocked.gear !== g && s.speed > 15 && (this.unlockedSince == null || s.t - this.unlockedSince < 4000)) {
         // The engine speed just before the clutch bit (last unlocked sample) vs. what the new gear needed.
         const u = this.lastUnlocked ?? { rpm: s.rpm, speed: s.speed };
         const expected = rpmInGear(g, u.speed, set);
