@@ -4,3 +4,5 @@ android/
 ios/
 dist/
 *.apk
+preview/node_modules/
+preview/bundle.js
