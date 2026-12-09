@@ -7,10 +7,15 @@
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "dark",
     "backgroundColor": "#07080A",
-    "splash": { "backgroundColor": "#07080A" },
+    "splash": {
+      "backgroundColor": "#07080A"
+    },
     "android": {
       "package": "com.jay.zlink",
-      "adaptiveIcon": { "foregroundImage": "./assets/android-icon-foreground.png", "backgroundColor": "#07080A" },
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/android-icon-foreground.png",
+        "backgroundColor": "#07080A"
+      },
       "permissions": [
         "android.permission.BLUETOOTH_SCAN",
         "android.permission.BLUETOOTH_CONNECT",
@@ -26,9 +31,21 @@
       }
     },
     "plugins": [
-      ["react-native-ble-plx", { "isBackgroundEnabled": false, "neverForLocation": false }],
-      ["expo-location", { "locationWhenInUsePermission": "ZLink records your route for trip maps." }],
-      "expo-sqlite"
+      [
+        "react-native-ble-plx",
+        {
+          "isBackgroundEnabled": false,
+          "neverForLocation": false
+        }
+      ],
+      [
+        "expo-location",
+        {
+          "locationWhenInUsePermission": "ZLink records your route for trip maps."
+        }
+      ],
+      "expo-sqlite",
+      "./plugins/withLibraryBuildConfig"
     ]
   }
 }
