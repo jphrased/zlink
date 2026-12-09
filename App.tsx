@@ -1,6 +1,13 @@
 import React, { useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
+import { useFonts } from 'expo-font';
+import { ChakraPetch_600SemiBold } from '@expo-google-fonts/chakra-petch/600SemiBold';
+import { ChakraPetch_700Bold } from '@expo-google-fonts/chakra-petch/700Bold';
+import { ChakraPetch_700Bold_Italic } from '@expo-google-fonts/chakra-petch/700Bold_Italic';
+import { JetBrainsMono_500Medium } from '@expo-google-fonts/jetbrains-mono/500Medium';
+import { JetBrainsMono_700Bold } from '@expo-google-fonts/jetbrains-mono/700Bold';
+import Svg, { Path } from 'react-native-svg';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { Dashboard } from './src/screens/Dashboard';
 import { AllData } from './src/screens/AllData';
@@ -8,20 +15,22 @@ import { Trips } from './src/screens/Trips';
 import { TripDetail } from './src/screens/TripDetail';
 import { Garage } from './src/screens/Garage';
 import { TripSummary } from './src/db/trips';
-import { applyTheme, C, themed } from './src/ui/theme';
+import { applyTheme, C, F, themed } from './src/ui/theme';
 import { useSettings } from './src/telemetry/settings';
 
 type Tab = 'live' | 'data' | 'trips' | 'garage';
 const TABS: { key: Tab; label: string; icon: string }[] = [
-  { key: 'live', label: 'Live', icon: '◉' },
-  { key: 'data', label: 'Data', icon: '≡' },
-  { key: 'trips', label: 'Trips', icon: '⌁' },
-  { key: 'garage', label: 'Garage', icon: '⚙' },
+  { key: 'live', label: 'LIVE', icon: 'M4 16a8 8 0 0 1 16 0M12 16l4-5' },
+  { key: 'data', label: 'DATA', icon: 'M5 6h14M5 12h14M5 18h9' },
+  { key: 'trips', label: 'TRIPS', icon: 'M4 18c4-10 12-2 16-12M4 18h.01M20 6h.01' },
+  { key: 'garage', label: 'GARAGE', icon: 'M3 11l9-6 9 6v9H3zM8 20v-5h8v5' },
 ];
 
 export default function App() {
   const theme = useSettings().theme;
+  const [fontsLoaded, fontError] = useFonts({ ChakraPetch_600SemiBold, ChakraPetch_700Bold, ChakraPetch_700Bold_Italic, JetBrainsMono_500Medium, JetBrainsMono_700Bold });
   applyTheme(theme);
+  if (!fontsLoaded && !fontError) return <View style={{ flex: 1, backgroundColor: '#07090C' }} />;
   return <Shell key={theme} theme={theme} />;
 }
 
@@ -54,7 +63,10 @@ function Shell({ theme }: { theme: 'night' | 'day' }) {
             const on = tab === t.key && !trip;
             return (
               <Pressable key={t.key} style={st.tab} onPress={() => { setTrip(null); setTab(t.key); }}>
-                <Text style={[st.icon, on && { color: C.accent }]}>{t.icon}</Text>
+                <Svg width={22} height={22} viewBox="0 0 24 24">
+                  <Path d={t.icon} stroke={on ? C.accent : C.faint} strokeWidth={2} fill="none" strokeLinecap="round" strokeLinejoin="round" />
+                </Svg>
+                {on && <View style={st.glow} />}
                 <Text style={[st.label, on && { color: C.accent }]}>{t.label}</Text>
               </Pressable>
             );
@@ -68,6 +80,6 @@ function Shell({ theme }: { theme: 'night' | 'day' }) {
 const useS = themed(() => StyleSheet.create({
   bar: { flexDirection: 'row', borderTopWidth: 1, borderTopColor: C.line, backgroundColor: C.panel },
   tab: { flex: 1, alignItems: 'center', paddingVertical: 8 },
-  icon: { color: C.faint, fontSize: 20 },
-  label: { color: C.faint, fontSize: 11, fontWeight: '700', marginTop: 2 },
+  glow: { position: 'absolute', top: 0, width: 28, height: 2, borderRadius: 1, backgroundColor: C.accent, shadowColor: C.accent, shadowOpacity: 1, shadowRadius: 6, elevation: 4 },
+  label: { color: C.faint, fontSize: 10, fontFamily: F.label, letterSpacing: 1.5, marginTop: 2 },
 }));

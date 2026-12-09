@@ -1,7 +1,7 @@
 import React from 'react';
 import { Pressable, StyleSheet, Text, View, ViewStyle } from 'react-native';
-import Svg, { Circle, Defs, G, Line, LinearGradient, Path, Polyline, Stop, Text as SvgText } from 'react-native-svg';
-import { C, heat, themed } from './theme';
+import Svg, { Circle, Defs, G, Line, LinearGradient, Path, Polyline, RadialGradient, Stop, Text as SvgText } from 'react-native-svg';
+import { C, F, heat, pushColor, pushLabel, RADIUS, themed } from './theme';
 
 const polar = (cx: number, cy: number, r: number, deg: number) => {
   const a = ((deg - 90) * Math.PI) / 180;
@@ -47,7 +47,7 @@ export function ArcGauge(props: {
             <G key={i}>
               <Line x1={p0.x} y1={p0.y} x2={p1.x} y2={p1.y} stroke={red ? C.hot : C.faint} strokeWidth={2} />
               {tickLabel && (
-                <SvgText x={pl.x} y={pl.y + 4} fill={red ? C.hot : C.dim} fontSize={size * 0.045} textAnchor="middle" fontWeight="600">
+                <SvgText x={pl.x} y={pl.y + 4} fill={red ? C.hot : C.dim} fontSize={size * 0.045} textAnchor="middle" fontFamily={F.monoMed}>
                   {tickLabel(v)}
                 </SvgText>
               )}
@@ -67,26 +67,113 @@ export function ArcGauge(props: {
   );
 }
 
-/** Friction circle: where the car is in the grip envelope, with a fading trail. */
-export function GCircle({ size, gLat, gLon, trail, maxG = 1.2, peak }: { size: number; gLat: number; gLon: number; trail: { gLat: number; gLon: number }[]; maxG?: number; peak?: number }) {
-  const c = size / 2, r = c - 6;
-  const pos = (lat: number, lon: number) => ({ x: c + (lat / maxG) * r, y: c - (lon / maxG) * r });
+/** Friction circle: 0.5 / 1.0 / 1.5 g rings, axis labels, comet trail and peak-hold ring. */
+export function GCircle({ size, gLat, gLon, trail, maxG = 1.5, peak }: { size: number; gLat: number; gLon: number; trail: { gLat: number; gLon: number }[]; maxG?: number; peak?: number }) {
+  const c = size / 2, r = c - 16;
+  const pos = (lat: number, lon: number) => ({ x: c + (Math.max(-maxG, Math.min(maxG, lat)) / maxG) * r, y: c - (Math.max(-maxG, Math.min(maxG, lon)) / maxG) * r });
   const p = pos(gLat, gLon);
   const g = Math.hypot(gLat, gLon);
+  const dot = heat(g / 1.1);
+  const n = trail.length;
+  const lbl = { fill: C.faint, fontSize: 8, fontFamily: F.label, textAnchor: 'middle' as const };
   return (
     <Svg width={size} height={size}>
-      {[0.25, 0.5, 0.75, 1].map((k) => (
-        <Circle key={k} cx={c} cy={c} r={r * k} stroke={k === 1 ? C.line : C.panel2} strokeWidth={1} fill="none" />
+      <Defs>
+        <RadialGradient id="gc" cx="50%" cy="50%" r="50%">
+          <Stop offset="0" stopColor={C.accent2} stopOpacity="0.06" />
+          <Stop offset="1" stopColor={C.accent2} stopOpacity="0" />
+        </RadialGradient>
+      </Defs>
+      <Circle cx={c} cy={c} r={r} fill="url(#gc)" />
+      {[0.5, 1.0, 1.5].map((k) => (
+        <G key={k}>
+          <Circle cx={c} cy={c} r={(k / maxG) * r} stroke={k === 1 ? 'rgba(255,255,255,0.16)' : C.line} strokeWidth={1} strokeDasharray={k === 1 ? undefined : '2 4'} fill="none" />
+          <SvgText x={c + 3} y={c - (k / maxG) * r - 2} fill={C.faint} fontSize={7} fontFamily={F.monoMed}>{k.toFixed(1)}</SvgText>
+        </G>
       ))}
-      {peak != null && peak > 0.05 && <Circle cx={c} cy={c} r={Math.min(1, peak / maxG) * r} stroke={C.hot} strokeOpacity={0.6} strokeDasharray="3 4" strokeWidth={1.5} fill="none" />}
-      <Line x1={c} y1={6} x2={c} y2={size - 6} stroke={C.panel2} />
-      <Line x1={6} y1={c} x2={size - 6} y2={c} stroke={C.panel2} />
-      {trail.length > 1 && (
-        <Polyline points={trail.map((t) => { const q = pos(t.gLat, t.gLon); return `${q.x},${q.y}`; }).join(' ')} stroke={C.accent2} strokeOpacity={0.45} strokeWidth={2} fill="none" />
-      )}
-      <Circle cx={p.x} cy={p.y} r={9} fill={heat(g / 1.0)} />
-      <Circle cx={p.x} cy={p.y} r={14} stroke={heat(g / 1.0)} strokeOpacity={0.35} strokeWidth={3} fill="none" />
+      {peak != null && peak > 0.05 && <Circle cx={c} cy={c} r={Math.min(1, peak / maxG) * r} stroke={C.hot} strokeOpacity={0.7} strokeDasharray="3 4" strokeWidth={1.5} fill="none" />}
+      <Line x1={c} y1={c - r} x2={c} y2={c + r} stroke={C.line} />
+      <Line x1={c - r} y1={c} x2={c + r} y2={c} stroke={C.line} />
+      <SvgText {...lbl} x={c} y={10}>ACCEL</SvgText>
+      <SvgText {...lbl} x={c} y={size - 3}>BRAKE</SvgText>
+      <SvgText {...lbl} x={7} y={c + 3}>L</SvgText>
+      <SvgText {...lbl} x={size - 7} y={c + 3}>R</SvgText>
+      {trail.map((t, i) => {
+        if (i === 0) return null;
+        const a = pos(trail[i - 1].gLat, trail[i - 1].gLon), b2 = pos(t.gLat, t.gLon);
+        const f = i / n; // comet: thin and faint at the tail, bright at the head
+        return <Line key={i} x1={a.x} y1={a.y} x2={b2.x} y2={b2.y} stroke={C.accent2} strokeOpacity={0.08 + f * 0.6} strokeWidth={0.8 + f * 2.2} strokeLinecap="round" />;
+      })}
+      <Circle cx={p.x} cy={p.y} r={16} fill={dot} fillOpacity={0.14} />
+      <Circle cx={p.x} cy={p.y} r={11} stroke={dot} strokeOpacity={0.45} strokeWidth={2} fill="none" />
+      <Circle cx={p.x} cy={p.y} r={6.5} fill={dot} />
+      <Circle cx={p.x} cy={p.y} r={2.2} fill="#fff" />
     </Svg>
+  );
+}
+
+/** Glowing push-score ring: CRUISE / SPIRITED / ATTACK. */
+export function PushRing({ score, size = 62 }: { score: number; size?: number }) {
+  const col = pushColor(score), r = size / 2 - 6, c = size / 2;
+  const a1 = -135 + 270 * Math.max(0.01, Math.min(1, score / 100));
+  return (
+    <View style={{ width: size, height: size + 12, alignItems: 'center' }}>
+      <Svg width={size} height={size}>
+        <Path d={arc(c, c, r, -135, 135)} stroke={C.panel2} strokeWidth={5} fill="none" strokeLinecap="round" />
+        <Path d={arc(c, c, r, -135, a1)} stroke={col} strokeOpacity={0.25} strokeWidth={10} fill="none" strokeLinecap="round" />
+        <Path d={arc(c, c, r, -135, a1)} stroke={col} strokeWidth={4} fill="none" strokeLinecap="round" />
+        <SvgText x={c} y={c + 6} fill={col} fontSize={size * 0.3} fontFamily={F.mono} textAnchor="middle">{score}</SvgText>
+      </Svg>
+      <Text style={{ color: col, fontFamily: F.label, fontSize: 8, letterSpacing: 1.2, marginTop: -8 }}>{pushLabel(score)}</Text>
+    </View>
+  );
+}
+
+/** Mini route outline from a trip's downsampled lat/lon shape. */
+export function RouteSilhouette({ shape, width, height, color = C.accent }: { shape?: [number, number][]; width: number; height: number; color?: string }) {
+  if (!shape || shape.length < 2) return <View style={{ width, height }} />;
+  const lats = shape.map((p) => p[0]), lons = shape.map((p) => p[1]);
+  const la0 = Math.min(...lats), la1 = Math.max(...lats), lo0 = Math.min(...lons), lo1 = Math.max(...lons);
+  const k = Math.cos(((la0 + la1) / 2) * Math.PI / 180);
+  const w = (lo1 - lo0) * k || 1e-6, h = la1 - la0 || 1e-6, pad = 6;
+  const sc = Math.min((width - pad * 2) / w, (height - pad * 2) / h);
+  const ox = (width - w * sc) / 2, oy = (height - h * sc) / 2;
+  const pts = shape.map(([la, lo]) => `${(ox + (lo - lo0) * k * sc).toFixed(1)},${(oy + (la1 - la) * sc).toFixed(1)}`).join(' ');
+  const first = pts.split(' ')[0].split(',').map(Number), last = pts.split(' ').slice(-1)[0].split(',').map(Number);
+  return (
+    <Svg width={width} height={height}>
+      <Polyline points={pts} stroke={color} strokeOpacity={0.22} strokeWidth={6} fill="none" strokeLinejoin="round" strokeLinecap="round" />
+      <Polyline points={pts} stroke={color} strokeWidth={1.8} fill="none" strokeLinejoin="round" strokeLinecap="round" />
+      <Circle cx={first[0]} cy={first[1]} r={2.5} fill={C.good} />
+      <Circle cx={last[0]} cy={last[1]} r={2.5} fill={C.hot} />
+    </Svg>
+  );
+}
+
+/** Glowing 6MT gear badge. */
+export function GearBadge({ gear, size = 64 }: { gear: number | null | undefined; size?: number }) {
+  const g = gear ? String(gear) : 'N';
+  return (
+    <View style={{ width: size, height: size, borderRadius: 12, borderWidth: 1.5, borderColor: C.accent, backgroundColor: 'rgba(245,184,0,0.10)', alignItems: 'center', justifyContent: 'center', shadowColor: C.accent, shadowOpacity: 0.8, shadowRadius: 12, elevation: 8 }}>
+      <Text style={{ color: C.accent, fontFamily: F.mono, fontSize: size * 0.55, lineHeight: size * 0.7, textShadowColor: C.accent, textShadowRadius: 10 }}>{g}</Text>
+      <Text style={{ color: C.dim, fontFamily: F.label, fontSize: 7, letterSpacing: 1.5, marginTop: -2 }}>GEAR</Text>
+    </View>
+  );
+}
+
+/** Thin horizontal bar meter (throttle, brake, boost). */
+export function BarMeter({ label, value, max, color, text }: { label: string; value: number; max: number; color: string; text: string }) {
+  const f = Math.max(0, Math.min(1, value / max));
+  return (
+    <View style={{ marginVertical: 3 }}>
+      <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
+        <Text style={{ color: C.dim, fontFamily: F.label, fontSize: 9, letterSpacing: 1.2 }}>{label}</Text>
+        <Text style={{ color: C.text, fontFamily: F.mono, fontSize: 10 }}>{text}</Text>
+      </View>
+      <View style={{ height: 5, borderRadius: 3, backgroundColor: C.panel2, marginTop: 3, overflow: 'hidden' }}>
+        <View style={{ width: `${f * 100}%`, height: 5, borderRadius: 3, backgroundColor: color, shadowColor: color, shadowOpacity: 0.9, shadowRadius: 6 }} />
+      </View>
+    </View>
   );
 }
 
@@ -102,11 +189,14 @@ export function Sparkline({ data, width, height, color = C.accent, min, max }: {
   );
 }
 
-export function Tile({ label, value, unit, color, style, warn, sub, subColor }: { label: string; value: string; unit?: string; color?: string; style?: ViewStyle; warn?: boolean; sub?: string; subColor?: string }) {
+export function Tile({ label, value, unit, color, style, warn, sub, subColor, icon }: { label: string; value: string; unit?: string; color?: string; style?: ViewStyle; warn?: boolean; sub?: string; subColor?: string; icon?: IconName }) {
   const s = useBase();
   return (
     <View style={[s.tile, warn && { borderColor: C.hot }, style]}>
-      <Text style={s.tileLabel}>{label.toUpperCase()}</Text>
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5, marginBottom: 4 }}>
+        {icon ? <Icon name={icon} size={11} color={color ?? C.accent} /> : null}
+        <Text style={[s.tileLabel, { marginBottom: 0 }]}>{label.toUpperCase()}</Text>
+      </View>
       <View style={{ flexDirection: 'row', alignItems: 'baseline' }}>
         <Text style={[s.tileValue, color ? { color } : null, warn ? { color: C.hot } : null]}>{value}</Text>
         {unit ? <Text style={s.tileUnit}> {unit}</Text> : null}
@@ -121,7 +211,7 @@ export function Button({ title, onPress, kind = 'primary', style, small }: { tit
   const bg = kind === 'primary' ? C.accent : kind === 'danger' ? C.hot : 'transparent';
   const fg = kind === 'ghost' ? C.text : '#000';
   return (
-    <Pressable onPress={onPress} style={({ pressed }) => [s.btn, small && s.btnSmall, { backgroundColor: bg, opacity: pressed ? 0.7 : 1 }, kind === 'ghost' && { borderWidth: 1, borderColor: C.line }, style]}>
+    <Pressable onPress={onPress} style={({ pressed }) => [s.btn, small && s.btnSmall, { backgroundColor: bg, opacity: pressed ? 0.7 : 1 }, kind !== 'ghost' && { shadowColor: bg, shadowOpacity: 0.7, shadowRadius: 10, elevation: 6 }, kind === 'ghost' && { borderWidth: 1, borderColor: C.line }, style]}>
       <Text style={[s.btnText, small && { fontSize: 13 }, { color: fg }]}>{title}</Text>
     </Pressable>
   );
@@ -133,15 +223,16 @@ export function SectionTitle({ children }: { children: React.ReactNode }) {
 }
 
 export const useBase = themed(() => StyleSheet.create({
-  tile: { backgroundColor: C.panel, borderRadius: 14, padding: 12, borderWidth: 1, borderColor: C.line, minWidth: 0 },
-  tileLabel: { color: C.dim, fontSize: 10, letterSpacing: 1.2, fontWeight: '700', marginBottom: 4 },
-  tileValue: { color: C.text, fontSize: 22, fontWeight: '700', fontVariant: ['tabular-nums'] },
-  tileUnit: { color: C.dim, fontSize: 12, fontWeight: '600' },
-  tileSub: { color: C.dim, fontSize: 9, fontWeight: '800', letterSpacing: 1, marginTop: 2 },
+  tile: { backgroundColor: C.panel, borderRadius: RADIUS, padding: 12, borderWidth: 1, borderColor: C.line, borderTopColor: 'rgba(255,255,255,0.14)', minWidth: 0 },
+  tileLabel: { color: C.dim, fontSize: 9.5, letterSpacing: 1.4, fontFamily: F.label, marginBottom: 4 },
+  tileValue: { color: C.text, fontSize: 22, fontFamily: F.mono, fontVariant: ['tabular-nums'] },
+  tileUnit: { color: C.dim, fontSize: 11, fontFamily: F.monoMed },
+  tileSub: { color: C.dim, fontSize: 9, fontFamily: F.label, letterSpacing: 1, marginTop: 2 },
   btn: { paddingVertical: 14, paddingHorizontal: 18, borderRadius: 12, alignItems: 'center' },
   btnSmall: { paddingVertical: 8, paddingHorizontal: 12, borderRadius: 10 },
-  btnText: { fontWeight: '800', fontSize: 15, letterSpacing: 0.5 },
-  section: { color: C.dim, fontSize: 12, fontWeight: '800', letterSpacing: 1.5, marginTop: 18, marginBottom: 8 },
+  btnText: { fontFamily: F.head, fontSize: 15, letterSpacing: 1 },
+  section: { color: C.dim, fontSize: 11, fontFamily: F.head, letterSpacing: 2, marginTop: 18, marginBottom: 8 },
+  card: { backgroundColor: C.panel, borderRadius: RADIUS, padding: 14, borderWidth: 1, borderColor: C.line, borderTopColor: 'rgba(255,255,255,0.14)' },
 }));
 
 /** Full-width LED shift light: fills green -> amber -> red, all flash red at the shift point. */
@@ -154,7 +245,7 @@ export function ShiftLights({ rpm, start = 3500, shift = 6500, leds = 15 }: { rp
       {Array.from({ length: leds }, (_, i) => {
         const col = i < leds * 0.5 ? C.good : i < leds * 0.8 ? C.accent : C.hot;
         const on = rpm >= shift ? flash : i < lit;
-        return <View key={i} style={{ flex: 1, borderRadius: 3, backgroundColor: on ? (rpm >= shift ? C.hot : col) : C.panel2, opacity: on ? 1 : 0.8 }} />;
+        return <View key={i} style={{ flex: 1, borderRadius: 3, backgroundColor: on ? (rpm >= shift ? C.hot : col) : C.panel2, opacity: on ? 1 : 0.8, shadowColor: rpm >= shift ? C.hot : col, shadowOpacity: on ? 0.9 : 0, shadowRadius: 6, elevation: on ? 4 : 0 }} />;
       })}
     </View>
   );
@@ -167,11 +258,38 @@ export function Chips<T extends string>({ value, options, onChange }: { value: T
       {options.map((o) => {
         const on = o.key === value;
         return (
-          <Pressable key={o.key} onPress={() => onChange(o.key)} style={{ paddingHorizontal: 12, paddingVertical: 7, borderRadius: 999, borderWidth: 1, borderColor: on ? C.accent : C.line, backgroundColor: on ? C.accent : 'transparent' }}>
-            <Text style={{ color: on ? '#000' : C.dim, fontWeight: '800', fontSize: 12 }}>{o.label}</Text>
+          <Pressable key={o.key} onPress={() => onChange(o.key)} style={{ paddingHorizontal: 12, paddingVertical: 7, borderRadius: 999, borderWidth: 1, borderColor: on ? C.accent : C.line, backgroundColor: on ? 'rgba(245,184,0,0.14)' : 'transparent', shadowColor: C.accent, shadowOpacity: on ? 0.6 : 0, shadowRadius: 8 }}>
+            <Text style={{ color: on ? C.accent : C.dim, fontFamily: F.label, letterSpacing: 1, fontSize: 11 }}>{o.label}</Text>
           </Pressable>
         );
       })}
     </View>
+  );
+}
+
+/** Small stroke icons for tiles and buttons. */
+export type IconName = 'dist' | 'speed' | 'time' | 'g' | 'boost' | 'temp' | 'rpm' | 'elev' | 'flag' | 'play' | 'pause' | 'back' | 'fwd' | 'peak';
+const ICONS: Record<IconName, string> = {
+  dist: 'M4 18c4-10 12-2 16-12M4 18h2M18 6h2',
+  speed: 'M4 16a8 8 0 1 1 16 0M12 16l4-5',
+  time: 'M12 4a8 8 0 1 0 0 16a8 8 0 1 0 0-16M12 8v4l3 2',
+  g: 'M12 4a8 8 0 1 0 0 16a8 8 0 1 0 0-16M12 12l4-4',
+  boost: 'M4 14h4l2-6 4 10 2-4h4',
+  temp: 'M10 4h4v10a4 4 0 1 1-4 0zM12 10v6',
+  rpm: 'M4 16a8 8 0 0 1 16 0M12 16l-4-5M8 20h8',
+  elev: 'M3 19l6-9 4 5 3-4 5 8z',
+  flag: 'M6 20V4M6 4h11l-2 4 2 4H6',
+  play: 'M8 5v14l11-7z',
+  pause: 'M8 5v14M16 5v14',
+  back: 'M18 6v12L9 12zM7 6v12',
+  fwd: 'M6 6v12l9-6zM17 6v12',
+  peak: 'M4 18l5-8 4 4 7-10',
+};
+export function Icon({ name, size = 16, color = C.text }: { name: IconName; size?: number; color?: string }) {
+  const fill = name === 'play' || name === 'back' || name === 'fwd' ? color : 'none';
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24">
+      <Path d={ICONS[name]} stroke={color} strokeWidth={2} fill={fill} strokeLinecap="round" strokeLinejoin="round" />
+    </Svg>
   );
 }

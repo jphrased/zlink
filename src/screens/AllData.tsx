@@ -1,7 +1,7 @@
 import React, { useRef, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { Button, Chips, SectionTitle, Sparkline } from '../ui/components';
-import { C, themed } from '../ui/theme';
+import { C, F, themed } from '../ui/theme';
 import { display, useUnits } from '../ui/units';
 import { engine } from '../telemetry/engine';
 import { customChannels, CustomChannel, evalFormula, saveCustomChannels } from '../telemetry/custom';
@@ -164,18 +164,18 @@ function Row({ name, value, unit, spark }: { name: string; value: string; unit: 
 }
 
 const useS = themed(() => StyleSheet.create({
-  h1: { color: C.text, fontSize: 30, fontWeight: '900', marginBottom: 6 },
+  h1: { color: C.text, fontSize: 26, fontFamily: F.head, letterSpacing: 2, marginBottom: 6 },
   p: { color: C.dim, fontSize: 14, lineHeight: 20, marginBottom: 8 },
   small: { color: C.faint, fontSize: 12, marginTop: 8 },
   row: { flexDirection: 'row', alignItems: 'center', paddingVertical: 11, borderBottomWidth: 1, borderBottomColor: C.line, gap: 10 },
   name: { color: C.text, flex: 1, fontSize: 14 },
-  val: { color: C.text, fontWeight: '700', fontSize: 15, minWidth: 90, textAlign: 'right', fontVariant: ['tabular-nums'] },
-  unit: { color: C.dim, fontSize: 11, fontWeight: '600' },
+  val: { color: C.text, fontFamily: F.mono, fontSize: 15, minWidth: 90, textAlign: 'right', fontVariant: ['tabular-nums'] },
+  unit: { color: C.dim, fontSize: 11, fontFamily: F.monoMed },
   card: { backgroundColor: C.panel, borderRadius: 14, padding: 14, borderWidth: 1, borderColor: C.line, marginTop: 6 },
-  cardTitle: { color: C.text, fontWeight: '800', fontSize: 15, marginBottom: 8 },
+  cardTitle: { color: C.text, fontFamily: F.label, fontSize: 15, marginBottom: 8 },
   input: { borderWidth: 1, borderColor: C.line, borderRadius: 10, color: C.text, paddingHorizontal: 10, paddingVertical: 8, fontSize: 16, minWidth: 74, fontVariant: ['tabular-nums'] },
   wide: { marginTop: 8, alignSelf: 'stretch' },
   hit: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingVertical: 8, borderBottomWidth: 1, borderBottomColor: C.line },
-  hitDid: { color: C.accent, fontWeight: '800' },
+  hitDid: { color: C.accent, fontFamily: F.label },
   hitBytes: { color: C.dim, fontSize: 12, fontVariant: ['tabular-nums'] },
 }));

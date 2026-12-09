@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
-import { ArcGauge, Button, Chips, GCircle, SectionTitle, ShiftLights, Tile } from '../ui/components';
-import { C, themed } from '../ui/theme';
+import { ArcGauge, Button, Chips, GCircle, GearBadge, SectionTitle, ShiftLights, Tile } from '../ui/components';
+import { C, F, RADIUS, themed } from '../ui/theme';
 import { fmt, useUnits } from '../ui/units';
 import { engine } from '../telemetry/engine';
 import { DriveMode, setSettings, useSettings } from '../telemetry/settings';
@@ -34,8 +34,8 @@ function RecButton() {
   const secs = st.tripStartedAt ? Math.floor((Date.now() - st.tripStartedAt) / 1000) : 0;
   const mmss = `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, '0')}`;
   return (
-    <Pressable onPress={() => (st.recording ? engine.stopTrip(true) : engine.startTrip())} style={[d.rec, st.recording && { borderColor: C.hot }]}>
-      <View style={[d.recDot, st.recording ? { backgroundColor: C.hot } : { backgroundColor: 'transparent', borderWidth: 2, borderColor: C.dim }]} />
+    <Pressable onPress={() => (st.recording ? engine.stopTrip(true) : engine.startTrip())} style={[d.rec, st.recording && { borderColor: C.hot, backgroundColor: 'rgba(255,42,60,0.12)', shadowColor: C.hot, shadowOpacity: 0.8, shadowRadius: 10, elevation: 6 }]}>
+      <View style={[d.recDot, st.recording ? { backgroundColor: C.hot, shadowColor: C.hot, shadowOpacity: 1, shadowRadius: 6 } : { backgroundColor: 'transparent', borderWidth: 2, borderColor: C.dim }]} />
       <Text style={[d.recText, st.recording && { color: C.hot }]}>{st.recording ? mmss : 'REC'}</Text>
     </Pressable>
   );
@@ -88,10 +88,8 @@ export function Dashboard({ goGarage }: { goGarage: () => void }) {
             <Text style={d.speed}>{Math.round(speed)}</Text>
           </View>
           <Text style={d.speedUnit}>{fmt.speedUnit(u).toUpperCase()}</Text>
-          <View style={d.gearBox}>
-            <Text style={[d.gear, (s?.rpm ?? 0) > REDLINE - 300 && { color: C.hot }]}>{s?.gear ?? 'N'}</Text>
-          </View>
-          <Text style={d.rpm}>{Math.round(s?.rpm ?? 0).toLocaleString()} <Text style={{ color: C.dim, fontSize: 12 }}>RPM</Text></Text>
+          <View style={{ marginTop: 8 }}><GearBadge gear={s?.gear} size={50} /></View>
+          <Text style={d.rpm}>{Math.round(s?.rpm ?? 0).toLocaleString()} <Text style={{ color: C.dim, fontSize: 11, fontFamily: F.label }}>RPM</Text></Text>
           <View style={d.throttleBar}><View style={[d.throttleFill, { width: `${s?.throttle ?? 0}%` }]} /></View>
         </ArcGauge>
       </Pressable>
@@ -104,7 +102,7 @@ export function Dashboard({ goGarage }: { goGarage: () => void }) {
       )}
 
       {alerts.map((a, i) => (
-        <View key={i} style={[d.alert, { width: W - 28, borderColor: a.color }]}><Text style={{ color: a.color, fontWeight: '700' }}>{a.text}</Text></View>
+        <View key={i} style={[d.alert, { width: W - 28, borderColor: a.color }]}><Text style={{ color: a.color, fontFamily: F.label }}>{a.text}</Text></View>
       ))}
 
       {set.driveMode === 'drag' ? <DragPanel width={W - 28} /> : (
@@ -126,16 +124,16 @@ export function Dashboard({ goGarage }: { goGarage: () => void }) {
           </View>
 
           <View style={[d.grid, { width: W - 28 }]}>
-            <Tile style={d.cell} label="Oil" value={t('oil', (x) => fmt.temp(x, u))} unit={fmt.tempUnit(u)} warn={oilState === 'hot'}
+            <Tile style={d.cell} icon="temp" label="Oil" value={t('oil', (x) => fmt.temp(x, u))} unit={fmt.tempUnit(u)} warn={oilState === 'hot'}
               color={oilState === 'cold' ? C.cold : undefined} sub={oilState === 'cold' ? 'WARMING' : pkT('oil', (x) => fmt.temp(x, u))} subColor={oilState === 'cold' ? C.cold : undefined} />
-            <Tile style={d.cell} label="Coolant" value={t('coolant', (x) => fmt.temp(x, u))} unit={fmt.tempUnit(u)} warn={(cool ?? 0) > set.coolantHotC} sub={pkT('coolant', (x) => fmt.temp(x, u))} />
-            <Tile style={d.cell} label="Charge air" value={t('iat', (x) => fmt.temp(x, u))} unit={fmt.tempUnit(u)} warn={catHot} sub={catHot ? 'HEAT SOAK' : pkT('iat', (x) => fmt.temp(x, u))} />
-            <Tile style={d.cell} label="Throttle" value={s ? s.throttle.toFixed(0) : '--'} unit="%" />
-            <Tile style={d.cell} label="Timing" value={t('timing', (x) => x, 1)} unit="°" />
-            <Tile style={d.cell} label="Load" value={t('load', (x) => x)} unit="%" />
-            <Tile style={d.cell} label="Battery" value={t('voltage', (x) => x, 1)} unit="V" warn={v.voltage != null && v.voltage < 12} />
-            <Tile style={d.cell} label="Fuel" value={t('fuel', (x) => x)} unit="%" />
-            <Tile style={d.cell} label="Push" value={s ? Math.round(s.intensity * 100).toString() : '--'} unit="%" color={C.accent} />
+            <Tile style={d.cell} icon="temp" label="Coolant" value={t('coolant', (x) => fmt.temp(x, u))} unit={fmt.tempUnit(u)} warn={(cool ?? 0) > set.coolantHotC} sub={pkT('coolant', (x) => fmt.temp(x, u))} />
+            <Tile style={d.cell} icon="temp" label="Charge air" value={t('iat', (x) => fmt.temp(x, u))} unit={fmt.tempUnit(u)} warn={catHot} sub={catHot ? 'HEAT SOAK' : pkT('iat', (x) => fmt.temp(x, u))} />
+            <Tile style={d.cell} icon="peak" label="Throttle" value={s ? s.throttle.toFixed(0) : '--'} unit="%" />
+            <Tile style={d.cell} icon="time" label="Timing" value={t('timing', (x) => x, 1)} unit="°" />
+            <Tile style={d.cell} icon="rpm" label="Load" value={t('load', (x) => x)} unit="%" />
+            <Tile style={d.cell} icon="boost" label="Battery" value={t('voltage', (x) => x, 1)} unit="V" warn={v.voltage != null && v.voltage < 12} />
+            <Tile style={d.cell} icon="dist" label="Fuel" value={t('fuel', (x) => x)} unit="%" />
+            <Tile style={d.cell} icon="g" label="Push" value={s ? Math.round(s.intensity * 100).toString() : '--'} unit="%" color={C.accent} />
           </View>
           <Text style={d.note}>Red ticks show this session's peaks. Long-press the big gauge to reset them.</Text>
           {st.status === 'live' && st.imuLearned < 0.5 && <Text style={d.note}>G-sensor is learning which way the phone faces. Drive normally for a minute.</Text>}
@@ -178,39 +176,37 @@ function DragPanel({ width }: { width: number }) {
 
 const useS = themed(() => StyleSheet.create({
   header: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginVertical: 10 },
-  brand: { color: C.text, fontSize: 22, fontWeight: '900', letterSpacing: 4, fontStyle: 'italic' },
-  pill: { flexDirection: 'row', alignItems: 'center', borderWidth: 1, borderRadius: 999, paddingHorizontal: 10, paddingVertical: 5, gap: 6, flexShrink: 1 },
+  brand: { color: C.text, fontSize: 22, fontFamily: F.headItalic, letterSpacing: 4 },
+  pill: { flexDirection: 'row', alignItems: 'center', borderWidth: 1, borderRadius: 999, paddingHorizontal: 10, paddingVertical: 5, gap: 6, flexShrink: 1, backgroundColor: C.panel },
   dot: { width: 7, height: 7, borderRadius: 4 },
-  pillText: { fontSize: 11, fontWeight: '800', letterSpacing: 1, flexShrink: 1 },
+  pillText: { fontSize: 10, fontFamily: F.label, letterSpacing: 1.2, flexShrink: 1 },
   rec: { flexDirection: 'row', alignItems: 'center', gap: 6, borderWidth: 1, borderColor: C.line, borderRadius: 999, paddingHorizontal: 10, paddingVertical: 5 },
   recDot: { width: 10, height: 10, borderRadius: 5 },
-  recText: { color: C.dim, fontWeight: '800', fontSize: 11, letterSpacing: 1, fontVariant: ['tabular-nums'] },
-  speed: { color: C.text, fontSize: 92, fontWeight: '800', fontVariant: ['tabular-nums'], lineHeight: 100, letterSpacing: -3 },
-  speedUnit: { color: C.dim, fontSize: 12, fontWeight: '800', letterSpacing: 3, marginTop: -6 },
-  gearBox: { marginTop: 8, borderWidth: 2, borderColor: C.line, borderRadius: 10, width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
-  gear: { color: C.accent, fontSize: 26, fontWeight: '900' },
-  rpm: { color: C.accent, fontSize: 18, fontWeight: '800', marginTop: 8, fontVariant: ['tabular-nums'] },
+  recText: { color: C.dim, fontFamily: F.mono, fontSize: 11, letterSpacing: 1, fontVariant: ['tabular-nums'] },
+  speed: { color: C.text, fontSize: 92, fontFamily: F.mono, fontVariant: ['tabular-nums'], lineHeight: 104, letterSpacing: -4, textShadowColor: 'rgba(255,255,255,0.25)', textShadowRadius: 18 },
+  speedUnit: { color: C.dim, fontSize: 11, fontFamily: F.head, letterSpacing: 4, marginTop: -6 },
+  rpm: { color: C.accent, fontSize: 18, fontFamily: F.mono, marginTop: 8, fontVariant: ['tabular-nums'] },
   throttleBar: { width: 120, height: 4, backgroundColor: C.panel2, borderRadius: 2, marginTop: 8, overflow: 'hidden' },
   throttleFill: { height: 4, backgroundColor: C.good },
-  cta: { backgroundColor: C.panel, borderRadius: 16, padding: 16, borderWidth: 1, borderColor: C.line, marginTop: -10, marginBottom: 6 },
-  ctaTitle: { color: C.text, fontSize: 15, fontWeight: '600', textAlign: 'center' },
+  cta: { backgroundColor: C.panel, borderRadius: RADIUS, borderWidth: 1, borderColor: C.line, borderTopColor: 'rgba(255,255,255,0.14)', padding: 16, marginTop: -10, marginBottom: 6 },
+  ctaTitle: { color: C.text, fontSize: 14, fontFamily: F.label, textAlign: 'center' },
   alert: { borderWidth: 1, borderRadius: 12, padding: 10, marginBottom: 8, backgroundColor: C.panel },
   row: { flexDirection: 'row', gap: 12, marginTop: 4 },
-  card: { flex: 1, backgroundColor: C.panel, borderRadius: 18, padding: 12, borderWidth: 1, borderColor: C.line, alignItems: 'center' },
-  cardLabel: { color: C.dim, fontSize: 10, fontWeight: '800', letterSpacing: 1.5, alignSelf: 'flex-start', marginBottom: 4 },
-  mid: { color: C.text, fontSize: 28, fontWeight: '800', fontVariant: ['tabular-nums'] },
-  midUnit: { color: C.dim, fontSize: 11, fontWeight: '700' },
-  gText: { color: C.text, fontWeight: '800', fontSize: 16, marginTop: 6, fontVariant: ['tabular-nums'] },
-  gSub: { color: C.dim, fontSize: 11, fontWeight: '700', marginTop: 2, fontVariant: ['tabular-nums'] },
+  card: { flex: 1, backgroundColor: C.panel, borderRadius: RADIUS, borderWidth: 1, borderColor: C.line, borderTopColor: 'rgba(255,255,255,0.14)', padding: 12, alignItems: 'center' },
+  cardLabel: { color: C.dim, fontSize: 9, fontFamily: F.head, letterSpacing: 2, alignSelf: 'flex-start', marginBottom: 4 },
+  mid: { color: C.accent2, fontSize: 26, fontFamily: F.mono, fontVariant: ['tabular-nums'], textShadowColor: C.accent2, textShadowRadius: 10 },
+  midUnit: { color: C.dim, fontSize: 10, fontFamily: F.label },
+  gText: { color: C.text, fontFamily: F.mono, fontSize: 16, marginTop: 6, fontVariant: ['tabular-nums'] },
+  gSub: { color: C.dim, fontSize: 10, fontFamily: F.monoMed, marginTop: 2, fontVariant: ['tabular-nums'] },
   grid: { flexDirection: 'row', flexWrap: 'wrap', gap: 10, marginTop: 12 },
   cell: { width: '31.5%' },
-  note: { color: C.faint, fontSize: 11, marginTop: 12, textAlign: 'center' },
-  dragCard: { borderWidth: 2, borderRadius: 20, padding: 18, alignItems: 'center', backgroundColor: C.panel, marginTop: 4 },
-  dragStatus: { fontWeight: '900', letterSpacing: 1.5, fontSize: 12 },
-  dragTime: { color: C.text, fontSize: 64, fontWeight: '900', fontVariant: ['tabular-nums'] },
+  note: { color: C.faint, fontSize: 11, fontFamily: F.label, marginTop: 12, textAlign: 'center' },
+  dragCard: { borderWidth: 1.5, borderRadius: RADIUS + 4, padding: 18, alignItems: 'center', backgroundColor: C.panel, marginTop: 4 },
+  dragStatus: { fontFamily: F.head, letterSpacing: 1.8, fontSize: 12 },
+  dragTime: { color: C.text, fontSize: 64, fontFamily: F.mono, fontVariant: ['tabular-nums'] },
   dragS: { fontSize: 20, color: C.dim },
   runRow: { flexDirection: 'row', alignItems: 'center', paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: C.line },
-  runKind: { color: C.text, fontWeight: '800', flex: 1 },
-  runSlope: { color: C.dim, fontSize: 12, width: 80 },
-  runTime: { color: C.accent, fontWeight: '900', fontSize: 16, fontVariant: ['tabular-nums'] },
+  runKind: { color: C.text, fontFamily: F.label, flex: 1 },
+  runSlope: { color: C.dim, fontSize: 11, fontFamily: F.monoMed, width: 84 },
+  runTime: { color: C.accent, fontFamily: F.mono, fontSize: 16, fontVariant: ['tabular-nums'] },
 }));

@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Platform, Pressable, ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
 import { Button, Chips, SectionTitle } from '../ui/components';
-import { C, themed } from '../ui/theme';
+import { C, F, themed } from '../ui/theme';
 import { fmt } from '../ui/units';
 import { ConnectKind, engine } from '../telemetry/engine';
 import { setSettings, useSettings } from '../telemetry/settings';
@@ -72,7 +72,7 @@ export function Garage({ onConnected }: { onConnected: () => void }) {
           {paired.map((dev) => (
             <Pressable key={dev.id} onPress={() => connect({ classic: dev.id })} style={({ pressed }) => [g.device, pressed && { opacity: 0.6 }]}>
               <View style={{ flex: 1 }}><Text style={g.devName}>{dev.name}</Text><Text style={g.devSub}>{dev.id}</Text></View>
-              <Text style={{ color: C.accent, fontWeight: '800' }}>CONNECT</Text>
+              <Text style={{ color: C.accent, fontFamily: F.label }}>CONNECT</Text>
             </Pressable>
           ))}
           {devices.length > 0 && <SectionTitle>NEARBY (BLUETOOTH LE)</SectionTitle>}
@@ -82,7 +82,7 @@ export function Garage({ onConnected }: { onConnected: () => void }) {
                 <Text style={g.devName}>{dev.name}</Text>
                 <Text style={g.devSub}>{dev.likelyObd ? 'Looks like an OBD adapter' : 'Unknown device'} · {dev.rssi ?? '?'} dBm</Text>
               </View>
-              <Text style={{ color: C.accent, fontWeight: '800' }}>CONNECT</Text>
+              <Text style={{ color: C.accent, fontFamily: F.label }}>CONNECT</Text>
             </Pressable>
           ))}
         </>
@@ -148,15 +148,15 @@ function Row({ label, children }: { label: string; children: React.ReactNode }) 
 }
 
 const useS = themed(() => StyleSheet.create({
-  h1: { color: C.text, fontSize: 30, fontWeight: '900', marginBottom: 6 },
+  h1: { color: C.text, fontSize: 26, fontFamily: F.head, letterSpacing: 2, marginBottom: 6 },
   p: { color: C.dim, fontSize: 14, lineHeight: 20, marginBottom: 10 },
-  card: { backgroundColor: C.panel, borderRadius: 16, padding: 14, borderWidth: 1, borderColor: C.line, marginTop: 10 },
-  cardTitle: { color: C.text, fontSize: 16, fontWeight: '700', marginBottom: 4 },
+  card: { backgroundColor: C.panel, borderRadius: 14, borderTopColor: 'rgba(255,255,255,0.14)', padding: 14, borderWidth: 1, borderColor: C.line, marginTop: 10 },
+  cardTitle: { color: C.text, fontSize: 16, fontFamily: F.label, marginBottom: 4 },
   err: { color: C.hot, marginTop: 12, fontSize: 14 },
   device: { flexDirection: 'row', alignItems: 'center', backgroundColor: C.panel, padding: 14, borderRadius: 14, borderWidth: 1, borderColor: C.line, marginBottom: 8 },
-  devName: { color: C.text, fontWeight: '700', fontSize: 15 },
+  devName: { color: C.text, fontFamily: F.label, fontSize: 15 },
   devSub: { color: C.dim, fontSize: 12, marginTop: 2 },
   small: { color: C.faint, fontSize: 12, marginTop: 8 },
   rowLabel: { color: C.text, fontSize: 14 },
-  stepVal: { color: C.text, fontWeight: '800', minWidth: 54, textAlign: 'center', fontVariant: ['tabular-nums'] },
+  stepVal: { color: C.text, fontFamily: F.mono, minWidth: 54, textAlign: 'center', fontVariant: ['tabular-nums'] },
 }));

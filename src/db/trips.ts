@@ -26,6 +26,7 @@ export type TripSummary = {
   maxCoolant: number | null;
   maxCat: number | null; // charge-air / intake temp
   hardScore: number; // 0..100
+  shape?: [number, number][]; // ~48 lat/lon points for the list silhouette
   short: boolean; // errand: < 0.5 mi or < 2 min
   samples: number;
   events: TripEvent[];
@@ -115,7 +116,7 @@ export async function recoverOpenTrips() {
 }
 
 export function summarize(id: number, s: Sample[], mode = 'daily'): TripSummary {
-  let dist = 0, intensitySum = 0, boostT = 0, wotT = 0, totalT = 0, gain = 0, loss = 0;
+  let dist = 0, boostT = 0, wotT = 0, totalT = 0, gain = 0, loss = 0;
   let altRef: number | null = null;
   let maxOil: number | null = null, maxCool: number | null = null, maxCat: number | null = null;
   const best = { speed: -1, boost: -1e9, brake: -1, lat: -1, pull: -1 };
@@ -148,7 +149,6 @@ export function summarize(id: number, s: Sample[], mode = 'daily'): TripSummary 
     if (-x.gLon > best.brake) { best.brake = -x.gLon; at.brake = i; }
     if (Math.abs(x.gLat) > best.lat) { best.lat = Math.abs(x.gLat); at.lat = i; }
     if (x.gLon > best.pull) { best.pull = x.gLon; at.pull = i; }
-    intensitySum += x.intensity * x.intensity;
   }
   const start = s[0]?.t ?? Date.now(), end = s[s.length - 1]?.t ?? start;
   const hours = Math.max(1e-6, (end - start) / 3600000);
@@ -165,7 +165,25 @@ export function summarize(id: number, s: Sample[], mode = 'daily'): TripSummary 
     maxBoost: Math.max(0, best.boost), maxG, maxLatG: Math.max(0, best.lat), maxBrakeG: Math.max(0, best.brake), maxAccelG: Math.max(0, best.pull),
     elevGainM: gain, elevLossM: loss, pctBoost: totalT ? (boostT / totalT) * 100 : 0, pctWot: totalT ? (wotT / totalT) * 100 : 0,
     maxOil, maxCoolant: maxCool, maxCat,
-    hardScore: s.length ? Math.round(Math.sqrt(intensitySum / s.length) * 100) : 0,
+    hardScore: pushScore(s),
+    shape: routeShape(s),
     short: dist < 0.8047 || end - start < 120000, samples: s.length, events, runs: bestRuns(findRuns(s)),
   };
+}
+
+/** Push score 0..100: blends average intensity with the 90th percentile so short bursts still count. */
+function pushScore(s: Sample[]) {
+  if (!s.length) return 0;
+  const v = s.map((x) => x.intensity || 0);
+  const mean = v.reduce((a, b) => a + b, 0) / v.length;
+  const p90 = [...v].sort((a, b) => a - b)[Math.floor(v.length * 0.9)] ?? 0;
+  return Math.round(Math.min(1, 0.45 * mean + 0.75 * p90) * 100);
+}
+
+function routeShape(s: Sample[], n = 48): [number, number][] {
+  const pts = s.filter((x) => x.lat != null && x.lon != null && (x.lat !== 0 || x.lon !== 0));
+  if (pts.length < 2) return [];
+  const out: [number, number][] = [];
+  for (let i = 0; i < n; i++) { const x = pts[Math.floor((i / (n - 1)) * (pts.length - 1))]; out.push([+(x.lat ?? 0).toFixed(5), +(x.lon ?? 0).toFixed(5)]); }
+  return out;
 }

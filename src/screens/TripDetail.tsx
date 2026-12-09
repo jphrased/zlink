@@ -6,9 +6,9 @@ import { deleteTrip, getSamples, TripEvent, TripSummary } from '../db/trips';
 import { exportCsv, exportGpx } from '../db/export';
 import { HeatMode, heatValue, Sample } from '../telemetry/types';
 import { useSettings } from '../telemetry/settings';
-import { Button, Chips, GCircle, SectionTitle, Tile } from '../ui/components';
+import { BarMeter, Button, Chips, GCircle, GearBadge, Icon, PushRing, SectionTitle, Tile } from '../ui/components';
 import { Channel, MultiChart } from '../ui/MultiChart';
-import { C, heat, themed } from '../ui/theme';
+import { C, F, heat, pushColor, pushLabel, RADIUS, themed } from '../ui/theme';
 import { fmt, useUnits } from '../ui/units';
 
 // react-native-webview's class typings clash with React 19 types; runtime is fine.
@@ -17,7 +17,7 @@ const RATES = [0.5, 1, 2, 4];
 const HEAT: { key: HeatMode; label: string }[] = [
   { key: 'aggression', label: 'Throttle + boost' }, { key: 'grip', label: 'G-force' }, { key: 'speed', label: 'Speed' }, { key: 'gear', label: 'Gear' },
 ];
-const EVENT_COLOR: Record<TripEvent['kind'], string> = { topSpeed: '#FFB21A', peakBoost: '#3DD6FF', hardBrake: '#FF3B4E', peakLateral: '#B57BFF', hardPull: '#35E08A' };
+const EVENT_COLOR: Record<TripEvent['kind'], string> = { topSpeed: '#F5B800', peakBoost: '#00E5FF', hardBrake: '#FF2A3C', peakLateral: '#B57BFF', hardPull: '#00E676' };
 const ZOOMS = [1, 4, 16];
 
 export function TripDetail({ trip, back }: { trip: TripSummary; back: () => void }) {
@@ -126,12 +126,17 @@ export function TripDetail({ trip, back }: { trip: TripSummary; back: () => void
   return (
     <ScrollView style={{ flex: 1, backgroundColor: C.bg }} contentContainerStyle={{ paddingBottom: 60 }}>
       <View style={x.top}>
-        <Pressable onPress={back} hitSlop={12}><Text style={x.back}>‹ Trips</Text></Pressable>
-        <Pressable onPress={confirmDelete} hitSlop={12}><Text style={{ color: C.hot, fontWeight: '700' }}>Delete</Text></Pressable>
+        <Pressable onPress={back} hitSlop={12}><Text style={x.back}>‹ TRIPS</Text></Pressable>
+        <Pressable onPress={confirmDelete} hitSlop={12}><Text style={{ color: C.hot, fontFamily: F.label, letterSpacing: 1 }}>DELETE</Text></Pressable>
       </View>
       <View style={{ paddingHorizontal: 16 }}>
-        <Text style={x.h1}>{d.toLocaleDateString(undefined, { weekday: 'long', month: 'short', day: 'numeric' })}</Text>
-        <Text style={x.p}>{d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })} · {trip.mode} · Push score <Text style={{ color: heat(trip.hardScore / 100), fontWeight: '800' }}>{trip.hardScore}</Text>{trip.short ? ' · short errand' : ''}</Text>
+        <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+          <View style={{ flex: 1 }}>
+            <Text style={x.h1}>{d.toLocaleDateString(undefined, { weekday: 'long', month: 'short', day: 'numeric' }).toUpperCase()}</Text>
+            <Text style={x.p}>{d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })} · {(trip.mode ?? 'daily').toUpperCase()} · <Text style={{ color: pushColor(trip.hardScore) }}>{pushLabel(trip.hardScore)}</Text>{trip.short ? ' · ERRAND' : ''}</Text>
+          </View>
+          <PushRing score={trip.hardScore} size={58} />
+        </View>
       </View>
 
       {/* Pane 1: map */}
@@ -159,15 +164,27 @@ export function TripDetail({ trip, back }: { trip: TripSummary; back: () => void
           {cur && (
             <View style={{ flexDirection: 'row', gap: 10, marginTop: 12 }}>
               <View style={x.gcard}>
-                <GCircle size={W * 0.42} gLat={cur.gLat} gLon={cur.gLon} trail={samples.slice(Math.max(0, idx - 25), idx + 1)} peak={trip.maxG} />
-                <Text style={{ color: C.text, fontWeight: '800', marginTop: 4, fontVariant: ['tabular-nums'] }}>{cur.gTot.toFixed(2)} g</Text>
+                <Text style={x.cardT}>G-FORCE</Text>
+                <GCircle size={W * 0.46} gLat={cur.gLat} gLon={cur.gLon} trail={samples.slice(Math.max(0, idx - 40), idx + 1)} peak={trip.maxG} />
+                <View style={{ flexDirection: 'row', gap: 10, marginTop: 2 }}>
+                  <Text style={x.gRead}><Text style={x.gLbl}>LAT </Text>{cur.gLat.toFixed(2)}</Text>
+                  <Text style={x.gRead}><Text style={x.gLbl}>LON </Text>{cur.gLon.toFixed(2)}</Text>
+                  <Text style={[x.gRead, { color: heat(cur.gTot / 1.1) }]}>{cur.gTot.toFixed(2)}g</Text>
+                </View>
               </View>
-              <View style={{ flex: 1, gap: 6 }}>
-                <Read l="RPM" v={Math.round(cur.rpm).toLocaleString()} c={cur.rpm > 6500 ? C.hot : C.accent} />
-                <Read l="GEAR" v={cur.gear ? String(cur.gear) : 'N'} />
-                <Read l={fmt.speedUnit(u).toUpperCase()} v={fmt.speed(cur.speed, u).toFixed(0)} />
-                <Read l={fmt.boostUnit(u).toUpperCase()} v={fmt.boost(cur.boost, u).toFixed(1)} c={C.accent2} />
-                <Read l="THROTTLE" v={`${cur.throttle.toFixed(0)}%`} c={C.good} />
+              <View style={[x.gcard, { flex: 1, alignItems: 'stretch' }]}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 6 }}>
+                  <GearBadge gear={cur.gear} size={54} />
+                  <View style={{ flex: 1 }}>
+                    <Text style={[x.big, { color: cur.rpm > 6500 ? C.hot : C.accent }]}>{Math.round(cur.rpm).toLocaleString()}</Text>
+                    <Text style={x.gLbl}>RPM</Text>
+                    <Text style={x.big}>{fmt.speed(cur.speed, u).toFixed(0)}</Text>
+                    <Text style={x.gLbl}>{fmt.speedUnit(u).toUpperCase()}</Text>
+                  </View>
+                </View>
+                <BarMeter label="THROTTLE" value={cur.throttle} max={100} color={C.good} text={`${cur.throttle.toFixed(0)}%`} />
+                <BarMeter label="BOOST" value={Math.max(0, cur.boost)} max={20} color={C.accent2} text={`${fmt.boost(cur.boost, u).toFixed(1)} ${fmt.boostUnit(u)}`} />
+                <BarMeter label="BRAKE G" value={Math.max(0, -cur.gLon)} max={1.2} color={C.hot} text={Math.max(0, -cur.gLon).toFixed(2)} />
               </View>
             </View>
           )}
@@ -178,11 +195,11 @@ export function TripDetail({ trip, back }: { trip: TripSummary; back: () => void
           <MultiChart samples={samples} channels={channels} from={from} to={to} idx={idx} width={W} onSeek={seek}
             events={trip.events.map((e) => ({ idx: e.idx, color: EVENT_COLOR[e.kind] }))} />
           <View style={x.controls}>
-            <Pressable onPress={() => jump(-1)} style={x.ctl}><Text style={x.ctlT}>⏮</Text></Pressable>
+            <Pressable onPress={() => jump(-1)} style={x.ctl}><Icon name="back" size={16} color={C.text} /></Pressable>
             <Pressable onPress={() => { if (idx >= samples.length - 1) setIdx(0); setPlaying(!playing); }} style={[x.ctl, x.play]}>
-              <Text style={[x.ctlT, { color: '#000' }]}>{playing ? '❚❚' : '▶'}</Text>
+              <Icon name={playing ? 'pause' : 'play'} size={20} color="#000" />
             </Pressable>
-            <Pressable onPress={() => jump(1)} style={x.ctl}><Text style={x.ctlT}>⏭</Text></Pressable>
+            <Pressable onPress={() => jump(1)} style={x.ctl}><Icon name="fwd" size={16} color={C.text} /></Pressable>
             <View style={{ flex: 1 }} />
             {RATES.map((r) => (
               <Pressable key={r} onPress={() => setRate(r)} style={[x.rate, rate === r && { borderColor: C.accent }]}>
@@ -191,38 +208,38 @@ export function TripDetail({ trip, back }: { trip: TripSummary; back: () => void
             ))}
           </View>
           <View style={[x.controls, { marginTop: 8 }]}>
-            <Text style={{ color: C.dim, fontSize: 12, fontWeight: '700' }}>ZOOM</Text>
+            <Text style={{ color: C.dim, fontSize: 11, fontFamily: F.label, letterSpacing: 1.5 }}>ZOOM</Text>
             {ZOOMS.map((z) => (
               <Pressable key={z} onPress={() => setZoom(z)} style={[x.rate, zoom === z && { borderColor: C.accent }]}>
                 <Text style={[x.rateT, zoom === z && { color: C.accent }]}>{z === 1 ? 'All' : `${z}×`}</Text>
               </Pressable>
             ))}
-            <Text style={{ color: C.faint, fontSize: 11, flex: 1, textAlign: 'right' }}>⏮ ⏭ jump between peak events</Text>
+            <Text style={{ color: C.faint, fontSize: 10, fontFamily: F.label, flex: 1, textAlign: 'right' }}>Skip buttons jump between peaks</Text>
           </View>
 
           <SectionTitle>TRIP</SectionTitle>
           <View style={x.grid}>
-            <Tile style={x.cell} label="Distance" value={fmt.dist(trip.distanceKm, u).toFixed(1)} unit={fmt.distUnit(u)} />
-            <Tile style={x.cell} label="Duration" value={String(Math.round(((trip.endedAt ?? trip.startedAt) - trip.startedAt) / 60000))} unit="min" />
-            <Tile style={x.cell} label="Avg speed" value={fmt.speed(trip.avgSpeed, u).toFixed(0)} unit={fmt.speedUnit(u)} />
-            <Tile style={x.cell} label="Top speed" value={fmt.speed(trip.maxSpeed, u).toFixed(0)} unit={fmt.speedUnit(u)} />
-            <Tile style={x.cell} label="Climb" value={fmt.elev(trip.elevGainM, u).toFixed(0)} unit={fmt.elevUnit(u)} />
-            <Tile style={x.cell} label="Descent" value={fmt.elev(trip.elevLossM, u).toFixed(0)} unit={fmt.elevUnit(u)} />
+            <Tile style={x.cell} icon="dist" label="Distance" value={fmt.dist(trip.distanceKm, u).toFixed(1)} unit={fmt.distUnit(u)} />
+            <Tile style={x.cell} icon="time" label="Duration" value={String(Math.round(((trip.endedAt ?? trip.startedAt) - trip.startedAt) / 60000))} unit="min" />
+            <Tile style={x.cell} icon="speed" label="Avg speed" value={fmt.speed(trip.avgSpeed, u).toFixed(0)} unit={fmt.speedUnit(u)} />
+            <Tile style={x.cell} icon="speed" label="Top speed" value={fmt.speed(trip.maxSpeed, u).toFixed(0)} unit={fmt.speedUnit(u)} />
+            <Tile style={x.cell} icon="elev" label="Climb" value={fmt.elev(trip.elevGainM, u).toFixed(0)} unit={fmt.elevUnit(u)} />
+            <Tile style={x.cell} icon="elev" label="Descent" value={fmt.elev(trip.elevLossM, u).toFixed(0)} unit={fmt.elevUnit(u)} />
           </View>
           <SectionTitle>PUSH</SectionTitle>
           <View style={x.grid}>
-            <Tile style={x.cell} label="In boost" value={trip.pctBoost.toFixed(0)} unit="% time" />
-            <Tile style={x.cell} label=">75% throttle" value={trip.pctWot.toFixed(0)} unit="% time" />
-            <Tile style={x.cell} label="Peak boost" value={fmt.boost(trip.maxBoost, u).toFixed(1)} unit={fmt.boostUnit(u)} />
-            <Tile style={x.cell} label="Max RPM" value={Math.round(trip.maxRpm).toLocaleString()} />
-            <Tile style={x.cell} label="Max lateral" value={trip.maxLatG.toFixed(2)} unit="g" />
-            <Tile style={x.cell} label="Hardest brake" value={trip.maxBrakeG.toFixed(2)} unit="g" />
+            <Tile style={x.cell} icon="boost" label="In boost" value={trip.pctBoost.toFixed(0)} unit="% time" />
+            <Tile style={x.cell} icon="peak" label=">75% throttle" value={trip.pctWot.toFixed(0)} unit="% time" />
+            <Tile style={x.cell} icon="boost" label="Peak boost" value={fmt.boost(trip.maxBoost, u).toFixed(1)} unit={fmt.boostUnit(u)} />
+            <Tile style={x.cell} icon="rpm" label="Max RPM" value={Math.round(trip.maxRpm).toLocaleString()} />
+            <Tile style={x.cell} icon="g" label="Max lateral" value={trip.maxLatG.toFixed(2)} unit="g" />
+            <Tile style={x.cell} icon="g" label="Hardest brake" value={trip.maxBrakeG.toFixed(2)} unit="g" />
           </View>
-          <SectionTitle>THERMAL PEAKS</SectionTitle>
-          <View style={x.grid}>
-            <Tile style={x.cell} label="Oil" value={T(trip.maxOil)} unit={fmt.tempUnit(u)} />
-            <Tile style={x.cell} label="Coolant" value={T(trip.maxCoolant)} unit={fmt.tempUnit(u)} />
-            <Tile style={x.cell} label="Charge air" value={T(trip.maxCat)} unit={fmt.tempUnit(u)} />
+          <SectionTitle>VR30DDTT THERMAL PEAKS</SectionTitle>
+          <View style={x.thermal}>
+            <Therm l="OIL" v={T(trip.maxOil)} unit={fmt.tempUnit(u)} c={trip.maxOil == null ? C.faint : trip.maxOil > 130 ? C.hot : trip.maxOil > 115 ? C.accent : C.good} f={(trip.maxOil ?? 0) / 150} />
+            <Therm l="COOLANT" v={T(trip.maxCoolant)} unit={fmt.tempUnit(u)} c={trip.maxCoolant == null ? C.faint : trip.maxCoolant > 108 ? C.hot : trip.maxCoolant > 100 ? C.accent : C.good} f={(trip.maxCoolant ?? 0) / 120} />
+            <Therm l="CHARGE AIR" v={T(trip.maxCat)} unit={fmt.tempUnit(u)} c={trip.maxCat == null ? C.faint : trip.maxCat > 55 ? C.hot : trip.maxCat > 45 ? C.accent : C.accent2} f={(trip.maxCat ?? 0) / 70} />
           </View>
           {trip.runs.length > 0 && <SectionTitle>ACCELERATION RUNS</SectionTitle>}
           {trip.runs.map((r) => (
@@ -243,41 +260,46 @@ export function TripDetail({ trip, back }: { trip: TripSummary; back: () => void
   );
 }
 
-function Read({ l, v, c }: { l: string; v: string; c?: string }) {
+function Therm({ l, v, unit, c, f }: { l: string; v: string; unit: string; c: string; f: number }) {
   const x = useS();
   return (
-    <View style={x.read}>
-      <Text style={x.readL}>{l}</Text>
-      <Text style={[x.readV, c ? { color: c } : null]}>{v}</Text>
+    <View style={{ flex: 1 }}>
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}><Icon name="temp" size={11} color={c} /><Text style={x.gLbl}>{l}</Text></View>
+      <Text style={[x.big, { color: c, marginTop: 2 }]}>{v}<Text style={x.gLbl}> {unit}</Text></Text>
+      <View style={{ height: 4, borderRadius: 2, backgroundColor: C.panel2, marginTop: 4 }}>
+        <View style={{ width: `${Math.max(0, Math.min(1, f)) * 100}%`, height: 4, borderRadius: 2, backgroundColor: c, shadowColor: c, shadowOpacity: 0.9, shadowRadius: 6 }} />
+      </View>
     </View>
   );
 }
 
+const glass = { backgroundColor: C.panel, borderRadius: RADIUS, borderWidth: 1, borderColor: C.line, borderTopColor: 'rgba(255,255,255,0.14)' } as const;
 const useS = themed(() => StyleSheet.create({
   top: { flexDirection: 'row', justifyContent: 'space-between', padding: 16, paddingBottom: 6 },
-  back: { color: C.accent, fontSize: 16, fontWeight: '700' },
-  h1: { color: C.text, fontSize: 26, fontWeight: '900' },
-  p: { color: C.dim, fontSize: 14, marginTop: 2 },
-  map: { height: 300, marginTop: 10, marginHorizontal: 16, borderRadius: 18, overflow: 'hidden', borderWidth: 1, borderColor: C.line },
+  back: { color: C.accent, fontSize: 14, fontFamily: F.head, letterSpacing: 1.5 },
+  h1: { color: C.text, fontSize: 22, fontFamily: F.head, letterSpacing: 1 },
+  p: { color: C.dim, fontSize: 12, fontFamily: F.label, letterSpacing: 1, marginTop: 2 },
+  map: { ...glass, height: 300, marginTop: 10, marginHorizontal: 16, overflow: 'hidden' },
   noMap: { flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: C.panel },
-  legend: { position: 'absolute', left: 10, bottom: 10, flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: 'rgba(0,0,0,0.6)', padding: 6, borderRadius: 8 },
-  legendT: { color: '#aaa', fontSize: 8, fontWeight: '800', letterSpacing: 1 },
-  legendSw: { width: 14, height: 6, borderRadius: 2 },
-  gcard: { backgroundColor: C.panel, borderRadius: 14, borderWidth: 1, borderColor: C.line, alignItems: 'center', justifyContent: 'center', padding: 8 },
-  read: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'baseline', backgroundColor: C.panel, borderRadius: 10, borderWidth: 1, borderColor: C.line, paddingHorizontal: 10, paddingVertical: 5 },
-  readL: { color: C.dim, fontSize: 10, fontWeight: '800', letterSpacing: 1 },
-  readV: { color: C.text, fontSize: 18, fontWeight: '800', fontVariant: ['tabular-nums'] },
-  eventTag: { fontWeight: '800', marginTop: 8 },
+  legend: { position: 'absolute', left: 10, bottom: 10, flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: 'rgba(17,22,30,0.85)', borderWidth: 1, borderColor: C.line, padding: 6, borderRadius: 999 },
+  legendT: { color: C.dim, fontSize: 8, fontFamily: F.label, letterSpacing: 1 },
+  legendSw: { width: 14, height: 5, borderRadius: 2 },
+  gcard: { ...glass, alignItems: 'center', justifyContent: 'center', padding: 10 },
+  cardT: { color: C.dim, fontSize: 9, fontFamily: F.head, letterSpacing: 2, alignSelf: 'flex-start' },
+  gRead: { color: C.text, fontSize: 11, fontFamily: F.mono, fontVariant: ['tabular-nums'] },
+  gLbl: { color: C.dim, fontSize: 8.5, fontFamily: F.label, letterSpacing: 1.2 },
+  big: { color: C.text, fontSize: 20, fontFamily: F.mono, fontVariant: ['tabular-nums'], lineHeight: 22 },
+  eventTag: { fontFamily: F.label, letterSpacing: 0.5, marginTop: 8 },
   controls: { flexDirection: 'row', gap: 6, marginTop: 10, alignItems: 'center' },
-  ctl: { width: 44, height: 44, borderRadius: 12, borderWidth: 1, borderColor: C.line, alignItems: 'center', justifyContent: 'center' },
-  ctlT: { color: C.text, fontSize: 16, fontWeight: '900' },
-  play: { backgroundColor: C.accent, borderColor: C.accent, width: 54 },
-  rate: { paddingHorizontal: 9, height: 36, borderRadius: 10, borderWidth: 1, borderColor: C.line, justifyContent: 'center' },
-  rateT: { color: C.dim, fontWeight: '800', fontSize: 12 },
+  ctl: { ...glass, width: 44, height: 44, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
+  play: { backgroundColor: C.accent, borderColor: C.accent, width: 54, shadowColor: C.accent, shadowOpacity: 0.8, shadowRadius: 12, elevation: 8 },
+  rate: { paddingHorizontal: 9, height: 34, borderRadius: 10, borderWidth: 1, borderColor: C.line, justifyContent: 'center' },
+  rateT: { color: C.dim, fontFamily: F.mono, fontSize: 11 },
   grid: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
   cell: { width: '31.5%' },
+  thermal: { ...glass, flexDirection: 'row', gap: 14, padding: 12 },
   runRow: { flexDirection: 'row', alignItems: 'center', paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: C.line },
-  runKind: { color: C.text, fontWeight: '800', flex: 1 },
-  runSlope: { color: C.dim, fontSize: 12, width: 90 },
-  runTime: { color: C.accent, fontWeight: '900', fontSize: 15, fontVariant: ['tabular-nums'] },
+  runKind: { color: C.text, fontFamily: F.label, letterSpacing: 0.5, flex: 1 },
+  runSlope: { color: C.dim, fontSize: 11, fontFamily: F.monoMed, width: 96 },
+  runTime: { color: C.accent, fontFamily: F.mono, fontSize: 15, fontVariant: ['tabular-nums'] },
 }));
