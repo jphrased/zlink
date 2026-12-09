@@ -68,7 +68,7 @@ const I = {
 const Icon = ({ n, c = 'currentColor', s = 18, fill }) => <svg width={s} height={s} viewBox="0 0 24 24" fill={fill ? c : 'none'} stroke={c} strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{I[n]}</svg>;
 
 const Wordmark = () => (
-  <div className="wm"><svg width="16" height="20" viewBox="0 0 16 20" aria-hidden="true"><path d="M10 1L2 11h5l-2 8 9-11H9z" fill={Y} style={{ filter: `drop-shadow(0 0 4px ${Y})` }} /></svg><span>ZLINK</span></div>
+  <div className="wm"><svg width="16" height="20" viewBox="0 0 16 20" aria-hidden="true"><path d="M10 1L2 11h5l-2 8 9-11H9z" fill={Y} style={{ filter: `drop-shadow(0 0 4px ${Y})` }} /></svg><span>ZLink</span></div>
 );
 
 function ShiftBar({ rpm }) {
@@ -223,25 +223,25 @@ function Live() {
           </div>
           <div className="glass pad bars">
             <div className="brow"><span className="lbl">THROTTLE</span><Bar v={m.throttle / 100} color={EM} /><b className="mono" style={{ color: EM }}>{Math.round(m.throttle)}%</b></div>
-            <div className="brow"><span className="lbl">LOAD</span><Bar v={m.load / 100} color={Y} /><b className="mono">{Math.round(m.load)}%</b></div>
+            <div className="brow"><span className="lbl">ENGINE LOAD</span><Bar v={m.load / 100} color={Y} /><b className="mono">{Math.round(m.load)}%</b></div>
           </div>
           <div className="tiles3">
-            <Vital icon="oil" label="OIL" v={F(m.oil).toFixed(0)} u="°F" c={oilCold ? '#4D8DFF' : null} sub={oilCold ? 'WARMING UP' : null} />
+            <Vital icon="oil" label="OIL TEMP" v={F(m.oil).toFixed(0)} u="°F" c={oilCold ? '#4FC3F7' : null} sub={oilCold ? 'WARMING UP' : null} subc={Y} />
             <Vital icon="therm" label="COOLANT" v={F(m.coolant).toFixed(0)} u="°F" />
             <Vital icon="air" label="CHARGE AIR" v={F(m.iat).toFixed(0)} u="°F" c={catHot ? RED : null} sub={catHot ? 'HEAT SOAK' : null} />
-            <Vital icon="gauge" label="TIMING" v={m.timing.toFixed(1)} u="°" />
+            <Vital icon="gauge" label="IGN. TIMING" v={m.timing.toFixed(1)} u="°" />
             <Vital icon="gauge" label="BATTERY" v={m.volt.toFixed(1)} u="V" />
-            <Vital icon="target" label="PUSH" v={Math.round(m.push * 100)} u="%" c={Y} />
+            <Vital icon="target" label="PUSH SCORE" v={Math.round(m.push * 100)} u="%" c={Y} />
           </div>
-          {oilCold && <div className="alert" style={{ borderColor: '#4D8DFF66', color: '#7FB0FF' }}>Oil still warming up. Keep it under 4,000 rpm until 176°F.</div>}
-          <p className="fine">Red ticks are this session's peaks.</p>
+          {oilCold && <div className="alert warnb" role="status"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke={Y} strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12 3L2 21h20zM12 10v5M12 18h.01" /></svg>Oil warming up: Keep under 4,000 RPM until 176°F</div>}
+          <p className="fine">Red ticks indicate session peaks.</p>
         </>
       )}
     </div>
   );
 }
-const Vital = ({ icon, label, v, u, c, sub }) => (
-  <div className="glass tile"><div className="tl"><Icon n={icon} s={14} c={c || 'rgba(255,255,255,.45)'} /><span>{label}</span></div><div className="tv mono" style={c ? { color: c } : null}>{v}<small>{u}</small></div>{sub && <div className="tsub" style={{ color: c }}>{sub}</div>}</div>
+const Vital = ({ icon, label, v, u, c, sub, subc }) => (
+  <div className="glass tile"><div className="tl"><Icon n={icon} s={14} c={c || 'rgba(255,255,255,.45)'} /><span>{label}</span></div><div className="tv mono" style={c ? { color: c } : null}>{v}<small>{u}</small></div>{sub && <div className="tsub" style={{ color: subc || c }}>{sub}</div>}</div>
 );
 function DragPanel() {
   const d = drag, c = d.st === 'armed' ? EM : d.st === 'running' ? Y : 'rgba(255,255,255,.3)';

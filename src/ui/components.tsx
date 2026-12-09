@@ -236,16 +236,16 @@ export const useBase = themed(() => StyleSheet.create({
 }));
 
 /** Full-width LED shift light: fills green -> amber -> red, all flash red at the shift point. */
-export function ShiftLights({ rpm, start = 3500, shift = 6500, leds = 15 }: { rpm: number; start?: number; shift?: number; leds?: number }) {
+export function ShiftLights({ rpm, start = 3500, shift = 6500, leds = 18 }: { rpm: number; start?: number; shift?: number; leds?: number }) {
   const f = (rpm - start) / (shift - start);
   const lit = Math.max(0, Math.min(leds, Math.ceil(f * leds)));
   const flash = rpm >= shift && Math.floor(Date.now() / 90) % 2 === 0;
   return (
-    <View style={{ flexDirection: 'row', gap: 4, height: 12, alignSelf: 'stretch' }}>
+    <View style={{ flexDirection: 'row', gap: 4, height: 10, alignSelf: 'stretch' }}>
       {Array.from({ length: leds }, (_, i) => {
-        const col = i < leds * 0.5 ? C.good : i < leds * 0.8 ? C.accent : C.hot;
+        const col = i < leds * 0.45 ? C.good : i < leds * 0.75 ? C.accent : C.hot;
         const on = rpm >= shift ? flash : i < lit;
-        return <View key={i} style={{ flex: 1, borderRadius: 3, backgroundColor: on ? (rpm >= shift ? C.hot : col) : C.panel2, opacity: on ? 1 : 0.8, shadowColor: rpm >= shift ? C.hot : col, shadowOpacity: on ? 0.9 : 0, shadowRadius: 6, elevation: on ? 4 : 0 }} />;
+        return <View key={i} style={{ flex: 1, borderRadius: 3, backgroundColor: on ? (rpm >= shift ? C.hot : col) : 'rgba(255,255,255,0.07)', shadowColor: rpm >= shift ? C.hot : col, shadowOpacity: on ? 0.9 : 0, shadowRadius: 6, elevation: on ? 4 : 0 }} />;
       })}
     </View>
   );
@@ -258,8 +258,8 @@ export function Chips<T extends string>({ value, options, onChange }: { value: T
       {options.map((o) => {
         const on = o.key === value;
         return (
-          <Pressable key={o.key} onPress={() => onChange(o.key)} style={{ paddingHorizontal: 12, paddingVertical: 7, borderRadius: 999, borderWidth: 1, borderColor: on ? C.accent : C.line, backgroundColor: on ? 'rgba(245,184,0,0.14)' : 'transparent', shadowColor: C.accent, shadowOpacity: on ? 0.6 : 0, shadowRadius: 8 }}>
-            <Text style={{ color: on ? C.accent : C.dim, fontFamily: F.label, letterSpacing: 1, fontSize: 11 }}>{o.label}</Text>
+          <Pressable key={o.key} onPress={() => onChange(o.key)} style={{ paddingHorizontal: 12, paddingVertical: 7, borderRadius: 999, borderWidth: 1, borderColor: on ? C.accent : C.line, backgroundColor: on ? C.accent : C.panel2, shadowColor: C.accent, shadowOpacity: on ? 0.7 : 0, shadowRadius: 10, elevation: on ? 6 : 0 }}>
+            <Text style={{ color: on ? '#000' : C.dim, fontFamily: F.head, letterSpacing: 1, fontSize: 12 }}>{o.label}</Text>
           </Pressable>
         );
       })}
