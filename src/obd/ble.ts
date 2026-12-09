@@ -75,8 +75,9 @@ export async function connectBle(id: string): Promise<Transport> {
     name: device.name ?? 'OBD adapter',
     async write(text) {
       const b64 = Buffer.from(text, 'latin1').toString('base64');
-      if (w.isWritableWithoutResponse) await w.writeWithoutResponse(b64);
-      else await w.writeWithResponse(b64);
+      // OBDLink CX requires waiting for each write response, so prefer acknowledged writes.
+      if (w.isWritableWithResponse) await w.writeWithResponse(b64);
+      else await w.writeWithoutResponse(b64);
     },
     onData(cb) {
       listeners.push(cb);
