@@ -1,0 +1,118 @@
+/**
+ * A pretend Nissan Z driving a twisty loop. Feeds the simulator adapter (so the
+ * whole OBD code path is exercised) plus fake GPS and G-force, so the app can be
+ * tried with no car. Gear ratios/final drive are approximations, not factory data.
+ */
+const G = 9.81;
+const RATIOS = [5.425, 3.263, 2.25, 1.649, 1.221, 1.0, 0.862, 0.713, 0.597]; // 9AT, approx
+const FINAL = 3.133; // approx
+const TIRE_CIRC = 2.07; // m, ~275/35R19
+
+export type SimState = {
+  lat: number; lon: number; heading: number;
+  speed: number; rpm: number; throttle: number; load: number; map: number; baro: number;
+  coolant: number; oil: number; iat: number; ambient: number; voltage: number; fuel: number;
+  timing: number; maf: number; gLat: number; gLon: number; gear: number; runTime: number;
+};
+
+type P = { x: number; y: number; s: number; k: number };
+
+export class SimModel {
+  private path: P[] = [];
+  private len = 0;
+  private s = 0;
+  private v = 0;
+  private gear = 1;
+  private t = 0;
+  private lastA = 0;
+  st: SimState;
+  constructor(private lat0 = 34.0522, private lon0 = -118.2437) {
+    const N = 900, R = 1400;
+    const pts: { x: number; y: number }[] = [];
+    for (let i = 0; i < N; i++) {
+      const a = (i / N) * Math.PI * 2;
+      const r = R * (1 + 0.22 * Math.sin(3 * a) + 0.1 * Math.sin(7 * a + 1) + 0.05 * Math.sin(13 * a));
+      pts.push({ x: r * Math.cos(a), y: r * Math.sin(a) * 0.7 });
+    }
+    let s = 0;
+    this.path = pts.map((p, i) => {
+      const a = pts[(i - 1 + N) % N], b = pts[(i + 1) % N];
+      if (i > 0) s += Math.hypot(p.x - pts[i - 1].x, p.y - pts[i - 1].y);
+      const h1 = Math.atan2(p.y - a.y, p.x - a.x), h2 = Math.atan2(b.y - p.y, b.x - p.x);
+      let dh = h2 - h1;
+      while (dh > Math.PI) dh -= 2 * Math.PI;
+      while (dh < -Math.PI) dh += 2 * Math.PI;
+      const ds = (Math.hypot(p.x - a.x, p.y - a.y) + Math.hypot(b.x - p.x, b.y - p.y)) / 2;
+      return { ...p, s, k: dh / ds };
+    });
+    this.len = s + Math.hypot(pts[0].x - pts[N - 1].x, pts[0].y - pts[N - 1].y);
+    this.st = {
+      lat: lat0, lon: lon0, heading: 0, speed: 0, rpm: 750, throttle: 0, load: 20, map: 35, baro: 101,
+      coolant: 70, oil: 60, iat: 28, ambient: 22, voltage: 14.3, fuel: 72, timing: 12, maf: 4,
+      gLat: 0, gLon: 0, gear: 1, runTime: 0,
+    };
+  }
+
+  private at(s: number): P {
+    s = ((s % this.len) + this.len) % this.len;
+    let lo = 0, hi = this.path.length - 1;
+    while (lo < hi) { const m = (lo + hi + 1) >> 1; if (this.path[m].s <= s) lo = m; else hi = m - 1; }
+    return this.path[lo];
+  }
+
+  step(dt: number) {
+    this.t += dt;
+    // Target speed from the tightest curve in the next 120 m, with an "aggression" wave
+    let kmax = 0;
+    for (let d = 0; d < 120; d += 10) kmax = Math.max(kmax, Math.abs(this.at(this.s + d + this.v * 0.5).k));
+    const aggression = 0.75 + 0.35 * Math.sin(this.t / 40);
+    const vCurve = Math.sqrt((0.9 * aggression * G) / Math.max(kmax, 1e-4));
+    const vTarget = Math.min(vCurve, 33 * aggression);
+    let a: number, throttle: number;
+    if (this.v < vTarget - 1) {
+      throttle = Math.min(100, 25 + (vTarget - this.v) * 12);
+      a = (throttle / 100) * Math.max(2.5, 7.5 - this.v * 0.09);
+    } else if (this.v > vTarget + 1) {
+      throttle = 0;
+      a = -Math.min(10, (this.v - vTarget) * 2.2);
+    } else {
+      throttle = 18;
+      a = 0;
+    }
+    this.v = Math.max(0, this.v + a * dt);
+    this.lastA += (a - this.lastA) * Math.min(1, dt * 5);
+    this.s = (this.s + this.v * dt) % this.len;
+
+    // Gearbox
+    const wheelRpm = (this.v / TIRE_CIRC) * 60;
+    let rpm = wheelRpm * RATIOS[this.gear - 1] * FINAL;
+    if (rpm > 6700 && this.gear < 9) this.gear++;
+    else if (throttle < 30 && rpm > 2600 && this.gear < 9) this.gear++;
+    else if (rpm < (throttle > 60 ? 3800 : 1400) && this.gear > 1) this.gear--;
+    rpm = Math.max(750, wheelRpm * RATIOS[this.gear - 1] * FINAL);
+
+    const p = this.at(this.s), q = this.at(this.s + 3);
+    const heading = Math.atan2(q.y - p.y, q.x - p.x);
+    const st = this.st;
+    const boostable = Math.min(1, Math.max(0, (rpm - 1600) / 1800));
+    st.map = throttle > 20 ? 100 + (throttle / 100) * 105 * boostable : 30 + throttle * 2.5;
+    st.lat = this.lat0 + p.y / 111320;
+    st.lon = this.lon0 + p.x / (111320 * Math.cos((this.lat0 * Math.PI) / 180));
+    st.heading = (90 - (heading * 180) / Math.PI + 360) % 360;
+    st.speed = this.v * 3.6;
+    st.rpm = rpm + (Math.random() - 0.5) * 20;
+    st.throttle = throttle;
+    st.load = Math.min(100, 15 + throttle * 0.85);
+    st.gLat = (this.v * this.v * p.k) / G;
+    st.gLon = this.lastA / G;
+    st.gear = this.gear;
+    st.coolant += ((88 + st.load * 0.06) - st.coolant) * dt * 0.02;
+    st.oil += ((96 + st.load * 0.12) - st.oil) * dt * 0.01;
+    st.iat += ((30 + boostable * throttle * 0.08) - st.iat) * dt * 0.1;
+    st.fuel = Math.max(0, st.fuel - dt * 0.0015 * (1 + throttle / 30));
+    st.maf = 3 + (rpm / 7000) * (st.map / 100) * 160;
+    st.timing = 25 - st.load * 0.18;
+    st.voltage = 14.2 + (Math.random() - 0.5) * 0.1;
+    st.runTime += dt;
+  }
+}
