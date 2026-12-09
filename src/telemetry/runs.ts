@@ -1,0 +1,124 @@
+import { Sample } from './types';
+
+/**
+ * Acceleration run timing (Dragy/TrackAddict style). Feed samples in order; it
+ * reports completed runs. Standing runs start when the car leaves a stop;
+ * rolling runs start when speed crosses the lower bound while accelerating.
+ * Crossing times are interpolated between samples. Slope % comes from GPS
+ * altitude change over the run distance (runs on more than ±1% slope are not
+ * comparable, like Dragy's verification).
+ */
+export type RunResult = {
+  kind: string; // '0-60 mph', '30-70 mph', '40-80 mph', '1/4 mile', '60 ft', '1/8 mile'
+  seconds: number;
+  trapKmh?: number;
+  slopePct: number | null;
+  distM: number;
+  t: number; // when the run started
+  endT: number;
+};
+
+const MPH = 1.609344;
+const ROLLING: [number, number][] = [[30, 70], [40, 80]];
+const DIST: [string, number][] = [['60 ft', 18.288], ['1/8 mile', 201.168], ['1/4 mile', 402.336]];
+
+type Standing = { t0: number; alt0: number | null; dist: number; maxV: number; done: Set<string> };
+type Rolling = { lo: number; hi: number; t0: number; alt0: number | null; dist: number; maxV: number };
+
+export class RunTracker {
+  private prev: Sample | null = null;
+  private stoppedSince: number | null = null;
+  private standing: Standing | null = null;
+  private rolling: Rolling[] = [];
+  results: RunResult[] = [];
+  /** Live state for the Drag screen */
+  status: 'idle' | 'armed' | 'running' = 'idle';
+  elapsed = 0;
+  distM = 0;
+
+  feed(s: Sample): RunResult[] {
+    const out: RunResult[] = [];
+    const p = this.prev;
+    this.prev = s;
+    if (!p) return out;
+    const dt = (s.t - p.t) / 1000;
+    if (dt <= 0 || dt > 2) { this.standing = null; this.rolling = []; this.status = 'idle'; return out; }
+    const ds = (((p.speed + s.speed) / 2) / 3.6) * dt;
+    const cross = (target: number) => p.t + ((target - p.speed) / (s.speed - p.speed || 1)) * (s.t - p.t);
+    const slope = (alt0: number | null, dist: number) => (alt0 != null && s.alt != null && dist > 50 ? ((s.alt - alt0) / dist) * 100 : null);
+
+    // --- standing start ---
+    if (s.speed < 0.5) {
+      this.stoppedSince ??= s.t;
+      this.standing = null;
+      this.status = s.t - this.stoppedSince > 800 ? 'armed' : 'idle';
+    } else {
+      if (this.status === 'armed' && !this.standing) {
+        // launch: back-date to when speed left zero
+        this.standing = { t0: p.speed < 0.5 ? cross(0.5) - 80 : p.t, alt0: s.alt, dist: 0, maxV: 0, done: new Set() };
+        this.status = 'running';
+      }
+      this.stoppedSince = null;
+    }
+    const st = this.standing;
+    if (st) {
+      const before = st.dist;
+      st.dist += ds;
+      st.maxV = Math.max(st.maxV, s.speed);
+      this.elapsed = (s.t - st.t0) / 1000;
+      this.distM = st.dist;
+      for (const [name, mph] of [['0-30 mph', 30], ['0-60 mph', 60], ['0-100 km/h', 100 / MPH]] as [string, number][]) {
+        const target = mph * MPH;
+        if (!st.done.has(name) && p.speed < target && s.speed >= target) {
+          st.done.add(name);
+          out.push({ kind: name, seconds: (cross(target) - st.t0) / 1000, slopePct: slope(st.alt0, st.dist), distM: st.dist, t: st.t0, endT: s.t });
+        }
+      }
+      for (const [name, d] of DIST) {
+        if (!st.done.has(name) && before < d && st.dist >= d) {
+          st.done.add(name);
+          const f = (d - before) / (ds || 1);
+          const te = p.t + f * (s.t - p.t);
+          out.push({ kind: name, seconds: (te - st.t0) / 1000, trapKmh: p.speed + f * (s.speed - p.speed), slopePct: slope(st.alt0, st.dist), distM: d, t: st.t0, endT: te });
+        }
+      }
+      // run over: lifted (lost 5 km/h from peak) or quarter mile done
+      if (s.speed < st.maxV - 5 || st.done.has('1/4 mile')) { this.standing = null; this.status = 'idle'; }
+    }
+
+    // --- rolling runs ---
+    for (const [lo, hi] of ROLLING) {
+      const a = lo * MPH, b = hi * MPH;
+      if (p.speed < a && s.speed >= a && !this.rolling.some((r) => r.lo === lo)) {
+        this.rolling.push({ lo, hi, t0: cross(a), alt0: s.alt, dist: 0, maxV: s.speed });
+      }
+    }
+    this.rolling = this.rolling.filter((r) => {
+      r.dist += ds;
+      r.maxV = Math.max(r.maxV, s.speed);
+      const b = r.hi * MPH;
+      if (p.speed < b && s.speed >= b) {
+        out.push({ kind: `${r.lo}-${r.hi} mph`, seconds: (cross(b) - r.t0) / 1000, slopePct: slope(r.alt0, r.dist), distM: r.dist, t: r.t0, endT: s.t });
+        return false;
+      }
+      return s.speed > r.maxV - 4 && s.speed > r.lo * MPH - 3;
+    });
+
+    this.results.push(...out);
+    return out;
+  }
+}
+
+/** Find every acceleration run in a recorded trip. */
+export function findRuns(samples: Sample[]): RunResult[] {
+  const tr = new RunTracker();
+  for (const s of samples) tr.feed(s);
+  return tr.results;
+}
+
+/** Best (quickest) result per kind. */
+export function bestRuns(runs: RunResult[]): RunResult[] {
+  const m = new Map<string, RunResult>();
+  for (const r of runs) if (!m.has(r.kind) || r.seconds < m.get(r.kind)!.seconds) m.set(r.kind, r);
+  return [...m.values()];
+}

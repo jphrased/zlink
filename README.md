@@ -3,27 +3,33 @@
 A personal telemetry and trip logger for a 2025 Nissan Z (RZ34). Android first, written in Expo/React Native so iPhone can come later.
 
 ## What it does
-- **Live**: RPM sweep with redline, speed, throttle, boost (manifold pressure minus barometric), G-force circle, coolant/oil/intake temps, battery, fuel, timing, airflow, and a "push" score.
-- **Data**: every Mode 01 parameter the car says it supports (asked from the car on connect), with sparklines, plus reading trouble codes.
-- **Trips**: recorded automatically when you start moving, stored on the phone (SQLite). Each trip has stats, a map with the route coloured green to red by how hard the car was pushed, and playback at 1×/4×/16× with a scrubbable speed/throttle chart.
-- **Demo drive**: a built-in simulator that speaks the ELM327 protocol, so the app can be tried without the car.
+- **Cockpit (Live)**: full-width shift-light bar, RPM sweep with 6,800 rpm redline, speed, calculated gear (6MT or 9AT, from Nissan's published ratios and tire size), boost/vacuum, G-G circle, oil / coolant / charge-air temps with thermal guardrails (oil warming up, overheating, heat soak), and red peak-hold ticks on every gauge (long-press to reset). Night (true-black OLED) and Day themes.
+- **Drive modes**: Daily, Backroad, Circuit, Drag. Drag mode arms at a stop and times 0-30, 0-60, 0-100 km/h, 60 ft, 1/8 and 1/4 mile with trap speed, plus rolling 30-70 and 40-80, each with road slope from GPS altitude (runs over ±1% are flagged).
+- **Trips**: start automatically above 400 RPM, save 15 s after the engine stops. Errands under 0.5 mi or 2 min are flagged and hidden by default.
+- **Push analysis**: route heatmap switchable between throttle+boost, G-force, speed and gear; pins for top speed, peak boost, hardest braking, peak cornering and hardest pull; push score; % time in boost and above 75% throttle; elevation gain/loss; thermal peaks; best acceleration runs found in the drive.
+- **Synced playback**: map with rotating car marker and fading 15 s trail, G-G circle with RPM/gear/speed/boost/throttle readouts, and a stacked RPM/boost/speed/throttle graph with zoom, scrubbing, 0.5-4× speed and jump-to-next-peak.
+- **All data**: every standard PID the car reports, phone sensors, custom channels, trouble codes, and a **Mode 22 scanner** to find Nissan-only data (oil pressure, knock, wastegate duty, transmission temp) and save it as a custom channel with a formula.
+- **Export**: CSV (every channel) and GPX, via the Android share sheet.
+- **Demo drive**: a simulator that speaks the ELM327/STN protocol (multi-PID requests and fake Mode 22 included); Drag mode in the demo does repeated launches.
 
 ## How it reads the car
-An ELM327-compatible **Bluetooth LE** adapter in the OBD-II port (under the dash, left of the steering column). The app sends standard SAE J1979 requests and auto-detects the protocol (the RZ34 should be CAN 11-bit 500 kbps, unverified).
-
-G-force doesn't depend on how the phone is mounted: forward/back G comes from the change in car speed, side G from speed × the phone gyro's rotation around gravity.
+- **Adapters**: Bluetooth Classic (OBDLink MX+ and other STN adapters, pair in Android settings first) or Bluetooth LE (OBDLink CX, Vgate). USB-C wired is planned.
+- **Speed**: the app detects STN chips and asks for up to six PIDs per request on CAN, so fast channels (RPM, speed, throttle, MAP, load) update many times a second; temps and other slow channels rotate in between; custom Mode 22 channels poll about once a second.
+- **G-force** (100 Hz phone IMU): mount the phone any way and tap Calibrate while parked. The app learns which way is forward by matching the IMU against the car's own speed changes, and checks left/right against the gyro. Until it has learned, it uses OBD speed change and gyro yaw.
 
 ## Known unknowns (need the real car)
-- Which PIDs the RZ34 actually answers. Oil temp (PID 5C) and wideband lambda are likely but unverified.
-- Transmission temp, steering angle, wheel speeds, gear, etc. are not in standard OBD-II. Nissan exposes some through its own diagnostic services (Mode 21/22), but the RZ34's are undocumented. Finding them needs logging sessions on the car.
-- Gear ratios in the simulator are approximations.
+- Which PIDs the RZ34 answers. Oil temp (PID 5C) is likely; "charge air" currently shows intake air temp (PID 0F), which may be pre-intercooler on this engine.
+- Nissan Mode 22 DIDs for oil pressure, knock retard, wastegate duty and transmission temp are unpublished for the RZ34; use the scanner.
+- Passive CAN sniffing (STN STMA) for 50 Hz data needs the RZ34's CAN message IDs, which have to be logged first.
+- Thermal warning thresholds are starting guesses, adjustable in Garage.
 
 ## Layout
 - `src/obd/` ELM327 protocol, PID table, BLE transport, simulator transport
 - `src/telemetry/` polling engine, phone sensors, simulator physics, trip auto start/stop
 - `src/db/` trip storage and stats
 - `src/screens/`, `src/ui/` screens and gauge components
-- `src/map/` Leaflet map (no Google API key needed; needs internet for tiles)
+- `src/map/` Leaflet map (no API key needed; needs internet for tiles). Mapbox can replace it once there's a Mapbox token.
+- Navigation is a simple tab bar rather than Expo Router, to keep the app small.
 
 ## Build
 No local Android SDK is needed: the GitHub Actions workflow in `.github/workflows/android-apk.yml` builds `ZLink.apk` on every push to `main` and publishes it as the `latest` release. Download it on the phone and allow "install unknown apps" for your browser.

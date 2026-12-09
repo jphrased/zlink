@@ -8,7 +8,8 @@ import { Trips } from './src/screens/Trips';
 import { TripDetail } from './src/screens/TripDetail';
 import { Garage } from './src/screens/Garage';
 import { TripSummary } from './src/db/trips';
-import { C } from './src/ui/theme';
+import { applyTheme, C, themed } from './src/ui/theme';
+import { useSettings } from './src/telemetry/settings';
 
 type Tab = 'live' | 'data' | 'trips' | 'garage';
 const TABS: { key: Tab; label: string; icon: string }[] = [
@@ -19,11 +20,21 @@ const TABS: { key: Tab; label: string; icon: string }[] = [
 ];
 
 export default function App() {
-  const [tab, setTab] = useState<Tab>('live');
+  const theme = useSettings().theme;
+  applyTheme(theme);
+  return <Shell key={theme} theme={theme} />;
+}
+
+let lastTab: Tab = 'live'; // survives the remount when the theme changes
+
+function Shell({ theme }: { theme: 'night' | 'day' }) {
+  const [tab, setTabState] = useState<Tab>(lastTab);
+  const setTab = (t: Tab) => { lastTab = t; setTabState(t); };
+  const st = useS();
   const [trip, setTrip] = useState<TripSummary | null>(null);
   return (
     <SafeAreaProvider>
-      <StatusBar style="light" />
+      <StatusBar style={theme === 'day' ? 'dark' : 'light'} />
       <SafeAreaView style={{ flex: 1, backgroundColor: C.bg }} edges={['top', 'bottom']}>
         <View style={{ flex: 1 }}>
           {trip ? (
@@ -54,9 +65,9 @@ export default function App() {
   );
 }
 
-const st = StyleSheet.create({
+const useS = themed(() => StyleSheet.create({
   bar: { flexDirection: 'row', borderTopWidth: 1, borderTopColor: C.line, backgroundColor: C.panel },
   tab: { flex: 1, alignItems: 'center', paddingVertical: 8 },
   icon: { color: C.faint, fontSize: 20 },
   label: { color: C.faint, fontSize: 11, fontWeight: '700', marginTop: 2 },
-});
+}));

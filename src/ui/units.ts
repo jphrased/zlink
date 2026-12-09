@@ -1,16 +1,17 @@
-import { useSyncExternalStore } from 'react';
+import { setSettings, settings, useSettings } from '../telemetry/settings';
 
 export type Units = 'imperial' | 'metric';
-let units: Units = 'imperial';
-const ls = new Set<() => void>();
-export const setUnits = (u: Units) => { units = u; ls.forEach((l) => l()); };
-export const useUnits = () => useSyncExternalStore((l) => { ls.add(l); return () => ls.delete(l); }, () => units);
+export const setUnits = (u: Units) => setSettings({ units: u });
+export const useUnits = () => useSettings().units;
+export const getUnits = () => settings().units;
 
 export const fmt = {
   speed: (kmh: number, u: Units) => (u === 'imperial' ? kmh * 0.621371 : kmh),
   speedUnit: (u: Units) => (u === 'imperial' ? 'mph' : 'km/h'),
   dist: (km: number, u: Units) => (u === 'imperial' ? km * 0.621371 : km),
   distUnit: (u: Units) => (u === 'imperial' ? 'mi' : 'km'),
+  elev: (m: number, u: Units) => (u === 'imperial' ? m * 3.28084 : m),
+  elevUnit: (u: Units) => (u === 'imperial' ? 'ft' : 'm'),
   temp: (c: number, u: Units) => (u === 'imperial' ? c * 1.8 + 32 : c),
   tempUnit: (u: Units) => (u === 'imperial' ? '°F' : '°C'),
   boost: (kpa: number, u: Units) => (u === 'imperial' ? kpa * 0.145038 : kpa / 100),

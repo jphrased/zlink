@@ -4,15 +4,21 @@
  * tried with no car. Gear ratios/final drive are approximations, not factory data.
  */
 const G = 9.81;
-const RATIOS = [5.425, 3.263, 2.25, 1.649, 1.221, 1.0, 0.862, 0.713, 0.597]; // 9AT, approx
-const FINAL = 3.133; // approx
-const TIRE_CIRC = 2.07; // m, ~275/35R19
+// 6-speed manual, from Nissan's published US spec sheet
+export const MT_RATIOS = [3.795, 2.325, 1.625, 1.272, 1.0, 0.795];
+export const MT_FINAL = 3.538;
+export const AT_RATIOS = [5.425, 3.263, 2.249, 1.649, 1.221, 1.0, 0.862, 0.713, 0.597];
+export const AT_FINAL = 3.133;
+export const REDLINE = 6800; // published max engine speed
+const RATIOS = MT_RATIOS;
+const FINAL = MT_FINAL;
+const TIRE_CIRC = 2.09; // m, rolling circumference of 275/35R19 or 245/45R18 (both ~2.12 m unloaded)
 
 export type SimState = {
   lat: number; lon: number; heading: number;
   speed: number; rpm: number; throttle: number; load: number; map: number; baro: number;
   coolant: number; oil: number; iat: number; ambient: number; voltage: number; fuel: number;
-  timing: number; maf: number; gLat: number; gLon: number; gear: number; runTime: number;
+  timing: number; maf: number; gLat: number; gLon: number; gear: number; runTime: number; alt: number;
 };
 
 type P = { x: number; y: number; s: number; k: number };
@@ -25,6 +31,11 @@ export class SimModel {
   private gear = 1;
   private t = 0;
   private lastA = 0;
+  /** Demo drag runs: stop, launch flat out to ~115 mph, brake, repeat. */
+  dragDemo = false;
+  private dragPhase: 'stop' | 'run' | 'brake' = 'stop';
+  private dragT = 0;
+  private dragS = 0;
   st: SimState;
   constructor(private lat0 = 34.0522, private lon0 = -118.2437) {
     const N = 900, R = 1400;
@@ -49,7 +60,7 @@ export class SimModel {
     this.st = {
       lat: lat0, lon: lon0, heading: 0, speed: 0, rpm: 750, throttle: 0, load: 20, map: 35, baro: 101,
       coolant: 70, oil: 60, iat: 28, ambient: 22, voltage: 14.3, fuel: 72, timing: 12, maf: 4,
-      gLat: 0, gLon: 0, gear: 1, runTime: 0,
+      gLat: 0, gLon: 0, gear: 1, runTime: 0, alt: 120,
     };
   }
 
@@ -69,7 +80,20 @@ export class SimModel {
     const vCurve = Math.sqrt((0.9 * aggression * G) / Math.max(kmax, 1e-4));
     const vTarget = Math.min(vCurve, 33 * aggression);
     let a: number, throttle: number;
-    if (this.v < vTarget - 1) {
+    if (this.dragDemo) {
+      this.dragT += dt;
+      if (this.dragPhase === 'stop') {
+        throttle = 0; a = -Math.min(8, this.v * 2);
+        if (this.v < 0.1 && this.dragT > 4) { this.dragPhase = 'run'; this.dragT = 0; }
+      } else if (this.dragPhase === 'run') {
+        throttle = 100;
+        a = Math.max(1.2, (this.v < 6 ? 6.2 : 8.4 - this.v * 0.13));
+        if (this.v > 58) { this.dragPhase = 'brake'; this.dragT = 0; }
+      } else {
+        throttle = 0; a = -9;
+        if (this.v < 0.5) { this.dragPhase = 'stop'; this.dragT = 0; }
+      }
+    } else if (this.v < vTarget - 1) {
       throttle = Math.min(100, 25 + (vTarget - this.v) * 12);
       a = (throttle / 100) * Math.max(2.5, 7.5 - this.v * 0.09);
     } else if (this.v > vTarget + 1) {
@@ -85,19 +109,22 @@ export class SimModel {
 
     // Gearbox
     const wheelRpm = (this.v / TIRE_CIRC) * 60;
+    const top = RATIOS.length;
     let rpm = wheelRpm * RATIOS[this.gear - 1] * FINAL;
-    if (rpm > 6700 && this.gear < 9) this.gear++;
-    else if (throttle < 30 && rpm > 2600 && this.gear < 9) this.gear++;
-    else if (rpm < (throttle > 60 ? 3800 : 1400) && this.gear > 1) this.gear--;
-    rpm = Math.max(750, wheelRpm * RATIOS[this.gear - 1] * FINAL);
+    if (rpm > 6600 && this.gear < top) this.gear++;
+    else if (throttle < 30 && rpm > 2800 && this.gear < top) this.gear++;
+    else if (rpm < (throttle > 60 ? 3800 : 1500) && this.gear > 1) this.gear--;
+    rpm = Math.max(this.v < 2 && throttle > 50 ? 3500 : 750, wheelRpm * RATIOS[this.gear - 1] * FINAL);
 
-    const p = this.at(this.s), q = this.at(this.s + 3);
+    const p = this.dragDemo ? { ...this.at(0), k: 0 } : this.at(this.s), q = this.dragDemo ? this.at(3) : this.at(this.s + 3);
     const heading = Math.atan2(q.y - p.y, q.x - p.x);
     const st = this.st;
     const boostable = Math.min(1, Math.max(0, (rpm - 1600) / 1800));
     st.map = throttle > 20 ? 100 + (throttle / 100) * 105 * boostable : 30 + throttle * 2.5;
-    st.lat = this.lat0 + p.y / 111320;
-    st.lon = this.lon0 + p.x / (111320 * Math.cos((this.lat0 * Math.PI) / 180));
+    if (this.dragDemo) this.dragS += this.v * dt;
+    const px = this.dragDemo ? this.path[0].x + this.dragS : p.x, py = this.dragDemo ? this.path[0].y : p.y;
+    st.lat = this.lat0 + py / 111320;
+    st.lon = this.lon0 + px / (111320 * Math.cos((this.lat0 * Math.PI) / 180));
     st.heading = (90 - (heading * 180) / Math.PI + 360) % 360;
     st.speed = this.v * 3.6;
     st.rpm = rpm + (Math.random() - 0.5) * 20;
@@ -114,5 +141,6 @@ export class SimModel {
     st.timing = 25 - st.load * 0.18;
     st.voltage = 14.2 + (Math.random() - 0.5) * 0.1;
     st.runTime += dt;
+    st.alt = 120 + 25 * Math.sin(this.s / 900) + 10 * Math.sin(this.s / 230);
   }
 }

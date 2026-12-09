@@ -1,7 +1,7 @@
 import React from 'react';
 import { Pressable, StyleSheet, Text, View, ViewStyle } from 'react-native';
 import Svg, { Circle, Defs, G, Line, LinearGradient, Path, Polyline, Stop, Text as SvgText } from 'react-native-svg';
-import { C, heat } from './theme';
+import { C, heat, themed } from './theme';
 
 const polar = (cx: number, cy: number, r: number, deg: number) => {
   const a = ((deg - 90) * Math.PI) / 180;
@@ -15,10 +15,10 @@ const arc = (cx: number, cy: number, r: number, a0: number, a1: number) => {
 /** Sweeping arc gauge, 270° wide. */
 export function ArcGauge(props: {
   size: number; value: number; min: number; max: number; redline?: number;
-  ticks?: number; tickLabel?: (v: number) => string; color?: string; thickness?: number;
+  ticks?: number; tickLabel?: (v: number) => string; color?: string; thickness?: number; peak?: number;
   children?: React.ReactNode;
 }) {
-  const { size, value, min, max, redline, ticks = 0, tickLabel, color = C.accent, thickness = size * 0.06 } = props;
+  const { size, value, min, max, redline, ticks = 0, tickLabel, color = C.accent, thickness = size * 0.06, peak } = props;
   const cx = size / 2, cy = size / 2, r = size / 2 - thickness - 14;
   const A0 = -135, A1 = 135;
   const f = Math.max(0, Math.min(1, (value - min) / (max - min)));
@@ -54,6 +54,12 @@ export function ArcGauge(props: {
             </G>
           );
         })}
+        {peak != null && peak > min && (() => {
+          // peak-hold marker: a small bright tick across the track
+          const a = A0 + (A1 - A0) * Math.max(0, Math.min(1, (peak - min) / (max - min)));
+          const p0 = polar(cx, cy, r - thickness / 2 - 2, a), p1 = polar(cx, cy, r + thickness / 2 + 2, a);
+          return <Line x1={p0.x} y1={p0.y} x2={p1.x} y2={p1.y} stroke={C.hot} strokeWidth={3} strokeLinecap="round" />;
+        })()}
         {(() => { const p = polar(cx, cy, r, aV); return <Circle cx={p.x} cy={p.y} r={thickness * 0.55} fill={C.text} />; })()}
       </Svg>
       <View style={[StyleSheet.absoluteFill, { alignItems: 'center', justifyContent: 'center' }]}>{props.children}</View>
@@ -62,7 +68,7 @@ export function ArcGauge(props: {
 }
 
 /** Friction circle: where the car is in the grip envelope, with a fading trail. */
-export function GCircle({ size, gLat, gLon, trail, maxG = 1.2 }: { size: number; gLat: number; gLon: number; trail: { gLat: number; gLon: number }[]; maxG?: number }) {
+export function GCircle({ size, gLat, gLon, trail, maxG = 1.2, peak }: { size: number; gLat: number; gLon: number; trail: { gLat: number; gLon: number }[]; maxG?: number; peak?: number }) {
   const c = size / 2, r = c - 6;
   const pos = (lat: number, lon: number) => ({ x: c + (lat / maxG) * r, y: c - (lon / maxG) * r });
   const p = pos(gLat, gLon);
@@ -72,6 +78,7 @@ export function GCircle({ size, gLat, gLon, trail, maxG = 1.2 }: { size: number;
       {[0.25, 0.5, 0.75, 1].map((k) => (
         <Circle key={k} cx={c} cy={c} r={r * k} stroke={k === 1 ? C.line : C.panel2} strokeWidth={1} fill="none" />
       ))}
+      {peak != null && peak > 0.05 && <Circle cx={c} cy={c} r={Math.min(1, peak / maxG) * r} stroke={C.hot} strokeOpacity={0.6} strokeDasharray="3 4" strokeWidth={1.5} fill="none" />}
       <Line x1={c} y1={6} x2={c} y2={size - 6} stroke={C.panel2} />
       <Line x1={6} y1={c} x2={size - 6} y2={c} stroke={C.panel2} />
       {trail.length > 1 && (
@@ -95,7 +102,8 @@ export function Sparkline({ data, width, height, color = C.accent, min, max }: {
   );
 }
 
-export function Tile({ label, value, unit, color, style, warn }: { label: string; value: string; unit?: string; color?: string; style?: ViewStyle; warn?: boolean }) {
+export function Tile({ label, value, unit, color, style, warn, sub, subColor }: { label: string; value: string; unit?: string; color?: string; style?: ViewStyle; warn?: boolean; sub?: string; subColor?: string }) {
+  const s = useBase();
   return (
     <View style={[s.tile, warn && { borderColor: C.hot }, style]}>
       <Text style={s.tileLabel}>{label.toUpperCase()}</Text>
@@ -103,11 +111,13 @@ export function Tile({ label, value, unit, color, style, warn }: { label: string
         <Text style={[s.tileValue, color ? { color } : null, warn ? { color: C.hot } : null]}>{value}</Text>
         {unit ? <Text style={s.tileUnit}> {unit}</Text> : null}
       </View>
+      {sub ? <Text style={[s.tileSub, subColor ? { color: subColor } : null]}>{sub}</Text> : null}
     </View>
   );
 }
 
 export function Button({ title, onPress, kind = 'primary', style, small }: { title: string; onPress: () => void; kind?: 'primary' | 'ghost' | 'danger'; style?: ViewStyle; small?: boolean }) {
+  const s = useBase();
   const bg = kind === 'primary' ? C.accent : kind === 'danger' ? C.hot : 'transparent';
   const fg = kind === 'ghost' ? C.text : '#000';
   return (
@@ -118,16 +128,50 @@ export function Button({ title, onPress, kind = 'primary', style, small }: { tit
 }
 
 export function SectionTitle({ children }: { children: React.ReactNode }) {
+  const s = useBase();
   return <Text style={s.section}>{children}</Text>;
 }
 
-export const s = StyleSheet.create({
+export const useBase = themed(() => StyleSheet.create({
   tile: { backgroundColor: C.panel, borderRadius: 14, padding: 12, borderWidth: 1, borderColor: C.line, minWidth: 0 },
   tileLabel: { color: C.dim, fontSize: 10, letterSpacing: 1.2, fontWeight: '700', marginBottom: 4 },
   tileValue: { color: C.text, fontSize: 22, fontWeight: '700', fontVariant: ['tabular-nums'] },
   tileUnit: { color: C.dim, fontSize: 12, fontWeight: '600' },
+  tileSub: { color: C.dim, fontSize: 9, fontWeight: '800', letterSpacing: 1, marginTop: 2 },
   btn: { paddingVertical: 14, paddingHorizontal: 18, borderRadius: 12, alignItems: 'center' },
   btnSmall: { paddingVertical: 8, paddingHorizontal: 12, borderRadius: 10 },
   btnText: { fontWeight: '800', fontSize: 15, letterSpacing: 0.5 },
   section: { color: C.dim, fontSize: 12, fontWeight: '800', letterSpacing: 1.5, marginTop: 18, marginBottom: 8 },
-});
+}));
+
+/** Full-width LED shift light: fills green -> amber -> red, all flash red at the shift point. */
+export function ShiftLights({ rpm, start = 3500, shift = 6500, leds = 15 }: { rpm: number; start?: number; shift?: number; leds?: number }) {
+  const f = (rpm - start) / (shift - start);
+  const lit = Math.max(0, Math.min(leds, Math.ceil(f * leds)));
+  const flash = rpm >= shift && Math.floor(Date.now() / 90) % 2 === 0;
+  return (
+    <View style={{ flexDirection: 'row', gap: 4, height: 12, alignSelf: 'stretch' }}>
+      {Array.from({ length: leds }, (_, i) => {
+        const col = i < leds * 0.5 ? C.good : i < leds * 0.8 ? C.accent : C.hot;
+        const on = rpm >= shift ? flash : i < lit;
+        return <View key={i} style={{ flex: 1, borderRadius: 3, backgroundColor: on ? (rpm >= shift ? C.hot : col) : C.panel2, opacity: on ? 1 : 0.8 }} />;
+      })}
+    </View>
+  );
+}
+
+/** Small selectable chip row. */
+export function Chips<T extends string>({ value, options, onChange }: { value: T; options: { key: T; label: string }[]; onChange: (k: T) => void }) {
+  return (
+    <View style={{ flexDirection: 'row', gap: 6, flexWrap: 'wrap' }}>
+      {options.map((o) => {
+        const on = o.key === value;
+        return (
+          <Pressable key={o.key} onPress={() => onChange(o.key)} style={{ paddingHorizontal: 12, paddingVertical: 7, borderRadius: 999, borderWidth: 1, borderColor: on ? C.accent : C.line, backgroundColor: on ? C.accent : 'transparent' }}>
+            <Text style={{ color: on ? '#000' : C.dim, fontWeight: '800', fontSize: 12 }}>{o.label}</Text>
+          </Pressable>
+        );
+      })}
+    </View>
+  );
+}

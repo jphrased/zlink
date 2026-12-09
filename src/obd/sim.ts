@@ -36,16 +36,30 @@ export function simTransport(model: SimModel): Transport {
   const reply = (cmd: string): string => {
     cmd = cmd.trim().toUpperCase();
     if (cmd === 'ATZ') return 'ELM327 v1.5 (ZLink simulator)';
+    if (cmd === 'STI') return 'STN2120 r5.10.3 (simulated)';
+    if (cmd.startsWith('ST')) return 'OK';
+    const m22 = cmd.match(/^22([0-9A-F]{4})$/);
+    if (m22) {
+      // A couple of made-up enhanced DIDs so the scanner has something to find in demo mode
+      const did = parseInt(m22[1], 16);
+      if (did === 0x1101) return '62 11 01 ' + hex2(u8(model.st.oil + 50));
+      if (did === 0x1220) return '62 12 20 ' + u16(model.st.map * 10).map(hex2).join(' ');
+      return '7F 22 31';
+    }
     if (cmd === 'ATDPN') return 'A6';
     if (cmd.startsWith('AT')) return 'OK';
     if (cmd === '03') return '43 00';
-    const m = cmd.match(/^01([0-9A-F]{2})$/);
+    const m = cmd.match(/^01((?:[0-9A-F]{2}){1,6})$/);
     if (!m) return '?';
-    const pid = parseInt(m[1], 16);
-    let data: number[] | null = null;
-    if (pid % 0x20 === 0 && pid <= 0x40) data = bitmap(pid);
-    else if (answers[pid]) data = answers[pid]();
-    return data ? ['41', hex2(pid), ...data.map(hex2)].join('') : 'NO DATA';
+    const pids = m[1].match(/../g)!.map((h) => parseInt(h, 16));
+    const parts: string[] = [];
+    for (const pid of pids) {
+      let data: number[] | null = null;
+      if (pid % 0x20 === 0 && pid <= 0x40) data = bitmap(pid);
+      else if (answers[pid]) data = answers[pid]();
+      if (data) parts.push(hex2(pid) + data.map(hex2).join(''));
+    }
+    return parts.length ? '41' + parts.join('') : 'NO DATA';
   };
   return {
     name: 'Simulator',

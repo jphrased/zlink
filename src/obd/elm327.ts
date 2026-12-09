@@ -11,6 +11,10 @@ export class Elm327 {
   private queue: Promise<unknown> = Promise.resolve();
   supported = new Set<number>();
   protocol = '';
+  isStn = false;
+  /** How many PIDs to ask for in one request (CAN allows up to 6). 1 = no batching. */
+  batch = 1;
+  isCan = false;
 
   constructor(private t: Transport) {
     t.onData((chunk) => {
@@ -53,13 +57,18 @@ export class Elm327 {
 
   async init(): Promise<void> {
     await this.send('ATZ', 4000).catch(() => '');
+    // STN chips (OBDLink MX+/CX/LX/EX) answer STI; plain ELM clones answer '?'
+    const sti = await this.send('STI').catch(() => '?');
+    this.isStn = /STN/i.test(sti);
     for (const c of ['ATE0', 'ATL0', 'ATS0', 'ATH0', 'ATAT1', 'ATSP0']) await this.send(c);
     // First real request triggers protocol auto-detect, which can take a few seconds.
     await this.send('0100', 10000);
     this.protocol = await this.send('ATDPN');
     // On CAN (protocols 6-9) address the engine ECU directly so other modules don't answer.
-    if (/^A?[6-9]/.test(this.protocol)) await this.send('ATSH7E0');
+    this.isCan = /^A?[6-9]/.test(this.protocol);
+    if (this.isCan) await this.send('ATSH7E0');
     await this.discover();
+    await this.probeBatching();
   }
 
   /** Read the "which PIDs do you support" bitmaps: 0100, 0120, 0140 ... */
@@ -72,6 +81,56 @@ export class Elm327 {
         if (bytes[i >> 3] & (0x80 >> (i & 7))) this.supported.add(base + i + 1);
       }
       if (!this.supported.has(base + 0x20)) break;
+    }
+  }
+
+  /** Check whether the car + adapter answer several PIDs per request (big speed-up). */
+  private async probeBatching() {
+    this.batch = 1;
+    if (!this.isCan) return;
+    const test = [0x0c, 0x0d, 0x11].filter((p) => this.supported.has(p));
+    if (test.length < 2) return;
+    const r = await this.send('01' + test.map(hex2).join('')).catch(() => '');
+    if (test.every((p) => parseMulti(r).has(p))) this.batch = 6;
+  }
+
+  /** Read several PIDs, batched when possible. Returns decoded values by key. */
+  async readMany(defs: PidDef[]): Promise<Record<string, number>> {
+    const out: Record<string, number> = {};
+    for (let i = 0; i < defs.length; i += this.batch) {
+      const group = defs.slice(i, i + this.batch);
+      const r = await this.send('01' + group.map((d) => hex2(d.pid)).join(''));
+      const m = parseMulti(r);
+      for (const d of group) {
+        const b = m.get(d.pid);
+        if (b && b.length >= d.bytes) out[d.key] = d.decode(b);
+      }
+    }
+    return out;
+  }
+
+  /**
+   * Mode 22 (manufacturer "enhanced") read: returns the data bytes after 62 DID,
+   * or null if the module refuses. `header` picks the module (7E0 engine, 7E1 transmission...).
+   */
+  async query22(did: number, header = '7E0'): Promise<number[] | null> {
+    if (!this.isCan) return null;
+    if (header !== this.header) {
+      await this.send('ATSH' + header);
+      this.header = header;
+    }
+    const b = replyBytes((await this.send('22' + did.toString(16).toUpperCase().padStart(4, '0'), 1000)).toUpperCase());
+    const hi = did >> 8, lo = did & 255;
+    const i = b.findIndex((x, k) => x === 0x62 && b[k + 1] === hi && b[k + 2] === lo);
+    return i < 0 ? null : b.slice(i + 3);
+  }
+  private header = '7E0';
+
+  /** Make sure later Mode 01 requests go to the engine ECU again. */
+  async engineHeader() {
+    if (this.isCan && this.header !== '7E0') {
+      await this.send('ATSH7E0');
+      this.header = '7E0';
     }
   }
 
@@ -111,14 +170,42 @@ export class Elm327 {
 }
 
 export function parseMode01(reply: string, pid: number): number[] | null {
-  if (/NO DATA|ERROR|UNABLE|STOPPED|\?/.test(reply)) return null;
-  const hex = reply.replace(/[^0-9A-F]/gi, '').toUpperCase();
-  const tag = '41' + hex2(pid);
-  const i = hex.indexOf(tag);
-  if (i < 0) return null;
-  const data = hex.slice(i + 4);
+  const all = parseMulti(reply);
+  return all.get(pid) ?? null;
+}
+
+/** Flatten an ELM/STN reply (single or multi-frame ISO-TP, headers off) into data bytes. */
+export function replyBytes(reply: string): number[] {
+  if (/NO DATA|ERROR|UNABLE|STOPPED|\?/.test(reply)) return [];
+  const lines = reply.split('\n').map((l) => l.trim()).filter(Boolean);
+  const multi = lines.some((l) => /^[0-9A-F]:/i.test(l));
+  let hex = '';
+  let total = -1;
+  for (const l of lines) {
+    if (multi && /^[0-9A-F]{3}$/i.test(l)) { total = parseInt(l, 16); continue; } // ISO-TP total length
+    hex += l.replace(/^[0-9A-F]:/i, '').replace(/[^0-9A-F]/gi, '');
+  }
   const out: number[] = [];
-  for (let j = 0; j + 2 <= data.length && out.length < 8; j += 2) out.push(parseInt(data.slice(j, j + 2), 16));
+  for (let j = 0; j + 2 <= hex.length; j += 2) out.push(parseInt(hex.slice(j, j + 2), 16));
+  return total > 0 ? out.slice(0, total) : out; // drop frame padding
+}
+
+/** Parse a Mode 01 reply that may hold several PIDs ("41 0C 1A F8 0D 3C 11 40"). */
+export function parseMulti(reply: string): Map<number, number[]> {
+  const b = replyBytes(reply.toUpperCase());
+  const out = new Map<number, number[]>();
+  let i = b.indexOf(0x41);
+  if (i < 0) return out;
+  i++;
+  while (i < b.length) {
+    const pid = b[i];
+    const isBitmap = pid % 0x20 === 0;
+    const len = isBitmap ? 4 : PID_BY_NUM.get(pid)?.bytes;
+    if (len == null || i + 1 + len > b.length) break;
+    out.set(pid, b.slice(i + 1, i + 1 + len));
+    i += 1 + len;
+    if (b[i] === 0x41) i++; // some adapters repeat the service byte per frame
+  }
   return out;
 }
 
