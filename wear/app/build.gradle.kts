@@ -58,4 +58,5 @@ dependencies {
     implementation("androidx.core:core-ktx:1.15.0")
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.8.7")
     implementation("com.google.android.gms:play-services-wearable:19.0.0")
+    implementation("androidx.fragment:fragment-ktx:1.8.5") // play-services pulls an old Fragment; registerForActivityResult needs 1.3+
 }
