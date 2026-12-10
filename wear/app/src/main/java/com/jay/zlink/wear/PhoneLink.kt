@@ -20,6 +20,9 @@ class PhoneLink(private val context: Context) {
         refreshNodes { send("/zlink/hello", JSONObject().put("version", BuildConfigVersion)) }
     }
 
+    /** Re-check the Bluetooth link every few seconds while the screen is open. */
+    fun poll() = refreshNodes { send("/zlink/hello", JSONObject().put("version", BuildConfigVersion)) } // doubles as "app open" ping
+
     fun stop() {
         messages.removeListener(listener)
     }
@@ -30,7 +33,13 @@ class PhoneLink(private val context: Context) {
 
     private fun refreshNodes(then: () -> Unit = {}) {
         Wearable.getNodeClient(context).connectedNodes
-            .addOnSuccessListener { list -> nodes = list.map { it.id }; then() }
+            .addOnSuccessListener { list ->
+                nodes = list.map { it.id }
+                LiveState.phoneName.value = list.firstOrNull()?.displayName
+                LiveState.phoneChecked.value = true
+                then()
+            }
+            .addOnFailureListener { LiveState.phoneName.value = null; LiveState.phoneChecked.value = true }
     }
 
     private fun send(path: String, body: JSONObject) {
@@ -40,5 +49,5 @@ class PhoneLink(private val context: Context) {
         ids.forEach { id -> messages.sendMessage(id, path, bytes).addOnFailureListener { nodes = emptyList() } }
     }
 
-    private companion object { const val BuildConfigVersion = "0.1.0" }
+    private companion object { const val BuildConfigVersion = "0.1.2" }
 }

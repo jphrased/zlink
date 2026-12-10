@@ -47,4 +47,7 @@ object LiveState {
     val cue = MutableStateFlow<Pair<String, Long>?>(null)
     /** Any message from the phone (cue or live data), for the "last heard from phone" line. */
     val lastHeard = MutableStateFlow<Long?>(null)
+    /** Name of the phone the watch is linked to over Bluetooth (Wear OS node), or null if none. */
+    val phoneName = MutableStateFlow<String?>(null)
+    val phoneChecked = MutableStateFlow(false)
 }

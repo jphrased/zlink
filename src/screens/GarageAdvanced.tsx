@@ -5,7 +5,7 @@ import { C, F, themed } from '../ui/theme';
 import { setSettings, useSettings } from '../telemetry/settings';
 import { getApiKey, setApiKey } from '../ai/claude';
 import { addMod, deleteMod, listMods, loadHabits, ModEntry } from '../db/trips';
-import { initWatch, testWatch, watchAvailable } from '../wear/watchBridge';
+import { initWatch, onWatchMessage, testWatch, watchAvailable, watchLastHeard } from '../wear/watchBridge';
 
 /** Garage → Advanced: PID verification flags, vehicle setup, cues, watch. */
 export function AdvancedSection() {
@@ -13,6 +13,20 @@ export function AdvancedSection() {
   const g = useS();
   const [watchOk, setWatchOk] = useState(watchAvailable());
   const [watchMsg, setWatchMsg] = useState<string | null>(null);
+  const [heard, setHeard] = useState<number | null>(watchLastHeard());
+  const [now, setNow] = useState(Date.now());
+  // Live link status while the watch switch is on: re-check the Bluetooth link every 5 s and
+  // listen for the watch app (it sends heart rate every second while it's open).
+  useEffect(() => {
+    if (!set.watch) return;
+    let alive = true;
+    const check = () => { initWatch().then((ok) => alive && setWatchOk(ok)); setNow(Date.now()); };
+    check();
+    const iv = setInterval(check, 5000);
+    const off = onWatchMessage((t) => alive && setHeard(t));
+    return () => { alive = false; clearInterval(iv); off(); };
+  }, [set.watch]);
+  const appOpen = heard != null && now - heard < 15000;
   const [habitTrips, setHabitTrips] = useState<number | null>(null);
   useEffect(() => { loadHabits().then((h) => setHabitTrips(h.trips)).catch(() => undefined); }, []);
   const imp = set.units === 'imperial';
@@ -67,9 +81,16 @@ export function AdvancedSection() {
         <Row label="Spoken cues and end-of-drive recap (car Bluetooth audio)">
           <Switch value={set.voiceCues} onValueChange={(x) => setSettings({ voiceCues: x })} trackColor={{ true: C.accent }} />
         </Row>
-        <Row label={`Galaxy Watch companion${set.watch ? (watchOk ? ' · watch connected' : ' · no watch found') : ''}`}>
+        <Row label={`Galaxy Watch companion${set.watch ? (watchOk ? ' · watch linked' : ' · no watch linked') : ''}`}>
           <Switch value={set.watch} onValueChange={async (x) => { setSettings({ watch: x }); if (x) setWatchOk(await initWatch()); }} trackColor={{ true: C.accent }} />
         </Row>
+        {set.watch && (
+          <Text style={[g.hint, { color: watchOk ? C.good : C.hot }]}>
+            {watchOk ? '✓ Watch linked over Bluetooth' : '✕ No watch linked to this phone (check the Galaxy Wearable app)'}
+            {'\n'}
+            {appOpen ? '✓ ZLink watch app is open and talking' : heard ? `ZLink watch app last heard ${Math.round((now - heard) / 1000)} s ago` : '… Open ZLink on the watch to confirm the app link'}
+          </Text>
+        )}
         {set.watch && (
           <Button small kind="ghost" title="TEST WATCH BUZZ" onPress={async () => { const r = await testWatch(); setWatchOk(r.ok); setWatchMsg(r.msg); }} style={{ marginTop: 6 }} />
         )}

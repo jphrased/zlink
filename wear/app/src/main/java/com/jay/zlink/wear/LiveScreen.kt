@@ -61,6 +61,8 @@ fun LiveScreen() {
     val bpm by LiveState.heartRate.collectAsStateWithLifecycle()
     val cue by LiveState.cue.collectAsStateWithLifecycle()
     val heard by LiveState.lastHeard.collectAsStateWithLifecycle()
+    val phone by LiveState.phoneName.collectAsStateWithLifecycle()
+    val checked by LiveState.phoneChecked.collectAsStateWithLifecycle()
 
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(Unit) { while (true) { now = System.currentTimeMillis(); delay(250) } }
@@ -71,7 +73,7 @@ fun LiveScreen() {
 
     Box(Modifier.fillMaxSize().background(Obsidian), contentAlignment = Alignment.Center) {
         RpmRing(live, flashOn, flashColor)
-        if (live == null) Waiting(bpm, heard, cue, now) else Gauges(live, bpm)
+        if (live == null) Waiting(bpm, heard, cue, now, phone, checked) else Gauges(live, bpm)
     }
 }
 
@@ -153,7 +155,7 @@ private fun Stat(label: String, value: String, color: Color) {
 }
 
 @Composable
-private fun Waiting(bpm: Int?, heard: Long?, cue: Pair<String, Long>?, now: Long) {
+private fun Waiting(bpm: Int?, heard: Long?, cue: Pair<String, Long>?, now: Long, phone: String?, checked: Boolean) {
     val context = LocalContext.current
     Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(horizontal = 26.dp)) {
         Text("ZLINK", color = Ikazuchi, fontSize = 18.sp, fontWeight = FontWeight.Bold, letterSpacing = 3.sp, fontFamily = FontFamily.Monospace)
@@ -163,9 +165,13 @@ private fun Waiting(bpm: Int?, heard: Long?, cue: Pair<String, Long>?, now: Long
             color = Dim, fontSize = 10.sp, textAlign = TextAlign.Center,
         )
         Spacer(Modifier.height(4.dp))
-        // Link diagnostics: did anything arrive from the phone at all?
-        val heardText = heard?.let { "Phone: last message ${ago(now - it)}" } ?: "Phone: nothing received yet"
-        Text(heardText, color = if (heard == null) Crimson else Emerald, fontSize = 10.sp, fontFamily = FontFamily.Monospace, textAlign = TextAlign.Center)
+        // Link diagnostics: 1) is the watch linked to a phone at all, 2) has ZLink on it sent anything
+        Text(
+            when { !checked -> "Checking phone link…"; phone == null -> "✕ Not linked to a phone"; else -> "✓ Linked: $phone" },
+            color = if (phone == null) Crimson else Emerald, fontSize = 10.sp, fontFamily = FontFamily.Monospace, textAlign = TextAlign.Center,
+        )
+        val heardText = heard?.let { "✓ ZLink app: heard ${ago(now - it)}" } ?: "… ZLink app: nothing yet"
+        Text(heardText, color = if (heard == null) Dim else Emerald, fontSize = 10.sp, fontFamily = FontFamily.Monospace, textAlign = TextAlign.Center)
         cue?.let { Text("Last buzz: ${it.first} ${ago(now - it.second)}", color = Dim, fontSize = 9.sp, fontFamily = FontFamily.Monospace) }
         if (bpm != null) Text("HR $bpm", color = Crimson, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
         Spacer(Modifier.height(6.dp))

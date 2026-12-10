@@ -82,6 +82,15 @@ export async function testWatch(): Promise<{ ok: boolean; msg: string }> {
   }
 }
 
+let lastHeard: number | null = null;
+/** Listen for anything from the watch app (hello on open, heart rate each second while open). */
+export function onWatchMessage(fn: (t: number) => void): () => void {
+  if (!native) return () => undefined;
+  const sub = native.addListener('message', () => { lastHeard = Date.now(); paired = true; fn(lastHeard); });
+  return () => sub.remove();
+}
+export const watchLastHeard = () => lastHeard;
+
 let lastTile = 0;
 export type TileData = { oilC: number | null; push: number; gear: number | null; rpm: number | null; target: number | null; kph: number | null; boostKpa: number | null; mode: string; imp: boolean };
 /** Live data for the watch screen, 4× a second (small JSON over Bluetooth; haptic cues go separately and instantly). */
@@ -117,6 +126,7 @@ function flush() {
 export function startHeartRate() {
   if (!native) return () => undefined;
   const sub = native.addListener('message', (e) => {
+    lastHeard = Date.now();
     if (e.path === PATHS.hello) { paired = true; return; } // watch app opened after the phone connected
     if (e.path !== PATHS.hr) return;
     try {
