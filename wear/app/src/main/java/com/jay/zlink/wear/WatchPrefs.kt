@@ -15,6 +15,9 @@ object WatchPrefs {
     fun linkMode(): String = prefs?.getString("linkMode", "auto") ?: "auto"
     fun setLinkMode(v: String) = prefs?.edit()?.putString("linkMode", v)?.apply()
 
+    fun gateJson(): String? = prefs?.getString("gates", null)
+    fun setGateJson(v: String?) = prefs?.edit()?.putString("gates", v)?.apply()
+
     fun directObd(): Boolean = prefs?.getBoolean("directObd", false) ?: false
     fun setDirectObd(v: Boolean) = prefs?.edit()?.putBoolean("directObd", v)?.apply()
 }

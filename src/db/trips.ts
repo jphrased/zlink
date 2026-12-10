@@ -1,3 +1,4 @@
+import { mergeDebrief, UnifiedDebrief, WatchEvent } from '../ai/debriefMerger';
 import * as SQLite from 'expo-sqlite';
 import { Sample } from '../telemetry/types';
 import { bestRuns, findRuns, RunResult } from '../telemetry/runs';
@@ -51,6 +52,7 @@ export type TripSummary = {
   ambientC?: number | null;
   densityAltFt?: number | null;
   hrMax?: number | null; hrAvg?: number | null; // from the watch
+  merged?: UnifiedDebrief; // TripDebriefMerger: OBD + phone + watch + bookmarks in one payload
   // added in v0.6
   moments?: Moment[]; // verifiable, time-stamped moments the race engineer can cite
   weather?: Weather | null; // Open-Meteo at trip start
@@ -172,7 +174,19 @@ const MIGRATIONS: string[] = [
   );
   CREATE INDEX IF NOT EXISTS bookmarks_trip ON bookmarks(trip_id, t);
   `,
+  // v4: watch / phone-only driver events (wrist shifts, phone-detected shifts, shifter rest, launches)
+  `
+  CREATE TABLE IF NOT EXISTS watch_events (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, trip_id INTEGER NOT NULL, t INTEGER NOT NULL, kind TEXT NOT NULL, ms REAL, score REAL
+  );
+  CREATE INDEX IF NOT EXISTS watch_events_trip ON watch_events(trip_id, t);
+  `,
 ];
+
+export async function addWatchEvent(tripId: number, t: number, kind: string, ms: number | null = null, score: number | null = null) {
+  const d = await db();
+  await d.runAsync('INSERT INTO watch_events (trip_id, t, kind, ms, score) VALUES (?, ?, ?, ?, ?)', tripId, t, kind, ms, score);
+}
 
 export async function addBookmark(tripId: number, t: number) {
   const d = await db();
@@ -260,6 +274,9 @@ export async function finishTrip(tripId: number, endedAt: number, mode: string) 
   }
   const bms = await d.getAllAsync<{ t: number }>('SELECT t FROM bookmarks WHERE trip_id = ? ORDER BY t', tripId).catch(() => []);
   if (bms.length) summary.moments = [...(summary.moments ?? []), ...bookmarkMoments(samples, bms.map((b) => b.t))];
+  const evs = await d.getAllAsync<WatchEvent>('SELECT t, kind, ms, score FROM watch_events WHERE trip_id = ? ORDER BY t', tripId).catch(() => [] as WatchEvent[]);
+  const hrRows = await d.getAllAsync<{ t: number; hr: number }>('SELECT t, hr FROM biometrics WHERE trip_id = ? ORDER BY t', tripId).catch(() => []);
+  summary.merged = mergeDebrief(samples, summary, hrRows, bms.map((b) => b.t), evs);
   const bio = await d.getAllAsync<{ hr: number }>('SELECT hr FROM biometrics WHERE trip_id = ?', tripId);
   if (bio.length) { summary.hrMax = Math.max(...bio.map((b) => b.hr)); summary.hrAvg = Math.round(bio.reduce((a, b) => a + b.hr, 0) / bio.length); }
   await d.runAsync('UPDATE trips SET ended_at = ?, short = ?, summary = ?, density_altitude = ? WHERE id = ?', endedAt, summary.short ? 1 : 0, JSON.stringify(summary), summary.densityAltFt ?? null, tripId);

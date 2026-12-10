@@ -16,6 +16,7 @@ class ZLinkWearListenerService : WearableListenerService() {
         when (e.path) {
             "/zlink/cue" -> HapticEngine.playJson(this, json)
             "/zlink/handshake_ack" -> LiveState.onAck(json)
+            "/zlink/launch_result" -> LiveState.launch.value = LaunchState.fromJson(json)
             "/zlink/wake_session" -> WakeNotice.show(this)
             "/zlink/solo_trip_ack" -> (try { JSONObject(json).optString("id") } catch (_: Exception) { "" }).takeIf { it.isNotEmpty() }?.let { SoloSync.onAck(this, it) }
             "/zlink/session" -> if (!(try { JSONObject(json).optBoolean("active") } catch (_: Exception) { false })) {

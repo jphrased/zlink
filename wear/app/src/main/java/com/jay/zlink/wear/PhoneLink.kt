@@ -25,12 +25,9 @@ class PhoneLink(private val context: Context) {
     @Volatile private var target: String? = null
 
     private val listener = MessageClient.OnMessageReceivedListener { e ->
-        if (e.path == "/zlink/telemetry_frame") {
-            LiveState.heard()
-            TelemetryFrame.parse(String(e.data, Charsets.UTF_8))?.let {
-                LiveState.frame.value = it
-                if (it.mode != LiveState.shiftMode.value) LiveState.shiftMode.value = it.mode
-            }
+        when (e.path) {
+            "/zlink/telemetry_frame" -> onFrame(e.data)
+            "/zlink/launch_result" -> { LiveState.heard(); LiveState.launch.value = LaunchState.fromJson(String(e.data, Charsets.UTF_8)) }
         }
     }
 
@@ -49,6 +46,10 @@ class PhoneLink(private val context: Context) {
         }
         handshake()
     }
+
+    /** Frames only (used by the background session service while the screen is off). */
+    fun startFramesOnly() { messages.addListener(listener) }
+    fun stopFramesOnly() { messages.removeListener(listener) }
 
     fun stop() {
         messages.removeListener(listener)
@@ -71,6 +72,15 @@ class PhoneLink(private val context: Context) {
     fun sendHeartRate(bpm: Int) {
         send("/zlink/driver_biometrics", JSONObject().put("t", System.currentTimeMillis()).put("bpm", bpm))
     }
+
+    /** Track mode, stopped: the phone runs the 3-stage countdown and measures the launch. */
+    fun armLaunch() {
+        LiveState.launch.value = LaunchState(phase = "armed", goAt = System.currentTimeMillis() + 2000)
+        send("/zlink/launch_arm", JSONObject().put("t", System.currentTimeMillis()))
+    }
+
+    fun wristShift(t: Long, ms: Long, smooth: Int) = send("/zlink/wrist_shift", JSONObject().put("t", t).put("ms", ms).put("smooth", smooth))
+    fun habit(kind: String, t: Long) = send("/zlink/habit", JSONObject().put("kind", kind).put("t", t))
 
     private fun readShift(item: com.google.android.gms.wearable.DataItem) {
         val m = DataMapItem.fromDataItem(item).dataMap.getString("mode") ?: return
@@ -107,12 +117,21 @@ class PhoneLink(private val context: Context) {
             .addOnFailureListener { LiveState.phoneName.value = null; LiveState.phoneChecked.value = true }
     }
 
-    private fun send(path: String, body: JSONObject) {
+    fun send(path: String, body: JSONObject) {
         val id = target
         if (id == null) { discover { send(path, body) }; return }
         messages.sendMessage(id, path, body.toString().toByteArray(Charsets.UTF_8))
             .addOnFailureListener { target = null }
     }
 
-    companion object { const val VERSION = "0.2.0" }
+    companion object {
+        const val VERSION = "0.4.0"
+        fun onFrame(data: ByteArray) {
+            LiveState.heard()
+            TelemetryFrame.parse(String(data, Charsets.UTF_8))?.let {
+                LiveState.frame.value = it
+                if (it.mode != LiveState.shiftMode.value) LiveState.shiftMode.value = it.mode
+            }
+        }
+    }
 }

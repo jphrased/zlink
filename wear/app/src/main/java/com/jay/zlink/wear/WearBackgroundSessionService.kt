@@ -19,6 +19,7 @@ import android.location.Location
 import android.location.LocationListener
 import android.location.LocationManager
 import android.os.Build
+import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import androidx.core.content.ContextCompat
@@ -26,79 +27,196 @@ import org.json.JSONObject
 import java.io.File
 
 /**
- * Foreground service for watch-only (solo) trips: the watch's own GPS (1 Hz) and heart-rate
- * sensor, written to SoloTripStore, with 0–60 mph timing and the 60 mph buzz. Keeps running with
- * the screen off. Recording starts on its own once you're moving (> 15 km/h) and stops after
- * 3 minutes parked, or when the phone link comes back (the trip then syncs to the phone).
+ * The watch's background session, kept alive with the screen off. Two modes:
+ *
+ *  - SOLO: watch alone. Own GPS (1 Hz) + heart rate written to SoloTripStore, 0–60 timing with
+ *    the 60 mph buzz, launch timer, right-wrist kinematics, and (if enabled) direct BLE OBD-II
+ *    with local shift cues. Recording starts once moving (> 15 km/h), stops after 3 min parked
+ *    or when the phone link comes back (the trip then syncs to the phone).
+ *  - LINKED: phone session running. Heart rate (sent every 5 s) + right-wrist kinematics
+ *    (/zlink/wrist_shift, /zlink/habit), and the phone's frames for road speed. Ends when the
+ *    phone ends the session or frames go stale for 2 minutes.
  */
 class WearBackgroundSessionService : Service(), LocationListener, SensorEventListener {
+    private val main = Handler(Looper.getMainLooper())
+    private lateinit var link: PhoneLink
+    private var wrist: RightWristKinematicsEngine? = null
+    private var obd: DirectObd? = null
+    private var cues: LocalShiftCues? = null
+    private var gpsOn = false
+    private var startedAt = 0L
+
     private var file: File? = null
-    private var lastFixAt = 0L
     private var hr: Int? = null
+    private var lastHrSent = 0L
     private var stillSince: Long? = null
     private var distKm = 0.0
     private var prev: Location? = null
+    private var gpsKph = 0.0
     // 0–60 from a standstill
     private var launchFrom: Long? = null
     private var stoppedAt: Long? = null
+    // solo launch timer
+    private var goAt: Long? = null
+    private var reactionMs: Int? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onCreate() {
         super.onCreate()
         WatchPrefs.init(this)
-        startInForeground()
-        val lm = getSystemService(Context.LOCATION_SERVICE) as LocationManager
-        if (has(Manifest.permission.ACCESS_FINE_LOCATION)) requestGps(lm)
+        link = PhoneLink(this)
+        startedAt = System.currentTimeMillis()
         if (has(Manifest.permission.BODY_SENSORS)) {
             val sm = getSystemService(Context.SENSOR_SERVICE) as SensorManager
             sm.getDefaultSensor(Sensor.TYPE_HEART_RATE)?.let { sm.registerListener(this, it, SensorManager.SENSOR_DELAY_NORMAL) }
         }
-        running = true
+        LiveState.wrist.value = WristStats()
+        wrist = RightWristKinematicsEngine(this, ::onThrow, ::onRest).also {
+            it.speedKmh = { speedNow() }
+            it.start()
+        }
+        main.postDelayed(tick, 5000)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
-            ACTION_STOP -> { endTrip(); stopSelf() }
+            ACTION_STOP -> { endTrip(); stopSelf(); return START_NOT_STICKY }
             ACTION_BOOKMARK -> file?.let {
                 SoloTripStore.append(it, JSONObject().put("t", System.currentTimeMillis()).put("bm", 1))
                 LiveState.solo.value = LiveState.solo.value.copy(bookmarks = LiveState.solo.value.bookmarks + 1)
             }
+            ACTION_LAUNCH -> armSoloLaunch()
+            ACTION_LINKED -> enterLinked()
+            else -> enterSolo() // ACTION_SOLO or a sticky restart
         }
         return START_STICKY
     }
 
-    override fun onDestroy() {
+    private fun enterSolo() {
+        if (!startInForeground(solo = true)) return
+        mode = MODE_SOLO
+        link.stopFramesOnly()
+        val lm = getSystemService(Context.LOCATION_SERVICE) as LocationManager
+        if (!gpsOn && has(Manifest.permission.ACCESS_FINE_LOCATION)) requestGps(lm)
+        if (WatchPrefs.directObd() && obd == null && DirectObd.allowed(this)) {
+            cues = LocalShiftCues(this)
+            obd = DirectObd(this) { rpm, kph -> onObd(rpm, kph) }.also { it.start() }
+        }
+    }
+
+    private fun enterLinked() {
         endTrip()
+        stopObd()
+        if (gpsOn) { (getSystemService(Context.LOCATION_SERVICE) as LocationManager).removeUpdates(this); gpsOn = false }
+        LiveState.solo.value = SoloStats()
+        if (!startInForeground(solo = false)) return
+        mode = MODE_LINKED
+        startedAt = System.currentTimeMillis()
+        link.startFramesOnly()
+    }
+
+    override fun onDestroy() {
+        main.removeCallbacksAndMessages(null)
+        endTrip()
+        stopObd()
+        wrist?.stop()
+        link.stopFramesOnly()
         (getSystemService(Context.LOCATION_SERVICE) as LocationManager).removeUpdates(this)
         (getSystemService(Context.SENSOR_SERVICE) as SensorManager).unregisterListener(this)
-        running = false
+        mode = null
         LiveState.solo.value = SoloStats()
         super.onDestroy()
     }
 
+    private fun stopObd() { obd?.stop(); obd = null; cues = null }
+
+    /** Linked mode housekeeping: stop when the phone session is over. */
+    private val tick: Runnable = object : Runnable {
+        override fun run() {
+            val now = System.currentTimeMillis()
+            if (mode == MODE_LINKED) {
+                val lastFrame = LiveState.frame.value?.receivedAt ?: startedAt
+                if (LiveState.sessionEndedAt.value > startedAt || now - lastFrame > 120_000) { stopSelf(); return }
+            }
+            // solo launch timeout: no 60 mph within 20 s of GO
+            goAt?.let { g -> if (now - g > 20_000) { goAt = null; LiveState.launch.value = LiveState.launch.value.copy(phase = "result", reactionMs = reactionMs, at = now) } }
+            main.postDelayed(this, 5000)
+        }
+    }
+
+    private fun speedNow(): Double = when (mode) {
+        MODE_LINKED -> LiveState.frame.value?.kph ?: 0.0
+        else -> if (System.currentTimeMillis() - LiveState.obdAt.value < 3000) LiveState.obdFrame.value?.second ?: gpsKph else gpsKph
+    }
+
+    // ---- right-wrist kinematics ----
+    private fun onThrow(t: Long, ms: Long, smooth: Int) {
+        if (speedNow() < 3 && mode == MODE_SOLO) return // parked: hand movement, not a shift
+        LiveState.recordThrow(t, ms, smooth)
+        if (mode == MODE_LINKED) link.wristShift(t, ms, smooth)
+        else file?.let { SoloTripStore.append(it, JSONObject().put("t", t).put("ws", ms).put("sm", smooth)) }
+    }
+
+    private fun onRest(t: Long) {
+        HapticEngine.play(this, "shifterRest")
+        LiveState.wrist.value = LiveState.wrist.value.let { it.copy(rests = it.rests + 1) }
+        if (mode == MODE_LINKED) link.habit("shifterRest", t)
+        else file?.let { SoloTripStore.append(it, JSONObject().put("t", t).put("rest", 1)) }
+    }
+
+    // ---- direct OBD (solo only) ----
+    private fun onObd(rpm: Double?, kph: Double?) {
+        cues?.feed(rpm)
+        val k = kph ?: return
+        speedEvent(System.currentTimeMillis(), k)
+    }
+
+    // ---- solo launch timer: 3-stage countdown, GO, then 0–60 ----
+    private fun armSoloLaunch() {
+        if (speedNow() > 2) { LiveState.launch.value = LaunchState(phase = "error", error = "Stop the car first", at = System.currentTimeMillis()); return }
+        val now = System.currentTimeMillis()
+        HapticEngine.play(this, "launch1")
+        main.postDelayed({ HapticEngine.play(this, "launch2") }, 1000)
+        main.postDelayed({ HapticEngine.play(this, "launchGo") }, 2000)
+        goAt = now + 2000
+        reactionMs = null
+        LiveState.launch.value = LaunchState(phase = "armed", goAt = now + 2000)
+    }
+
+    /** Speed from GPS (1 Hz) or direct OBD (faster): 0–60 and launch reaction. */
+    private fun speedEvent(now: Long, kph: Double) {
+        if (kph < 2) { stoppedAt = now; launchFrom = null }
+        else if (stoppedAt != null && launchFrom == null) {
+            launchFrom = stoppedAt
+            goAt?.let { g -> if (reactionMs == null && now > g) reactionMs = (now - g).toInt() }
+        }
+        val lf = launchFrom
+        if (lf != null && kph >= 96.56) {
+            val g = goAt
+            val from = if (g != null && lf < g) g else lf
+            val sec = (now - from) / 1000.0
+            launchFrom = null; stoppedAt = null
+            if (sec in 2.5..20.0) {
+                HapticEngine.play(this, "hit60")
+                file?.let { val o = JSONObject().put("t", now).put("run", "0-60").put("sec", sec); reactionMs?.let { r -> o.put("rx", r) }; SoloTripStore.append(it, o) }
+                val s = LiveState.solo.value
+                LiveState.solo.value = s.copy(last060 = sec, best060 = minOf(sec, s.best060 ?: sec))
+                if (g != null) { LiveState.launch.value = LaunchState(phase = "result", reactionMs = reactionMs, t060 = sec, at = now); goAt = null }
+            }
+        }
+    }
+
     override fun onLocationChanged(loc: Location) {
         val now = System.currentTimeMillis()
-        lastFixAt = now
         val kph = if (loc.hasSpeed()) loc.speed * 3.6 else 0.0
+        gpsKph = kph
         // auto start / stop
         if (file == null && kph > 15) { file = SoloTripStore.begin(this, now); distKm = 0.0; LiveState.solo.value = LiveState.solo.value.copy(recording = true, startedAt = now, bookmarks = 0) }
         if (kph < 3) stillSince = stillSince ?: now else stillSince = null
         if (file != null && stillSince != null && now - stillSince!! > 180_000) endTrip()
-        // 0–60 mph (96.56 km/h) from a standstill
-        if (kph < 2) { stoppedAt = now; launchFrom = null }
-        else if (stoppedAt != null && launchFrom == null && kph >= 2) launchFrom = stoppedAt
-        val lf = launchFrom
-        if (lf != null && kph >= 96.56) {
-            val sec = (now - lf) / 1000.0
-            launchFrom = null; stoppedAt = null
-            if (sec in 2.5..20.0) {
-                HapticEngine.play(this, "hit60")
-                file?.let { SoloTripStore.append(it, JSONObject().put("t", now).put("run", "0-60").put("sec", sec)) }
-                val s = LiveState.solo.value
-                LiveState.solo.value = s.copy(last060 = sec, best060 = minOf(sec, s.best060 ?: sec))
-            }
-        }
+        // GPS drives 0–60 unless direct OBD is feeding faster speed
+        if (now - LiveState.obdAt.value > 3000) speedEvent(now, kph)
         prev?.let { if (file != null) distKm += it.distanceTo(loc) / 1000.0 }
         prev = loc
         file?.let {
@@ -106,6 +224,7 @@ class WearBackgroundSessionService : Service(), LocationListener, SensorEventLis
             if (loc.hasAltitude()) o.put("alt", loc.altitude)
             if (loc.hasBearing()) o.put("brg", loc.bearing.toDouble())
             hr?.let { h -> o.put("hr", h) }
+            if (now - LiveState.obdAt.value < 3000) LiveState.obdFrame.value?.first?.let { r -> o.put("rpm", r) }
             SoloTripStore.append(it, o)
         }
         LiveState.solo.value = LiveState.solo.value.copy(kph = kph, gpsFix = true, distKm = distKm, recording = file != null)
@@ -113,7 +232,11 @@ class WearBackgroundSessionService : Service(), LocationListener, SensorEventLis
 
     override fun onSensorChanged(e: SensorEvent) {
         val b = e.values.firstOrNull()?.toInt() ?: return
-        if (b in 31..229) { hr = b; LiveState.heartRate.value = b }
+        if (b !in 31..229) return
+        hr = b
+        LiveState.heartRate.value = b
+        val now = System.currentTimeMillis()
+        if (mode == MODE_LINKED && now - lastHrSent > 5000) { lastHrSent = now; link.sendHeartRate(b) }
     }
 
     override fun onAccuracyChanged(s: Sensor?, a: Int) = Unit
@@ -131,30 +254,33 @@ class WearBackgroundSessionService : Service(), LocationListener, SensorEventLis
 
     @SuppressLint("MissingPermission")
     private fun requestGps(lm: LocationManager) {
-        try { lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, 1000L, 0f, this, Looper.getMainLooper()) } catch (_: Exception) {}
+        try { lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, 1000L, 0f, this, Looper.getMainLooper()); gpsOn = true } catch (_: Exception) {}
     }
 
     private fun has(p: String) = ContextCompat.checkSelfPermission(this, p) == PackageManager.PERMISSION_GRANTED
 
-    private fun startInForeground() {
+    private fun startInForeground(solo: Boolean): Boolean {
         val nm = getSystemService(NotificationManager::class.java)
-        nm.createNotificationChannel(NotificationChannel(CHANNEL, "ZLink solo trip", NotificationManager.IMPORTANCE_LOW))
+        nm.createNotificationChannel(NotificationChannel(CHANNEL, "ZLink drive session", NotificationManager.IMPORTANCE_LOW))
         val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
         val n: Notification = Notification.Builder(this, CHANNEL)
-            .setContentTitle("ZLink solo mode")
-            .setContentText("Recording GPS and heart rate on the watch")
+            .setContentTitle(if (solo) "ZLink solo mode" else "ZLink drive")
+            .setContentText(if (solo) "Recording GPS, heart rate and shifts on the watch" else "Heart rate and shift kinematics to the phone")
             .setSmallIcon(R.drawable.ic_launcher)
             .setContentIntent(open)
             .setOngoing(true)
             .build()
         if (Build.VERSION.SDK_INT >= 34) {
             var type = 0
-            if (has(Manifest.permission.ACCESS_FINE_LOCATION)) type = type or ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION
+            if (solo && has(Manifest.permission.ACCESS_FINE_LOCATION)) type = type or ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION
             if (has(Manifest.permission.BODY_SENSORS)) type = type or ServiceInfo.FOREGROUND_SERVICE_TYPE_HEALTH
-            startForeground(NOTIF_ID, n, type)
+            if (solo && WatchPrefs.directObd() && DirectObd.allowed(this)) type = type or ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE
+            if (type == 0) { stopSelf(); return false } // no permission that allows a background session
+            try { startForeground(NOTIF_ID, n, type) } catch (_: Exception) { stopSelf(); return false }
         } else {
             startForeground(NOTIF_ID, n)
         }
+        return true
     }
 
     companion object {
@@ -162,10 +288,21 @@ class WearBackgroundSessionService : Service(), LocationListener, SensorEventLis
         private const val NOTIF_ID = 42
         const val ACTION_STOP = "stop"
         const val ACTION_BOOKMARK = "bookmark"
-        @Volatile var running = false
+        const val ACTION_SOLO = "solo"
+        const val ACTION_LINKED = "linked"
+        const val ACTION_LAUNCH = "launch"
+        const val MODE_SOLO = "solo"
+        const val MODE_LINKED = "linked"
+        @Volatile var mode: String? = null
+        val running get() = mode != null
+        val solo get() = mode == MODE_SOLO
+        val linked get() = mode == MODE_LINKED
 
-        fun start(c: Context) = ContextCompat.startForegroundService(c, Intent(c, WearBackgroundSessionService::class.java))
-        fun stop(c: Context) { if (running) c.startService(Intent(c, WearBackgroundSessionService::class.java).setAction(ACTION_STOP)) }
-        fun bookmark(c: Context) { if (running) c.startService(Intent(c, WearBackgroundSessionService::class.java).setAction(ACTION_BOOKMARK)) }
+        private fun intent(c: Context, a: String) = Intent(c, WearBackgroundSessionService::class.java).setAction(a)
+        fun start(c: Context) { mode = MODE_SOLO; ContextCompat.startForegroundService(c, intent(c, ACTION_SOLO)) }
+        fun startLinked(c: Context) { mode = MODE_LINKED; ContextCompat.startForegroundService(c, intent(c, ACTION_LINKED)) }
+        fun stop(c: Context) { if (running) c.startService(intent(c, ACTION_STOP)) }
+        fun bookmark(c: Context) { if (solo) c.startService(intent(c, ACTION_BOOKMARK)) }
+        fun launch(c: Context) { if (solo) c.startService(intent(c, ACTION_LAUNCH)) }
     }
 }

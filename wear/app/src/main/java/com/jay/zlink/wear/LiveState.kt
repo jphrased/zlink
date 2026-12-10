@@ -55,6 +55,36 @@ data class SoloStats(
     val bookmarks: Int = 0,
 )
 
+/** Right-wrist shift kinematics for this drive (cockpit badge). */
+data class WristStats(val shifts: Int = 0, val avgMs: Int = 0, val lastMs: Int = 0, val lastSmooth: Int = 0, val rests: Int = 0, val at: Long = 0L)
+
+/** Launch timer card: idle → armed (countdown) → result. */
+data class LaunchState(
+    val phase: String = "idle", // idle | armed | result | error
+    val goAt: Long = 0L,
+    val reactionMs: Int? = null,
+    val peakG: Double? = null,
+    val shift12Ms: Int? = null,
+    val t060: Double? = null,
+    val error: String? = null,
+    val at: Long = 0L,
+) {
+    companion object {
+        fun fromJson(json: String): LaunchState = try {
+            val o = JSONObject(json)
+            if (o.has("error")) LaunchState(phase = "error", error = o.optString("error"), at = System.currentTimeMillis())
+            else LaunchState(
+                phase = "result",
+                reactionMs = if (o.isNull("reactionMs")) null else o.optInt("reactionMs"),
+                peakG = if (o.isNull("peakG")) null else o.optDouble("peakG"),
+                shift12Ms = if (o.isNull("shift12Ms")) null else o.optInt("shift12Ms"),
+                t060 = if (o.isNull("t060")) null else o.optDouble("t060"),
+                at = System.currentTimeMillis(),
+            )
+        } catch (_: Exception) { LaunchState() }
+    }
+}
+
 /** Process-wide state shared by the listener service, PhoneLink and the ViewModel. */
 object LiveState {
     val frame = MutableStateFlow<TelemetryFrame?>(null)
@@ -78,6 +108,18 @@ object LiveState {
     /** Solo trips stored on the watch, waiting to go to the phone. */
     val pendingSync = MutableStateFlow(0)
     val syncNote = MutableStateFlow<String?>(null)
+    val wrist = MutableStateFlow(WristStats())
+    val launch = MutableStateFlow(LaunchState())
+    /** Direct BLE OBD-II (experimental): status line and the last rpm / speed it read. */
+    val obdStatus = MutableStateFlow<String?>(null)
+    val obdFrame = MutableStateFlow<Pair<Double?, Double?>?>(null) // rpm, km/h
+    val obdAt = MutableStateFlow(0L)
+
+    fun recordThrow(t: Long, ms: Long, smooth: Int) {
+        val w = wrist.value
+        val n = w.shifts + 1
+        wrist.value = w.copy(shifts = n, avgMs = ((w.avgMs.toLong() * w.shifts + ms) / n).toInt(), lastMs = ms.toInt(), lastSmooth = smooth, at = t)
+    }
 
     fun heard() { lastHeard.value = System.currentTimeMillis() }
 

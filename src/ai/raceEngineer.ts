@@ -26,6 +26,8 @@ const DAY = 86400000;
 
 /** What the model sees for one trip. Metric units, no location data. */
 export type DebriefInput = {
+  /** TripDebriefMerger payload: session type, engine metrics, wrist/phone shift kinematics, HR vs G/boost, bookmark snapshots */
+  unified?: import('./debriefMerger').UnifiedDebrief | null;
   mode: string; minutes: number; km: number; pushScore: number;
   shiftScores: { total: number; smooth: number; ok: number; rough: number; clutchSlips: number; worst: { from: number; to: number; mismatchPct: number }[] };
   corners: { count: number; best: { n: number; dir: string; apexKmh: number; apexG: number }[]; slowestExitKmh: number | null };
@@ -70,6 +72,7 @@ export function buildDebriefInput(t: TripSummary, recent: TripSummary[] = []): D
     hr: t.hrMax != null && t.hrAvg != null ? { max: t.hrMax, avg: t.hrAvg } : null,
     weather: t.weather ? { tempC: r1(t.weather.tempC)!, humidityPct: Math.round(t.weather.humidityPct), surface: t.weather.surface, windKmh: Math.round(t.weather.windKmh), densityAltFt: Math.round(t.weather.densityAltFt) } : null,
     grip: t.grip ?? null,
+    unified: t.merged ?? null,
     vsRecent: peer.length ? {
       trips: peer.length,
       avgPushScore: Math.round(peer.reduce((a, x) => a + x.hardScore, 0) / peer.length),
@@ -80,7 +83,7 @@ export function buildDebriefInput(t: TripSummary, recent: TripSummary[] = []): D
 
 export const DEBRIEF_SYSTEM = `You are the race engineer for a 2025 Nissan Z Performance (RZ34, 6-speed manual, VR30DDTT 3.0 twin-turbo V6). After each drive you get a JSON summary from the car's telemetry app.
 Write a debrief of 3 to 4 sentences, plain text, no lists, no headings. Cover, in order of what matters most on this drive: shift accuracy (rev-match and clutch), cornering (apex speed, exit), and thermal management (oil, charge-air heat soak, knock). Give one concrete thing to do differently next time.
-Use the driver's units: ${'{UNITS}'}. Speak to the driver as "you". Don't invent numbers that are not in the JSON. If a section has no data, skip it. Treat knock events and heat soak as safety items and mention them first when present.
+Use the driver's units: ${'{UNITS}'}. Speak to the driver as "you". Don't invent numbers that are not in the JSON. If a section has no data, skip it. Treat knock events and heat soak as safety items and mention them first when present. "unified" merges every source: if sessionType is STANDALONE_SENSOR or WATCH_SOLO there is no engine data, so talk about G, shifts (estimated), launches and heart rate instead; mention wrist shift smoothness, shifter-rest warnings and heart-rate peaks against peak G or boost when present.
 Use the weather: on a hot or humid day charge-air temperature climbs faster, so judge heat soak against ambient; if grip.lowGrip is true (wet, damp or cold pavement), lower cornering G is the road, not timid driving, so do not criticise it.`;
 
 export function buildDebriefPrompt(input: DebriefInput) {

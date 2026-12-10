@@ -12,7 +12,7 @@ import { gearFrom, setSettings, settings } from './settings';
 import { RunResult, RunTracker } from './runs';
 import { customChannels, evalFormula } from './custom';
 import { BoostWatch, HeatSoakPredictor, icEfficiency, isWheelSlot, KnockGuard, ShiftEvent, ShiftHud, ShiftTracker, turboCooldownSec, warmupEta, wheelSlip } from './derived';
-import { addBookmark, appendSamples, createTrip, finishTrip, listDynoRuns, listTrips, loadHabits, recoverOpenTrips, saveHabits, setTripWeather, Weather } from '../db/trips';
+import { addBookmark, addWatchEvent, appendSamples, createTrip, finishTrip, listDynoRuns, listTrips, loadHabits, recoverOpenTrips, saveHabits, setTripWeather, Weather } from '../db/trips';
 import { CoachOut, curveFromDyno, ShiftCoach } from './shiftCoach';
 import { fetchWeather } from './weather';
 import { filterDtcs, OpcEvent, OpcWatchdog } from './virtualDyno';
@@ -25,7 +25,7 @@ import { askNotifications, carConnected, consumeAutoStart, soundLevel, startSoun
 import { Barometer } from 'expo-sensors';
 import { phoneTopology, Topology } from './topology';
 import { importSoloTrips } from '../wear/soloImport';
-import { onCarBt, onSoloTrip, sendWake, setPhoneTopology, watchLastHeard } from '../wear/watchBridge';
+import { onCarBt, onSoloTrip, onWatchEvent, sendToWatch, sendWake, setPhoneTopology, watchLastHeard } from '../wear/watchBridge';
 import * as Haptics from 'expo-haptics';
 import { buildDebriefInput, debriefTrip, spokenRecap } from '../ai/raceEngineer';
 import * as Speech from 'expo-speech';
@@ -111,6 +111,7 @@ class TelemetryEngine {
   private baroSub: { remove(): void } | null = null;
   private phoneTimer: ReturnType<typeof setInterval> | null = null;
   private stillSince: number | null = null;
+  private launch: { goAt: number; reactionMs: number | null; peakG: number; shift12Ms: number | null; hit60: boolean; until: number } | null = null;
   private weatherFor: number | null = null; // trip id waiting for a GPS fix to fetch weather
   private stopHr: (() => void) | null = null;
   private running = false;
@@ -172,6 +173,7 @@ class TelemetryEngine {
         adapter: `${this.elm.isStn ? 'STN' : 'ELM327'}${this.elm.batch > 1 ? `, ${this.elm.batch}-PID batching` : ''}`,
       });
       activateKeepAwakeAsync('zlink').catch(() => undefined);
+      this.imu.onLon = (g, t) => this.onImu(g, t);
       this.soakP = new HeatSoakPredictor(settings().upgradedHx);
       this.coach = new ShiftCoach();
       loadHabits().then((h) => { h.cells.forEach((c) => this.coach.habits.cells.set(c.key, c)); this.coach.habits.trips = h.trips; }).catch(() => undefined);
@@ -373,6 +375,7 @@ class TelemetryEngine {
       if (val != null && (peaks[k] == null || val > peaks[k])) peaks[k] = val;
     }
     const newRuns = this.runs.feed(s);
+    this.launchTick(s, newRuns);
     for (const r of newRuns) {
       const imp = set.units === 'imperial';
       if (r.kind === '0-60 mph') this.callout(`0 to 60: ${r.seconds.toFixed(1)} seconds`);
@@ -485,6 +488,8 @@ class TelemetryEngine {
   }
 
   get connectKind() { return this.kind; }
+  /** Right-wrist shift throw seen by the watch: confirms phone-only shift detection. */
+  wristThrow(t: number) { this.shiftDet.wristThrow(t); }
 
   /** Current hardware topology (phone view). */
   topology(now = Date.now()): Topology {
@@ -516,10 +521,7 @@ class TelemetryEngine {
     await this.imu.start().catch(() => undefined);
     await this.gps.start((f) => (this.fix = f)).catch(() => undefined);
     askNotifications();
-    this.imu.onLon = (g, t) => {
-      const shift = this.shiftDet.feed(g, t, this.fix?.speed ?? 0, settings().tireCircM);
-      if (shift) this.onPhoneShift(shift.ms);
-    };
+    this.imu.onLon = (g, t) => this.onImu(g, t);
     try {
       if (await Barometer.isAvailableAsync()) {
         Barometer.setUpdateInterval(500);
@@ -538,6 +540,60 @@ class TelemetryEngine {
     sendWake();
     this.running = true;
     this.phoneTimer = setInterval(() => this.phoneTick(), 50);
+  }
+
+  /** Every 100 Hz longitudinal-G sample: phone-only shift detector and the launch timer. */
+  private onImu(g: number, t: number) {
+    if (this.kind === 'phone') {
+      const shift = this.shiftDet.feed(g, t, this.fix?.speed ?? 0, settings().tireCircM);
+      if (shift) {
+        this.onPhoneShift(shift.ms);
+        const id = this.state.tripId;
+        if (id != null) {
+          addWatchEvent(id, t, 'phoneShift', shift.ms, null).catch(() => undefined);
+          if (shift.fromGear === 2 && shift.toGear === 3) addWatchEvent(id, t, 'shift23', shift.ms, null).catch(() => undefined);
+        }
+        if (this.launch && shift.fromGear === 1 && this.launch.shift12Ms == null) this.launch.shift12Ms = shift.ms;
+      }
+    }
+    const L = this.launch;
+    if (L && t >= L.goAt) {
+      if (L.reactionMs == null && g > 0.15) L.reactionMs = t - L.goAt;
+      if (L.reactionMs != null) L.peakG = Math.max(L.peakG, g);
+    }
+  }
+
+  /**
+   * Launch timer (watch "ARM LAUNCH", Track mode, stopped): buzz… buzz… BUZZ on the wrist, then
+   * reaction time to the first > 0.15 g surge (phone IMU, 100 Hz), peak launch G, 1→2 shift time,
+   * 0–60 mph, and the 60 mph buzz. Times are on the phone's clock; Bluetooth adds ~30–80 ms
+   * of uncertainty to when the GO buzz actually lands on the wrist.
+   */
+  armLaunch() {
+    if ((this.state.sample?.speed ?? 0) > 1 || this.state.status !== 'live') { sendToWatch('/zlink/launch_result', { error: 'Stop the car first (and start a session).' }); return; }
+    const now = Date.now();
+    watchBuzz('launch1');
+    setTimeout(() => watchBuzz('launch2'), 1000);
+    setTimeout(() => watchBuzz('launchGo'), 2000);
+    this.launch = { goAt: now + 2000, reactionMs: null, peakG: 0, shift12Ms: null, hit60: false, until: now + 20000 };
+  }
+
+  private launchTick(s: Sample, newRuns: RunResult[]) {
+    const L = this.launch; if (!L) return;
+    if (!L.hit60 && s.speed >= 96.56 && s.t > L.goAt) { L.hit60 = true; watchBuzz('hit60'); }
+    const r060 = newRuns.find((r) => r.kind === '0-60 mph' && r.t >= L.goAt - 3000);
+    const shift12 = L.shift12Ms ?? (this.state.shifts.find((x: any) => x.from === 1 && x.to === 2 && (x.t ?? 0) > L.goAt) as any)?.ms ?? null;
+    if (r060 || s.t > L.until) {
+      const res = { reactionMs: L.reactionMs, peakG: Math.round(L.peakG * 100) / 100, shift12Ms: shift12, t060: r060 ? Math.round(r060.seconds * 100) / 100 : null };
+      sendToWatch('/zlink/launch_result', res);
+      const id = this.state.tripId;
+      if (id != null) {
+        if (L.reactionMs != null) addWatchEvent(id, L.goAt, 'launch', L.reactionMs, res.t060).catch(() => undefined);
+        addWatchEvent(id, L.goAt, 'launchG', null, res.peakG).catch(() => undefined);
+      }
+      if (r060) this.callout(`Launch: ${r060.seconds.toFixed(1)} seconds, reaction ${L.reactionMs ?? '--'} milliseconds`);
+      this.launch = null;
+    }
   }
 
   private shiftMsSum = 0;
@@ -606,6 +662,14 @@ export const engine = new TelemetryEngine();
 initWatchHub();
 onWatchBookmark((t) => engine.bookmark(t));
 onWatchMessage(() => { if (!settings().watch && settings().linkMode === 'auto') setSettings({ watch: true }); });
+// wrist kinematics and launch timer from the watch
+onWatchEvent((path, m) => {
+  const id = engine.state.tripId;
+  const t = typeof m.t === 'number' ? m.t : Date.now();
+  if (path === '/zlink/launch_arm') { engine.armLaunch(); return; }
+  if (path === '/zlink/wrist_shift') { engine.wristThrow(Date.now()); if (id != null) addWatchEvent(id, t, 'wristShift', m.ms ?? null, m.smooth ?? null).catch(() => undefined); }
+  if (path === '/zlink/habit' && m.kind === 'shifterRest' && id != null) addWatchEvent(id, t, 'shifterRest').catch(() => undefined);
+});
 // watch-only trips recorded while the phone was away
 onSoloTrip(() => { importSoloTrips().catch(() => undefined); });
 // Zero-touch trips: the car's Bluetooth connects → phone-only session (upgrades to OBD-II if the

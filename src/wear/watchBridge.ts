@@ -178,6 +178,10 @@ const heardListeners = new Set<(t: number) => void>();
 let bookmarkHandler: ((t: number) => void) | null = null;
 let soloHandler: (() => void) | null = null;
 let carHandler: ((connected: boolean) => void) | null = null;
+let eventHandler: ((path: string, m: any) => void) | null = null;
+/** Wrist kinematics and launch-timer messages from the watch (/zlink/wrist_shift, /zlink/habit, /zlink/launch_arm). */
+export function onWatchEvent(fn: (path: string, m: any) => void) { eventHandler = fn; }
+export function sendToWatch(path: string, body: object) { send(path, body); }
 /** Car head-unit Bluetooth connected / disconnected (from the native receiver). */
 export function onCarBt(fn: (connected: boolean) => void) { carHandler = fn; }
 /** Called when a watch-only trip lands in the inbox (and once at start for anything left over). */
@@ -215,6 +219,11 @@ function handle(path: string, json: string, replay: boolean) {
     case PATHS.setShiftMode:
       if (WATCH_MODES.some((x) => x.id === m.mode)) setWatchShiftMode(m.mode, true);
       break;
+    case '/zlink/wrist_shift':
+    case '/zlink/habit':
+    case '/zlink/launch_arm':
+      if (!replay) eventHandler?.(path, m);
+      return;
     case '/zlink/car_bt':
       carHandler?.(!!m.connected);
       return;

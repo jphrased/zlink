@@ -5,10 +5,10 @@
  */
 import type { Sample } from '../telemetry/types';
 import { intensityOf } from '../telemetry/types';
-import { addBookmark, appendBiometrics, appendSamples, createTrip, finishTrip } from '../db/trips';
+import { addBookmark, addWatchEvent, appendBiometrics, appendSamples, createTrip, finishTrip } from '../db/trips';
 import { finishSoloTrip, readSoloTrip, soloInbox } from './watchBridge';
 
-type Line = { t: number; lat?: number; lon?: number; alt?: number; kph?: number; brg?: number; hr?: number; bm?: 1; run?: string; sec?: number; end?: number; meta?: 1 };
+type Line = { t: number; lat?: number; lon?: number; alt?: number; kph?: number; brg?: number; hr?: number; bm?: 1; run?: string; sec?: number; end?: number; meta?: 1; ws?: number; sm?: number; rest?: 1; rx?: number; rpm?: number };
 
 let busy = false;
 export async function importSoloTrips(): Promise<number> {
@@ -42,7 +42,7 @@ async function importOne(text: string): Promise<boolean> {
     const gLat = p.kph! > 10 ? ((p.kph! / 3.6) * yaw) / 9.81 : 0;
     const s: Sample = {
       t: p.t, lat: p.lat ?? null, lon: p.lon ?? null, alt: p.alt ?? null, heading: p.brg ?? null,
-      speed: p.kph!, rpm: 0, throttle: 0, boost: 0, gear: null,
+      speed: p.kph!, rpm: p.rpm ?? 0, throttle: 0, boost: 0, gear: null,
       gLat: clampG(gLat), gLon: clampG(gLon), gTot: Math.hypot(clampG(gLat), clampG(gLon)), intensity: 0,
       v: p.hr != null ? { hr: p.hr, watchSolo: 1 } : { watchSolo: 1 },
     };
@@ -54,6 +54,10 @@ async function importOne(text: string): Promise<boolean> {
   const hr = pts.filter((x) => x.hr != null).map((x) => ({ t: x.t, hr: Math.round(x.hr!) }));
   if (hr.length) await appendBiometrics(id, hr);
   for (const b of lines.filter((x) => x.bm)) await addBookmark(id, b.t);
+  // right-wrist kinematics recorded on the watch: shift throws, shifter-rest nudges, launches
+  for (const w of lines.filter((x) => x.ws != null)) await addWatchEvent(id, w.t, 'wristShift', w.ws!, w.sm ?? null);
+  for (const r of lines.filter((x) => x.rest)) await addWatchEvent(id, r.t, 'shifterRest');
+  for (const r of lines.filter((x) => x.run === '0-60')) await addWatchEvent(id, r.t, 'launch', r.rx ?? null, r.sec ?? null);
   await finishTrip(id, lines.find((x) => x.end)?.end ?? samples[samples.length - 1].t, 'watch');
   return true;
 }

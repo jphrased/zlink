@@ -54,6 +54,17 @@ data class WatchUi(
     val cooldownTotalSec: Int = 60,
     val ambient: Boolean = false,
     val bookmarks: Int = 0,
+    val wrist: WristStats = WristStats(),
+    val launch: LaunchState = LaunchState(),
+    val wristLive: Boolean = false,
+    val gatesCalibrated: Boolean = false,
+    val calibStep: Int = -1,          // index into GateCalibration.STEPS, -1 = not calibrating
+    val calibCapturing: Boolean = false,
+    val calibNote: String? = null,
+    val directObd: Boolean = false,
+    val obdStatus: String? = null,
+    val obdRpm: Double? = null,
+    val obdKph: Double? = null,
 )
 
 val SHIFT_MODES = listOf(
@@ -77,6 +88,13 @@ class ZLinkWatchViewModel(app: Application) : AndroidViewModel(app) {
     private var keepAlive: Job? = null
     private var probeStartedAt = System.currentTimeMillis()
     private var lastSyncTry = 0L
+    private var lastLinkedTry = 0L
+    private var lastSoloTry = 0L
+    private var calibEngine: RightWristKinematicsEngine? = null
+    private val captured = HashMap<String, FloatArray>()
+    private var calibStep = -1
+    private var calibCapturing = false
+    private var calibNote: String? = null
     var locationAllowed = false
 
     fun onStart(heartRateAllowed: Boolean) {
@@ -111,7 +129,7 @@ class ZLinkWatchViewModel(app: Application) : AndroidViewModel(app) {
     fun setIntensity(v: String) { WatchPrefs.setIntensity(v); HapticEngine.play(getApplication(), "spiritedShift"); refresh() }
 
     /** Manual mode: start solo on demand. */
-    fun startSolo() { if (locationAllowed) WearBackgroundSessionService.start(getApplication()) }
+    fun startSolo() { if (locationAllowed || WatchPrefs.directObd()) WearBackgroundSessionService.start(getApplication()) }
     fun endSolo() = WearBackgroundSessionService.stop(getApplication())
 
     /** Local only: plays the selected mode's pattern so you can check strength and Do Not Disturb. */
@@ -124,10 +142,66 @@ class ZLinkWatchViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun bookmark() {
-        if (WearBackgroundSessionService.running && _ui.value.topology == Topology.WATCH_STANDALONE) WearBackgroundSessionService.bookmark(getApplication())
+        if (WearBackgroundSessionService.solo && !_ui.value.unlocked) WearBackgroundSessionService.bookmark(getApplication())
         else link.bookmark()
         HapticEngine.play(getApplication(), "bookmark")
     }
+
+    /** Launch timer (Track mode, stopped). Linked: the phone runs it. Solo: the watch does. */
+    fun armLaunch() {
+        if (WearBackgroundSessionService.solo && !_ui.value.unlocked) WearBackgroundSessionService.launch(getApplication())
+        else link.armLaunch()
+    }
+    fun clearLaunch() { LiveState.launch.value = LaunchState() }
+
+    fun setDirectObd(on: Boolean) {
+        WatchPrefs.setDirectObd(on)
+        // restart the solo service so it picks the adapter up (or lets go of it)
+        if (WearBackgroundSessionService.solo) { WearBackgroundSessionService.stop(getApplication()); lastSoloTry = 0L }
+        refresh()
+    }
+
+    // ---- gate calibration wizard: WHEEL, 1–6, R; hold each position 1.5 s ----
+    fun startCalibration() {
+        captured.clear()
+        calibStep = 0; calibCapturing = false; calibNote = null
+        calibEngine?.stop()
+        calibEngine = RightWristKinematicsEngine(getApplication(), { _, _, _ -> }, { }).also { it.start() }
+        refresh()
+    }
+
+    fun captureStep() {
+        val eng = calibEngine ?: return
+        if (calibCapturing || calibStep < 0) return
+        calibCapturing = true
+        eng.beginCapture()
+        refresh()
+        viewModelScope.launch {
+            delay(1500)
+            val q = eng.endCapture()
+            calibCapturing = false
+            val key = GateCalibration.STEPS[calibStep]
+            if (q == null) { calibNote = "No orientation data, try again"; HapticEngine.play(getApplication(), "soft"); refresh(); return@launch }
+            captured[key] = q
+            HapticEngine.play(getApplication(), "bookmark")
+            calibNote = null
+            if (calibStep >= GateCalibration.STEPS.size - 1) {
+                GateCalibration.save(HashMap(captured))
+                calibNote = "Saved ${captured.size} positions"
+                stopCalibration(keepNote = true)
+            } else calibStep++
+            refresh()
+        }
+    }
+
+    fun stopCalibration(keepNote: Boolean = false) {
+        calibEngine?.stop(); calibEngine = null
+        calibStep = -1; calibCapturing = false
+        if (!keepNote) calibNote = null
+        refresh()
+    }
+
+    fun clearCalibration() { GateCalibration.clear(); calibNote = "Gate calibration cleared"; refresh() }
 
     fun dismissCooldown() = CooldownAlarm.cancel(getApplication())
 
@@ -140,18 +214,25 @@ class ZLinkWatchViewModel(app: Application) : AndroidViewModel(app) {
         val linked = ack != null && now - ack.at < 25_000 // keepalive runs every 10 s
         val mode = WatchPrefs.linkMode()
         val probing = !linked && now - probeStartedAt < 5_000
+        val obdLive = now - LiveState.obdAt.value < 3000
         val topology = when {
             linked -> ack!!.topology.ifEmpty { Topology.PHONE_WATCH_FUSION }
-            WearBackgroundSessionService.running -> Topology.WATCH_STANDALONE
+            WearBackgroundSessionService.solo && obdLive -> Topology.WATCH_DIRECT_OBD
+            WearBackgroundSessionService.solo -> Topology.WATCH_STANDALONE
             mode == "auto" && !probing -> Topology.WATCH_STANDALONE
             else -> Topology.GATE
         }
         // phone unreachable for 5 s in auto mode: record on the watch instead of waiting on the gate
-        if (topology == Topology.WATCH_STANDALONE && !WearBackgroundSessionService.running && mode == "auto" && locationAllowed) {
+        if (topology == Topology.WATCH_STANDALONE && !WearBackgroundSessionService.solo && mode == "auto" && (locationAllowed || WatchPrefs.directObd()) && now - lastSoloTry > 15_000) {
+            lastSoloTry = now
             WearBackgroundSessionService.start(getApplication())
         }
-        // phone is back: close the solo trip (it syncs) and push anything still waiting
-        if (linked && WearBackgroundSessionService.running) WearBackgroundSessionService.stop(getApplication())
+        // phone is back with a live session: switch the background service to linked mode
+        // (closes the solo trip, which then syncs; keeps HR + wrist kinematics running screen-off)
+        if (linked && fresh && !WearBackgroundSessionService.linked && now - lastLinkedTry > 30_000) {
+            lastLinkedTry = now
+            WearBackgroundSessionService.startLinked(getApplication())
+        } else if (linked && !fresh && WearBackgroundSessionService.solo) WearBackgroundSessionService.stop(getApplication())
         if (linked && now - lastSyncTry > 30_000) { lastSyncTry = now; SoloSync.trySync(getApplication()) }
         _ui.value = WatchUi(
             now = now,
@@ -177,8 +258,19 @@ class ZLinkWatchViewModel(app: Application) : AndroidViewModel(app) {
             cooldownTotalSec = LiveState.cooldownSec.value,
             ambient = LiveState.ambient.value,
             bookmarks = LiveState.bookmarks.value,
+            wrist = LiveState.wrist.value,
+            launch = LiveState.launch.value,
+            wristLive = WearBackgroundSessionService.running,
+            gatesCalibrated = GateCalibration.gates().isNotEmpty(),
+            calibStep = calibStep,
+            calibCapturing = calibCapturing,
+            calibNote = calibNote,
+            directObd = WatchPrefs.directObd(),
+            obdStatus = LiveState.obdStatus.value,
+            obdRpm = if (obdLive) LiveState.obdFrame.value?.first else null,
+            obdKph = if (obdLive) LiveState.obdFrame.value?.second else null,
         )
     }
 
-    override fun onCleared() { onStop() }
+    override fun onCleared() { calibEngine?.stop(); onStop() }
 }

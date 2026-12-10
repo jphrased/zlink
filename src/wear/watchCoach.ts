@@ -6,6 +6,7 @@
  * Pure logic: feed it one frame at a time, it returns which wrist cues to fire.
  */
 import type { WatchCueKind, WatchShiftMode } from './watchBridge';
+import { predictRpm, shiftLeadMs } from '../telemetry/gearRatio';
 
 export const F_TO_C = (f: number) => ((f - 32) * 5) / 9;
 export const OIL_WARM_C = F_TO_C(175); // 79.4
@@ -27,6 +28,8 @@ export class WatchShiftCues {
   private armed = { pre: true, shift: true };
   private lastGear: number | null = null;
   private lastFire = 0;
+  private prevRpm: { t: number; rpm: number } | null = null;
+  private rate = 0; // rpm/s, smoothed
   private spiritedUntil = 0; // auto mode: stay in Spirited 20 s after the last hard push (no flapping)
 
   /** Effective mode and thresholds for this frame. */
@@ -51,6 +54,11 @@ export class WatchShiftCues {
   feed(f: Frame, mode: WatchShiftMode): ShiftOut {
     const r = this.resolve(f, mode);
     const cues: WatchCueKind[] = [];
+    // dRPM/dt for predictive lead (OBD polling + Bluetooth make a cue late, worst in 1st/2nd)
+    if (this.prevRpm && f.t > this.prevRpm.t) this.rate += (((f.rpm - this.prevRpm.rpm) * 1000) / (f.t - this.prevRpm.t) - this.rate) * 0.4;
+    this.prevRpm = { t: f.t, rpm: f.rpm };
+    const lead = r.eff === 'track' || r.eff === 'spirited' ? shiftLeadMs(f.gear) : 0;
+    const rpmAhead = lead ? predictRpm(f.rpm, this.rate, lead) : f.rpm;
     if (f.gear !== this.lastGear) { this.armed = { pre: true, shift: true }; this.lastGear = f.gear; }
     const silent = r.target == null || f.kph < 3 || f.throttle < 10 || (mode === 'auto' && f.kph < 1);
     if (r.target != null) {
@@ -58,9 +66,9 @@ export class WatchShiftCues {
       if (r.pre != null && f.rpm < r.pre - 600) this.armed.pre = true;
     }
     if (!silent && f.t - this.lastFire > 700) {
-      if (r.pre != null && this.armed.pre && f.rpm >= r.pre && f.rpm < r.target!) {
+      if (r.pre != null && this.armed.pre && rpmAhead >= r.pre && rpmAhead < r.target!) {
         cues.push('spiritedPre'); this.armed.pre = false; this.lastFire = f.t;
-      } else if (this.armed.shift && f.rpm >= r.target!) {
+      } else if (this.armed.shift && rpmAhead >= r.target!) {
         cues.push(r.eff === 'street' ? 'street' : r.eff === 'track' ? 'track' : 'spiritedShift');
         this.armed.shift = false; this.armed.pre = false; this.lastFire = f.t;
       }

@@ -14,6 +14,13 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_HEALTH" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- experimental direct BLE OBD-II on the watch -->
+    <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />
+    <uses-permission android:name="android.permission.BLUETOOTH_ADMIN" android:maxSdkVersion="30" />
+    <uses-permission android:name="android.permission.BLUETOOTH_SCAN" android:usesPermissionFlags="neverForLocation" />
+    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
+    <uses-feature android:name="android.hardware.bluetooth_le" android:required="false" />
     <uses-feature android:name="android.hardware.location.gps" android:required="false" />
     <!-- cool-down "done" buzz on time even if the app is closed -->
     <uses-permission android:name="android.permission.USE_EXACT_ALARM" />
@@ -59,6 +66,7 @@
                 <data android:scheme="wear" android:host="*" android:path="/zlink/handshake_ack" />
                 <data android:scheme="wear" android:host="*" android:path="/zlink/solo_trip_ack" />
                 <data android:scheme="wear" android:host="*" android:path="/zlink/wake_session" />
+                <data android:scheme="wear" android:host="*" android:path="/zlink/launch_result" />
             </intent-filter>
         </service>
 
@@ -67,6 +75,6 @@
         <service
             android:name=".WearBackgroundSessionService"
             android:exported="false"
-            android:foregroundServiceType="location|health" />
+            android:foregroundServiceType="location|health|connectedDevice" />
     </application>
 </manifest>

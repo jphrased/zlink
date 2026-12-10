@@ -23,6 +23,11 @@ class MainActivity : ComponentActivity() {
         if (res[Manifest.permission.ACCESS_FINE_LOCATION] == true) vm.locationAllowed = true
     }
 
+    // direct BLE OBD (experimental): scan + connect
+    private val askBt = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { res ->
+        vm.setDirectObd(res.values.all { it })
+    }
+
     // Wrist down: the app stays on the always-on screen in a static low-power view; buzzes keep working.
     private val ambient = AmbientLifecycleObserver(this, object : AmbientLifecycleObserver.AmbientLifecycleCallback {
         override fun onEnterAmbient(ambientDetails: AmbientLifecycleObserver.AmbientDetails) { LiveState.ambient.value = true }
@@ -33,7 +38,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         lifecycle.addObserver(ambient)
-        setContent { ZLinkWatchApp(vm) }
+        setContent { ZLinkWatchApp(vm) { if (DirectObd.allowed(this@MainActivity)) vm.setDirectObd(true) else askBt.launch(DirectObd.PERMS) } }
     }
 
     override fun onStart() {
@@ -70,7 +75,7 @@ class MainActivity : ComponentActivity() {
             return true
         }
         val st = vm.ui.value
-        if (code == KeyEvent.KEYCODE_BACK && (st.unlocked || st.topology == Topology.WATCH_STANDALONE)) {
+        if (code == KeyEvent.KEYCODE_BACK && (st.unlocked || st.topology == Topology.WATCH_STANDALONE || st.topology == Topology.WATCH_DIRECT_OBD)) {
             if (event.action == KeyEvent.ACTION_UP) {
                 val p = pendingBack
                 if (p != null) {
