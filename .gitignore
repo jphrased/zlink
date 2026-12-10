@@ -1,7 +1,7 @@
 node_modules/
 .expo/
-android/
-ios/
+/android/
+/ios/
 dist/
 *.apk
 preview/node_modules/
@@ -10,3 +10,12 @@ wear/.gradle/
 wear/build/
 wear/app/build/
 wear/local.properties
+
+# secrets and local machine config (never commit)
+local.properties
+**/local.properties
+*.keystore
+*.jks
+.env
+.env.*
+keystore.properties

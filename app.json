@@ -48,7 +48,17 @@
       ],
       "expo-sqlite",
       "./plugins/withLibraryBuildConfig",
-      "expo-secure-store"
+      "expo-secure-store",
+      [
+        "expo-build-properties",
+        {
+          "android": {
+            "enableMinifyInReleaseBuilds": true,
+            "enableShrinkResourcesInReleaseBuilds": true,
+            "extraProguardRules": "# ZLink release R8 rules\n# Bluetooth libraries use reflection (hidden BluetoothDevice/BluetoothGatt methods, RxAndroidBle)\n-keep class kjd.reactnative.bluetooth.** { *; }\n-keep class com.bleplx.** { *; }\n-keep class com.polidea.** { *; }\n-dontwarn com.polidea.**\n# ZLink native module (Expo module, watch listener, car receiver, trip service)\n-keep class com.jay.zlinkwear.** { *; }\n# Strip verbose/debug logcat calls from release builds\n-assumenosideeffects class android.util.Log { public static int v(...); public static int d(...); public static int i(...); }"
+          }
+        }
+      ]
     ]
   }
 }

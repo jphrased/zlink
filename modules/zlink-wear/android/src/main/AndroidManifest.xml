@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- drive sessions keep running with the screen off -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- optional: cabin sound level (in-memory RMS only, never recorded); asked only if you turn it on -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <!-- optional: lets ZLink open itself when the car's Bluetooth connects -->
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+    <application>
+        <!-- Woken by Google Play services for anything the ZLink watch app sends, even when the
+             phone app is in the background. Answers the watch's handshake natively, so the watch
+             can tell "phone app installed and reachable" apart from "phone app not running". -->
+        <!-- Exported because Google Play services binds it. Play services only delivers messages
+             from nodes in this phone's own Wear OS network signed with the same key, and only for
+             paths under /zlink/. -->
+        <service
+            android:name="com.jay.zlinkwear.ZLinkPhoneWearableService"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="com.google.android.gms.wearable.MESSAGE_RECEIVED" />
+                <data android:scheme="wear" android:host="*" android:pathPrefix="/zlink/" />
+            </intent-filter>
+            <!-- watch-only trips arrive as a channel stream on /zlink/solo_trip/<id> -->
+            <intent-filter>
+                <action android:name="com.google.android.gms.wearable.CHANNEL_EVENT" />
+                <data android:scheme="wear" android:host="*" android:pathPrefix="/zlink/solo_trip/" />
+            </intent-filter>
+        </service>
+        <service
+            android:name="com.jay.zlinkwear.ZLinkTripService"
+            android:exported="false"
+            android:foregroundServiceType="location|connectedDevice" />
+
+        <!-- Not exported: ACL connect/disconnect are protected system broadcasts, which still reach
+             non-exported receivers; other apps can't send fake "car connected" intents. -->
+        <receiver android:name="com.jay.zlinkwear.CarBluetoothReceiver" android:exported="false">
+            <intent-filter>
+                <action android:name="android.bluetooth.device.action.ACL_CONNECTED" />
+                <action android:name="android.bluetooth.device.action.ACL_DISCONNECTED" />
+            </intent-filter>
+        </receiver>
+    </application>
+</manifest>

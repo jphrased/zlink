@@ -32,10 +32,16 @@ android {
 
     buildTypes {
         release {
-            isMinifyEnabled = false
+            // R8: shrink, optimise and obfuscate; drop unused resources. Not debuggable.
+            isMinifyEnabled = true
+            isShrinkResources = true
+            isDebuggable = false
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             signingConfig = signingConfigs.getByName("zlink")
         }
         debug {
+            // unchanged for sideload testing: no R8, debuggable, same key as the phone
+            isDebuggable = true
             signingConfig = signingConfigs.getByName("zlink")
         }
     }
@@ -58,11 +64,9 @@ dependencies {
     implementation("androidx.wear:wear:1.3.0") // AmbientLifecycleObserver
     implementation("androidx.health:health-services-client:1.1.0-alpha05")
     implementation("com.google.guava:guava:33.3.1-android") // ListenableFuture used by Health Services
-    implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.8.7")
     implementation("androidx.activity:activity-compose:1.9.3")
     implementation("androidx.core:core-ktx:1.15.0")
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.8.7")
-    implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")
     implementation("com.google.android.gms:play-services-wearable:19.0.0")
     implementation("androidx.fragment:fragment-ktx:1.8.5") // play-services pulls an old Fragment; registerForActivityResult needs 1.3+
 }

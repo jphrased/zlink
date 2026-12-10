@@ -1,0 +1,120 @@
+package com.jay.zlinkwear
+
+import android.content.Context
+import com.google.android.gms.wearable.CapabilityClient
+import com.google.android.gms.wearable.MessageClient
+import com.google.android.gms.wearable.MessageEvent
+import com.google.android.gms.wearable.Wearable
+import expo.modules.kotlin.Promise
+import expo.modules.kotlin.exception.Exceptions
+import expo.modules.kotlin.modules.Module
+import expo.modules.kotlin.modules.ModuleDefinition
+
+/**
+ * Phone side of the watch link. Wraps Google's Wearable Data Layer:
+ *  - isPaired(): is a watch running Wear OS connected right now
+ *  - sendMessage(path, json): fire-and-forget message to every connected watch
+ *  - "message" event: { path, json } for anything the ZLink watch app sends (see ZLinkBridge for the protocol)
+ * The watch app must use the same applicationId (com.jay.zlink) and signing key, or Google
+ * Play services won't deliver messages between them.
+ */
+class ZLinkWearModule : Module() {
+  private val context: Context
+    get() = appContext.reactContext ?: throw Exceptions.ReactContextLost()
+
+  @Volatile private var nodeIds: List<String> = emptyList() // cached so live data (4 Hz) doesn't re-query nodes
+
+  override fun definition() = ModuleDefinition {
+    Name("ZLinkWear")
+    Events("message")
+
+    // Everything from the watch arrives through ZLinkPhoneWearableService (background-safe);
+    // while the React app is alive it is forwarded here as "message" events.
+    OnCreate { ZLinkBridge.sink = { path, json -> sendEvent("message", mapOf("path" to path, "json" to json)) } }
+    OnDestroy { ZLinkBridge.sink = null }
+
+    Function("setSession") { active: Boolean ->
+      ZLinkBridge.session = active
+      if (active) ZLinkTripService.start(context, "Recording drive") else ZLinkTripService.stop(context)
+    }
+
+    // ---- cabin sound level (memory-only RMS) ----
+    Function("startSoundMeter") { SoundMeter.start() }
+    Function("stopSoundMeter") { SoundMeter.stop() }
+    Function("getSoundLevel") { SoundMeter.level }
+
+    // ---- car head-unit Bluetooth (zero-touch trips) ----
+    Function("listBondedDevices") {
+      try {
+        val bm = context.getSystemService(android.bluetooth.BluetoothManager::class.java)
+        bm?.adapter?.bondedDevices?.map { mapOf("name" to (it.name ?: it.address), "address" to it.address) } ?: emptyList()
+      } catch (_: SecurityException) { emptyList<Map<String, String>>() }
+    }
+    Function("setCar") { name: String?, address: String? -> CarLink.setCar(context, name, address) }
+    Function("getCar") { mapOf("name" to CarLink.carName(context), "address" to CarLink.carAddress(context)) }
+    Function("carState") { mapOf("connectedAt" to CarLink.connectedAt.toDouble(), "disconnectedAt" to CarLink.disconnectedAt.toDouble()) }
+    Function("canDrawOverlays") { android.provider.Settings.canDrawOverlays(context) }
+    Function("openOverlaySettings") {
+      val i = android.content.Intent(android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION, android.net.Uri.parse("package:" + context.packageName))
+        .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+      context.startActivity(i)
+    }
+    /** "car" if ZLink was opened by the car-Bluetooth trigger (consumed once). */
+    Function("consumeAutoStart") {
+      val act = appContext.currentActivity
+      val v = act?.intent?.getStringExtra("zlinkAutoStart")
+      act?.intent?.removeExtra("zlinkAutoStart")
+      v
+    }
+    Function("setTopology") { t: String -> ZLinkBridge.topology = t }
+    /** Solo trips received from the watch and not yet imported: ids, oldest first. */
+    Function("listSoloTrips") {
+      (java.io.File(context.filesDir, "solo_inbox").listFiles { f -> f.extension == "jsonl" } ?: emptyArray()).map { it.nameWithoutExtension }.sorted()
+    }
+    Function("readSoloTrip") { id: String -> java.io.File(java.io.File(context.filesDir, "solo_inbox"), "$id.jsonl").takeIf { it.exists() }?.readText() }
+    Function("deleteSoloTrip") { id: String -> java.io.File(java.io.File(context.filesDir, "solo_inbox"), "$id.jsonl").delete() }
+    Function("getShiftMode") { ZLinkBridge.shiftMode(context) }
+    Function("setShiftMode") { mode: String -> ZLinkBridge.setShiftMode(context, mode) }
+    /** Messages that arrived while the app was closed (e.g. bookmarks), oldest first. */
+    Function("drainPending") { ZLinkBridge.drain().map { mapOf("path" to it.first, "json" to it.second) } }
+
+    /** Diagnostics: watches linked over Bluetooth, and which of them Google's Data Layer says have the ZLink watch app. */
+    AsyncFunction("status") { promise: Promise ->
+      Wearable.getNodeClient(context).connectedNodes
+        .addOnSuccessListener { nodes ->
+          Wearable.getCapabilityClient(context).getCapability("zlink_wear", CapabilityClient.FILTER_REACHABLE)
+            .addOnSuccessListener { cap ->
+              promise.resolve(mapOf(
+                "linked" to nodes.map { it.displayName },
+                "withApp" to cap.nodes.map { it.displayName },
+                "listening" to (ZLinkBridge.sink != null),
+              ))
+            }
+            .addOnFailureListener { promise.resolve(mapOf("linked" to nodes.map { it.displayName }, "withApp" to emptyList<String>(), "listening" to (ZLinkBridge.sink != null), "error" to (it.message ?: "capability check failed"))) }
+        }
+        .addOnFailureListener { promise.resolve(mapOf("linked" to emptyList<String>(), "withApp" to emptyList<String>(), "listening" to (ZLinkBridge.sink != null), "error" to (it.message ?: "Wearable API unavailable"))) }
+    }
+
+    AsyncFunction("isPaired") { promise: Promise ->
+      Wearable.getNodeClient(context).connectedNodes
+        .addOnSuccessListener { nodes -> nodeIds = nodes.map { it.id }; promise.resolve(nodes.isNotEmpty()) }
+        .addOnFailureListener { promise.resolve(false) } // no Play services / no watch: just "not paired"
+    }
+
+    AsyncFunction("sendMessage") { path: String, json: String, promise: Promise ->
+      val bytes = json.toByteArray(Charsets.UTF_8)
+      val mc = Wearable.getMessageClient(context)
+      val cached = nodeIds
+      if (cached.isNotEmpty()) {
+        cached.forEach { id -> mc.sendMessage(id, path, bytes).addOnFailureListener { nodeIds = emptyList() } }
+        promise.resolve(null)
+      } else Wearable.getNodeClient(context).connectedNodes
+        .addOnSuccessListener { nodes ->
+          nodeIds = nodes.map { it.id }
+          if (nodes.isEmpty()) promise.reject("E_NO_WATCH", "No watch connected", null)
+          else { nodes.forEach { mc.sendMessage(it.id, path, bytes) }; promise.resolve(null) }
+        }
+        .addOnFailureListener { promise.reject("E_WEAR", it.message ?: "Wearable API unavailable", it) }
+    }
+  }
+}
