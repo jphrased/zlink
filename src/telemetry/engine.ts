@@ -145,7 +145,7 @@ class TelemetryEngine {
       slotAssigned: key === 'icEff' ? slots.includes('compOut') : key === 'knock' ? slots.includes('knock') : false,
     });
   }
-  private dropAt: number | null = null;
+  private tripKind: 'obd' | 'phone' | 'sim' = 'obd';
   private buffer: Sample[] = [];
   private lastFlush = 0;
   private lastSpeed: { t: number; v: number } | null = null;
@@ -477,6 +477,7 @@ class TelemetryEngine {
     const t = Date.now();
     this.manualStop = false;
     this.set({ recording: true, tripStartedAt: t });
+    this.tripKind = this.kind === 'sim' ? 'sim' : this.kind === 'phone' ? 'phone' : 'obd';
     const id = await createTrip(t, settings().driveMode);
     // 5 s pre-roll so the summary sees the crank (cold-crank battery dip) and the launch
     this.buffer = this.hist.filter((x) => x.t >= t - 5000 && x.t < t);
@@ -500,7 +501,7 @@ class TelemetryEngine {
     this.weatherFor = null;
     this.coach.habits.endTrip();
     saveHabits([...this.coach.habits.cells.values()], this.coach.habits.trips).catch(() => undefined);
-    const summary = await finishTrip(id, Date.now(), settings().driveMode).catch(() => null);
+    const summary = await finishTrip(id, Date.now(), settings().driveMode, this.tripKind).catch(() => null);
     this.zeroRpmSince = null;
     if (summary && !summary.short) {
       // Debrief in the background (cloud if enabled, rules otherwise); cached for Trip Detail.
@@ -685,6 +686,7 @@ class TelemetryEngine {
     setSettings({ lastAdapter: kind });
     const supported = elm.supportedDefs();
     this.linkEvent(Date.now(), 'obdConnect');
+    this.tripKind = 'obd';
     this.set({ status: 'live', source: transport.name, supported, phone: null, message: `Protocol ${elm.protocol}`, adapter: `${elm.isStn ? 'STN' : 'ELM327'}${elm.batch > 1 ? `, ${elm.batch}-PID batching` : ''}` });
     this.loop();
     return true;

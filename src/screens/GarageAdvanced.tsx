@@ -5,6 +5,7 @@ import { C, F, themed } from '../ui/theme';
 import { setSettings, useSettings } from '../telemetry/settings';
 import { getApiKey, setApiKey } from '../ai/claude';
 import { addMod, deleteMod, listMods, loadHabits, ModEntry } from '../db/trips';
+import { SetupAB } from './SetupAB';
 import { engine } from '../telemetry/engine';
 import { TOPOLOGY_LABEL } from '../telemetry/topology';
 import { bondedDevices, canAutoOpen, carDevice, openAutoOpenSettings, setCarDevice, startSoundMeter, stopSoundMeter } from '../telemetry/phoneNative';
@@ -193,6 +194,7 @@ export function ModsSection() {
   const g = useS();
   const [mods, setMods] = useState<ModEntry[]>([]);
   const [title, setTitle] = useState('');
+  const [ab, setAb] = useState(false);
   const refresh = () => listMods().then(setMods).catch(() => undefined);
   useEffect(() => { refresh(); }, []);
   return (
@@ -207,6 +209,8 @@ export function ModsSection() {
           <TextInput value={title} onChangeText={setTitle} placeholder="Mod or setup change (e.g. Heat exchanger)" placeholderTextColor={C.faint} style={g.input} />
           <Button small title="ADD" onPress={async () => { if (title.trim()) { await addMod({ at: Date.now(), kind: 'mod', title: title.trim() }); setTitle(''); refresh(); } }} />
         </View>
+        <Button small kind="ghost" title="SETUP A/B TEST (BEFORE vs AFTER A MOD)" onPress={() => setAb(true)} style={{ marginTop: 10 }} />
+        <SetupAB visible={ab} onClose={() => setAb(false)} />
         {mods.slice(0, 8).map((m) => (
           <View key={m.id} style={g.mod}>
             <Text style={g.modDate}>{new Date(m.at).toLocaleDateString()}</Text>

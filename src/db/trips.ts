@@ -6,6 +6,8 @@ import { Corner, findCorners } from '../telemetry/corners';
 import { ShiftTracker } from '../telemetry/derived';
 import { settings } from '../telemetry/settings';
 import type { HabitCell } from '../telemetry/shiftCoach';
+import { pullMetrics, PullAB } from '../telemetry/abtest';
+import { tripBaseline, TripBaseline } from '../telemetry/baseline';
 import { boostRetention, BoostRetention, densityAltitudeFt, findPulls, Pull, spoolRamp, SpoolRamp } from '../telemetry/virtualDyno';
 
 export type ShiftLog = { idx: number; from: number; to: number; quality: 'smooth' | 'ok' | 'rough'; mismatchPct: number; slip: boolean; ms?: number };
@@ -57,6 +59,10 @@ export type TripSummary = {
   moments?: Moment[]; // verifiable, time-stamped moments the race engineer can cite
   weather?: Weather | null; // Open-Meteo at trip start
   grip?: GripContext;
+  // added in v0.7
+  source?: 'obd' | 'phone' | 'sim' | 'watch'; // what recorded it (sim = demo drive)
+  pullAB?: PullAB[]; // per-pull metrics for Setup A/B tests
+  baseline?: TripBaseline; // per-trip inputs for My Z Baseline
 };
 
 export type FocusChannel = 'rpm' | 'boost' | 'speed' | 'throttle' | 'gLat' | 'cat' | 'oil';
@@ -255,10 +261,11 @@ export async function getSamples(tripId: number): Promise<Sample[]> {
   }));
 }
 
-export async function finishTrip(tripId: number, endedAt: number, mode: string) {
+export async function finishTrip(tripId: number, endedAt: number, mode: string, source?: 'obd' | 'phone' | 'sim' | 'watch') {
   const samples = await getSamples(tripId);
   if (samples.length < 10) { await deleteTrip(tripId); return null; }
   const summary = summarize(tripId, samples, mode);
+  summary.source = source ?? (mode === 'watch' ? 'watch' : samples.some((x) => x.rpm > 0) ? 'obd' : 'phone');
   const d = await db();
   const w = await d.getFirstAsync<{ weather_json: string | null }>('SELECT weather_json FROM trips WHERE id = ?', tripId);
   if (w?.weather_json) {
@@ -277,6 +284,8 @@ export async function finishTrip(tripId: number, endedAt: number, mode: string) 
   const evs = await d.getAllAsync<WatchEvent>('SELECT t, kind, ms, score FROM watch_events WHERE trip_id = ? ORDER BY t', tripId).catch(() => [] as WatchEvent[]);
   const hrRows = await d.getAllAsync<{ t: number; hr: number }>('SELECT t, hr FROM biometrics WHERE trip_id = ? ORDER BY t', tripId).catch(() => []);
   summary.merged = mergeDebrief(samples, summary, hrRows, bms.map((b) => b.t), evs);
+  summary.pullAB = (summary.pulls ?? []).map((p) => pullMetrics(tripId, samples, p, summary.ambientC ?? null));
+  summary.baseline = tripBaseline(samples, summary);
   const bio = await d.getAllAsync<{ hr: number }>('SELECT hr FROM biometrics WHERE trip_id = ?', tripId);
   if (bio.length) { summary.hrMax = Math.max(...bio.map((b) => b.hr)); summary.hrAvg = Math.round(bio.reduce((a, b) => a + b.hr, 0) / bio.length); }
   await d.runAsync('UPDATE trips SET ended_at = ?, short = ?, summary = ?, density_altitude = ? WHERE id = ?', endedAt, summary.short ? 1 : 0, JSON.stringify(summary), summary.densityAltFt ?? null, tripId);
