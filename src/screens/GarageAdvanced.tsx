@@ -5,7 +5,7 @@ import { C, F, themed } from '../ui/theme';
 import { setSettings, useSettings } from '../telemetry/settings';
 import { getApiKey, setApiKey } from '../ai/claude';
 import { addMod, deleteMod, listMods, loadHabits, ModEntry } from '../db/trips';
-import { initWatch, onWatchMessage, testWatch, watchAvailable, watchLastHeard } from '../wear/watchBridge';
+import { initWatch, onWatchMessage, testWatch, watchStatus, WatchStatus, watchAvailable, watchLastHeard } from '../wear/watchBridge';
 
 /** Garage → Advanced: PID verification flags, vehicle setup, cues, watch. */
 export function AdvancedSection() {
@@ -14,13 +14,14 @@ export function AdvancedSection() {
   const [watchOk, setWatchOk] = useState(watchAvailable());
   const [watchMsg, setWatchMsg] = useState<string | null>(null);
   const [heard, setHeard] = useState<number | null>(watchLastHeard());
+  const [ws, setWs] = useState<WatchStatus | null>(null);
   const [now, setNow] = useState(Date.now());
   // Live link status while the watch switch is on: re-check the Bluetooth link every 5 s and
   // listen for the watch app (it sends heart rate every second while it's open).
   useEffect(() => {
     if (!set.watch) return;
     let alive = true;
-    const check = () => { initWatch().then((ok) => alive && setWatchOk(ok)); setNow(Date.now()); };
+    const check = () => { initWatch().then((ok) => alive && setWatchOk(ok)); watchStatus().then((st) => alive && setWs(st)); setNow(Date.now()); };
     check();
     const iv = setInterval(check, 5000);
     const off = onWatchMessage((t) => alive && setHeard(t));
@@ -87,6 +88,9 @@ export function AdvancedSection() {
         {set.watch && (
           <Text style={[g.hint, { color: watchOk ? C.good : C.hot }]}>
             {watchOk ? '✓ Watch linked over Bluetooth' : '✕ No watch linked to this phone (check the Galaxy Wearable app)'}
+            {'\n'}
+            {ws ? (ws.withApp.length ? `✓ ZLink watch app found on ${ws.withApp.join(', ')}` : ws.linked.length ? '✕ Watch linked, but the phone can\'t see the ZLink watch app on it' : '') : ''}
+            {ws?.error ? ` (${ws.error})` : ''}
             {'\n'}
             {appOpen ? '✓ ZLink watch app is open and talking' : heard ? `ZLink watch app last heard ${Math.round((now - heard) / 1000)} s ago` : '… Open ZLink on the watch to confirm the app link'}
           </Text>

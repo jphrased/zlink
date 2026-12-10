@@ -49,7 +49,15 @@ type NativeWear = {
   isPaired(): Promise<boolean>;
   sendMessage(path: string, json: string): Promise<void>;
   addListener(event: 'message', fn: (e: { path: string; json: string }) => void): { remove(): void };
+  status?(): Promise<WatchStatus>;
 };
+export type WatchStatus = { linked: string[]; withApp: string[]; listening: boolean; error?: string };
+
+/** Garage diagnostics: is a watch linked, and does the Data Layer see the ZLink watch app on it. */
+export async function watchStatus(): Promise<WatchStatus | null> {
+  if (!native?.status) return null;
+  try { return await native.status(); } catch { return null; }
+}
 const native = requireOptionalNativeModule<NativeWear>('ZLinkWear');
 
 let paired = false;
