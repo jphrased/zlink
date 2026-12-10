@@ -21,6 +21,7 @@
 -keep class com.jay.zlink.wear.WearBackgroundSessionService { *; }
 -keep class com.jay.zlink.wear.CooldownReceiver { <init>(); }
 # Play Services Wearable: listener service base and the Data Layer clients
+-keep class com.google.android.gms.wearable.WearableListenerService { *; }
 -keep class * extends com.google.android.gms.wearable.WearableListenerService { *; }
 -keep class com.google.android.gms.wearable.DataClient { *; }
 -keep class com.google.android.gms.wearable.MessageClient { *; }
