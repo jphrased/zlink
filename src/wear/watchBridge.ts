@@ -70,11 +70,16 @@ export function watchCue(kind: CueKind) {
   send(PATHS.cue, { kind, ...PATTERNS[p] });
 }
 
-/** Garage "Test watch" button: re-checks the link and sends a double buzz. Returns false if no watch is connected. */
-export async function testWatch(): Promise<boolean> {
-  if (!(await initWatch())) return false;
-  send(PATHS.cue, { kind: 'test', ...PATTERNS.double });
-  return true;
+/** Garage "Test watch" button: re-checks the link and sends a double buzz, reporting exactly what happened. */
+export async function testWatch(): Promise<{ ok: boolean; msg: string }> {
+  if (!native) return { ok: false, msg: 'This phone build has no watch link. Install the newest ZLink.apk.' };
+  if (!(await initWatch())) return { ok: false, msg: 'No watch connected to this phone (check the Galaxy Wearable app).' };
+  try {
+    await native.sendMessage(PATHS.cue, JSON.stringify({ kind: 'test', ...PATTERNS.double }));
+    return { ok: true, msg: `Sent to the watch at ${new Date().toLocaleTimeString()}. The watch app shows when it arrives.` };
+  } catch (e: any) {
+    return { ok: false, msg: `Send failed: ${e?.message ?? e}` };
+  }
 }
 
 let lastTile = 0;

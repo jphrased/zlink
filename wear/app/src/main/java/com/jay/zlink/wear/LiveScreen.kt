@@ -4,6 +4,10 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -56,6 +60,7 @@ fun LiveScreen() {
     val tile by LiveState.tile.collectAsStateWithLifecycle()
     val bpm by LiveState.heartRate.collectAsStateWithLifecycle()
     val cue by LiveState.cue.collectAsStateWithLifecycle()
+    val heard by LiveState.lastHeard.collectAsStateWithLifecycle()
 
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(Unit) { while (true) { now = System.currentTimeMillis(); delay(250) } }
@@ -66,7 +71,7 @@ fun LiveScreen() {
 
     Box(Modifier.fillMaxSize().background(Obsidian), contentAlignment = Alignment.Center) {
         RpmRing(live, flashOn, flashColor)
-        if (live == null) Waiting(bpm) else Gauges(live, bpm)
+        if (live == null) Waiting(bpm, heard, cue, now) else Gauges(live, bpm)
     }
 }
 
@@ -148,17 +153,30 @@ private fun Stat(label: String, value: String, color: Color) {
 }
 
 @Composable
-private fun Waiting(bpm: Int?) {
-    Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(horizontal = 28.dp)) {
+private fun Waiting(bpm: Int?, heard: Long?, cue: Pair<String, Long>?, now: Long) {
+    val context = LocalContext.current
+    Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(horizontal = 26.dp)) {
         Text("ZLINK", color = Ikazuchi, fontSize = 18.sp, fontWeight = FontWeight.Bold, letterSpacing = 3.sp, fontFamily = FontFamily.Monospace)
-        Spacer(Modifier.height(6.dp))
+        Spacer(Modifier.height(4.dp))
         Text(
-            "Waiting for the phone. Open ZLink, turn on Garage > Watch, and connect to the car or start the simulator.",
-            color = Dim, fontSize = 11.sp, textAlign = TextAlign.Center,
+            "Waiting for live data. Open ZLink on the phone, turn on Garage > Watch, then connect or start the simulator.",
+            color = Dim, fontSize = 10.sp, textAlign = TextAlign.Center,
         )
-        if (bpm != null) {
-            Spacer(Modifier.height(6.dp))
-            Text("HR $bpm", color = Crimson, fontSize = 12.sp, fontFamily = FontFamily.Monospace)
-        }
+        Spacer(Modifier.height(4.dp))
+        // Link diagnostics: did anything arrive from the phone at all?
+        val heardText = heard?.let { "Phone: last message ${ago(now - it)}" } ?: "Phone: nothing received yet"
+        Text(heardText, color = if (heard == null) Crimson else Emerald, fontSize = 10.sp, fontFamily = FontFamily.Monospace, textAlign = TextAlign.Center)
+        cue?.let { Text("Last buzz: ${it.first} ${ago(now - it.second)}", color = Dim, fontSize = 9.sp, fontFamily = FontFamily.Monospace) }
+        if (bpm != null) Text("HR $bpm", color = Crimson, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
+        Spacer(Modifier.height(6.dp))
+        Box(
+            Modifier.clip(RoundedCornerShape(50)).background(Track).clickable { Haptics.test(context) }.padding(horizontal = 14.dp, vertical = 6.dp),
+        ) { Text("TEST BUZZ", color = Ikazuchi, fontSize = 11.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace) }
     }
+}
+
+private fun ago(ms: Long): String = when {
+    ms < 60_000 -> "${ms / 1000}s ago"
+    ms < 3_600_000 -> "${ms / 60_000}m ago"
+    else -> "${ms / 3_600_000}h ago"
 }

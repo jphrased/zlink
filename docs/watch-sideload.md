@@ -57,6 +57,8 @@ Turn **Wireless debugging** and **ADB debugging** off again on the watch (they d
 - **`adb` isn't recognized / command not found:** the terminal isn't in the `platform-tools` folder. Redo step 2.4. On Mac remember the `./`.
 - **Pairing fails or times out:** the watch and computer aren't on the same Wi-Fi, or the watch dropped Wi-Fi to save power. Reopen Wi-Fi on the watch, then **Pair new device** again (the code changes each time).
 - **`INSTALL_FAILED_UPDATE_INCOMPATIBLE`:** an older ZLink build with a different signature is on the watch. Run `adb uninstall com.jay.zlink` and install again (this only touches the watch).
+- **No buzz from the phone's test:** first tap **TEST BUZZ** on the watch's own ZLink screen. If that doesn't buzz either, the watch is in Do Not Disturb, Bedtime or Theatre mode, or vibration is off in Settings → Sounds and vibration. If the watch buzzes on its own but not from the phone, look at the "Phone:" line on the watch screen and the message under the phone's test button; they show whether the message left the phone and whether it arrived.
+- **Updating the watch app:** same steps 3–4, then `adb install -r ZLink-Wear.apk`.
 - **Test buzz says "no watch found":** the phone isn't connected to the watch in the Galaxy Wearable app, or the phone ZLink is an old build. Update the phone app (step 1).
 - **Buzz works but the screen says "Waiting for the phone":** live data only flows while ZLink on the phone is connected to the car or running the simulator, with the watch toggle on.
 

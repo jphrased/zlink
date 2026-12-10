@@ -12,6 +12,7 @@ export function AdvancedSection() {
   const set = useSettings();
   const g = useS();
   const [watchOk, setWatchOk] = useState(watchAvailable());
+  const [watchMsg, setWatchMsg] = useState<string | null>(null);
   const [habitTrips, setHabitTrips] = useState<number | null>(null);
   useEffect(() => { loadHabits().then((h) => setHabitTrips(h.trips)).catch(() => undefined); }, []);
   const imp = set.units === 'imperial';
@@ -70,8 +71,9 @@ export function AdvancedSection() {
           <Switch value={set.watch} onValueChange={async (x) => { setSettings({ watch: x }); if (x) setWatchOk(await initWatch()); }} trackColor={{ true: C.accent }} />
         </Row>
         {set.watch && (
-          <Button small kind="ghost" title="TEST WATCH BUZZ" onPress={async () => setWatchOk(await testWatch())} style={{ marginTop: 6 }} />
+          <Button small kind="ghost" title="TEST WATCH BUZZ" onPress={async () => { const r = await testWatch(); setWatchOk(r.ok); setWatchMsg(r.msg); }} style={{ marginTop: 6 }} />
         )}
+        {set.watch && watchMsg && <Text style={[g.hint, { color: watchOk ? C.text : C.hot }]}>{watchMsg}</Text>}
         <Text style={g.hint}>Needs the ZLink watch app (ZLink-Wear.apk) installed on the watch. Test should give a double buzz on your wrist.</Text>
       </View>
     </>

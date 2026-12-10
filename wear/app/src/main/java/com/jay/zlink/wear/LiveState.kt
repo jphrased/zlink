@@ -45,4 +45,6 @@ object LiveState {
     val heartRate = MutableStateFlow<Int?>(null)
     /** Last wrist cue: kind + time, so the screen can flash. */
     val cue = MutableStateFlow<Pair<String, Long>?>(null)
+    /** Any message from the phone (cue or live data), for the "last heard from phone" line. */
+    val lastHeard = MutableStateFlow<Long?>(null)
 }

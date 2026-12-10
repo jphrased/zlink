@@ -11,6 +11,7 @@ class PhoneLink(private val context: Context) {
     @Volatile private var nodes: List<String> = emptyList()
 
     private val listener = MessageClient.OnMessageReceivedListener { e ->
+        LiveState.lastHeard.value = System.currentTimeMillis()
         if (e.path == "/zlink/tile") Tile.parse(String(e.data, Charsets.UTF_8))?.let { LiveState.tile.value = it }
     }
 
