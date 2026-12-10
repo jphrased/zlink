@@ -12,7 +12,9 @@ import { gearFrom, settings } from './settings';
 import { RunResult, RunTracker } from './runs';
 import { customChannels, evalFormula } from './custom';
 import { BoostWatch, HeatSoakPredictor, icEfficiency, isWheelSlot, KnockGuard, ShiftEvent, ShiftHud, ShiftTracker, turboCooldownSec, warmupEta, wheelSlip } from './derived';
-import { appendSamples, createTrip, finishTrip, listTrips, recoverOpenTrips } from '../db/trips';
+import { appendSamples, createTrip, finishTrip, listDynoRuns, listTrips, loadHabits, recoverOpenTrips, saveHabits, setTripWeather, Weather } from '../db/trips';
+import { CoachOut, curveFromDyno, ShiftCoach } from './shiftCoach';
+import { fetchWeather } from './weather';
 import { filterDtcs, OpcEvent, OpcWatchdog } from './virtualDyno';
 import { CueEdges } from './cues';
 import { currentHr, initWatch, pushTile, setHrTrip, startHeartRate } from '../wear/watchBridge';
@@ -53,6 +55,9 @@ export type EngineState = {
   warmupSec: number | null; // seconds until oil is warm (null = unknown, 0 = warm)
   cooldownSec: number; // recommended idle before shut-off
   hr: number | null; // driver heart rate from the watch
+  // v0.6
+  coach: CoachOut; // shift coach target / state
+  weather: Weather | null; // conditions at this trip's start
 };
 
 const initial: EngineState = {
@@ -61,6 +66,7 @@ const initial: EngineState = {
   reconnecting: false, dropouts: 0, shiftHud: { upshift: false, revMatch: null, smode: null, last: null }, shifts: [],
   knock: { retard: 0, estimated: true }, ic: null, taper: 0,
   soak: null, opc: null, warmupSec: null, cooldownSec: 0, hr: null,
+  coach: { cue: null, target: null, active: false, learned: false }, weather: null,
 };
 
 const PEAK_KEYS = ['rpm', 'speed', 'boost', 'throttle', 'gTot', 'gLat', 'gLon', 'oil', 'coolant', 'iat'] as const;
@@ -81,6 +87,8 @@ class TelemetryEngine {
   private soakP = new HeatSoakPredictor(settings().upgradedHx);
   private opcW = new OpcWatchdog();
   private cues = new CueEdges();
+  private coach = new ShiftCoach();
+  private weatherFor: number | null = null; // trip id waiting for a GPS fix to fetch weather
   private stopHr: (() => void) | null = null;
   private running = false;
   private paused = false; // scanner borrows the adapter
@@ -138,6 +146,10 @@ class TelemetryEngine {
       });
       activateKeepAwakeAsync('zlink').catch(() => undefined);
       this.soakP = new HeatSoakPredictor(settings().upgradedHx);
+      this.coach = new ShiftCoach();
+      loadHabits().then((h) => { h.cells.forEach((c) => this.coach.habits.cells.set(c.key, c)); this.coach.habits.trips = h.trips; }).catch(() => undefined);
+      // your own torque shape (best recent 3rd/4th pull) if the virtual dyno has one
+      listDynoRuns().then((runs) => { const r = runs.find((x) => x.curve.length >= 6); if (r) this.coach.setTorqueCurve(curveFromDyno(r.curve)); }).catch(() => undefined);
       this.opcW = new OpcWatchdog();
       if (settings().watch && (await initWatch())) { this.stopHr?.(); this.stopHr = startHeartRate(); }
       this.running = true;
@@ -288,6 +300,8 @@ class TelemetryEngine {
     if (slip != null) s.v.slip = slip;
     const hr = currentHr(t);
     if (hr != null) s.v.hr = hr;
+    if (s.v.ambient == null && this.state.weather) s.v.ambient = this.state.weather.tempC; // car didn't report PID 46
+    if (this.weatherFor != null && this.fix && !this.sim) this.loadWeather(this.weatherFor, this.fix.lat, this.fix.lon);
     const ic = icEfficiency(v, boost, set.iatLocation);
     if (ic) s.v.icEff = ic.eff;
     const knock = this.knockG.feed(s);
@@ -296,9 +310,11 @@ class TelemetryEngine {
     const shift = this.shiftT.feed(s, set, set.driveMode);
     const soak = this.soakP.feed(s, set);
     const opc = this.opcW.feed(s, set);
-    const hud = this.shiftT.hud;
+    if (shift) this.coach.onShift(shift, set.driveMode);
+    const coach = this.coach.feed(s, set, set.driveMode);
+    const hud = { ...this.shiftT.hud, upshift: coach.active };
     this.cues.update({
-      shift: hud.upshift, revMatch: !!hud.revMatch && !hud.revMatch.inWindow, revMatchHit: !!hud.revMatch?.inWindow,
+      shiftDaily: coach.cue === 'shiftDaily', shiftSport: coach.cue === 'shiftSport', shiftRace: coach.cue === 'shiftRace', revMatch: !!hud.revMatch && !hud.revMatch.inWindow, revMatchHit: !!hud.revMatch?.inWindow,
       knock: knock >= 2, oilPressure: !!opc && opc.kind !== 'lag', heatSoak: !!soak && soak.pullsLeft === 0 && soak.delta > 15,
       reconnect: this.state.reconnecting,
     }, t);
@@ -318,13 +334,22 @@ class TelemetryEngine {
     this.set({
       sample: s, history: this.hist, peaks, imuLearned: this.sim ? 1 : this.imu.learned,
       drag: { status: this.runs.status, elapsed: this.runs.elapsed, distM: this.runs.distM },
-      shiftHud: this.shiftT.hud, knock: { retard: knock, estimated: this.knockG.estimated }, ic, taper, soak, hr,
+      shiftHud: hud, coach, knock: { retard: knock, estimated: this.knockG.estimated }, ic, taper, soak, hr,
       ...(opc ? { opc } : {}),
       ...(slowTick ? { warmupSec: warmupEta(this.hist, set.oilWarmC), cooldownSec: turboCooldownSec(this.hist) } : {}),
       ...(shift ? { shifts: [...this.state.shifts.slice(-49), shift] } : {}),
       ...(newRuns.length ? { runs: [...this.state.runs, ...newRuns] } : {}),
     }, newRuns.length > 0 || shift != null);
     this.record(s);
+  }
+
+  private loadWeather(tripId: number, lat: number, lon: number) {
+    this.weatherFor = null;
+    fetchWeather(lat, lon).then(async (w) => {
+      if (!w) return;
+      await setTripWeather(tripId, w).catch(() => undefined);
+      if (this.state.tripId === tripId) this.set({ weather: w });
+    }).catch(() => undefined);
   }
 
   private async record(s: Sample) {
@@ -352,6 +377,8 @@ class TelemetryEngine {
     // 5 s pre-roll so the summary sees the crank (cold-crank battery dip) and the launch
     this.buffer = this.hist.filter((x) => x.t >= t - 5000 && x.t < t);
     setHrTrip(id);
+    this.set({ weather: null });
+    if (settings().weather) this.weatherFor = id;
     this.lastFlush = t;
     this.zeroRpmSince = null;
     this.set({ tripId: id });
@@ -366,6 +393,9 @@ class TelemetryEngine {
     await appendSamples(id, this.buffer).catch(() => undefined);
     this.buffer = [];
     setHrTrip(null);
+    this.weatherFor = null;
+    this.coach.habits.endTrip();
+    saveHabits([...this.coach.habits.cells.values()], this.coach.habits.trips).catch(() => undefined);
     const summary = await finishTrip(id, Date.now(), settings().driveMode).catch(() => null);
     this.zeroRpmSince = null;
     if (summary && !summary.short) {

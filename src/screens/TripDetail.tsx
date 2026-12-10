@@ -12,6 +12,10 @@ import { Channel, MultiChart } from '../ui/MultiChart';
 import { C, F, heat, pushColor, pushLabel, RADIUS, themed } from '../ui/theme';
 import { fmt, useUnits } from '../ui/units';
 import { DebriefCard, DynoCard } from './TripExtras';
+import { TimeInRange } from './TimeInRange';
+import { MetricKey } from '../telemetry/histogram';
+import { weatherBadge } from '../telemetry/weather';
+import type { EngineerInsight } from '../db/trips';
 
 // react-native-webview's class typings clash with React 19 types; runtime is fine.
 const Web = WebView as unknown as React.ComponentType<any>;
@@ -36,6 +40,10 @@ export function TripDetail({ trip, back }: { trip: TripSummary; back: () => void
   const [heatMode, setHeatMode] = useState<HeatMode>('aggression');
   const [zoom, setZoom] = useState(1);
   const web = useRef<any>(null);
+  const scroll = useRef<any>(null);
+  const playbackY = useRef(0);
+  const [focus, setFocus] = useState<{ channels: string[]; range: [number, number] } | null>(null);
+  const [hist, setHist] = useState<MetricKey | null>(null);
   const mapReady = useRef(false);
 
   useEffect(() => { getSamples(trip.id).then(setSamples); }, [trip.id]);
@@ -108,12 +116,38 @@ export function TripDetail({ trip, back }: { trip: TripSummary; back: () => void
   const from = Math.max(0, Math.min(n - winLen, idx - Math.floor(winLen / 2)));
   const to = Math.min(n, from + winLen);
 
-  const channels: Channel[] = useMemo(() => [
-    { key: 'rpm', label: 'RPM', color: C.accent, get: (s) => s.rpm, fmt: (v) => Math.round(v).toLocaleString(), min: 0, max: 7500 },
-    { key: 'boost', label: fmt.boostUnit(u).toUpperCase(), color: C.accent2, get: (s) => fmt.boost(s.boost, u), fmt: (v) => v.toFixed(1) },
-    { key: 'speed', label: fmt.speedUnit(u).toUpperCase(), color: C.text, get: (s) => fmt.speed(s.speed, u), fmt: (v) => v.toFixed(0), min: 0 },
-    { key: 'throttle', label: 'THR %', color: C.good, get: (s) => s.throttle, fmt: (v) => v.toFixed(0), min: 0, max: 100 },
-  ], [u, theme]);
+  const extraKeys = (focus?.channels ?? []).filter((k) => k === 'gLat' || k === 'cat' || k === 'oil').join(',');
+  const channels: Channel[] = useMemo(() => {
+    const base: Channel[] = [
+      { key: 'rpm', label: 'RPM', color: C.accent, get: (s) => s.rpm, fmt: (v) => Math.round(v).toLocaleString(), min: 0, max: 7500 },
+      { key: 'boost', label: fmt.boostUnit(u).toUpperCase(), color: C.accent2, get: (s) => fmt.boost(s.boost, u), fmt: (v) => v.toFixed(1) },
+      { key: 'speed', label: fmt.speedUnit(u).toUpperCase(), color: C.text, get: (s) => fmt.speed(s.speed, u), fmt: (v) => v.toFixed(0), min: 0 },
+      { key: 'throttle', label: 'THR %', color: C.good, get: (s) => s.throttle, fmt: (v) => v.toFixed(0), min: 0, max: 100 },
+    ];
+    // extra lanes appear only when a moment / excursion focuses on them
+    const extra: Record<string, Channel> = {
+      gLat: { key: 'gLat', label: 'LAT G', color: C.violet, get: (s) => s.gLat, fmt: (v) => v.toFixed(2), min: -1.2, max: 1.2 },
+      cat: { key: 'cat', label: `CAT ${fmt.tempUnit(u)}`, color: '#FF7A1A', get: (s) => fmt.temp(s.v.cact ?? s.v.iat ?? 0, u), fmt: (v) => v.toFixed(0) },
+      oil: { key: 'oil', label: `OIL ${fmt.tempUnit(u)}`, color: C.hot, get: (s) => fmt.temp(s.v.oil ?? 0, u), fmt: (v) => v.toFixed(0) },
+    };
+    return [...base, ...extraKeys.split(',').filter(Boolean).map((k) => extra[k])];
+  }, [u, theme, extraKeys]);
+
+  /** "Show me this moment": scroll to playback, zoom 4× or 16× around the window, highlight lanes, pan the map. */
+  const showWindow = (a: number, b: number, chans: string[]) => {
+    if (!samples) return;
+    const len = Math.max(1, b - a);
+    setZoom(len < (samples.length / 16) * 0.6 ? 16 : 4);
+    const mid = Math.round((a + b) / 2);
+    setPlaying(false);
+    setIdx(mid);
+    setFocus({ channels: chans, range: [a, b] });
+    scroll.current?.scrollTo({ y: Math.max(0, playbackY.current - 12), animated: true });
+    const p = samples[mid];
+    if (p?.lat != null) post({ type: 'cursor', lat: p.lat, lon: p.lon, heading: p.heading ?? 0, trail: [], follow: true });
+  };
+  const idxAt = (t: number) => { if (!samples) return 0; let lo = 0, hi = samples.length - 1; while (lo < hi) { const m = (lo + hi) >> 1; if (samples[m].t < t) lo = m + 1; else hi = m; } return lo; };
+  const showMoment = (ins: EngineerInsight) => showWindow(idxAt(ins.startTimeMs), idxAt(ins.endTimeMs), ins.focusChannels);
 
   const jump = (dir: 1 | -1) => {
     const ev = trip.events.map((e) => e.idx).sort((a, b) => a - b);
@@ -134,7 +168,7 @@ export function TripDetail({ trip, back }: { trip: TripSummary; back: () => void
   const W = width - 32;
   const T = (c: number | null) => (c == null ? '--' : fmt.temp(c, u).toFixed(0));
   return (
-    <ScrollView style={{ flex: 1, backgroundColor: C.bg }} contentContainerStyle={{ paddingBottom: 60 }}>
+    <ScrollView ref={scroll} style={{ flex: 1, backgroundColor: C.bg }} contentContainerStyle={{ paddingBottom: 60 }}>
       <View style={x.top}>
         <Pressable onPress={back} hitSlop={12}><Text style={x.back}>‹ TRIPS</Text></Pressable>
         <Pressable onPress={confirmDelete} hitSlop={12}><Text style={{ color: C.hot, fontFamily: F.label, letterSpacing: 1 }}>DELETE</Text></Pressable>
@@ -144,6 +178,8 @@ export function TripDetail({ trip, back }: { trip: TripSummary; back: () => void
           <View style={{ flex: 1 }}>
             <Text style={x.h1}>{d.toLocaleDateString(undefined, { weekday: 'long', month: 'short', day: 'numeric' }).toUpperCase()}</Text>
             <Text style={x.p}>{d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })} · {(trip.mode ?? 'daily').toUpperCase()} · <Text style={{ color: pushColor(trip.hardScore) }}>{pushLabel(trip.hardScore)}</Text>{trip.short ? ' · ERRAND' : ''}</Text>
+            {trip.weather ? <Text style={[x.p, { color: trip.grip?.lowGrip ? C.accent2 : C.dim, marginTop: 2 }]}>☁ {weatherBadge(trip.weather, u === 'imperial')}{trip.grip?.lowGrip ? ' · LOW GRIP' : ''}</Text>
+              : trip.densityAltFt != null ? <Text style={[x.p, { marginTop: 2 }]}>DA {u === 'imperial' ? `${trip.densityAltFt.toLocaleString()} ft` : `${Math.round(trip.densityAltFt * 0.3048).toLocaleString()} m`}</Text> : null}
           </View>
           <PushRing score={trip.hardScore} size={58} />
         </View>
@@ -201,8 +237,14 @@ export function TripDetail({ trip, back }: { trip: TripSummary; back: () => void
           {nearEvent && <Text style={[x.eventTag, { color: EVENT_COLOR[nearEvent.kind] }]}>● {nearEvent.label}: {pinLabel(nearEvent)}</Text>}
 
           {/* Pane 3: multi-channel graph */}
+          <View onLayout={(e) => { playbackY.current = e.nativeEvent.layout.y; }} />
           <SectionTitle>PLAYBACK · {Math.floor(elapsed / 60)}:{String(Math.floor(elapsed % 60)).padStart(2, '0')}</SectionTitle>
-          <MultiChart samples={samples} channels={channels} from={from} to={to} idx={idx} width={W} onSeek={seek}
+          {focus && (
+            <Pressable onPress={() => setFocus(null)} style={{ alignSelf: 'flex-start', marginBottom: 6 }}>
+              <Text style={{ color: C.accent, fontFamily: F.label, fontSize: 11, letterSpacing: 1 }}>FOCUSED: {focus.channels.join(' · ').toUpperCase()}   ✕ CLEAR</Text>
+            </Pressable>
+          )}
+          <MultiChart samples={samples} channels={channels} from={from} to={to} idx={idx} width={W} onSeek={seek} highlight={focus?.channels} range={focus?.range}
             events={trip.events.map((e) => ({ idx: e.idx, color: EVENT_COLOR[e.kind] }))} />
           <View style={x.controls}>
             <Pressable onPress={() => jump(-1)} style={x.ctl}><Icon name="back" size={16} color={C.text} /></Pressable>
@@ -227,7 +269,7 @@ export function TripDetail({ trip, back }: { trip: TripSummary; back: () => void
             <Text style={{ color: C.faint, fontSize: 10, fontFamily: F.label, flex: 1, textAlign: 'right' }}>Skip buttons jump between peaks</Text>
           </View>
 
-          <DebriefCard trip={trip} />
+          <DebriefCard trip={trip} onShowMoment={showMoment} />
           <SectionTitle>TRIP</SectionTitle>
           <View style={x.grid}>
             <Tile style={x.cell} icon="dist" label="Distance" value={fmt.dist(trip.distanceKm, u).toFixed(1)} unit={fmt.distUnit(u)} />
@@ -240,17 +282,17 @@ export function TripDetail({ trip, back }: { trip: TripSummary; back: () => void
           <SectionTitle>PUSH</SectionTitle>
           <View style={x.grid}>
             <Tile style={x.cell} icon="boost" label="In boost" value={trip.pctBoost.toFixed(0)} unit="% time" />
-            <Tile style={x.cell} icon="peak" label=">75% throttle" value={trip.pctWot.toFixed(0)} unit="% time" />
-            <Tile style={x.cell} icon="boost" label="Peak boost" value={fmt.boost(trip.maxBoost, u).toFixed(1)} unit={fmt.boostUnit(u)} />
-            <Tile style={x.cell} icon="rpm" label="Max RPM" value={Math.round(trip.maxRpm).toLocaleString()} />
+            <Pressable style={x.cell} onPress={() => setHist('throttle')}><Tile style={{ flex: 1 }} icon="peak" label=">75% throttle ›" value={trip.pctWot.toFixed(0)} unit="% time" /></Pressable>
+            <Pressable style={x.cell} onPress={() => setHist('boost')}><Tile style={{ flex: 1 }} icon="boost" label="Peak boost ›" value={fmt.boost(trip.maxBoost, u).toFixed(1)} unit={fmt.boostUnit(u)} /></Pressable>
+            <Pressable style={x.cell} onPress={() => setHist('rpm')}><Tile style={{ flex: 1 }} icon="rpm" label="Max RPM ›" value={Math.round(trip.maxRpm).toLocaleString()} /></Pressable>
             <Tile style={x.cell} icon="g" label="Max lateral" value={trip.maxLatG.toFixed(2)} unit="g" />
             <Tile style={x.cell} icon="g" label="Hardest brake" value={trip.maxBrakeG.toFixed(2)} unit="g" />
           </View>
-          <SectionTitle>VR30DDTT THERMAL PEAKS</SectionTitle>
+          <SectionTitle>VR30DDTT THERMAL PEAKS · TAP FOR TIME IN RANGE</SectionTitle>
           <View style={x.thermal}>
-            <Therm l="OIL" v={T(trip.maxOil)} unit={fmt.tempUnit(u)} c={trip.maxOil == null ? C.faint : trip.maxOil > 130 ? C.hot : trip.maxOil > 115 ? C.accent : C.good} f={(trip.maxOil ?? 0) / 150} />
-            <Therm l="COOLANT" v={T(trip.maxCoolant)} unit={fmt.tempUnit(u)} c={trip.maxCoolant == null ? C.faint : trip.maxCoolant > 108 ? C.hot : trip.maxCoolant > 100 ? C.accent : C.good} f={(trip.maxCoolant ?? 0) / 120} />
-            <Therm l="CHARGE AIR" v={T(trip.maxCat)} unit={fmt.tempUnit(u)} c={trip.maxCat == null ? C.faint : trip.maxCat > 55 ? C.hot : trip.maxCat > 45 ? C.accent : C.accent2} f={(trip.maxCat ?? 0) / 70} />
+            <Therm onPress={() => setHist('oil')} l="OIL" v={T(trip.maxOil)} unit={fmt.tempUnit(u)} c={trip.maxOil == null ? C.faint : trip.maxOil > 130 ? C.hot : trip.maxOil > 115 ? C.accent : C.good} f={(trip.maxOil ?? 0) / 150} />
+            <Therm onPress={() => setHist('coolant')} l="COOLANT" v={T(trip.maxCoolant)} unit={fmt.tempUnit(u)} c={trip.maxCoolant == null ? C.faint : trip.maxCoolant > 108 ? C.hot : trip.maxCoolant > 100 ? C.accent : C.good} f={(trip.maxCoolant ?? 0) / 120} />
+            <Therm onPress={() => setHist('cat')} l="CHARGE AIR" v={T(trip.maxCat)} unit={fmt.tempUnit(u)} c={trip.maxCat == null ? C.faint : trip.maxCat > 55 ? C.hot : trip.maxCat > 45 ? C.accent : C.accent2} f={(trip.maxCat ?? 0) / 70} />
           </View>
           {trip.health && (
             <>
@@ -314,7 +356,7 @@ export function TripDetail({ trip, back }: { trip: TripSummary; back: () => void
             <Pressable key={r.kind} onPress={() => seek(Math.max(0, samples.findIndex((s) => s.t >= r.t)))} style={x.runRow}>
               <Text style={x.runKind}>{r.kind}</Text>
               <Text style={x.runSlope}>{r.slopePct == null ? 'slope ?' : `${r.slopePct > 0 ? '+' : ''}${r.slopePct.toFixed(1)}% slope`}</Text>
-              <Text style={x.runTime}>{r.seconds.toFixed(2)}s{r.trapKmh ? ` @ ${fmt.speed(r.trapKmh, u).toFixed(0)}` : ''}</Text>
+              <Text style={x.runTime}>{r.seconds.toFixed(2)}s{r.trapKmh ? ` @ ${fmt.speed(r.trapKmh, u).toFixed(0)}` : ''}{trip.densityAltFt != null ? <Text style={{ color: C.faint, fontSize: 10 }}>{`  DA ${u === 'imperial' ? trip.densityAltFt.toLocaleString() + ' ft' : Math.round(trip.densityAltFt * 0.3048) + ' m'}`}</Text> : null}</Text>
             </Pressable>
           ))}
           <SectionTitle>EXPORT</SectionTitle>
@@ -324,20 +366,21 @@ export function TripDetail({ trip, back }: { trip: TripSummary; back: () => void
           </View>
         </View>
       )}
+      {samples && <TimeInRange samples={samples} metric={hist} onClose={() => setHist(null)} onJump={(a, b, f) => showWindow(a, b, [f, 'rpm', 'throttle'].filter((k, i, arr) => arr.indexOf(k) === i))} />}
     </ScrollView>
   );
 }
 
-function Therm({ l, v, unit, c, f }: { l: string; v: string; unit: string; c: string; f: number }) {
+function Therm({ l, v, unit, c, f, onPress }: { l: string; v: string; unit: string; c: string; f: number; onPress?: () => void }) {
   const x = useS();
   return (
-    <View style={{ flex: 1 }}>
+    <Pressable style={{ flex: 1 }} onPress={onPress}>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}><Icon name="temp" size={11} color={c} /><Text style={x.gLbl}>{l}</Text></View>
       <Text style={[x.big, { color: c, marginTop: 2 }]}>{v}<Text style={x.gLbl}> {unit}</Text></Text>
       <View style={{ height: 4, borderRadius: 2, backgroundColor: C.panel2, marginTop: 4 }}>
         <View style={{ width: `${Math.max(0, Math.min(1, f)) * 100}%`, height: 4, borderRadius: 2, backgroundColor: c, shadowColor: c, shadowOpacity: 0.9, shadowRadius: 6 }} />
       </View>
-    </View>
+    </Pressable>
   );
 }
 

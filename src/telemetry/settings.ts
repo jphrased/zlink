@@ -30,6 +30,8 @@ export type Settings = {
   haptics: boolean; // phone vibration for shift / rev-match / critical alerts
   voiceCues: boolean; // short spoken cues over the phone/car audio
   watch: boolean; // Wear OS companion (needs the watch app)
+  shiftLeadMs: number; // circuit/drag shift cue fires this early (reaction time)
+  weather: boolean; // fetch Open-Meteo conditions at trip start (sends the rounded start location to open-meteo.com)
   ai: 'cloud' | 'rules' | 'off'; // race-engineer engine: cloud = Claude with your own key (falls back to rules), rules = on-device only
 };
 
@@ -37,7 +39,7 @@ const DEFAULTS: Settings = {
   units: 'imperial', theme: 'night', transmission: 'MT', tireCircM: 2.09, autoRecord: true, flipLateral: false,
   driveMode: 'daily', oilWarmC: 80, oilHotC: 130, coolantHotC: 108, catHotC: 57, tireColdC: 25, tireHotC: 55, stealth: false,
   speedSource: 'rear', iatLocation: 'postIc', opcDelete: false, upgradedHx: false, curbKg: 1604, driverKg: 80, cdA: 0.66, opcRpm: 3500,
-  haptics: true, voiceCues: false, watch: false, ai: 'cloud',
+  haptics: true, voiceCues: false, watch: false, shiftLeadMs: 250, weather: true, ai: 'cloud',
 };
 
 let current: Settings = DEFAULTS;

@@ -37,9 +37,10 @@ export function densityAltitudeFt(baroKpa: number, tempC: number, dewC?: number 
   return 145442.16 * (1 - Math.pow(rho / rho0, 0.234969));
 }
 
-/** SAE J1349 correction factor (multiply measured power). Uses dry-air pressure ≈ baro. */
-export function saeCorrection(baroKpa: number, tempC: number): number {
-  return 1.18 * (99 / baroKpa) * Math.sqrt((tempC + 273.15) / 298) - 0.18;
+/** SAE J1349 correction factor (multiply measured power). Dry-air pressure = baro − water vapour pressure (from dew point, if known). */
+export function saeCorrection(baroKpa: number, tempC: number, dewC?: number | null): number {
+  const pv = dewC != null ? 0.61078 * Math.exp((17.27 * dewC) / (dewC + 237.3)) : 0;
+  return 1.18 * (99 / (baroKpa - pv)) * Math.sqrt((tempC + 273.15) / 298) - 0.18;
 }
 
 // ---------------------------------------------------------------- virtual dyno
@@ -62,7 +63,7 @@ const rotFactor = (overallRatio: number) => 1.04 + 0.0025 * overallRatio * overa
  * Tractive force = m_eff·a + rolling + aero + m·g·sin(slope); power = force × speed.
  * a comes from OBD speed (smoothed over ±3 samples), cross-checked with phone longitudinal G.
  */
-export function findPulls(s: Sample[], set: Settings, baroKpa: number | null, ambientC: number | null): Pull[] {
+export function findPulls(s: Sample[], set: Settings, baroKpa: number | null, ambientC: number | null, dewC: number | null = null): Pull[] {
   if (set.transmission !== 'MT' || s.length < 20) return [];
   const out: Pull[] = [];
   let i = 0;
@@ -73,7 +74,7 @@ export function findPulls(s: Sample[], set: Settings, baroKpa: number | null, am
       while (j + 1 < s.length && s[j + 1].gear === g && s[j + 1].throttle > 85 && s[j + 1].rpm >= s[j].rpm - 50 && s[j + 1].t - s[j].t < 600) j++;
       const secs = (s[j].t - s[i].t) / 1000;
       if (secs >= 1.5 && s[j].rpm - s[i].rpm >= 1500) {
-        const p = analyzePull(s, i, j, g, set, baroKpa, ambientC);
+        const p = analyzePull(s, i, j, g, set, baroKpa, ambientC, dewC);
         if (p) out.push(p);
       }
       i = j + 1;
@@ -82,7 +83,7 @@ export function findPulls(s: Sample[], set: Settings, baroKpa: number | null, am
   return out;
 }
 
-function analyzePull(s: Sample[], a: number, b: number, gear: number, set: Settings, baroKpa: number | null, ambientC: number | null): Pull | null {
+function analyzePull(s: Sample[], a: number, b: number, gear: number, set: Settings, baroKpa: number | null, ambientC: number | null, dewC: number | null): Pull | null {
   const mass = set.curbKg + set.driverKg;
   const overall = MT_RATIOS[gear - 1] * MT_FINAL;
   const mEff = mass * rotFactor(overall);
@@ -116,7 +117,7 @@ function analyzePull(s: Sample[], a: number, b: number, gear: number, set: Setti
     n++;
   }
   if (n < 6) return null;
-  const cf = baroKpa != null && ambientC != null ? saeCorrection(baroKpa, ambientC) : 1;
+  const cf = baroKpa != null && ambientC != null ? saeCorrection(baroKpa, ambientC, dewC) : 1;
   const raw = [...bins.entries()].sort((x, y) => x[0] - y[0]).map(([rpm, e]) => ({ rpm, kw: (e.p / e.n) * cf }));
   // 3-point smoothing
   const curve = raw.map((r, idx) => {

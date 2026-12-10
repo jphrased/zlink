@@ -14,7 +14,7 @@
  */
 import type Anthropic from '@anthropic-ai/sdk';
 import { askWithTools, complete, completeJson, hasApiKey, MODEL, ToolImpl } from './claude';
-import { getDebrief, listDynoRuns, listMods, ModEntry, selectRows, setDebrief, TripSummary } from '../db/trips';
+import { EngineerInsight, getDebrief, getInsights, listDynoRuns, listMods, ModEntry, Moment, selectRows, setDebrief, setInsights, TripSummary } from '../db/trips';
 import { settings } from '../telemetry/settings';
 import { SLOTS } from '../telemetry/derived';
 import { spoolDrift, SpoolRamp } from '../telemetry/virtualDyno';
@@ -37,6 +37,8 @@ export type DebriefInput = {
   runs: { kind: string; seconds: number }[];
   densityAltFt: number | null;
   hr: { max: number; avg: number } | null;
+  weather: { tempC: number; humidityPct: number; surface: string; windKmh: number; densityAltFt: number } | null;
+  grip: { lowGrip: boolean; reason: string | null } | null;
   vsRecent?: { avgPushScore: number; avgRoughShifts: number; trips: number };
 };
 
@@ -66,6 +68,8 @@ export function buildDebriefInput(t: TripSummary, recent: TripSummary[] = []): D
     runs: t.runs.map((r) => ({ kind: r.kind, seconds: Math.round(r.seconds * 100) / 100 })),
     densityAltFt: t.densityAltFt ?? null,
     hr: t.hrMax != null && t.hrAvg != null ? { max: t.hrMax, avg: t.hrAvg } : null,
+    weather: t.weather ? { tempC: r1(t.weather.tempC)!, humidityPct: Math.round(t.weather.humidityPct), surface: t.weather.surface, windKmh: Math.round(t.weather.windKmh), densityAltFt: Math.round(t.weather.densityAltFt) } : null,
+    grip: t.grip ?? null,
     vsRecent: peer.length ? {
       trips: peer.length,
       avgPushScore: Math.round(peer.reduce((a, x) => a + x.hardScore, 0) / peer.length),
@@ -76,7 +80,8 @@ export function buildDebriefInput(t: TripSummary, recent: TripSummary[] = []): D
 
 export const DEBRIEF_SYSTEM = `You are the race engineer for a 2025 Nissan Z Performance (RZ34, 6-speed manual, VR30DDTT 3.0 twin-turbo V6). After each drive you get a JSON summary from the car's telemetry app.
 Write a debrief of 3 to 4 sentences, plain text, no lists, no headings. Cover, in order of what matters most on this drive: shift accuracy (rev-match and clutch), cornering (apex speed, exit), and thermal management (oil, charge-air heat soak, knock). Give one concrete thing to do differently next time.
-Use the driver's units: ${'{UNITS}'}. Speak to the driver as "you". Don't invent numbers that are not in the JSON. If a section has no data, skip it. Treat knock events and heat soak as safety items and mention them first when present.`;
+Use the driver's units: ${'{UNITS}'}. Speak to the driver as "you". Don't invent numbers that are not in the JSON. If a section has no data, skip it. Treat knock events and heat soak as safety items and mention them first when present.
+Use the weather: on a hot or humid day charge-air temperature climbs faster, so judge heat soak against ambient; if grip.lowGrip is true (wet, damp or cold pavement), lower cornering G is the road, not timid driving, so do not criticise it.`;
 
 export function buildDebriefPrompt(input: DebriefInput) {
   const units = settings().units === 'imperial' ? 'mph, °F, lb-ft, psi (convert from the metric JSON)' : 'km/h, °C, Nm, kPa';
@@ -104,6 +109,7 @@ export function rulesDebrief(i: DebriefInput): string {
     const p = i.pulls.reduce((a, b) => (b.peakWhp > a.peakWhp ? b : a));
     out.push(`Best clean pull was in ${p.gear}rd/${p.gear}th gear at about ${p.peakWhp} whp.`.replace(`${p.gear}rd/${p.gear}th`, p.gear === 3 ? '3rd' : '4th'));
   }
+  if (i.grip?.lowGrip && out.length < 4) out.push(`Grip was limited (${i.grip.reason}), so lower cornering G on this drive is expected.`);
   if (out.length < 4) {
     const tip = s.rough > 1 ? 'Next time, blip a little earlier on downshifts so the revs are up before the clutch bites.'
       : i.corners.count && i.corners.slowestExitKmh != null ? 'Next time, focus on getting back to throttle earlier on corner exit.'
@@ -114,26 +120,86 @@ export function rulesDebrief(i: DebriefInput): string {
   return out.slice(0, 4).join(' ');
 }
 
-/** Get (cached) or generate the debrief for a trip. Cloud first when enabled, rules otherwise or on failure. */
-export async function debriefTrip(t: TripSummary, recent: TripSummary[] = [], force = false): Promise<{ text: string; model: string; error?: string }> {
+// ------------------------------------------------------------------- insights ("Show me this moment")
+
+const CAT_ORDER: EngineerInsight['category'][] = ['knock', 'thermal', 'shift', 'boost', 'corner'];
+
+function atDist(m: Moment) {
+  const imp = settings().units === 'imperial';
+  return imp ? `mile ${(m.distKm / 1.609).toFixed(1)}` : `km ${m.distKm.toFixed(1)}`;
+}
+const toInsight = (m: Moment, summary: string): EngineerInsight => ({
+  id: `ins-${m.id}`, category: m.category, summary, startTimeMs: m.startTimeMs, endTimeMs: m.endTimeMs, focusChannels: m.focusChannels, momentId: m.id,
+});
+
+/** On-device insights: the most telling moment in each category, phrased with where it happened. */
+export function rulesInsights(t: TripSummary): EngineerInsight[] {
+  const ms = t.moments ?? [];
+  const imp = settings().units === 'imperial';
+  const sp = (kmh: number) => (imp ? `${Math.round(kmh / 1.609)} mph` : `${Math.round(kmh)} km/h`);
+  const out: EngineerInsight[] = [];
+  const knock = ms.filter((m) => m.category === 'knock').sort((a, b) => (b.value ?? 0) - (a.value ?? 0))[0];
+  if (knock) out.push(toInsight(knock, `Knock Guard saw ${knock.value?.toFixed(1)}° of timing pulled at ${atDist(knock)}. Look at charge-air temp and boost here.`));
+  const soak = ms.find((m) => m.id === 'soak-1');
+  if (soak) out.push(toInsight(soak, `Longest heat-soak stretch: ${Math.round((soak.value ?? 0) / 1000)} s above the line, starting at ${atDist(soak)}.`));
+  const shift = ms.filter((m) => m.category === 'shift').sort((a, b) => (b.value ?? 0) - (a.value ?? 0))[0];
+  if (shift) {
+    const sh = t.shifts?.[Number(shift.id.split('-')[1])];
+    out.push(toInsight(shift, sh ? `Your ${sh.from}→${sh.to} at ${atDist(shift)} was ${Math.round(sh.mismatchPct)}% off the rev-match target${sh.slip ? ', with clutch slip' : ''}.` : shift.label));
+  }
+  const br = ms.filter((m) => m.id.startsWith('br-')).sort((a, b) => (b.value ?? 0) - (a.value ?? 0))[0];
+  if (br) { const b = t.boostRetention?.[Number(br.id.split('-')[1])]; if (b) out.push(toInsight(br, `Your ${b.from}→${b.to} upshift at ${atDist(br)} took ${b.ms} ms to recover full boost.`)); }
+  const corners = ms.filter((m) => m.id.startsWith('corner-'));
+  if (corners.length) {
+    const best = corners.reduce((a, b) => ((b.value ?? 0) > (a.value ?? 0) ? b : a));
+    const c = t.corners?.find((x) => `corner-${x.n}` === best.id);
+    if (c) out.push(toInsight(best, `Best grip at bend ${c.n} (${atDist(best)}): ${c.apexG.toFixed(2)} g at ${sp(c.apexKmh)}, out at ${sp(c.exitKmh)}.${t.grip?.lowGrip ? ` (${t.grip.reason})` : ''}`));
+  }
+  return out.sort((a, b) => CAT_ORDER.indexOf(a.category) - CAT_ORDER.indexOf(b.category)).slice(0, 5);
+}
+
+const INSIGHT_SCHEMA = {
+  type: 'object', additionalProperties: false, required: ['debrief', 'insights'],
+  properties: {
+    debrief: { type: 'string' },
+    insights: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['momentId', 'summary'],
+      properties: { momentId: { type: 'string' }, summary: { type: 'string' } } } },
+  },
+};
+
+const INSIGHT_SYSTEM_EXTRA = `
+Also return up to 5 insights. Each insight is one sentence about ONE moment from the moments list, cited by its momentId. Say where it happened using the moment's distance (e.g. "at mile 4.2" or "at km 6.8" in the driver's units). Only use numbers from that moment's label or the trip JSON. Order by importance: knock and heat first.
+Return JSON: { "debrief": "<the 3-4 sentence debrief>", "insights": [{ "momentId": "...", "summary": "..." }] }.`;
+
+/**
+ * Get (cached) or generate the debrief paragraph and the insight cards for a trip.
+ * Cloud: one Claude call returns both; times always come from the trip's own moments.
+ * Fallback: on-device rules.
+ */
+export async function debriefTrip(t: TripSummary, recent: TripSummary[] = [], force = false): Promise<{ text: string; insights: EngineerInsight[]; model: string; error?: string }> {
   if (!force) {
-    const c = await getDebrief(t.id);
-    if (c) return c;
+    const [c, ins] = await Promise.all([getDebrief(t.id), getInsights(t.id)]);
+    if (c) return { ...c, insights: ins?.insights ?? rulesInsights(t) };
   }
   const input = buildDebriefInput(t, recent);
-  let text: string, model = 'rules', error: string | undefined;
+  let text: string, insights: EngineerInsight[], model = 'rules', error: string | undefined;
   if (settings().ai === 'cloud' && (await hasApiKey())) {
     try {
       const p = buildDebriefPrompt(input);
-      text = await complete(p.system, p.user, { effort: 'low', maxTokens: 1500 });
+      const moments = (t.moments ?? []).map((m) => ({ id: m.id, category: m.category, label: m.label, distKm: m.distKm }));
+      const r = await completeJson<{ debrief: string; insights: { momentId: string; summary: string }[] }>(
+        p.system + INSIGHT_SYSTEM_EXTRA, `${p.user}\nMoments:\n${JSON.stringify(moments)}`, INSIGHT_SCHEMA, 'low');
+      const byId = new Map((t.moments ?? []).map((m) => [m.id, m]));
+      text = r.debrief.trim();
+      insights = r.insights.filter((x) => byId.has(x.momentId)).slice(0, 5).map((x) => toInsight(byId.get(x.momentId)!, x.summary.trim()));
       model = MODEL;
     } catch (e) {
       error = e instanceof Error ? e.message : String(e);
-      text = rulesDebrief(input);
+      text = rulesDebrief(input); insights = rulesInsights(t);
     }
-  } else text = rulesDebrief(input);
-  if (settings().ai !== 'off') await setDebrief(t.id, text, model);
-  return { text, model, error };
+  } else { text = rulesDebrief(input); insights = rulesInsights(t); }
+  if (settings().ai !== 'off') { await setDebrief(t.id, text, model); await setInsights(t.id, insights, model); }
+  return { text, insights, model, error };
 }
 
 /** 10-second spoken recap at the end of a drive (voice engineer). */

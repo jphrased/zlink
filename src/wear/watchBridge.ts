@@ -27,16 +27,23 @@ export const PATHS = {
   hello: '/zlink/hello', // watch → phone on launch: { version }
 } as const;
 
-/** Vibration patterns: alternating [off, on, off, on…] in ms, as Android's VibrationEffect.createWaveform expects. */
-export const PATTERNS: Record<'shift' | 'heat' | 'critical' | 'revMatch' | 'soft', number[]> = {
-  shift: [0, 60, 80, 60], // double tap
-  heat: [0, 90, 90, 90, 90, 90], // triple pulse
-  critical: [0, 1200], // continuous buzz (knock / oil pressure)
-  revMatch: [0, 40], // single tick: blip landed in the window
-  soft: [0, 30],
+/**
+ * Vibration patterns for VibrationEffect.createWaveform(timings, amplitudes, -1):
+ * timings alternate off/on in ms; amplitudes 0–255 per segment (0 = off). Watches without
+ * amplitude control fall back to on/off.
+ */
+export type Pattern = { timings: number[]; amplitudes: number[] };
+export const PATTERNS: Record<'single' | 'double' | 'triple' | 'heat' | 'critical' | 'revMatch' | 'soft', Pattern> = {
+  single: { timings: [0, 35], amplitudes: [0, 190] }, // daily: one crisp tap at your sweet spot
+  double: { timings: [0, 70, 90, 70], amplitudes: [0, 230, 0, 230] }, // sport: firm double pulse
+  triple: { timings: [0, 60, 45, 60, 45, 60], amplitudes: [0, 255, 0, 255, 0, 255] }, // race: urgent triple burst
+  heat: { timings: [0, 90, 90, 90, 90, 90], amplitudes: [0, 140, 0, 140, 0, 140] }, // heat soak: soft triple pulse
+  critical: { timings: [0, 1200], amplitudes: [0, 255] }, // knock / oil pressure: continuous buzz
+  revMatch: { timings: [0, 40], amplitudes: [0, 160] }, // blip landed in the window
+  soft: { timings: [0, 30], amplitudes: [0, 90] },
 };
 const PATTERN_FOR: Record<CueKind, keyof typeof PATTERNS> = {
-  shift: 'shift', heatSoak: 'heat', knock: 'critical', oilPressure: 'critical', revMatch: 'soft', revMatchHit: 'revMatch', reconnect: 'soft',
+  shift: 'double', shiftDaily: 'single', shiftSport: 'double', shiftRace: 'triple', heatSoak: 'heat', knock: 'critical', oilPressure: 'critical', revMatch: 'soft', revMatchHit: 'revMatch', reconnect: 'soft',
 };
 
 type NativeWear = {
@@ -61,7 +68,7 @@ function send(path: string, body: object) {
 /** Wrist haptic for a cue. Throttling and priority are handled by the cue dispatcher. */
 export function watchCue(kind: CueKind) {
   const p = PATTERN_FOR[kind];
-  send(PATHS.cue, { kind, pattern: PATTERNS[p] });
+  send(PATHS.cue, { kind, ...PATTERNS[p] });
 }
 
 let lastTile = 0;

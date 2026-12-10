@@ -4,7 +4,7 @@ import { Button, Chips, SectionTitle } from '../ui/components';
 import { C, F, themed } from '../ui/theme';
 import { setSettings, useSettings } from '../telemetry/settings';
 import { getApiKey, setApiKey } from '../ai/claude';
-import { addMod, deleteMod, listMods, ModEntry } from '../db/trips';
+import { addMod, deleteMod, listMods, loadHabits, ModEntry } from '../db/trips';
 import { initWatch, watchAvailable } from '../wear/watchBridge';
 
 /** Garage → Advanced: PID verification flags, vehicle setup, cues, watch. */
@@ -12,6 +12,8 @@ export function AdvancedSection() {
   const set = useSettings();
   const g = useS();
   const [watchOk, setWatchOk] = useState(watchAvailable());
+  const [habitTrips, setHabitTrips] = useState<number | null>(null);
+  useEffect(() => { loadHabits().then((h) => setHabitTrips(h.trips)).catch(() => undefined); }, []);
   const imp = set.units === 'imperial';
   const kg = (k: number) => (imp ? `${Math.round(k * 2.20462)} lb` : `${k} kg`);
   return (
@@ -37,6 +39,23 @@ export function AdvancedSection() {
           <Step onMinus={() => setSettings({ driverKg: Math.max(40, set.driverKg - 5) })} onPlus={() => setSettings({ driverKg: set.driverKg + 5 })} />
         </Row>
         <Text style={g.hint}>Weights feed the virtual dyno. 1% of weight is about 1% of horsepower.</Text>
+      </View>
+
+      <SectionTitle>SHIFT COACH</SectionTitle>
+      <View style={g.card}>
+        <Text style={g.row}>Daily: {habitTrips == null ? '…' : habitTrips >= 5 ? 'learned your shift habits' : `learning your shift habits (${habitTrips}/5 trips)`}</Text>
+        <Text style={g.hint}>Daily taps once at your own usual upshift for that throttle and hill. Backroad double-pulses at the torque handoff, never mid-corner. Circuit and Drag triple-burst just before the ideal shift point, early by your reaction time.</Text>
+        <Row label={`Reaction lead (Circuit / Drag) · ${set.shiftLeadMs} ms`}>
+          <Step onMinus={() => setSettings({ shiftLeadMs: Math.max(0, set.shiftLeadMs - 25) })} onPlus={() => setSettings({ shiftLeadMs: Math.min(600, set.shiftLeadMs + 25) })} />
+        </Row>
+      </View>
+
+      <SectionTitle>WEATHER</SectionTitle>
+      <View style={g.card}>
+        <Row label="Fetch weather at trip start (Open-Meteo)">
+          <Switch value={set.weather} onValueChange={(x) => setSettings({ weather: x })} trackColor={{ true: C.accent }} />
+        </Row>
+        <Text style={g.hint}>Sends the trip's start location, rounded to about 1 km, to open-meteo.com once per trip. Nothing else leaves the phone. Used for humidity-corrected density altitude, dyno correction, heat-soak context and wet/cold grip notes.</Text>
       </View>
 
       <SectionTitle>CUES & WATCH</SectionTitle>

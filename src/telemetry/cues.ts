@@ -10,11 +10,11 @@ import * as Speech from 'expo-speech';
 import { settings } from './settings';
 import { watchCue } from '../wear/watchBridge';
 
-export type CueKind = 'shift' | 'revMatch' | 'revMatchHit' | 'heatSoak' | 'knock' | 'oilPressure' | 'reconnect';
+export type CueKind = 'shift' | 'shiftDaily' | 'shiftSport' | 'shiftRace' | 'revMatch' | 'revMatchHit' | 'heatSoak' | 'knock' | 'oilPressure' | 'reconnect';
 
-const PRIORITY: Record<CueKind, number> = { oilPressure: 5, knock: 5, heatSoak: 3, reconnect: 2, shift: 2, revMatch: 1, revMatchHit: 1 };
-const COOLDOWN_MS: Record<CueKind, number> = { oilPressure: 5000, knock: 4000, heatSoak: 60000, reconnect: 10000, shift: 1500, revMatch: 2500, revMatchHit: 2500 };
-const WORDS: Partial<Record<CueKind, string>> = { shift: 'Shift', knock: 'Knock', oilPressure: 'Oil pressure', heatSoak: 'Heat soak' };
+const PRIORITY: Record<CueKind, number> = { oilPressure: 5, knock: 5, heatSoak: 3, reconnect: 2, shift: 2, shiftDaily: 2, shiftSport: 2, shiftRace: 4, revMatch: 1, revMatchHit: 1 };
+const COOLDOWN_MS: Record<CueKind, number> = { oilPressure: 5000, knock: 4000, heatSoak: 60000, reconnect: 10000, shift: 1500, shiftDaily: 1500, shiftSport: 1200, shiftRace: 800, revMatch: 2500, revMatchHit: 2500 };
+const WORDS: Partial<Record<CueKind, string>> = { shift: 'Shift', shiftSport: 'Shift', shiftRace: 'Shift', knock: 'Knock', oilPressure: 'Oil pressure', heatSoak: 'Heat soak' };
 
 const last = new Map<CueKind, number>();
 let busyUntil = 0, busyPriority = 0;
@@ -30,7 +30,9 @@ export function cue(kind: CueKind, now = Date.now()) {
   if (set.haptics) {
     if (pr >= 5) Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error).catch(() => undefined);
     else if (kind === 'heatSoak' || kind === 'reconnect') Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning).catch(() => undefined);
-    else if (kind === 'shift') Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Heavy).catch(() => undefined);
+    else if (kind === 'shiftRace') Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error).catch(() => undefined);
+    else if (kind === 'shift' || kind === 'shiftSport') Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Heavy).catch(() => undefined);
+    else if (kind === 'shiftDaily') Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => undefined);
     else if (kind === 'revMatchHit') Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => undefined);
     else Haptics.selectionAsync().catch(() => undefined);
   }

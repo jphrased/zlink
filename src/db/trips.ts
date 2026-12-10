@@ -4,6 +4,7 @@ import { bestRuns, findRuns, RunResult } from '../telemetry/runs';
 import { Corner, findCorners } from '../telemetry/corners';
 import { ShiftTracker } from '../telemetry/derived';
 import { settings } from '../telemetry/settings';
+import type { HabitCell } from '../telemetry/shiftCoach';
 import { boostRetention, BoostRetention, densityAltitudeFt, findPulls, Pull, spoolRamp, SpoolRamp } from '../telemetry/virtualDyno';
 
 export type ShiftLog = { idx: number; from: number; to: number; quality: 'smooth' | 'ok' | 'rough'; mismatchPct: number; slip: boolean; ms?: number };
@@ -50,7 +51,43 @@ export type TripSummary = {
   ambientC?: number | null;
   densityAltFt?: number | null;
   hrMax?: number | null; hrAvg?: number | null; // from the watch
+  // added in v0.6
+  moments?: Moment[]; // verifiable, time-stamped moments the race engineer can cite
+  weather?: Weather | null; // Open-Meteo at trip start
+  grip?: GripContext;
 };
+
+export type FocusChannel = 'rpm' | 'boost' | 'speed' | 'throttle' | 'gLat' | 'cat' | 'oil';
+/** A time window in the trip worth looking at. Insights cite moments by id; times come from here, never from the model. */
+export type Moment = {
+  id: string; // 'shift-3', 'br-1', 'corner-5', 'knock-1', 'soak-1', 'pull-2', 'ev-hardBrake'
+  category: 'shift' | 'corner' | 'thermal' | 'boost' | 'knock';
+  label: string; // factual, metric
+  startTimeMs: number; endTimeMs: number; // epoch ms
+  startIdx: number; endIdx: number;
+  distKm: number; // distance into the trip
+  focusChannels: FocusChannel[];
+  value?: number;
+};
+/** Race-engineer insight (v0.6 schema). Rendered as a card with a "Show me this moment" pill. */
+export interface EngineerInsight {
+  id: string;
+  category: 'shift' | 'corner' | 'thermal' | 'boost' | 'knock';
+  summary: string;
+  startTimeMs: number;
+  endTimeMs: number;
+  focusChannels: FocusChannel[];
+  momentId?: string;
+}
+export type Weather = {
+  fetchedAt: number; source: 'open-meteo';
+  tempC: number; humidityPct: number; pressureHpa: number; // surface pressure
+  windKmh: number; windDirDeg: number;
+  precipMm: number; precip3hMm: number; weatherCode: number;
+  surface: 'dry' | 'damp' | 'wet';
+  dewC: number; densityAltFt: number;
+};
+export type GripContext = { lowGrip: boolean; reason: string | null };
 
 /** Mod / fuel / setup change log. Stamped onto trend charts and used by the drift analyzer. */
 export type ModEntry = {
@@ -118,6 +155,16 @@ const MIGRATIONS: string[] = [
     density_altitude REAL, corrected INTEGER DEFAULT 1, curve TEXT
   );
   `,
+  // v2 (ZLink v0.6): weather, structured insights, learned shift habits
+  `
+  ALTER TABLE trips ADD COLUMN weather_json TEXT;
+  ALTER TABLE trips ADD COLUMN ai_insights TEXT;
+  CREATE TABLE IF NOT EXISTS shift_habits (
+    key TEXT PRIMARY KEY, gear INTEGER NOT NULL, thr_bucket INTEGER NOT NULL, grade_bucket INTEGER NOT NULL,
+    n INTEGER NOT NULL, mean_rpm REAL NOT NULL, m2 REAL NOT NULL, updated_at INTEGER NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS app_meta (key TEXT PRIMARY KEY, value TEXT);
+  `,
 ];
 
 async function migrate(d: SQLite.SQLiteDatabase) {
@@ -168,6 +215,18 @@ export async function finishTrip(tripId: number, endedAt: number, mode: string) 
   if (samples.length < 10) { await deleteTrip(tripId); return null; }
   const summary = summarize(tripId, samples, mode);
   const d = await db();
+  const w = await d.getFirstAsync<{ weather_json: string | null }>('SELECT weather_json FROM trips WHERE id = ?', tripId);
+  if (w?.weather_json) {
+    summary.weather = JSON.parse(w.weather_json) as Weather;
+    summary.densityAltFt = Math.round(summary.weather.densityAltFt);
+    summary.grip = gripContext(summary.weather, summary.ambientC ?? null);
+    // humidity-aware SAE correction for the dyno (car baro/ambient preferred, weather fills gaps)
+    const wx = summary.weather;
+    const baros = samples.map((x) => x.v.baro).filter((x): x is number => x != null).sort((p, q) => p - q);
+    const baro = baros.length ? baros[baros.length >> 1] : wx.pressureHpa / 10;
+    summary.pulls = findPulls(samples, settings(), baro, summary.ambientC ?? wx.tempC, wx.dewC);
+    summary.moments = buildMoments(samples, summary);
+  }
   const bio = await d.getAllAsync<{ hr: number }>('SELECT hr FROM biometrics WHERE trip_id = ?', tripId);
   if (bio.length) { summary.hrMax = Math.max(...bio.map((b) => b.hr)); summary.hrAvg = Math.round(bio.reduce((a, b) => a + b.hr, 0) / bio.length); }
   await d.runAsync('UPDATE trips SET ended_at = ?, short = ?, summary = ?, density_altitude = ? WHERE id = ?', endedAt, summary.short ? 1 : 0, JSON.stringify(summary), summary.densityAltFt ?? null, tripId);
@@ -178,6 +237,45 @@ export async function finishTrip(tripId: number, endedAt: number, mode: string) 
     );
   }
   return summary;
+}
+
+/** Wet, damp or cold pavement: lower G is the road, not timid driving. */
+export function gripContext(w: Weather | null | undefined, ambientC: number | null): GripContext {
+  const t = w?.tempC ?? ambientC;
+  if (w?.surface === 'wet') return { lowGrip: true, reason: 'wet road' };
+  if (w?.surface === 'damp') return { lowGrip: true, reason: 'damp road' };
+  if (t != null && t < 10) return { lowGrip: true, reason: `cold pavement (${Math.round(t)}°C)` };
+  return { lowGrip: false, reason: null };
+}
+
+// ---- v0.6 ----
+export async function setTripWeather(tripId: number, w: Weather) {
+  await (await db()).runAsync('UPDATE trips SET weather_json = ? WHERE id = ?', JSON.stringify(w), tripId);
+}
+export async function getInsights(tripId: number): Promise<{ insights: EngineerInsight[]; model: string } | null> {
+  const r = await (await db()).getFirstAsync<{ ai_insights: string | null; ai_model: string | null }>('SELECT ai_insights, ai_model FROM trips WHERE id = ?', tripId);
+  return r?.ai_insights ? { insights: JSON.parse(r.ai_insights), model: r.ai_model ?? '' } : null;
+}
+export async function setInsights(tripId: number, insights: EngineerInsight[], model: string) {
+  await (await db()).runAsync('UPDATE trips SET ai_insights = ?, ai_model = ? WHERE id = ?', JSON.stringify(insights), model, tripId);
+}
+export async function loadHabits(): Promise<{ cells: HabitCell[]; trips: number }> {
+  const d = await db();
+  const rows = await d.getAllAsync<any>('SELECT * FROM shift_habits');
+  const t = await d.getFirstAsync<{ value: string }>("SELECT value FROM app_meta WHERE key = 'habit_trips'");
+  return {
+    cells: rows.map((r) => ({ key: r.key, gear: r.gear, thr: r.thr_bucket, grade: r.grade_bucket, n: r.n, mean: r.mean_rpm, m2: r.m2, updatedAt: r.updated_at })),
+    trips: t ? Number(t.value) : 0,
+  };
+}
+export async function saveHabits(cells: HabitCell[], trips: number) {
+  const d = await db();
+  await d.withTransactionAsync(async () => {
+    for (const c of cells) {
+      await d.runAsync('INSERT OR REPLACE INTO shift_habits (key, gear, thr_bucket, grade_bucket, n, mean_rpm, m2, updated_at) VALUES (?,?,?,?,?,?,?,?)', c.key, c.gear, c.thr, c.grade, c.n, c.mean, c.m2, c.updatedAt);
+    }
+    await d.runAsync("INSERT OR REPLACE INTO app_meta (key, value) VALUES ('habit_trips', ?)", String(trips));
+  });
 }
 
 // ---- v0.5 tables ----
@@ -290,7 +388,7 @@ export function summarize(id: number, s: Sample[], mode = 'daily'): TripSummary 
     ev('peakLateral', 'Peak cornering', at.lat, best.lat),
     ev('hardPull', 'Hardest pull', at.pull, best.pull),
   ].sort((a, b) => a.idx - b.idx) : [];
-  return {
+  const out: TripSummary = {
     id, startedAt: start, endedAt: end, mode, distanceKm: dist, maxSpeed: Math.max(0, best.speed), avgSpeed: dist / hours, maxRpm,
     maxBoost: Math.max(0, best.boost), maxG, maxLatG: Math.max(0, best.lat), maxBrakeG: Math.max(0, best.brake), maxAccelG: Math.max(0, best.pull),
     elevGainM: gain, elevLossM: loss, pctBoost: totalT ? (boostT / totalT) * 100 : 0, pctWot: totalT ? (wotT / totalT) * 100 : 0,
@@ -300,8 +398,60 @@ export function summarize(id: number, s: Sample[], mode = 'daily'): TripSummary 
     shifts: shiftLog(s, mode), corners: findCorners(s), health: health(s),
     pulls: findPulls(s, settings(), baro, ambientC), boostRetention: boostRetention(s), spool: spoolRamp(s), crankMinV, ambientC,
     densityAltFt: baro != null && ambientC != null ? Math.round(densityAltitudeFt(baro, ambientC)) : null,
+    grip: gripContext(null, ambientC),
     short: dist < 0.8047 || end - start < 120000, samples: s.length, events, runs: bestRuns(findRuns(s)),
   };
+  out.moments = buildMoments(s, out);
+  return out;
+}
+
+/** Time-stamped moments from the trip's own analysis (shifts, boost recovery, corners, knock, heat soak, pulls, peaks). */
+export function buildMoments(s: Sample[], t: TripSummary): Moment[] {
+  if (!s.length) return [];
+  const cum: number[] = [0];
+  for (let i = 1; i < s.length; i++) {
+    const dt = (s[i].t - s[i - 1].t) / 1000;
+    cum.push(cum[i - 1] + (dt > 0 && dt < 5 ? (((s[i].speed + s[i - 1].speed) / 2) * dt) / 3600 : 0));
+  }
+  const clamp = (i: number) => Math.max(0, Math.min(s.length - 1, i));
+  const byTime = (i: number, ms: number) => { let j = i; const t0 = s[i].t; if (ms >= 0) { while (j < s.length - 1 && s[j].t - t0 < ms) j++; } else { while (j > 0 && t0 - s[j].t < -ms) j--; } return j; };
+  const mk = (id: string, category: Moment['category'], label: string, a: number, b: number, focusChannels: FocusChannel[], value?: number): Moment => {
+    a = clamp(a); b = clamp(Math.max(a, b));
+    return { id, category, label, startIdx: a, endIdx: b, startTimeMs: s[a].t, endTimeMs: s[b].t, distKm: Math.round(cum[a] * 100) / 100, focusChannels, value };
+  };
+  const m: Moment[] = [];
+  (t.shifts ?? []).forEach((x, k) => {
+    if (x.quality === 'smooth') return;
+    m.push(mk(`shift-${k}`, 'shift', `${x.from}→${x.to} ${x.quality}${x.slip ? ' (clutch slip)' : ''}, ${x.mismatchPct}% off rev-match`, byTime(x.idx, -1500), byTime(x.idx, 800), ['rpm', 'throttle', 'speed'], x.mismatchPct));
+  });
+  (t.boostRetention ?? []).forEach((x, k) => m.push(mk(`br-${k}`, 'boost', `${x.from}→${x.to} upshift: ${x.ms} ms to recover 90% boost, dipped ${Math.round(x.dipKpa)} kPa`, byTime(x.idx, -500), byTime(x.idx, x.ms + 500), ['boost', 'rpm', 'throttle'], x.ms)));
+  (t.corners ?? []).forEach((c) => m.push(mk(`corner-${c.n}`, 'corner', `Bend ${c.n} (${c.dir}): entry ${Math.round(c.entryKmh)}, apex ${Math.round(c.apexKmh)}, exit ${Math.round(c.exitKmh)} km/h, ${c.apexG.toFixed(2)} g`, c.startIdx, c.endIdx, ['gLat', 'speed', 'throttle'], c.apexG)));
+  // knock segments
+  let k0 = -1, kn = 0, kmax = 0;
+  for (let i = 0; i <= s.length; i++) {
+    const on = i < s.length && (s[i].v.knockRet ?? 0) >= 2;
+    if (on) { if (k0 < 0) { k0 = i; kmax = 0; } kmax = Math.max(kmax, s[i].v.knockRet); }
+    else if (k0 >= 0) { m.push(mk(`knock-${kn++}`, 'knock', `Timing pulled ${kmax.toFixed(1)}° at ${Math.round(s[k0].rpm)} rpm, ${Math.round(s[k0].boost)} kPa boost`, byTime(k0, -2000), byTime(i - 1, 1500), ['rpm', 'boost', 'cat'], kmax)); k0 = -1; }
+  }
+  // longest heat-soak excursion
+  const ex = longestRun(s, (x) => (x.v.cact ?? x.v.iat ?? -99) > settings().catHotC);
+  if (ex && ex.ms > 5000) m.push(mk('soak-1', 'thermal', `Charge air above ${settings().catHotC}°C for ${Math.round(ex.ms / 1000)} s (peak ${Math.round(Math.max(...s.slice(ex.a, ex.b + 1).map((x) => x.v.cact ?? x.v.iat ?? 0)))}°C)`, ex.a, ex.b, ['cat', 'boost', 'throttle'], ex.ms));
+  (t.pulls ?? []).forEach((p, k) => m.push(mk(`pull-${k}`, 'boost', `${p.gear === 3 ? '3rd' : '4th'}-gear pull ${p.rpmFrom}–${p.rpmTo} rpm: ~${p.peakWhp} whp`, p.startIdx, p.endIdx, ['rpm', 'boost', 'throttle'], p.peakWhp)));
+  t.events.filter((e) => e.kind === 'hardBrake' || e.kind === 'peakLateral').forEach((e) => m.push(mk(`ev-${e.kind}`, 'corner', `${e.label}: ${e.value.toFixed(2)} g`, byTime(e.idx, -2000), byTime(e.idx, 1500), e.kind === 'hardBrake' ? ['speed', 'throttle', 'rpm'] : ['gLat', 'speed', 'throttle'], e.value)));
+  return m.slice(0, 60);
+}
+
+/** Longest gap-safe run where pred holds (intervals over 500 ms break the run). */
+function longestRun(s: Sample[], pred: (x: Sample) => boolean): { a: number; b: number; ms: number } | null {
+  let best: { a: number; b: number; ms: number } | null = null, a = -1, ms = 0;
+  for (let i = 0; i < s.length; i++) {
+    const dt = i ? s[i].t - s[i - 1].t : 0;
+    if (pred(s[i]) && a >= 0 && dt <= 500) { ms += dt; }
+    else if (pred(s[i])) { a = i; ms = 0; }
+    else a = -1;
+    if (a >= 0 && (!best || ms > best.ms)) best = { a, b: i, ms };
+  }
+  return best;
 }
 
 /** Push score 0..100: blends average intensity with the 90th percentile so short bursts still count. */

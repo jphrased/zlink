@@ -1,17 +1,19 @@
 import React, { useEffect, useState } from 'react';
-import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 import Svg, { Path, Line, Text as SvgText } from 'react-native-svg';
-import { listTrips, TripSummary } from '../db/trips';
+import { EngineerInsight, listTrips, TripSummary } from '../db/trips';
 import { debriefTrip } from '../ai/raceEngineer';
 import { useSettings } from '../telemetry/settings';
 import { SectionTitle } from '../ui/components';
 import { C, F, RADIUS, themed } from '../ui/theme';
 
 /** Race-engineer debrief (cached in trips.ai_debrief; generated on first open if missing). */
-export function DebriefCard({ trip }: { trip: TripSummary }) {
+const CAT_COLOR: Record<EngineerInsight['category'], string> = { knock: '#8B5CF6', thermal: '#FF7A1A', shift: '#F5B800', boost: '#00E5FF', corner: '#10B981' };
+
+export function DebriefCard({ trip, onShowMoment }: { trip: TripSummary; onShowMoment?: (i: EngineerInsight) => void }) {
   const set = useSettings();
   const x = useS();
-  const [d, setD] = useState<{ text: string; model: string; error?: string } | null>(null);
+  const [d, setD] = useState<{ text: string; insights: EngineerInsight[]; model: string; error?: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const run = (force = false) => {
     setBusy(true);
@@ -29,6 +31,17 @@ export function DebriefCard({ trip }: { trip: TripSummary }) {
           {set.ai === 'cloud' && <Text style={x.link} onPress={() => run(true)}>{busy ? '…' : 'REGENERATE'}</Text>}
         </View>
       </View>
+      {(d?.insights ?? []).map((ins) => (
+        <View key={ins.id} style={[x.ins, { borderLeftColor: CAT_COLOR[ins.category] }]}>
+          <Text style={[x.insCat, { color: CAT_COLOR[ins.category] }]}>{ins.category.toUpperCase()}</Text>
+          <Text style={x.insT}>{ins.summary}</Text>
+          {onShowMoment && (
+            <Pressable onPress={() => onShowMoment(ins)} style={x.pill} hitSlop={6}>
+              <Text style={x.pillT}>Show me this moment →</Text>
+            </Pressable>
+          )}
+        </View>
+      ))}
     </>
   );
 }
@@ -92,4 +105,9 @@ const useS = themed(() => StyleSheet.create({
   hint: { color: C.faint, fontSize: 12, lineHeight: 17, marginTop: 6 },
   label: { color: C.dim, fontFamily: F.label, fontSize: 11, letterSpacing: 1, marginBottom: 4 },
   row: { color: C.text, fontFamily: F.mono, fontSize: 13, paddingVertical: 2 },
+  ins: { backgroundColor: C.panel, borderRadius: RADIUS, borderWidth: 1, borderColor: C.line, borderLeftWidth: 3, padding: 12, marginTop: 8 },
+  insCat: { fontFamily: F.label, fontSize: 10, letterSpacing: 1.5 },
+  insT: { color: C.text, fontSize: 14, lineHeight: 20, marginTop: 4 },
+  pill: { alignSelf: 'flex-start', marginTop: 8, paddingHorizontal: 12, paddingVertical: 6, borderRadius: 999, backgroundColor: 'rgba(245,184,0,0.12)', borderWidth: 1, borderColor: C.accent },
+  pillT: { color: C.accent, fontFamily: F.label, fontSize: 12, letterSpacing: 0.5 },
 }));

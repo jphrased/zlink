@@ -10,10 +10,13 @@ export type Channel = { key: string; label: string; color: string; get: (s: Samp
  * Stacked multi-channel graph with a shared time cursor (RaceChrono style).
  * Shows samples [from, to); drag anywhere to scrub.
  */
-export function MultiChart({ samples, channels, from, to, idx, width, laneH = 54, onSeek, events }: {
+export function MultiChart({ samples, channels, from, to, idx, width, laneH = 54, onSeek, events, highlight, range }: {
   samples: Sample[]; channels: Channel[]; from: number; to: number; idx: number; width: number; laneH?: number;
   onSeek: (i: number) => void; events?: { idx: number; color: string }[];
+  /** "Show me this moment": lanes to emphasise (others dim) and the sample range to shade */
+  highlight?: string[] | null; range?: [number, number] | null;
 }) {
+  const dim = (key: string) => (highlight?.length && !highlight.includes(key) ? 0.28 : 1);
   const H = laneH * channels.length;
   const span = Math.max(2, to - from);
   const lanes = useMemo(() => {
@@ -60,11 +63,15 @@ export function MultiChart({ samples, channels, from, to, idx, width, laneH = 54
           ))}
         </Defs>
         {heatBar.map((b, i) => <Rect key={i} x={b.x} y={0} width={3} height={4} fill={b.c} />)}
+        {range && range[1] >= from && range[0] < to && (() => {
+          const x0 = Math.max(0, ((range[0] - from) / (span - 1)) * width), x1 = Math.min(width, ((range[1] - from) / (span - 1)) * width);
+          return <Rect x={x0} y={4} width={Math.max(2, x1 - x0)} height={H + 2} fill={C.accent} fillOpacity={0.1} stroke={C.accent} strokeOpacity={0.5} strokeDasharray="3 3" />;
+        })()}
         {channels.map((ch, k) => (
           <React.Fragment key={ch.key}>
             {k > 0 && <Line x1={0} x2={width} y1={6 + k * laneH} y2={6 + k * laneH} stroke={C.line} />}
-            <Path d={lanes[k].area} fill={`url(#f_${ch.key})`} transform={`translate(0 ${6 + k * laneH})`} />
-            <Polyline points={lanes[k].line} stroke={ch.color} strokeWidth={1.6} fill="none" transform={`translate(0 ${6 + k * laneH})`} />
+            <Path d={lanes[k].area} fill={`url(#f_${ch.key})`} opacity={dim(ch.key)} transform={`translate(0 ${6 + k * laneH})`} />
+            <Polyline points={lanes[k].line} stroke={ch.color} strokeWidth={highlight?.includes(ch.key) ? 2.4 : 1.6} opacity={dim(ch.key)} fill="none" transform={`translate(0 ${6 + k * laneH})`} />
           </React.Fragment>
         ))}
         {events?.filter((e) => e.idx >= from && e.idx < to).map((e, i) => {
