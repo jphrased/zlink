@@ -607,3 +607,12 @@ export async function setDtcNote(code: string, note: string) { await (await db()
 
 /** Confirm / dismiss a wrist-vs-OBD shift disagreement (used to tune the wrist thresholds). */
 export async function setEventReview(id: number, review: 'confirmed' | 'dismissed' | null) { await (await db()).runAsync('UPDATE watch_events SET review = ? WHERE id = ?', review, id); }
+
+/** For backup/restore: the open database, and a way to close it so the file can be replaced. */
+export async function rawDb() { return db(); }
+export async function closeDb() {
+  if (!dbp) return;
+  const d = await dbp.catch(() => null);
+  dbp = null;
+  await d?.closeAsync().catch(() => undefined);
+}

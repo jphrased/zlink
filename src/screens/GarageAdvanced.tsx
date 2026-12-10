@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { StyleSheet, Switch, Text, TextInput, View } from 'react-native';
+import { Alert, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
 import { Button, Chips, SectionTitle } from '../ui/components';
 import { C, F, themed } from '../ui/theme';
 import { setSettings, useSettings } from '../telemetry/settings';
@@ -7,6 +7,7 @@ import { getApiKey, setApiKey } from '../ai/claude';
 import { addMod, deleteMod, listMods, listTrips, loadHabits, ModEntry } from '../db/trips';
 import { BaselineProfile, buildProfile } from '../telemetry/baseline';
 import { SetupAB } from './SetupAB';
+import { exportBackup, restoreBackup } from '../db/backup';
 import { engine } from '../telemetry/engine';
 import { TOPOLOGY_LABEL } from '../telemetry/topology';
 import { bondedDevices, canAutoOpen, carDevice, openAutoOpenSettings, setCarDevice, startSoundMeter, stopSoundMeter } from '../telemetry/phoneNative';
@@ -281,6 +282,41 @@ export function BaselineSection() {
         ))}
         {p && p.trips.length > 0 && <Text style={g.hint}>Trips used: {p.trips.slice(-8).map((t) => new Date(t.at).toLocaleDateString()).join(', ')}{p.trips.length > 8 ? ` and ${p.trips.length - 8} earlier` : ''}</Text>}
         {p?.metrics.some((m) => m.outside) && <Text style={[g.hint, { color: C.hot }]}>Red: your last trip was outside this car's normal range. Worth a look if it repeats.</Text>}
+      </View>
+    </>
+  );
+}
+
+/** Garage → Data management: full backup to one .zlink file, and restore (e.g. on a new phone). */
+export function DataSection() {
+  const g = useS();
+  const [msg, setMsg] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const doExport = async () => {
+    setBusy(true); setMsg('Building backup…');
+    try { const r = await exportBackup(); setMsg(`Backup ready: ${r.trips} trips, ${(r.bytes / 1e6).toFixed(1)} MB. Save it to Drive, Files or send it to your new phone.`); }
+    catch (e: any) { setMsg(`Backup failed: ${e?.message ?? e}`); }
+    setBusy(false);
+  };
+  const doRestore = () => Alert.alert('Restore a backup?', 'This replaces every trip, log and setting on this phone with the ones in the backup. Export a backup first if you want to keep what is here.', [
+    { text: 'Cancel', style: 'cancel' },
+    { text: 'Restore', style: 'destructive', onPress: async () => {
+      setBusy(true); setMsg('Restoring…');
+      try { const r = await restoreBackup(); setMsg(r ? `Restored ${r.trips} trips from ${new Date(r.createdAt).toLocaleString()}. Close and reopen ZLink to finish.` : null); }
+      catch (e: any) { setMsg(e?.message ?? String(e)); }
+      setBusy(false);
+    } },
+  ]);
+  return (
+    <>
+      <SectionTitle>DATA MANAGEMENT</SectionTitle>
+      <View style={g.card}>
+        <Text style={g.hint}>One .zlink file with every trip (raw frames included), bookmarks, watch data, dyno runs, mods and fuel log, code history, Garage settings and your saved Mode 22 channels. Your Claude API key is not included; paste it again after restoring.</Text>
+        <View style={{ flexDirection: 'row', gap: 8, marginTop: 10 }}>
+          <Button small title="EXPORT FULL BACKUP" onPress={busy ? () => undefined : doExport} />
+          <Button small kind="ghost" title="RESTORE BACKUP" onPress={busy ? () => undefined : doRestore} />
+        </View>
+        {msg && <Text style={[g.hint, { color: C.accent }]}>{msg}</Text>}
       </View>
     </>
   );

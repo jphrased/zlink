@@ -8,7 +8,7 @@ import { setSettings, useSettings } from '../telemetry/settings';
 import { FoundDevice, requestBlePermissions, scan } from '../obd/ble';
 import { bondedDevices, ClassicDevice, classicPermissions } from '../obd/classic';
 import { useEngine } from './useEngine';
-import { AdvancedSection, AiSection, BaselineSection, ModsSection } from './GarageAdvanced';
+import { AdvancedSection, AiSection, BaselineSection, DataSection, ModsSection } from './GarageAdvanced';
 
 const TIRES = [
   { label: 'Performance 275/35R19 (2.12 m)', circ: 2.12 },
@@ -124,6 +124,7 @@ export function Garage({ onConnected }: { onConnected: () => void }) {
       <AiSection />
       <ModsSection />
       <BaselineSection />
+      <DataSection />
       <AdvancedSection />
     </ScrollView>
   );
