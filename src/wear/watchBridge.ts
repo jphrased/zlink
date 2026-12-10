@@ -8,6 +8,8 @@
  * The native pieces:
  *  1. modules/zlink-wear: local Expo module (Kotlin) wrapping Google's Wearable Data Layer
  *     (NodeClient + MessageClient from play-services-wearable). Autolinked from ./modules.
+ *     A background WearableListenerService (ZLinkPhoneWearableService) receives everything the
+ *     watch sends, answers its handshake natively and queues bookmarks while the app is closed.
  *  2. wear/: the separate Wear OS app (Kotlin + Compose for Wear OS) for the watch: wrist
  *     haptics, live screen, heart rate. Same applicationId (com.jay.zlink) and signing key
  *     as the phone app so the Data Layer pairs them. CI publishes it as ZLink-Wear.apk;
@@ -18,47 +20,73 @@ import { requireOptionalNativeModule } from 'expo';
 import type { CueKind } from '../telemetry/cues';
 import { appendBiometrics } from '../db/trips';
 
-// ---- protocol (both apps must agree) ----
+// ---- protocol (both apps must agree; see ZLinkBridge.kt) ----
 export const PATHS = {
-  cue: '/zlink/cue', // phone → watch: { kind, pattern }
-  tile: '/zlink/tile', // phone → watch: { oilC, push, gear, t }
-  hr: '/zlink/hr', // watch → phone: { t, bpm }
-  hello: '/zlink/hello', // watch → phone on launch: { version }
+  cue: '/zlink/cue', // phone → watch: { kind, timings, amplitudes }
+  frame: '/zlink/telemetry_frame', // phone → watch, ~4 Hz while a session is live
+  session: '/zlink/session', // phone → watch: { active }
+  cooldown: '/zlink/cooldown_prompt', // phone → watch: { sec }
+  handshake: '/zlink/handshake', // watch → phone (answered natively with /zlink/handshake_ack)
+  hello: '/zlink/hello', // legacy handshake
+  setShiftMode: '/zlink/set_shift_mode', // watch → phone: { mode }
+  bookmark: '/zlink/bookmark_event', // watch → phone: { t }
+  bio: '/zlink/driver_biometrics', // watch → phone: { t, bpm }
+  hr: '/zlink/hr', // legacy heart rate
 } as const;
 
+/** The watch's shift-cue modes (chosen on the watch or in Garage). */
+export type WatchShiftMode = 'street' | 'spirited' | 'track' | 'auto' | 'stealth';
+export const WATCH_MODES: { id: WatchShiftMode; label: string; detail: string }[] = [
+  { id: 'street', label: 'STREET / CRUISE', detail: 'one soft tick near 3,200 rpm (later under load)' },
+  { id: 'spirited', label: 'SPIRITED / CANYON', detail: 'double-tap warning at 5,800, firm pulse at 6,400' },
+  { id: 'track', label: 'TRACK / REDLINE', detail: 'urgent triple pulse at 6,750, before fuel cut' },
+  { id: 'auto', label: 'AUTO-SMART', detail: 'Street until oil is warm, Spirited when you push; silent when stopped' },
+  { id: 'stealth', label: 'STEALTH / MUTE', detail: 'no shift buzzes; safety and heat alerts stay on' },
+];
+
 /**
- * Vibration patterns for VibrationEffect.createWaveform(timings, amplitudes, -1):
- * timings alternate off/on in ms; amplitudes 0–255 per segment (0 = off). Watches without
- * amplitude control fall back to on/off.
+ * Wrist waveforms for VibrationEffect.createWaveform(timings, amplitudes, -1): timings alternate
+ * off/on in ms; amplitudes 0–255 (0 = off). The watch has the same table built in (HapticEngine.kt)
+ * and uses it by `kind`; the timings travel too so the two can never disagree.
  */
 export type Pattern = { timings: number[]; amplitudes: number[] };
-export const PATTERNS: Record<'single' | 'double' | 'triple' | 'heat' | 'critical' | 'revMatch' | 'soft', Pattern> = {
-  single: { timings: [0, 35], amplitudes: [0, 190] }, // daily: one crisp tap at your sweet spot
-  double: { timings: [0, 70, 90, 70], amplitudes: [0, 230, 0, 230] }, // sport: firm double pulse
-  triple: { timings: [0, 60, 45, 60, 45, 60], amplitudes: [0, 255, 0, 255, 0, 255] }, // race: urgent triple burst
-  heat: { timings: [0, 90, 90, 90, 90, 90], amplitudes: [0, 140, 0, 140, 0, 140] }, // heat soak: soft triple pulse
-  critical: { timings: [0, 1200], amplitudes: [0, 255] }, // knock / oil pressure: continuous buzz
-  revMatch: { timings: [0, 40], amplitudes: [0, 160] }, // blip landed in the window
+export const PATTERNS = {
+  street: { timings: [0, 40], amplitudes: [0, 170] },
+  spiritedPre: { timings: [0, 35, 40, 35], amplitudes: [0, 200, 0, 200] },
+  spiritedShift: { timings: [0, 90], amplitudes: [0, 255] },
+  track: { timings: [0, 50, 30, 50, 30, 80], amplitudes: [0, 255, 0, 255, 0, 255] },
+  warmup: { timings: [0, 60, 60, 60], amplitudes: [0, 180, 0, 180] },
+  heat: { timings: [0, 250, 200, 250], amplitudes: [0, 110, 0, 110] },
+  knock: { timings: [0, 30, 40, 30, 40, 30], amplitudes: [0, 255, 0, 255, 0, 255] },
+  critical: { timings: [0, 1200], amplitudes: [0, 255] },
+  bookmark: { timings: [0, 30], amplitudes: [0, 120] },
+  cooldownDone: { timings: [0, 120, 150, 120], amplitudes: [0, 90, 0, 90] },
+  revMatch: { timings: [0, 40], amplitudes: [0, 160] },
   soft: { timings: [0, 30], amplitudes: [0, 90] },
-};
-const PATTERN_FOR: Record<CueKind, keyof typeof PATTERNS> = {
-  shift: 'double', shiftDaily: 'single', shiftSport: 'double', shiftRace: 'triple', heatSoak: 'heat', knock: 'critical', oilPressure: 'critical', revMatch: 'soft', revMatchHit: 'revMatch', reconnect: 'soft',
-};
+} satisfies Record<string, Pattern>;
+export type WatchCueKind = keyof typeof PATTERNS;
+
+/** Legacy phone cues that still go to the wrist; shift / heat / knock now come from watchCoach.ts. */
+const LEGACY_TO_WATCH: Partial<Record<CueKind, WatchCueKind>> = { oilPressure: 'critical', revMatchHit: 'revMatch', reconnect: 'soft' };
 
 type NativeWear = {
   isPaired(): Promise<boolean>;
   sendMessage(path: string, json: string): Promise<void>;
   addListener(event: 'message', fn: (e: { path: string; json: string }) => void): { remove(): void };
   status?(): Promise<WatchStatus>;
+  setSession?(active: boolean): void;
+  getShiftMode?(): string;
+  setShiftMode?(mode: string): void;
+  drainPending?(): { path: string; json: string }[];
 };
 export type WatchStatus = { linked: string[]; withApp: string[]; listening: boolean; error?: string };
+const native = requireOptionalNativeModule<NativeWear>('ZLinkWear');
 
 /** Garage diagnostics: is a watch linked, and does the Data Layer see the ZLink watch app on it. */
 export async function watchStatus(): Promise<WatchStatus | null> {
   if (!native?.status) return null;
   try { return await native.status(); } catch { return null; }
 }
-const native = requireOptionalNativeModule<NativeWear>('ZLinkWear');
 
 let paired = false;
 export async function initWatch(): Promise<boolean> {
@@ -72,40 +100,103 @@ function send(path: string, body: object) {
   native.sendMessage(path, JSON.stringify(body)).catch(() => { paired = false; });
 }
 
-/** Wrist haptic for a cue. Throttling and priority are handled by the cue dispatcher. */
+/** Wrist haptic by watch kind (throttling is done by the caller). */
+export function watchBuzz(kind: WatchCueKind) {
+  send(PATHS.cue, { kind, ...PATTERNS[kind] });
+}
+/** Bridge from the phone's cue dispatcher (cues.ts) for the cues the watch engine doesn't own. */
 export function watchCue(kind: CueKind) {
-  const p = PATTERN_FOR[kind];
-  send(PATHS.cue, { kind, ...PATTERNS[p] });
+  const w = LEGACY_TO_WATCH[kind];
+  if (w) watchBuzz(w);
 }
 
-/** Garage "Test watch" button: re-checks the link and sends a double buzz, reporting exactly what happened. */
-export async function testWatch(): Promise<{ ok: boolean; msg: string }> {
+/** Garage "Test watch" button: re-checks the link and sends the current mode's buzz, reporting exactly what happened. */
+export async function testWatch(mode: WatchShiftMode = 'spirited'): Promise<{ ok: boolean; msg: string }> {
   if (!native) return { ok: false, msg: 'This phone build has no watch link. Install the newest ZLink.apk.' };
   if (!(await initWatch())) return { ok: false, msg: 'No watch connected to this phone (check the Galaxy Wearable app).' };
+  const kind: WatchCueKind = mode === 'street' ? 'street' : mode === 'track' ? 'track' : 'spiritedShift';
   try {
-    await native.sendMessage(PATHS.cue, JSON.stringify({ kind: 'test', ...PATTERNS.double }));
-    return { ok: true, msg: `Sent to the watch at ${new Date().toLocaleTimeString()}. The watch app shows when it arrives.` };
+    await native.sendMessage(PATHS.cue, JSON.stringify({ kind, ...PATTERNS[kind] }));
+    return { ok: true, msg: `Sent to the watch at ${new Date().toLocaleTimeString()}.` };
   } catch (e: any) {
     return { ok: false, msg: `Send failed: ${e?.message ?? e}` };
   }
 }
 
-let lastHeard: number | null = null;
-/** Listen for anything from the watch app (hello on open, heart rate each second while open). */
-export function onWatchMessage(fn: (t: number) => void): () => void {
-  if (!native) return () => undefined;
-  const sub = native.addListener('message', () => { lastHeard = Date.now(); paired = true; fn(lastHeard); });
-  return () => sub.remove();
+// ---- live data ----
+export type WatchFrame = {
+  rpm: number | null; gear: number | null; kph: number | null;
+  oilC: number | null; coolC: number | null; iatC: number | null;
+  boostKpa: number | null; peakBoostKpa: number | null;
+  target: number | null; pre: number | null; eff: string | null; // effective shift mode (auto resolves to street/spirited)
+  mode: WatchShiftMode; drive: string; push: number; imp: boolean;
+};
+let lastFrame = 0;
+/** ~4 Hz frame for the watch cockpit (small JSON over Bluetooth; buzzes go separately and instantly). */
+export function sendFrame(f: WatchFrame, now = Date.now()) {
+  if (now - lastFrame < 250) return;
+  lastFrame = now;
+  send(PATHS.frame, { ...f, active: true, t: now });
 }
+/** Session on/off: the watch unlocks its cockpit only while a live or simulated session runs. */
+export function setWatchSession(active: boolean) {
+  native?.setSession?.(active);
+  if (!active) send(PATHS.session, { active: false, t: Date.now() });
+}
+export function cooldownPrompt(sec: number) {
+  send(PATHS.cooldown, { sec, t: Date.now() });
+}
+
+// ---- shift mode (shared with the watch; the native side persists it and mirrors a DataItem) ----
+let shiftMode: WatchShiftMode = (native?.getShiftMode?.() as WatchShiftMode) || 'auto';
+const modeListeners = new Set<(m: WatchShiftMode) => void>();
+export const getWatchShiftMode = () => shiftMode;
+export function setWatchShiftMode(m: WatchShiftMode, fromWatch = false) {
+  shiftMode = m;
+  if (!fromWatch) native?.setShiftMode?.(m);
+  modeListeners.forEach((l) => l(m));
+}
+export function onWatchShiftMode(fn: (m: WatchShiftMode) => void) { modeListeners.add(fn); return () => { modeListeners.delete(fn); }; }
+
+// ---- everything the watch sends: one always-on hub ----
+let lastHeard: number | null = null;
+const heardListeners = new Set<(t: number) => void>();
+let bookmarkHandler: ((t: number) => void) | null = null;
+/** The engine registers this so watch bookmarks land in the active trip. */
+export function onWatchBookmark(fn: (t: number) => void) { bookmarkHandler = fn; }
+export function onWatchMessage(fn: (t: number) => void): () => void { heardListeners.add(fn); return () => { heardListeners.delete(fn); }; }
 export const watchLastHeard = () => lastHeard;
 
-let lastTile = 0;
-export type TileData = { oilC: number | null; push: number; gear: number | null; rpm: number | null; target: number | null; kph: number | null; boostKpa: number | null; mode: string; imp: boolean };
-/** Live data for the watch screen, 4× a second (small JSON over Bluetooth; haptic cues go separately and instantly). */
-export function pushTile(d: TileData, now = Date.now()) {
-  if (now - lastTile < 250) return;
-  lastTile = now;
-  send(PATHS.tile, { ...d, t: now });
+let hub: { remove(): void } | null = null;
+/** Call once at app start. Safe to call again. */
+export function initWatchHub() {
+  if (!native || hub) return;
+  hub = native.addListener('message', (e) => handle(e.path, e.json, false));
+  for (const m of native.drainPending?.() ?? []) handle(m.path, m.json, true); // e.g. bookmarks while the app was closed
+}
+
+function handle(path: string, json: string, replay: boolean) {
+  let m: any = {};
+  try { m = JSON.parse(json); } catch {}
+  if (!replay) {
+    lastHeard = Date.now();
+    paired = true;
+    heardListeners.forEach((l) => l(lastHeard!));
+  }
+  switch (path) {
+    case PATHS.setShiftMode:
+      if (WATCH_MODES.some((x) => x.id === m.mode)) setWatchShiftMode(m.mode, true);
+      break;
+    case PATHS.bookmark:
+      bookmarkHandler?.(typeof m.t === 'number' ? m.t : Date.now());
+      break;
+    case PATHS.bio:
+    case PATHS.hr:
+      if (!(m.bpm > 30 && m.bpm < 230)) return; // sensor glitch
+      latest = { t: m.t ?? Date.now(), bpm: m.bpm };
+      if (tripId != null) pending.push({ t: latest.t, hr: Math.round(m.bpm) });
+      break;
+  }
 }
 
 // ---- heart rate ingestion ----
@@ -114,9 +205,9 @@ let pending: { t: number; hr: number }[] = [];
 let tripId: number | null = null;
 let flushTimer: ReturnType<typeof setInterval> | null = null;
 
-/** The latest heart rate if it is fresh (< 3 s old), for stamping into the live sample as `v.hr`. */
+/** The latest heart rate if it is fresh (< 5 s old; Health Services batches), for stamping into the live sample as `v.hr`. */
 export function currentHr(now = Date.now()): number | null {
-  return latest && now - latest.t < 3000 ? latest.bpm : null;
+  return latest && now - latest.t < 5000 ? latest.bpm : null;
 }
 
 /** Set by the engine when a trip starts/stops so raw HR rows land in `biometrics` with the right trip. */
@@ -131,19 +222,9 @@ function flush() {
   appendBiometrics(tripId, rows).catch(() => undefined);
 }
 
+/** Starts periodic flushing of heart-rate rows; returns a stop function. */
 export function startHeartRate() {
-  if (!native) return () => undefined;
-  const sub = native.addListener('message', (e) => {
-    lastHeard = Date.now();
-    if (e.path === PATHS.hello) { paired = true; return; } // watch app opened after the phone connected
-    if (e.path !== PATHS.hr) return;
-    try {
-      const m = JSON.parse(e.json) as { t: number; bpm: number };
-      if (!(m.bpm > 30 && m.bpm < 230)) return; // sensor glitch
-      latest = m;
-      if (tripId != null) pending.push({ t: m.t, hr: Math.round(m.bpm) });
-    } catch {}
-  });
+  initWatchHub();
   flushTimer ??= setInterval(flush, 5000);
-  return () => { sub.remove(); if (flushTimer) clearInterval(flushTimer); flushTimer = null; flush(); };
+  return () => { if (flushTimer) clearInterval(flushTimer); flushTimer = null; flush(); };
 }

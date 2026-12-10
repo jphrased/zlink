@@ -8,16 +8,18 @@ import { Transport } from '../obd/transport';
 import { SimModel } from './simModel';
 import { PhoneGps, PhoneImu } from './sensors';
 import { Sample, intensityOf } from './types';
-import { gearFrom, settings } from './settings';
+import { gearFrom, setSettings, settings } from './settings';
 import { RunResult, RunTracker } from './runs';
 import { customChannels, evalFormula } from './custom';
 import { BoostWatch, HeatSoakPredictor, icEfficiency, isWheelSlot, KnockGuard, ShiftEvent, ShiftHud, ShiftTracker, turboCooldownSec, warmupEta, wheelSlip } from './derived';
-import { appendSamples, createTrip, finishTrip, listDynoRuns, listTrips, loadHabits, recoverOpenTrips, saveHabits, setTripWeather, Weather } from '../db/trips';
+import { addBookmark, appendSamples, createTrip, finishTrip, listDynoRuns, listTrips, loadHabits, recoverOpenTrips, saveHabits, setTripWeather, Weather } from '../db/trips';
 import { CoachOut, curveFromDyno, ShiftCoach } from './shiftCoach';
 import { fetchWeather } from './weather';
 import { filterDtcs, OpcEvent, OpcWatchdog } from './virtualDyno';
 import { CueEdges } from './cues';
-import { currentHr, initWatch, pushTile, setHrTrip, startHeartRate } from '../wear/watchBridge';
+import { cooldownPrompt, currentHr, getWatchShiftMode, initWatch, initWatchHub, onWatchBookmark, onWatchMessage, sendFrame, setHrTrip, setWatchSession, startHeartRate, watchBuzz } from '../wear/watchBridge';
+import { WatchAlerts, WatchShiftCues } from '../wear/watchCoach';
+import * as Haptics from 'expo-haptics';
 import { buildDebriefInput, debriefTrip, spokenRecap } from '../ai/raceEngineer';
 import * as Speech from 'expo-speech';
 
@@ -88,6 +90,9 @@ class TelemetryEngine {
   private opcW = new OpcWatchdog();
   private cues = new CueEdges();
   private coach = new ShiftCoach();
+  private wShift = new WatchShiftCues();
+  private wAlerts = new WatchAlerts();
+  private peakBoost = 0;
   private weatherFor: number | null = null; // trip id waiting for a GPS fix to fetch weather
   private stopHr: (() => void) | null = null;
   private running = false;
@@ -151,7 +156,9 @@ class TelemetryEngine {
       // your own torque shape (best recent 3rd/4th pull) if the virtual dyno has one
       listDynoRuns().then((runs) => { const r = runs.find((x) => x.curve.length >= 6); if (r) this.coach.setTorqueCurve(curveFromDyno(r.curve)); }).catch(() => undefined);
       this.opcW = new OpcWatchdog();
-      if (settings().watch && (await initWatch())) { this.stopHr?.(); this.stopHr = startHeartRate(); }
+      this.wShift = new WatchShiftCues(); this.wAlerts = new WatchAlerts(); this.peakBoost = 0;
+      if (await initWatch()) { this.stopHr?.(); this.stopHr = startHeartRate(); }
+      setWatchSession(true);
       this.running = true;
       this.loop();
     } catch (e: any) {
@@ -168,6 +175,7 @@ class TelemetryEngine {
     this.sim = null;
     this.imu.stop();
     this.stopHr?.(); this.stopHr = null;
+    setWatchSession(false);
     this.gps.stop();
     await this.elm?.close().catch(() => undefined);
     this.elm = null;
@@ -318,7 +326,7 @@ class TelemetryEngine {
       knock: knock >= 2, oilPressure: !!opc && opc.kind !== 'lag', heatSoak: !!soak && soak.pullsLeft === 0 && soak.delta > 15,
       reconnect: this.state.reconnecting,
     }, t);
-    if (set.watch) pushTile({ oilC: v.oil ?? null, push: Math.round(s.intensity * 100), gear: s.gear, rpm: v.rpm ?? null, target: coach.target, kph: v.speed ?? null, boostKpa: v.map != null ? boost : null, mode: set.driveMode, imp: set.units === 'imperial' }, t);
+    if (set.watch) this.feedWatch(s, v, coach.target, knock, slip, set);
     const slowTick = Math.floor(t / 1000) !== Math.floor((this.lastSlowTick ?? 0) / 1000);
     if (slowTick) this.lastSlowTick = t;
 
@@ -405,6 +413,32 @@ class TelemetryEngine {
     }
   }
 
+  /** Galaxy Watch: shift-mode cues, eyes-free alerts, cool-down prompt and the live cockpit frame. */
+  private feedWatch(s: Sample, v: Record<string, number>, coachTarget: number | null, knock: number, slip: number | null, set: ReturnType<typeof settings>) {
+    const mode = getWatchShiftMode();
+    this.peakBoost = Math.max(this.peakBoost, s.boost);
+    const f = { t: s.t, rpm: s.rpm, kph: s.speed, throttle: s.throttle, boostKpa: s.boost, gear: s.gear, oilC: v.oil ?? null, coolC: v.coolant ?? null, iatC: v.iat ?? null, knockDeg: knock, slipPct: slip };
+    const sh = this.wShift.feed(f, mode);
+    const al = this.wAlerts.feed(f);
+    // safety first: knock/heat beat a shift cue in the same frame
+    const kinds = [...al.cues, ...sh.cues];
+    if (kinds.length) watchBuzz(kinds[0]);
+    if (al.cooldownSec) cooldownPrompt(al.cooldownSec);
+    sendFrame({
+      rpm: v.rpm ?? null, gear: s.gear, kph: v.speed ?? null, oilC: v.oil ?? null, coolC: v.coolant ?? null, iatC: v.iat ?? null,
+      boostKpa: v.map != null ? s.boost : null, peakBoostKpa: v.map != null ? this.peakBoost : null,
+      target: sh.target ?? coachTarget, pre: sh.pre, eff: sh.eff, mode, drive: set.driveMode, push: Math.round(s.intensity * 100), imp: set.units === 'imperial',
+    }, s.t);
+  }
+
+  /** Bookmark from the watch button: lands in the active trip as a moment for the debrief. */
+  bookmark(t: number) {
+    const id = this.state.tripId;
+    if (id == null) return;
+    addBookmark(id, t).catch(() => undefined);
+    if (settings().haptics) Haptics.selectionAsync().catch(() => undefined);
+  }
+
   resetPeaks() { this.set({ peaks: {} }); }
   clearRuns() { this.runs.results = []; this.set({ runs: [] }); }
   calibrateImu() { return this.imu.calibrate(); }
@@ -416,3 +450,8 @@ class TelemetryEngine {
 }
 
 export const engine = new TelemetryEngine();
+
+// Watch hub: always listening; opening the watch app turns the watch link on by itself.
+initWatchHub();
+onWatchBookmark((t) => engine.bookmark(t));
+onWatchMessage(() => { if (!settings().watch) setSettings({ watch: true }); });

@@ -1,0 +1,121 @@
+/**
+ * Wrist intelligence for the Galaxy Watch (phone side, because the phone has the data):
+ *  - WatchShiftCues: the five watch shift modes (Street, Spirited, Track, Auto-Smart, Stealth)
+ *  - WatchAlerts: oil warm-up "green light", heat soak / over-temp, knock or wheelspin,
+ *    and the post-run turbo cool-down prompt, each with its own debounce.
+ * Pure logic: feed it one frame at a time, it returns which wrist cues to fire.
+ */
+import type { WatchCueKind, WatchShiftMode } from './watchBridge';
+
+export const F_TO_C = (f: number) => ((f - 32) * 5) / 9;
+export const OIL_WARM_C = F_TO_C(175); // 79.4
+const OIL_HOT_C = F_TO_C(245); // 118.3
+const COOL_HOT_C = F_TO_C(225); // 107.2
+const IAT_HOT_C = F_TO_C(135); // 57.2
+const COOLDOWN_OIL_C = F_TO_C(215); // 101.7
+
+export type Frame = {
+  t: number; rpm: number; kph: number; throttle: number; boostKpa: number; gear: number | null;
+  oilC: number | null; coolC: number | null; iatC: number | null; knockDeg: number | null; slipPct: number | null;
+};
+
+export const SHIFT_POINTS = { street: 3200, spiritedPre: 5800, spirited: 6400, track: 6750 } as const;
+
+export type ShiftOut = { cues: WatchCueKind[]; eff: 'street' | 'spirited' | 'track' | null; target: number | null; pre: number | null };
+
+export class WatchShiftCues {
+  private armed = { pre: true, shift: true };
+  private lastGear: number | null = null;
+  private lastFire = 0;
+  private spiritedUntil = 0; // auto mode: stay in Spirited 20 s after the last hard push (no flapping)
+
+  /** Effective mode and thresholds for this frame. */
+  resolve(f: Frame, mode: WatchShiftMode): Omit<ShiftOut, 'cues'> {
+    if (mode === 'stealth') return { eff: null, target: null, pre: null };
+    let eff: 'street' | 'spirited' | 'track' = mode === 'auto' ? 'street' : mode;
+    if (mode === 'auto') {
+      const warm = f.oilC == null || f.oilC >= OIL_WARM_C; // no oil PID: don't hold the car in Street forever
+      const demand = f.throttle > 55 || f.boostKpa > 35;
+      if (warm && demand) this.spiritedUntil = f.t + 20000;
+      eff = warm && f.t < this.spiritedUntil ? 'spirited' : 'street';
+    }
+    if (eff === 'street') {
+      // load-based: 3,200 at light throttle, up to 4,500 when you lean on it
+      const load = Math.min(1, Math.max(0, (f.throttle - 40) / 50));
+      return { eff, target: Math.round(SHIFT_POINTS.street + load * 1300), pre: null };
+    }
+    if (eff === 'spirited') return { eff, target: SHIFT_POINTS.spirited, pre: SHIFT_POINTS.spiritedPre };
+    return { eff, target: SHIFT_POINTS.track, pre: null };
+  }
+
+  feed(f: Frame, mode: WatchShiftMode): ShiftOut {
+    const r = this.resolve(f, mode);
+    const cues: WatchCueKind[] = [];
+    if (f.gear !== this.lastGear) { this.armed = { pre: true, shift: true }; this.lastGear = f.gear; }
+    const silent = r.target == null || f.kph < 3 || f.throttle < 10 || (mode === 'auto' && f.kph < 1);
+    if (r.target != null) {
+      if (f.rpm < r.target - 600) this.armed.shift = true;
+      if (r.pre != null && f.rpm < r.pre - 600) this.armed.pre = true;
+    }
+    if (!silent && f.t - this.lastFire > 700) {
+      if (r.pre != null && this.armed.pre && f.rpm >= r.pre && f.rpm < r.target!) {
+        cues.push('spiritedPre'); this.armed.pre = false; this.lastFire = f.t;
+      } else if (this.armed.shift && f.rpm >= r.target!) {
+        cues.push(r.eff === 'street' ? 'street' : r.eff === 'track' ? 'track' : 'spiritedShift');
+        this.armed.shift = false; this.armed.pre = false; this.lastFire = f.t;
+      }
+    }
+    return { ...r, cues };
+  }
+}
+
+export type AlertOut = { cues: WatchCueKind[]; cooldownSec: number | null; heatReason: string | null };
+
+export class WatchAlerts {
+  private sawCold = false;
+  private warmDone = false;
+  private heatAt = -Infinity;
+  private heatOn = false;
+  private knockAt = -Infinity;
+  private peakOil = 0;
+  private boostHist: { t: number; b: number }[] = [];
+  private movedSinceStop = false;
+  private stopSince: number | null = null;
+  private prompted = false;
+
+  /** New drive cycle (phone connected to the car / sim). */
+  reset() { Object.assign(this, new WatchAlerts()); }
+
+  feed(f: Frame): AlertOut {
+    const cues: WatchCueKind[] = [];
+    let heatReason: string | null = null;
+    // 1) warm-up green light: once per drive, only if we actually saw it cold
+    if (f.oilC != null) {
+      if (f.oilC < OIL_WARM_C - 1) this.sawCold = true;
+      if (this.sawCold && !this.warmDone && f.oilC >= OIL_WARM_C) { cues.push('warmup'); this.warmDone = true; }
+      this.peakOil = Math.max(this.peakOil, f.oilC);
+    }
+    // 2) heat soak / over-temp: 90 s cooldown, re-arms after it drops 3 °C below every limit
+    const hot = (f.oilC ?? 0) > OIL_HOT_C ? 'oil' : (f.coolC ?? 0) > COOL_HOT_C ? 'coolant' : (f.iatC ?? 0) > IAT_HOT_C ? 'intake air' : null;
+    const clear = (f.oilC ?? 0) < OIL_HOT_C - 3 && (f.coolC ?? 0) < COOL_HOT_C - 3 && (f.iatC ?? 0) < IAT_HOT_C - 3;
+    if (hot && (!this.heatOn || f.t - this.heatAt > 90000)) { cues.push('heat'); this.heatAt = f.t; this.heatOn = true; heatReason = hot; }
+    else if (clear) this.heatOn = false;
+    // 3) knock retard or wheelspin: immediate, 5 s debounce
+    const knock = (f.knockDeg ?? 0) >= 2;
+    const slip = (f.slipPct ?? 0) >= 15 && f.kph > 8;
+    if ((knock || slip) && f.t - this.knockAt > 5000) { cues.push('knock'); this.knockAt = f.t; }
+    // 4) turbo cool-down prompt at a full stop after a hot or boosted run, once per stop
+    this.boostHist.push({ t: f.t, b: f.boostKpa });
+    while (this.boostHist.length && f.t - this.boostHist[0].t > 120000) this.boostHist.shift();
+    let cooldownSec: number | null = null;
+    if (f.kph > 20) { this.movedSinceStop = true; this.prompted = false; this.stopSince = null; }
+    if (f.kph < 1 && f.rpm > 300) {
+      this.stopSince ??= f.t;
+      const recentBoost = this.boostHist.reduce((m, x) => Math.max(m, x.b), 0);
+      if (this.movedSinceStop && !this.prompted && f.t - this.stopSince > 2000 && (this.peakOil > COOLDOWN_OIL_C || recentBoost > 60)) {
+        cooldownSec = 60; this.prompted = true; this.movedSinceStop = false;
+      }
+    } else if (f.kph >= 1) this.stopSince = null;
+    return { cues, cooldownSec, heatReason };
+  }
+}

@@ -17,8 +17,8 @@ android {
         applicationId = "com.jay.zlink"
         minSdk = 30 // Wear OS 3+ (Galaxy Watch4 and newer)
         targetSdk = 34
-        versionCode = 4
-        versionName = "0.1.3"
+        versionCode = 5
+        versionName = "0.2.0"
     }
 
     signingConfigs {
@@ -54,6 +54,11 @@ dependencies {
     implementation("androidx.compose.foundation:foundation")
     implementation("androidx.wear.compose:compose-material:1.4.0")
     implementation("androidx.wear.compose:compose-foundation:1.4.0")
+    implementation("androidx.wear.compose:compose-navigation:1.4.0")
+    implementation("androidx.wear:wear:1.3.0") // AmbientLifecycleObserver
+    implementation("androidx.health:health-services-client:1.1.0-alpha05")
+    implementation("com.google.guava:guava:33.3.1-android") // ListenableFuture used by Health Services
+    implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.8.7")
     implementation("androidx.activity:activity-compose:1.9.3")
     implementation("androidx.core:core-ktx:1.15.0")
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.8.7")

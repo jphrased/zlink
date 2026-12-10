@@ -8,7 +8,7 @@ import { SectionTitle } from '../ui/components';
 import { C, F, RADIUS, themed } from '../ui/theme';
 
 /** Race-engineer debrief (cached in trips.ai_debrief; generated on first open if missing). */
-const CAT_COLOR: Record<EngineerInsight['category'], string> = { knock: '#8B5CF6', thermal: '#FF7A1A', shift: '#F5B800', boost: '#00E5FF', corner: '#10B981' };
+const CAT_COLOR: Record<EngineerInsight['category'], string> = { knock: '#8B5CF6', thermal: '#FF7A1A', shift: '#F5B800', boost: '#00E5FF', corner: '#10B981', bookmark: '#F5F5F5' };
 
 export function DebriefCard({ trip, onShowMoment }: { trip: TripSummary; onShowMoment?: (i: EngineerInsight) => void }) {
   const set = useSettings();

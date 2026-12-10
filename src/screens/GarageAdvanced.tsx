@@ -5,7 +5,7 @@ import { C, F, themed } from '../ui/theme';
 import { setSettings, useSettings } from '../telemetry/settings';
 import { getApiKey, setApiKey } from '../ai/claude';
 import { addMod, deleteMod, listMods, loadHabits, ModEntry } from '../db/trips';
-import { initWatch, onWatchMessage, testWatch, watchStatus, WatchStatus, watchAvailable, watchLastHeard } from '../wear/watchBridge';
+import { getWatchShiftMode, initWatch, onWatchMessage, onWatchShiftMode, setWatchShiftMode, testWatch, WATCH_MODES, WatchShiftMode, watchStatus, WatchStatus, watchAvailable, watchLastHeard } from '../wear/watchBridge';
 
 /** Garage → Advanced: PID verification flags, vehicle setup, cues, watch. */
 export function AdvancedSection() {
@@ -15,6 +15,8 @@ export function AdvancedSection() {
   const [watchMsg, setWatchMsg] = useState<string | null>(null);
   const [heard, setHeard] = useState<number | null>(watchLastHeard());
   const [ws, setWs] = useState<WatchStatus | null>(null);
+  const [wMode, setWMode] = useState<WatchShiftMode>(getWatchShiftMode());
+  useEffect(() => onWatchShiftMode(setWMode), []);
   const [now, setNow] = useState(Date.now());
   // Live link status while the watch switch is on: re-check the Bluetooth link every 5 s and
   // listen for the watch app (it sends heart rate every second while it's open).
@@ -96,10 +98,17 @@ export function AdvancedSection() {
           </Text>
         )}
         {set.watch && (
-          <Button small kind="ghost" title="TEST WATCH BUZZ" onPress={async () => { const r = await testWatch(); setWatchOk(r.ok); setWatchMsg(r.msg); }} style={{ marginTop: 6 }} />
+          <>
+            <Text style={[g.hint, { color: C.text, marginTop: 10 }]}>Watch shift cues (also selectable on the watch)</Text>
+            <Chips value={wMode} options={WATCH_MODES.map((m) => ({ key: m.id, label: m.label }))} onChange={(m) => setWatchShiftMode(m)} />
+            <Text style={g.hint}>{WATCH_MODES.find((m) => m.id === wMode)?.detail}</Text>
+          </>
+        )}
+        {set.watch && (
+          <Button small kind="ghost" title="TEST WATCH BUZZ" onPress={async () => { const r = await testWatch(wMode); setWatchOk(r.ok); setWatchMsg(r.msg); }} style={{ marginTop: 6 }} />
         )}
         {set.watch && watchMsg && <Text style={[g.hint, { color: watchOk ? C.text : C.hot }]}>{watchMsg}</Text>}
-        <Text style={g.hint}>Needs the ZLink watch app (ZLink-Wear.apk) installed on the watch. Test should give a double buzz on your wrist.</Text>
+        <Text style={g.hint}>Needs the ZLink watch app (ZLink-Wear.apk) installed on the watch. Opening ZLink on the watch turns this on by itself. The test plays the selected mode's shift buzz on your wrist.</Text>
       </View>
     </>
   );

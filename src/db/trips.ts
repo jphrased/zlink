@@ -61,7 +61,7 @@ export type FocusChannel = 'rpm' | 'boost' | 'speed' | 'throttle' | 'gLat' | 'ca
 /** A time window in the trip worth looking at. Insights cite moments by id; times come from here, never from the model. */
 export type Moment = {
   id: string; // 'shift-3', 'br-1', 'corner-5', 'knock-1', 'soak-1', 'pull-2', 'ev-hardBrake'
-  category: 'shift' | 'corner' | 'thermal' | 'boost' | 'knock';
+  category: 'shift' | 'corner' | 'thermal' | 'boost' | 'knock' | 'bookmark';
   label: string; // factual, metric
   startTimeMs: number; endTimeMs: number; // epoch ms
   startIdx: number; endIdx: number;
@@ -72,7 +72,7 @@ export type Moment = {
 /** Race-engineer insight (v0.6 schema). Rendered as a card with a "Show me this moment" pill. */
 export interface EngineerInsight {
   id: string;
-  category: 'shift' | 'corner' | 'thermal' | 'boost' | 'knock';
+  category: 'shift' | 'corner' | 'thermal' | 'boost' | 'knock' | 'bookmark';
   summary: string;
   startTimeMs: number;
   endTimeMs: number;
@@ -165,7 +165,38 @@ const MIGRATIONS: string[] = [
   );
   CREATE TABLE IF NOT EXISTS app_meta (key TEXT PRIMARY KEY, value TEXT);
   `,
+  // v3: bookmarks dropped from the watch button during a drive
+  `
+  CREATE TABLE IF NOT EXISTS bookmarks (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, trip_id INTEGER NOT NULL, t INTEGER NOT NULL, note TEXT
+  );
+  CREATE INDEX IF NOT EXISTS bookmarks_trip ON bookmarks(trip_id, t);
+  `,
 ];
+
+export async function addBookmark(tripId: number, t: number) {
+  const d = await db();
+  await d.runAsync('INSERT INTO bookmarks (trip_id, t) VALUES (?, ?)', tripId, t);
+}
+
+/** Bookmarks become trip moments ("Show me this moment" and the AI debrief can cite them). */
+function bookmarkMoments(s: Sample[], times: number[]): Moment[] {
+  if (!s.length) return [];
+  let km = 0; const cum: number[] = [0];
+  for (let i = 1; i < s.length; i++) { const dt = (s[i].t - s[i - 1].t) / 1000; km += dt > 0 && dt < 5 ? (((s[i].speed + s[i - 1].speed) / 2) * dt) / 3600 : 0; cum.push(km); }
+  return times.map((t, n) => {
+    let i = 0; while (i < s.length - 1 && s[i].t < t) i++;
+    let a = i; while (a > 0 && t - s[a].t < 8000) a--;
+    let b = i; while (b < s.length - 1 && s[b].t - t < 4000) b++;
+    const x = s[i];
+    return {
+      id: `bm-${n + 1}`, category: 'bookmark' as const,
+      label: `Driver bookmark: ${Math.round(x.speed)} km/h, ${Math.round(x.rpm)} rpm, gear ${x.gear ?? 'N'}, ${x.gTot.toFixed(2)} g`,
+      startIdx: a, endIdx: b, startTimeMs: s[a].t, endTimeMs: s[b].t, distKm: Math.round(cum[i] * 100) / 100,
+      focusChannels: ['speed', 'rpm', 'gLat', 'throttle'],
+    };
+  });
+}
 
 async function migrate(d: SQLite.SQLiteDatabase) {
   const row = await d.getFirstAsync<{ user_version: number }>('PRAGMA user_version');
@@ -227,6 +258,8 @@ export async function finishTrip(tripId: number, endedAt: number, mode: string) 
     summary.pulls = findPulls(samples, settings(), baro, summary.ambientC ?? wx.tempC, wx.dewC);
     summary.moments = buildMoments(samples, summary);
   }
+  const bms = await d.getAllAsync<{ t: number }>('SELECT t FROM bookmarks WHERE trip_id = ? ORDER BY t', tripId).catch(() => []);
+  if (bms.length) summary.moments = [...(summary.moments ?? []), ...bookmarkMoments(samples, bms.map((b) => b.t))];
   const bio = await d.getAllAsync<{ hr: number }>('SELECT hr FROM biometrics WHERE trip_id = ?', tripId);
   if (bio.length) { summary.hrMax = Math.max(...bio.map((b) => b.hr)); summary.hrAvg = Math.round(bio.reduce((a, b) => a + b.hr, 0) / bio.length); }
   await d.runAsync('UPDATE trips SET ended_at = ?, short = ?, summary = ?, density_altitude = ? WHERE id = ?', endedAt, summary.short ? 1 : 0, JSON.stringify(summary), summary.densityAltFt ?? null, tripId);

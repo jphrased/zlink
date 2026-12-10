@@ -122,7 +122,7 @@ export function rulesDebrief(i: DebriefInput): string {
 
 // ------------------------------------------------------------------- insights ("Show me this moment")
 
-const CAT_ORDER: EngineerInsight['category'][] = ['knock', 'thermal', 'shift', 'boost', 'corner'];
+const CAT_ORDER: EngineerInsight['category'][] = ['bookmark', 'knock', 'thermal', 'shift', 'boost', 'corner'];
 
 function atDist(m: Moment) {
   const imp = settings().units === 'imperial';
@@ -138,6 +138,9 @@ export function rulesInsights(t: TripSummary): EngineerInsight[] {
   const imp = settings().units === 'imperial';
   const sp = (kmh: number) => (imp ? `${Math.round(kmh / 1.609)} mph` : `${Math.round(kmh)} km/h`);
   const out: EngineerInsight[] = [];
+  for (const bm of ms.filter((m) => m.category === 'bookmark').slice(0, 2)) {
+    out.push(toInsight(bm, `You flagged this at ${atDist(bm)}: ${bm.label.replace('Driver bookmark: ', '')}.`));
+  }
   const knock = ms.filter((m) => m.category === 'knock').sort((a, b) => (b.value ?? 0) - (a.value ?? 0))[0];
   if (knock) out.push(toInsight(knock, `Knock Guard saw ${knock.value?.toFixed(1)}° of timing pulled at ${atDist(knock)}. Look at charge-air temp and boost here.`));
   const soak = ms.find((m) => m.id === 'soak-1');
@@ -168,7 +171,7 @@ const INSIGHT_SCHEMA = {
 };
 
 const INSIGHT_SYSTEM_EXTRA = `
-Also return up to 5 insights. Each insight is one sentence about ONE moment from the moments list, cited by its momentId. Say where it happened using the moment's distance (e.g. "at mile 4.2" or "at km 6.8" in the driver's units). Only use numbers from that moment's label or the trip JSON. Order by importance: knock and heat first.
+Also return up to 5 insights. Each insight is one sentence about ONE moment from the moments list, cited by its momentId. Say where it happened using the moment's distance (e.g. "at mile 4.2" or "at km 6.8" in the driver's units). Only use numbers from that moment's label or the trip JSON. Order by importance: knock and heat first. Moments with category "bookmark" are spots the driver flagged from the watch because something felt worth reviewing: always include one insight for each bookmark (up to 2), saying what the data shows there.
 Return JSON: { "debrief": "<the 3-4 sentence debrief>", "insights": [{ "momentId": "...", "summary": "..." }] }.`;
 
 /**

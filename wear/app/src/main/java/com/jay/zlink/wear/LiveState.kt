@@ -3,51 +3,73 @@ package com.jay.zlink.wear
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.json.JSONObject
 
-/** One live frame from the phone (path /zlink/tile, ~4 Hz). Mirrors TileData in src/wear/watchBridge.ts. */
-data class Tile(
-    val oilC: Double?,
-    val push: Int,
-    val gear: Int?,
+/** One live frame from the phone (/zlink/telemetry_frame, ~4 Hz). Mirrors WatchFrame in src/wear/watchBridge.ts. */
+data class TelemetryFrame(
     val rpm: Double?,
-    val target: Double?,
+    val gear: Int?,
     val kph: Double?,
+    val oilC: Double?,
+    val coolC: Double?,
+    val iatC: Double?,
     val boostKpa: Double?,
+    val peakBoostKpa: Double?,
+    val target: Double?,
+    val pre: Double?,
+    val eff: String?,
     val mode: String,
+    val drive: String,
+    val push: Int,
     val imperial: Boolean,
     val receivedAt: Long,
 ) {
     companion object {
-        private fun JSONObject.num(k: String): Double? = if (isNull(k) || !has(k)) null else optDouble(k).takeUnless { it.isNaN() }
+        private fun JSONObject.num(k: String): Double? = if (isNull(k)) null else optDouble(k).takeUnless { it.isNaN() }
 
-        fun parse(json: String, now: Long = System.currentTimeMillis()): Tile? = try {
+        fun parse(json: String, now: Long = System.currentTimeMillis()): TelemetryFrame? = try {
             val o = JSONObject(json)
-            Tile(
-                oilC = o.num("oilC"),
-                push = o.optInt("push", 0),
-                gear = o.num("gear")?.toInt(),
-                rpm = o.num("rpm"),
-                target = o.num("target"),
-                kph = o.num("kph"),
-                boostKpa = o.num("boostKpa"),
-                mode = o.optString("mode", ""),
-                imperial = o.optBoolean("imp", true),
-                receivedAt = now,
+            TelemetryFrame(
+                rpm = o.num("rpm"), gear = o.num("gear")?.toInt(), kph = o.num("kph"),
+                oilC = o.num("oilC"), coolC = o.num("coolC"), iatC = o.num("iatC"),
+                boostKpa = o.num("boostKpa"), peakBoostKpa = o.num("peakBoostKpa"),
+                target = o.num("target"), pre = o.num("pre"),
+                eff = if (o.isNull("eff")) null else o.optString("eff"),
+                mode = o.optString("mode", "auto"), drive = o.optString("drive", ""),
+                push = o.optInt("push", 0), imperial = o.optBoolean("imp", true), receivedAt = now,
             )
-        } catch (_: Exception) {
-            null
-        }
+        } catch (_: Exception) { null }
     }
 }
 
-/** Process-wide state shared by the message listeners and the screen. */
+/** What the phone said in reply to our handshake (sent natively by the phone, even in the background). */
+data class Ack(val session: Boolean, val js: Boolean, val shiftMode: String, val at: Long)
+
+/** Process-wide state shared by the listener service, PhoneLink and the ViewModel. */
 object LiveState {
-    val tile = MutableStateFlow<Tile?>(null)
+    val frame = MutableStateFlow<TelemetryFrame?>(null)
+    /** Phone said the session ended (or Bluetooth dropped): back to the gate right away. */
+    val sessionEndedAt = MutableStateFlow(0L)
     val heartRate = MutableStateFlow<Int?>(null)
-    /** Last wrist cue: kind + time, so the screen can flash. */
     val cue = MutableStateFlow<Pair<String, Long>?>(null)
-    /** Any message from the phone (cue or live data), for the "last heard from phone" line. */
     val lastHeard = MutableStateFlow<Long?>(null)
-    /** Name of the phone the watch is linked to over Bluetooth (Wear OS node), or null if none. */
+    /** Bluetooth-linked phone (Wear OS node) and whether the Data Layer sees ZLink installed on it. */
     val phoneName = MutableStateFlow<String?>(null)
+    val phoneHasApp = MutableStateFlow<Boolean?>(null)
     val phoneChecked = MutableStateFlow(false)
+    val ack = MutableStateFlow<Ack?>(null)
+    val shiftMode = MutableStateFlow("auto")
+    /** Epoch ms when the turbo cool-down countdown ends (0 = none). */
+    val cooldownUntil = MutableStateFlow(0L)
+    val cooldownSec = MutableStateFlow(60)
+    val ambient = MutableStateFlow(false)
+    val bookmarks = MutableStateFlow(0)
+
+    fun heard() { lastHeard.value = System.currentTimeMillis() }
+
+    fun onAck(json: String) {
+        val o = try { JSONObject(json) } catch (_: Exception) { return }
+        val mode = o.optString("shiftMode", shiftMode.value)
+        ack.value = Ack(o.optBoolean("session"), o.optBoolean("js"), mode, System.currentTimeMillis())
+        shiftMode.value = mode
+        if (!o.optBoolean("session")) sessionEndedAt.value = System.currentTimeMillis()
+    }
 }
