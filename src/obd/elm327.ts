@@ -164,10 +164,14 @@ export class Elm327 {
     return def.decode(b);
   }
 
-  async readDtcs(): Promise<string[]> {
-    const r = (await this.send('03', 4000)).replace(/\s/g, '');
+  async readDtcs(): Promise<string[]> { return this.readCodes('03'); }
+
+  /** Mode 03 stored, 07 pending (this or last drive cycle), 0A permanent codes. */
+  async readCodes(mode: '03' | '07' | '0A'): Promise<string[]> {
+    const r = (await this.send(mode, 4000)).replace(/\s/g, '');
     const out: string[] = [];
-    const m = r.match(/43([0-9A-F]+)/);
+    const resp = (0x40 + parseInt(mode, 16)).toString(16).toUpperCase();
+    const m = r.match(new RegExp(resp + '([0-9A-F]+)'));
     if (!m) return out;
     const hex = m[1].length % 4 === 2 ? m[1].slice(2) : m[1]; // CAN replies include a count byte
     for (let i = 0; i + 4 <= hex.length; i += 4) {
@@ -178,10 +182,47 @@ export class Elm327 {
     return out;
   }
 
+  /**
+   * Mode 02 freeze frame 0: the snapshot the ECU stored when a code set.
+   * Returns the trigger code and a few key readings, or null if no frame is stored.
+   */
+  async readFreezeFrame(): Promise<FreezeFrame | null> {
+    const ask = async (pid: number) => {
+      const r = (await this.send('02' + hex2(pid) + '00', 2000).catch(() => '')).replace(/\s/g, '').toUpperCase();
+      const m = r.match(new RegExp('42' + hex2(pid) + '00([0-9A-F]+)'));
+      if (!m) return null;
+      const b: number[] = [];
+      for (let i = 0; i + 2 <= m[1].length; i += 2) b.push(parseInt(m[1].slice(i, i + 2), 16));
+      return b;
+    };
+    const dtc = await ask(0x02);
+    if (!dtc || dtc.length < 2 || (dtc[0] === 0 && dtc[1] === 0)) return null;
+    const v = (dtc[0] << 8) | dtc[1];
+    const code = 'PCBU'[v >> 14] + ((v >> 12) & 3) + (v & 0xfff).toString(16).toUpperCase().padStart(3, '0');
+    const ff: FreezeFrame = { code, at: Date.now() };
+    const one = async (pid: number, f: (b: number[]) => number) => { const b = await ask(pid); return b && b.length ? Math.round(f(b) * 10) / 10 : null; };
+    ff.rpm = await one(0x0c, (b) => (b[0] * 256 + (b[1] ?? 0)) / 4);
+    ff.speedKmh = await one(0x0d, (b) => b[0]);
+    ff.coolantC = await one(0x05, (b) => b[0] - 40);
+    ff.loadPct = await one(0x04, (b) => (b[0] * 100) / 255);
+    ff.throttlePct = await one(0x11, (b) => (b[0] * 100) / 255);
+    ff.mapKpa = await one(0x0b, (b) => b[0]);
+    ff.iatC = await one(0x0f, (b) => b[0] - 40);
+    ff.stftPct = await one(0x06, (b) => (b[0] - 128) * 100 / 128);
+    ff.ltftPct = await one(0x07, (b) => (b[0] - 128) * 100 / 128);
+    return ff;
+  }
+
   close() {
     return this.t.close();
   }
 }
+
+export type FreezeFrame = {
+  code: string; at: number;
+  rpm?: number | null; speedKmh?: number | null; coolantC?: number | null; loadPct?: number | null; throttlePct?: number | null;
+  mapKpa?: number | null; iatC?: number | null; stftPct?: number | null; ltftPct?: number | null;
+};
 
 export function parseMode01(reply: string, pid: number): number[] | null {
   const all = parseMulti(reply);

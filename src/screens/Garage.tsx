@@ -8,7 +8,7 @@ import { setSettings, useSettings } from '../telemetry/settings';
 import { FoundDevice, requestBlePermissions, scan } from '../obd/ble';
 import { bondedDevices, ClassicDevice, classicPermissions } from '../obd/classic';
 import { useEngine } from './useEngine';
-import { AdvancedSection, AiSection, ModsSection } from './GarageAdvanced';
+import { AdvancedSection, AiSection, BaselineSection, ModsSection } from './GarageAdvanced';
 
 const TIRES = [
   { label: 'Performance 275/35R19 (2.12 m)', circ: 2.12 },
@@ -123,6 +123,7 @@ export function Garage({ onConnected }: { onConnected: () => void }) {
       <Text style={g.small}>These are starting points, not Nissan figures. Adjust once you've seen your car's normal temperatures.</Text>
       <AiSection />
       <ModsSection />
+      <BaselineSection />
       <AdvancedSection />
     </ScrollView>
   );

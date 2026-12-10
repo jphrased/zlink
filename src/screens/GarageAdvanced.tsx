@@ -4,7 +4,8 @@ import { Button, Chips, SectionTitle } from '../ui/components';
 import { C, F, themed } from '../ui/theme';
 import { setSettings, useSettings } from '../telemetry/settings';
 import { getApiKey, setApiKey } from '../ai/claude';
-import { addMod, deleteMod, listMods, loadHabits, ModEntry } from '../db/trips';
+import { addMod, deleteMod, listMods, listTrips, loadHabits, ModEntry } from '../db/trips';
+import { BaselineProfile, buildProfile } from '../telemetry/baseline';
 import { SetupAB } from './SetupAB';
 import { engine } from '../telemetry/engine';
 import { TOPOLOGY_LABEL } from '../telemetry/topology';
@@ -253,3 +254,34 @@ const useS = themed(() => StyleSheet.create({
   modTitle: { color: C.text, fontSize: 14, flex: 1 },
   del: { color: C.faint, fontSize: 14, paddingHorizontal: 6 },
 }));
+
+/** My Z Baseline: this car's normal under the current setup (≥ 5 real-car trips since the last mod). */
+export function BaselineSection() {
+  const g = useS();
+  const [p, setP] = useState<BaselineProfile | null>(null);
+  useEffect(() => { Promise.all([listTrips(false), listMods()]).then(([t, m]) => setP(buildProfile(t, m))).catch(() => undefined); }, []);
+  const f = (v: number, unit: string) => (unit === 'V' ? v.toFixed(2) : unit === '°C/s' ? v.toFixed(2) : Math.round(v).toLocaleString());
+  return (
+    <>
+      <SectionTitle>MY Z BASELINE</SectionTitle>
+      <View style={g.card}>
+        <Text style={g.hint}>{p?.sinceTitle ? `Profile since "${p.sinceTitle}" (${new Date(p.since!).toLocaleDateString()}). Logging a new mod starts a fresh profile.` : 'Profile since your first real drive. Logging a mod starts a fresh profile.'}</Text>
+        {p && !p.ready && <Text style={[g.hint, { color: C.accent }]}>Learning: {p.trips.length} of 5 real-car trips with an adapter. Demo and phone-only drives don't count.</Text>}
+        {p?.metrics.map((m) => (
+          <View key={m.key} style={g.mod}>
+            <View style={{ flex: 1 }}>
+              <Text style={g.modTitle}>{m.label}</Text>
+              <Text style={g.modDate}>n={m.n}{m.latest != null ? ` · last trip ${f(m.latest, m.unit)} ${m.unit}` : ''}</Text>
+            </View>
+            <View style={{ alignItems: 'flex-end' }}>
+              <Text style={[g.modTitle, { fontFamily: F.mono }, m.outside && { color: C.hot }]}>{f(m.median, m.unit)} {m.unit}</Text>
+              <Text style={g.modDate}>{p.ready ? `normal ${f(m.lo, m.unit)}–${f(m.hi, m.unit)}` : 'learning'}</Text>
+            </View>
+          </View>
+        ))}
+        {p && p.trips.length > 0 && <Text style={g.hint}>Trips used: {p.trips.slice(-8).map((t) => new Date(t.at).toLocaleDateString()).join(', ')}{p.trips.length > 8 ? ` and ${p.trips.length - 8} earlier` : ''}</Text>}
+        {p?.metrics.some((m) => m.outside) && <Text style={[g.hint, { color: C.hot }]}>Red: your last trip was outside this car's normal range. Worth a look if it repeats.</Text>}
+      </View>
+    </>
+  );
+}

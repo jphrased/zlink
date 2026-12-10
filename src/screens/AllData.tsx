@@ -1,3 +1,4 @@
+import { Diagnostics } from './Diagnostics';
 import React, { useRef, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { Button, Chips, SectionTitle, Sparkline } from '../ui/components';
@@ -52,10 +53,7 @@ export function AllData() {
           })}
 
           <SectionTitle>TROUBLE CODES</SectionTitle>
-          <View style={a.card}>
-            <Text style={{ color: C.text }}>{st.dtcs == null ? 'Not read yet.' : st.dtcs.length ? st.dtcs.join('  ·  ') : 'No stored codes.'}</Text>
-            <Button small kind="ghost" title="READ CODES" onPress={() => engine.readDtcs()} style={{ marginTop: 10, alignSelf: 'flex-start' }} />
-          </View>
+          <Diagnostics />
 
           <Scanner onAdd={(c) => { const next = [...channels.filter((x) => x.key !== c.key), c]; saveCustomChannels(next); setChannels(next); }} />
         </>

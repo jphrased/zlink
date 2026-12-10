@@ -1,5 +1,6 @@
 import { mergeDebrief, UnifiedDebrief, WatchEvent } from '../ai/debriefMerger';
 import * as SQLite from 'expo-sqlite';
+import type { FreezeFrame } from '../obd/elm327';
 import { Sample } from '../telemetry/types';
 import { bestRuns, findRuns, RunResult } from '../telemetry/runs';
 import { Corner, findCorners } from '../telemetry/corners';
@@ -186,6 +187,14 @@ const MIGRATIONS: string[] = [
     id INTEGER PRIMARY KEY AUTOINCREMENT, trip_id INTEGER NOT NULL, t INTEGER NOT NULL, kind TEXT NOT NULL, ms REAL, score REAL
   );
   CREATE INDEX IF NOT EXISTS watch_events_trip ON watch_events(trip_id, t);
+  `,
+  // v5 (v0.7): diagnostic case history; confirm / dismiss tags on wrist-vs-OBD shift disagreements
+  `
+  CREATE TABLE IF NOT EXISTS dtc_cases (
+    code TEXT PRIMARY KEY, status TEXT, first_seen INTEGER NOT NULL, last_seen INTEGER NOT NULL,
+    seen_count INTEGER NOT NULL DEFAULT 1, trip_ids TEXT, freeze TEXT, note TEXT, cleared_at INTEGER
+  );
+  ALTER TABLE watch_events ADD COLUMN review TEXT;
   `,
 ];
 
@@ -561,3 +570,40 @@ function health(s: Sample[]): Health {
 export async function getTripEvents(tripId: number): Promise<{ id: number; t: number; kind: string; ms: number | null; score: number | null }[]> {
   return (await db()).getAllAsync<{ id: number; t: number; kind: string; ms: number | null; score: number | null }>('SELECT id, t, kind, ms, score FROM watch_events WHERE trip_id = ? ORDER BY t', tripId).catch(() => []);
 }
+
+export type DtcCase = {
+  code: string; status: 'stored' | 'pending' | 'permanent' | 'cleared'; firstSeen: number; lastSeen: number; seenCount: number;
+  tripIds: number[]; freeze: FreezeFrame | null; note: string | null; clearedAt: number | null;
+};
+
+/** Every scan: upsert each code (first/last seen, trips it showed up in, freeze frame); codes no longer reported become "cleared". */
+export async function recordDtcScan(found: { code: string; status: 'stored' | 'pending' | 'permanent' }[], freeze: FreezeFrame | null, tripId: number | null) {
+  const d = await db();
+  const now = Date.now();
+  const existing = await d.getAllAsync<{ code: string; trip_ids: string | null; status: string; seen_count: number }>('SELECT code, trip_ids, status, seen_count FROM dtc_cases');
+  const byCode = new Map(existing.map((e) => [e.code, e]));
+  for (const f of found) {
+    const e = byCode.get(f.code);
+    const ff = freeze && freeze.code === f.code ? JSON.stringify(freeze) : null;
+    if (!e) {
+      await d.runAsync('INSERT INTO dtc_cases (code, status, first_seen, last_seen, seen_count, trip_ids, freeze) VALUES (?,?,?,?,1,?,?)', f.code, f.status, now, now, JSON.stringify(tripId != null ? [tripId] : []), ff);
+    } else {
+      const trips: number[] = e.trip_ids ? JSON.parse(e.trip_ids) : [];
+      if (tripId != null && !trips.includes(tripId)) trips.push(tripId);
+      // a code that comes back after being cleared counts as a recurrence
+      await d.runAsync('UPDATE dtc_cases SET status = ?, last_seen = ?, seen_count = ?, trip_ids = ?, freeze = COALESCE(?, freeze) WHERE code = ?',
+        f.status, now, e.seen_count + (e.status === 'cleared' ? 1 : 0), JSON.stringify(trips), ff, f.code);
+    }
+  }
+  const codes = new Set(found.map((f) => f.code));
+  for (const e of existing) if (!codes.has(e.code) && e.status !== 'cleared') await d.runAsync("UPDATE dtc_cases SET status = 'cleared', cleared_at = ? WHERE code = ?", now, e.code);
+}
+
+export async function listDtcCases(): Promise<DtcCase[]> {
+  const rows = await (await db()).getAllAsync<any>('SELECT * FROM dtc_cases ORDER BY last_seen DESC').catch(() => []);
+  return rows.map((r) => ({ code: r.code, status: r.status, firstSeen: r.first_seen, lastSeen: r.last_seen, seenCount: r.seen_count, tripIds: r.trip_ids ? JSON.parse(r.trip_ids) : [], freeze: r.freeze ? JSON.parse(r.freeze) : null, note: r.note, clearedAt: r.cleared_at }));
+}
+export async function setDtcNote(code: string, note: string) { await (await db()).runAsync('UPDATE dtc_cases SET note = ? WHERE code = ?', note, code); }
+
+/** Confirm / dismiss a wrist-vs-OBD shift disagreement (used to tune the wrist thresholds). */
+export async function setEventReview(id: number, review: 'confirmed' | 'dismissed' | null) { await (await db()).runAsync('UPDATE watch_events SET review = ? WHERE id = ?', review, id); }

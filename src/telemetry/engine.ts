@@ -12,6 +12,7 @@ import { gearFrom, setSettings, settings } from './settings';
 import { RunResult, RunTracker } from './runs';
 import { customChannels, evalFormula } from './custom';
 import { BoostWatch, HeatSoakPredictor, icEfficiency, isWheelSlot, KnockGuard, ShiftEvent, ShiftHud, ShiftTracker, turboCooldownSec, warmupEta, wheelSlip } from './derived';
+import { recordDtcScan } from '../db/trips';
 import { addBookmark, addWatchEvent, appendSamples, createTrip, finishTrip, listDynoRuns, listTrips, loadHabits, recoverOpenTrips, saveHabits, setTripWeather, Weather } from '../db/trips';
 import { CoachOut, curveFromDyno, ShiftCoach } from './shiftCoach';
 import { fetchWeather } from './weather';
@@ -49,6 +50,8 @@ export type EngineState = {
   tripStartedAt: number | null;
   history: Sample[]; // last ~60 s
   dtcs: string[] | null;
+  dtcPending: string[];
+  dtcPermanent: string[];
   peaks: Peaks;
   hz: number; // fast-channel update rate
   runs: RunResult[]; // this session
@@ -77,7 +80,7 @@ export type EngineState = {
 
 const initial: EngineState = {
   status: 'idle', source: '', message: '', sample: null, supported: [], recording: false, tripId: null, tripStartedAt: null,
-  history: [], dtcs: null, peaks: {}, hz: 0, runs: [], drag: { status: 'idle', elapsed: 0, distM: 0 }, imuLearned: 0, adapter: '',
+  history: [], dtcs: null, dtcPending: [], dtcPermanent: [], peaks: {}, hz: 0, runs: [], drag: { status: 'idle', elapsed: 0, distM: 0 }, imuLearned: 0, adapter: '',
   reconnecting: false, dropouts: 0, shiftHud: { upshift: false, revMatch: null, smode: null, last: null }, shifts: [],
   knock: { retard: 0, estimated: true }, ic: null, taper: 0,
   soak: null, opc: null, warmupSec: null, cooldownSec: 0, hr: null, phone: null, neutral: false,
@@ -698,7 +701,22 @@ class TelemetryEngine {
 
   async readDtcs() {
     if (!this.elm) return;
-    this.set({ dtcs: filterDtcs(await this.pause((e) => e.readDtcs()).catch(() => []), settings()) });
+    // stored (03), pending (07), permanent (0A) + freeze frame (02), then into the case history
+    const r = await this.pause(async (e) => ({
+      stored: await e.readCodes('03').catch(() => [] as string[]),
+      pending: await e.readCodes('07').catch(() => [] as string[]),
+      permanent: await e.readCodes('0A').catch(() => [] as string[]),
+      freeze: await e.readFreezeFrame().catch(() => null),
+    })).catch(() => null);
+    if (!r) return;
+    const f = (c: string[]) => filterDtcs(c, settings());
+    const stored = f(r.stored), pending = f(r.pending).filter((c) => !stored.includes(c)), permanent = f(r.permanent).filter((c) => !stored.includes(c) && !pending.includes(c));
+    this.set({ dtcs: stored, dtcPending: pending, dtcPermanent: permanent });
+    await recordDtcScan([
+      ...stored.map((code) => ({ code, status: 'stored' as const })),
+      ...pending.map((code) => ({ code, status: 'pending' as const })),
+      ...permanent.map((code) => ({ code, status: 'permanent' as const })),
+    ], r.freeze, this.state.tripId).catch(() => undefined);
   }
 }
 
