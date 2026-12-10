@@ -308,7 +308,25 @@ export async function getSamples(tripId: number): Promise<Sample[]> {
   }));
 }
 
-export async function finishTrip(tripId: number, endedAt: number, mode: string, source?: 'obd' | 'phone' | 'sim' | 'watch') {
+/**
+ * Crank minimum: lowest battery voltage from the samples before the engine first runs (rpm > 500)
+ * until 3 s after. Blank when the trip's first sample already shows the engine running (the adapter
+ * connected after start, so the crank was never seen) or the engine never started.
+ */
+export function crankMinimum(s: Sample[]): number | null {
+  if (!s.length || s[0].rpm > 500) return null;
+  const run = s.findIndex((x) => x.rpm > 500);
+  if (run < 0) return null;
+  let m: number | null = null;
+  for (const x of s) {
+    if (x.t > s[run].t + 3000) break;
+    const v = x.v.voltage ?? x.v.battery;
+    if (v != null) m = Math.min(m ?? 99, v);
+  }
+  return m;
+}
+
+export async function finishTrip(tripId: number, endedAt: number, mode: string, source?: 'obd' | 'phone' | 'sim' | 'watch', extra: { restingV?: number | null } = {}) {
   const samples = await getSamples(tripId);
   if (samples.length < 10) { await deleteTrip(tripId); return null; }
   const summary = summarize(tripId, samples, mode);
@@ -345,6 +363,8 @@ export async function finishTrip(tripId: number, endedAt: number, mode: string, 
   // v0.8: runs you discarded in Drag mode don't count
   const disc = await d.getAllAsync<{ t: number; run_name: string }>('SELECT t, run_name FROM discarded_runs WHERE trip_id = ?', tripId).catch(() => []);
   if (disc.length) summary.runs = summary.runs.filter((r) => !disc.some((x) => Math.abs(x.t - r.t) < 1500 && x.run_name === r.kind));
+  if (extra.restingV != null) summary.restingV = extra.restingV;
+  summary.chargeV = (() => { const v = samples.filter((x) => x.rpm > 1500 && x.speed > 5 && x.v.voltage != null).map((x) => x.v.voltage).sort((a, b) => a - b); return v.length ? Math.round(v[v.length >> 1] * 100) / 100 : null; })();
   summary.baseline = tripBaseline(samples, summary);
   const bio = await d.getAllAsync<{ hr: number }>('SELECT hr FROM biometrics WHERE trip_id = ?', tripId);
   if (bio.length) { summary.hrMax = Math.max(...bio.map((b) => b.hr)); summary.hrAvg = Math.round(bio.reduce((a, b) => a + b.hr, 0) / bio.length); }
@@ -497,8 +517,7 @@ export function summarize(id: number, s: Sample[], mode = 'daily'): TripSummary 
   // v0.5 extras
   const med = (k: string) => { const a = s.map((x) => x.v[k]).filter((x): x is number => x != null).sort((p, q) => p - q); return a.length ? a[a.length >> 1] : null; };
   const ambientC = med('ambient'), baro = med('baro');
-  let crankMinV: number | null = null;
-  for (const x of s) { if (x.rpm > 500) break; if (x.v.battery != null) crankMinV = Math.min(crankMinV ?? 99, x.v.battery); }
+  const crankMinV = crankMinimum(s);
   const ev = (kind: TripEvent['kind'], label: string, idx: number, value: number): TripEvent => ({ kind, label, idx, t: s[idx]?.t ?? start, value });
   const events = s.length ? [
     ev('topSpeed', 'Top speed', at.speed, best.speed),

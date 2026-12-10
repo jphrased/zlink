@@ -8,6 +8,7 @@ export function simTransport(model: SimModel): Transport {
   const u8 = (v: number) => Math.max(0, Math.min(255, Math.round(v)));
   const u16 = (v: number) => { const x = Math.max(0, Math.min(65535, Math.round(v))); return [x >> 8, x & 255]; };
   const answers: Record<number, () => number[]> = {
+    0x01: () => [0x00, 0x07, 0xe5, model.st.runTime > 600 ? 0x00 : 0x21], // readiness: no MIL; catalyst + O2 incomplete for the first 10 min
     0x04: () => [u8((model.st.load * 255) / 100)],
     0x05: () => [u8(model.st.coolant + 40)],
     0x0b: () => [u8(model.st.map)],

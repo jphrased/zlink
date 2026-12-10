@@ -29,6 +29,8 @@ export type AlertInput = {
   /** check-engine light from Mode 01 PID 01 (null = not read) */
   mil?: boolean | null;
   dtcCount?: number;
+  /** verified channels (Data → Verify Sensors); undefined = don't gate (simulator, tests) */
+  verified?: string[];
 };
 const RANK: Record<AlertLevel, number> = { crit: 0, knock: 1, warn: 2, info: 3 };
 
@@ -51,7 +53,7 @@ export function liveAlerts(i: AlertInput, set: Settings, u: Units): LiveAlert[] 
   if (i.knockRetard >= 2) out.push({ id: 'knock', level: 'knock', kind: 'measured', text: `Timing retard detected: -${i.knockRetard.toFixed(1)}° (fuel or heat limit)` });
   if (i.soak && i.soak.delta > 10) out.push({ id: 'soakPulls', level: i.soak.pullsLeft > 1 ? 'info' : 'warn', kind: 'advisory', text: i.soak.pullsLeft > 0 ? `About ${i.soak.pullsLeft} pull${i.soak.pullsLeft > 1 ? 's' : ''} left before heat soak pulls timing. ~${i.soak.cruiseSecPerPull}s of cruising earns one back.` : `No pulls left: charge air is at the timing-pull line. Cruise ~${i.soak.cruiseSecPerPull}s to cool.` });
   // Pressure Response Watchdog (ZLink's oil-pressure-vs-rpm check; not Nissan's dash Oil Control System oil-life monitor)
-  if (i.opc && i.now - i.opc.t < 15000) out.push({ id: 'opc', level: i.opc.kind === 'low' ? 'crit' : 'warn', kind: i.opc.kind === 'low' ? 'measured' : 'advisory', text: i.opc.kind === 'low' ? `Pressure Response Watchdog: oil pressure low for the rpm (${fmt.boost(i.opc.kPa, u).toFixed(u === 'imperial' ? 0 : 1)} ${fmt.boostUnit(u)} at ${Math.round(i.opc.rpm)} rpm). Ease off.` : i.opc.kind === 'lag' ? `Pressure Response Watchdog: the high-pressure oil stage was slow (${i.opc.ms} ms).` : 'Pressure Response Watchdog: oil pressure did not step up at the switch point.' });
+  if (i.opc && i.now - i.opc.t < 15000 && (!i.verified || i.verified.includes('oilPress'))) out.push({ id: 'opc', level: i.opc.kind === 'low' ? 'crit' : 'warn', kind: i.opc.kind === 'low' ? 'measured' : 'advisory', text: i.opc.kind === 'low' ? `Pressure Response Watchdog: oil pressure low for the rpm (${fmt.boost(i.opc.kPa, u).toFixed(u === 'imperial' ? 0 : 1)} ${fmt.boostUnit(u)} at ${Math.round(i.opc.rpm)} rpm). Ease off.` : i.opc.kind === 'lag' ? `Pressure Response Watchdog: the high-pressure oil stage was slow (${i.opc.ms} ms).` : 'Pressure Response Watchdog: oil pressure did not step up at the switch point.' });
   if (i.rpm != null && i.speed != null && i.rpm > 400 && i.speed < 2 && i.cooldownSec > 0) out.push({ id: 'cooldown', level: 'info', kind: 'advisory', text: `Turbo cool-down: idle ${mmss(i.cooldownSec)} more before switching off.` });
   if (i.reconnecting) out.push({ id: 'reconnect', level: 'warn', kind: 'status', text: 'Adapter dropped out. Reconnecting; the trip keeps recording.' });
   return out.sort((a, b) => RANK[a.level] - RANK[b.level]);

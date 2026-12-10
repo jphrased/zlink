@@ -17,8 +17,8 @@ import { notifyCaution } from './phoneNative';
 import { ParkedCheck, parkedVerdict } from './parked';
 import { raceShiftTarget } from './shiftCoach';
 import { CooldownTracker } from './cooldown';
-import type { Readiness } from '../obd/readiness';
-import { discardRun, saveLabeledPull } from '../db/garage';
+import { decodeReadiness, Readiness, readinessWorthLogging } from '../obd/readiness';
+import { addReadiness, discardRun, listReadiness, saveLabeledPull } from '../db/garage';
 import { setTripReason, TripEndReason, TripStartReason } from '../db/trips';
 import { addBookmark, addWatchEvent, appendSamples, createTrip, finishTrip, listDynoRuns, listTrips, loadHabits, recoverOpenTrips, saveHabits, setTripWeather, Weather } from '../db/trips';
 import { CoachOut, curveFromDyno, ShiftCoach } from './shiftCoach';
@@ -227,6 +227,7 @@ class TelemetryEngine {
         if (pc.verdict === 'low' && !pc.engineOn && kind !== 'sim') notifyCaution(4101, 'Car battery is low', pc.text);
         if (!pc.engineOn && volts != null) this.restingV = volts;
       }
+      await this.readReadiness(this.elm).catch(() => null);
       this.set({
         status: 'live', source: transport.name, supported, message: `Protocol ${this.elm.protocol}`,
         adapter: `${this.elm.isStn ? 'STN' : 'ELM327'}${this.elm.batch > 1 ? `, ${this.elm.batch}-PID batching` : ''}`,
@@ -435,7 +436,7 @@ class TelemetryEngine {
     const hud = { ...this.shiftT.hud, upshift: coach.active };
     this.cues.update({
       shiftDaily: coach.cue === 'shiftDaily', shiftSport: coach.cue === 'shiftSport', shiftRace: coach.cue === 'shiftRace', revMatch: !!hud.revMatch && !hud.revMatch.inWindow, revMatchHit: !!hud.revMatch?.inWindow,
-      knock: knock >= 2, oilPressure: !!opc && opc.kind !== 'lag', heatSoak: !!soak && soak.pullsLeft === 0 && soak.delta > 15,
+      knock: knock >= 2, oilPressure: !!opc && opc.kind !== 'lag' && (this.kind === 'sim' || set.verifiedSensors.includes('oilPress')), heatSoak: !!soak && soak.pullsLeft === 0 && soak.delta > 15,
       reconnect: this.state.reconnecting,
     }, t);
     this.feedWatch(s, v, coach.target, knock, slip, set);
@@ -537,7 +538,9 @@ class TelemetryEngine {
     this.weatherFor = null;
     this.coach.habits.endTrip();
     saveHabits([...this.coach.habits.cells.values()], this.coach.habits.trips).catch(() => undefined);
-    const summary = await finishTrip(id, Date.now(), settings().driveMode, this.tripKind).catch(() => null);
+    const restingV = this.restingV;
+    this.restingV = null; // one resting reading per connect: it belongs to the first trip
+    const summary = await finishTrip(id, Date.now(), settings().driveMode, this.tripKind, { restingV }).catch(() => null);
     this.zeroRpmSince = null;
     if (summary && !summary.short) {
       // Debrief in the background (cloud if enabled, rules otherwise); cached for Trip Detail.
@@ -747,6 +750,27 @@ class TelemetryEngine {
   /** Road grade (%) from altitude over the last ~150 m, for the Drag pre-flight. */
   get gradePct() { return this.coach.grade; }
   calibrateImu() { return this.imu.calibrate(); }
+
+  /** Mode 01 PID 01: check-engine light + emissions monitors; logged to the readiness timeline when something changed. */
+  async readReadiness(elm?: Elm327) {
+    const e = elm ?? this.elm;
+    if (!e) return null;
+    const b = elm ? await e.query(0x01).catch(() => null) : await this.pause((x) => x.query(0x01)).catch(() => null);
+    const r = b ? decodeReadiness(b) : null;
+    if (!r) return null;
+    this.set({ mil: r.mil, readiness: r });
+    if (this.kind !== 'sim') {
+      const prev = (await listReadiness().catch(() => []))[0] ?? null;
+      if (readinessWorthLogging(prev, r)) await addReadiness({ at: r.at, tripId: this.state.tripId, mil: r.mil, dtcCount: r.dtcCount, monitors: r.monitors.map((m) => ({ id: m.id, state: m.state })), note: null }).catch(() => undefined);
+    }
+    return r;
+  }
+
+  /** Last value a channel reported and how long ago (for "last good value + age" when it goes quiet). */
+  lastGood(key: string): { v: number; ageMs: number } | null {
+    const v = this.values[key], t = this.seenAt[key];
+    return v == null || t == null ? null : { v, ageMs: Date.now() - t };
+  }
 
   async readDtcs() {
     if (!this.elm) return;

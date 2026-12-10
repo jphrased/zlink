@@ -1,4 +1,10 @@
-import { Diagnostics } from './Diagnostics';
+import { Diagnostics, ReadinessTimeline } from './Diagnostics';
+import { VerifySensors } from './VerifySensors';
+import { decodeHex, HexCandidate, HexSuggestion } from '../ai/raceEngineer';
+import { captureHex } from '../obd/hexCapture';
+import { setSettings, useSettings } from '../telemetry/settings';
+import { demoteTile, promoteTile } from '../telemetry/liveTiles';
+import { fmtAge } from '../telemetry/tripFilter';
 import React, { useRef, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View } from 'react-native';
 import { HealthCard, TireCard } from './LiveWidgets';
@@ -22,7 +28,9 @@ export function AllData() {
   const [channels, setChannels] = useState(customChannels());
   const v = st.sample?.v ?? {};
   const W = Math.min(useWindowDimensions().width, 520);
-  const remove = (key: string) => { const c = channels.filter((x) => x.key !== key); saveCustomChannels(c); setChannels(c); };
+  const set = useSettings();
+  const remove = (key: string) => { const c = channels.filter((x) => x.key !== key); saveCustomChannels(c); setChannels(c); if (set.liveTiles.includes(key)) setSettings({ liveTiles: demoteTile(set.liveTiles, key) }); };
+  const toggleTile = (key: string) => setSettings({ liveTiles: set.liveTiles.includes(key) ? demoteTile(set.liveTiles, key) : promoteTile(set.liveTiles, key) });
   return (
     <ScrollView style={{ flex: 1, backgroundColor: C.bg }} contentContainerStyle={{ padding: 16, paddingBottom: 60 }} keyboardShouldPersistTaps="handled">
       <Text style={a.h1}>All data</Text>
@@ -41,12 +49,21 @@ export function AllData() {
           <Row name="Altitude" value={st.sample?.alt != null ? st.sample.alt.toFixed(0) : '--'} unit="m" />
 
           {channels.length > 0 && <SectionTitle>CUSTOM CHANNELS (MODE 22)</SectionTitle>}
-          {channels.map((c) => (
-            <Pressable key={c.key} onLongPress={() => remove(c.key)}>
-              <Row name={`${c.name}  ·  ${c.header}:${c.did.toString(16).toUpperCase()}`} value={v[c.key] != null ? v[c.key].toFixed(1) : '…'} unit={c.unit}
-                spark={st.history.map((h) => h.v[c.key] ?? NaN).filter((x) => !isNaN(x))} />
-            </Pressable>
-          ))}
+          {channels.map((c) => {
+            const lg = engine.lastGood(c.key);
+            const stale = lg != null && lg.ageMs > 3000;
+            const onTile = set.liveTiles.includes(c.key);
+            return (
+              <Pressable key={c.key} onLongPress={() => remove(c.key)}>
+                <Row name={`${c.name}  ·  ${c.header}:${c.did.toString(16).toUpperCase()}`} value={v[c.key] != null && !stale ? v[c.key].toFixed(1) : lg ? lg.v.toFixed(1) : '…'} unit={c.unit}
+                  spark={st.history.map((h) => h.v[c.key] ?? NaN).filter((x) => !isNaN(x))} />
+                <View style={a.chRow}>
+                  <Text style={[a.small, { marginTop: 0, flex: 1, color: stale ? C.accent : C.faint }]}>{stale ? `No reply · last good ${lg!.v.toFixed(1)} ${c.unit}, ${fmtAge(lg!.ageMs)}` : lg ? 'Live' : 'Waiting for the first reply'}{set.verifiedSensors.includes(c.key) ? ' · verified' : ''}</Text>
+                  <Button small kind="ghost" title={onTile ? 'ON LIVE ✓' : 'PROMOTE TO LIVE TILE'} onPress={() => toggleTile(c.key)} />
+                </View>
+              </Pressable>
+            );
+          })}
           {channels.length > 0 && <Text style={a.small}>Long-press a custom channel to remove it.</Text>}
 
           <SectionTitle>FROM THE CAR (STANDARD OBD-II)</SectionTitle>
@@ -59,9 +76,14 @@ export function AllData() {
           <SectionTitle>TROUBLE CODES</SectionTitle>
           <Diagnostics />
 
+          <SectionTitle>VERIFY SENSORS</SectionTitle>
+          <VerifySensors />
+
           <Scanner onAdd={(c) => { const next = [...channels.filter((x) => x.key !== c.key), c]; saveCustomChannels(next); setChannels(next); }} />
         </>
       )}
+      <SectionTitle>EMISSIONS READINESS</SectionTitle>
+      <ReadinessTimeline />
     </ScrollView>
   );
 }
@@ -106,6 +128,19 @@ function Scanner({ onAdd }: { onAdd: (c: CustomChannel) => void }) {
     } catch (err: any) { setProgress(err?.message ?? 'Scan failed'); }
     setBusy(false);
   };
+  const [dec, setDec] = useState<{ did: number; progress: number; candidates?: HexCandidate[]; suggestions?: HexSuggestion[] | null; error?: string } | null>(null);
+  const decode = async (h: Hit) => {
+    setDec({ did: h.did, progress: 0 });
+    try {
+      const cap = await engine.pause((elm) => captureHex(elm, mod, h.did, 15000, (f) => setDec((d) => (d && d.did === h.did ? { ...d, progress: f } : d))));
+      if (cap.frames.length < 8) { setDec({ did: h.did, progress: 1, candidates: [], suggestions: null, error: 'The module stopped answering during the capture.' }); return; }
+      const r = await decodeHex(cap, (f) => evalFormula(f.toUpperCase(), cap.frames[cap.frames.length - 1].bytes) != null);
+      setDec({ did: h.did, progress: 1, ...r });
+    } catch (err: any) { setDec({ did: h.did, progress: 1, candidates: [], suggestions: null, error: err?.message ?? 'Capture failed' }); }
+  };
+  const applySuggestion = (h: Hit, x: { formula: string; name?: string; unit?: string; slot?: string | null }) => {
+    setAdding(h); setFormula(x.formula.toUpperCase()); setName(x.name ?? ''); setUnit(x.unit ?? ''); setSlot(x.slot ?? 'custom');
+  };
   const reread = async (h: Hit) => {
     const b = await engine.pause((elm) => elm.query22(h.did, mod)).catch(() => null);
     if (b) setHits((hs) => hs.map((x) => (x.did === h.did ? { ...x, bytes: b } : x)));
@@ -133,9 +168,44 @@ function Scanner({ onAdd }: { onAdd: (c: CustomChannel) => void }) {
             <Text style={a.hitBytes}>{h.bytes.map((b) => b.toString(16).toUpperCase().padStart(2, '0')).join(' ')}  ({h.bytes.slice(0, 4).join(', ')})</Text>
           </View>
           <Button small kind="ghost" title="RE-READ" onPress={() => reread(h)} />
+          <Button small kind="ghost" title={dec?.did === h.did && dec.progress < 1 ? `${Math.round(dec.progress * 100)}%` : 'DECODE'} onPress={() => decode(h)} />
           <Button small kind="ghost" title="ADD" onPress={() => { setAdding(h); setName(''); setFormula('A'); setUnit(''); setSlot('custom'); }} />
         </View>
       ))}
+      {dec && dec.progress >= 1 && (() => {
+        const h = hits.find((x) => x.did === dec.did);
+        if (!h) return null;
+        const conf = (c: HexCandidate) => (c.r == null ? 'low' : Math.abs(c.r) >= 0.98 ? 'high' : 'medium');
+        return (
+          <View style={a.card}>
+            <Text style={a.cardTitle}>Decoder · {mod}:{dec.did.toString(16).toUpperCase().padStart(4, '0')}</Text>
+            {dec.error && <Text style={[a.small, { color: C.hot }]}>{dec.error}</Text>}
+            <Text style={a.small}>ON THE PHONE: each changing byte checked against rpm, coolant, speed, throttle, oil temp and manifold pressure captured at the same time.</Text>
+            {!dec.candidates?.length && <Text style={a.p}>Nothing in this reply changed during the capture. Try again while revving or warming up.</Text>}
+            {dec.candidates?.map((c, i) => (
+              <View key={`c${i}`} style={a.hit}>
+                <View style={{ flex: 1 }}>
+                  <Text style={a.hitDid}>{c.bytes} → {c.formula}</Text>
+                  <Text style={a.hitBytes}>{c.matches ? `tracks ${c.matches} (r = ${c.r}) · ${conf(c)} confidence` : `changes (${c.min}–${c.max}) but matches nothing known · low confidence`}</Text>
+                </View>
+                <Button small kind="ghost" title="USE" onPress={() => applySuggestion(h, { formula: c.formula })} />
+              </View>
+            ))}
+            {dec.suggestions === null && !dec.error && <Text style={a.small}>Turn on cloud AI in Garage (your own Claude key) to also get names and slot suggestions. Only the byte statistics are sent, never location.</Text>}
+            {!!dec.suggestions?.length && <Text style={[a.small, { color: C.accent }]}>CLAUDE SUGGESTS (formulas re-checked on the phone)</Text>}
+            {dec.suggestions?.map((x, i) => (
+              <View key={`s${i}`} style={a.hit}>
+                <View style={{ flex: 1 }}>
+                  <Text style={a.hitDid}>{x.name} · {x.formula} {x.unit}</Text>
+                  <Text style={a.hitBytes}>{x.confidence.toUpperCase()} confidence{x.slot ? ` · fills ${x.slot}` : ''} · {x.why}</Text>
+                </View>
+                <Button small kind="ghost" title="USE" onPress={() => applySuggestion(h, x)} />
+              </View>
+            ))}
+            <Text style={a.small}>Suggestions are guesses until you check them against a gauge (Verify Sensors above).</Text>
+          </View>
+        );
+      })()}
       {adding && (
         <View style={a.card}>
           <Text style={a.cardTitle}>New channel from {mod}:{adding.did.toString(16).toUpperCase()}</Text>
@@ -187,5 +257,6 @@ const useS = themed(() => StyleSheet.create({
   wide: { marginTop: 8, alignSelf: 'stretch' },
   hit: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingVertical: 8, borderBottomWidth: 1, borderBottomColor: C.line },
   hitDid: { color: C.accent, fontFamily: F.label },
+  chRow: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingBottom: 6 },
   hitBytes: { color: C.dim, fontSize: 12, fontVariant: ['tabular-nums'] },
 }));

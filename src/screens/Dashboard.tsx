@@ -7,6 +7,8 @@ import { cycleSmodeOverride, ShiftHud, Stealth } from './LiveWidgets';
 import { C, F, RADIUS, themed } from '../ui/theme';
 import { fmt, useUnits } from '../ui/units';
 import { engine } from '../telemetry/engine';
+import { customChannels } from '../telemetry/custom';
+import { fmtAge } from '../telemetry/tripFilter';
 import { DriveMode, setSettings, useSettings } from '../telemetry/settings';
 import { REDLINE } from '../telemetry/simModel';
 import { useEngine } from './useEngine';
@@ -75,7 +77,7 @@ export function Dashboard({ goGarage }: { goGarage: () => void }) {
   const oilState = oil == null ? null : oil < set.oilWarmC ? 'cold' : oil > set.oilHotC ? 'hot' : 'ok';
   const catHot = isHeatSoak(v, set);
   const LEVEL_COLOR = { crit: C.hot, knock: C.violet, warn: C.accent, info: C.accent2 } as const;
-  const alerts = liveAlerts({ v, rpm: s?.rpm ?? null, speed: s?.speed ?? null, warmupSec: st.warmupSec, cooldownSec: st.cooldownSec, knockRetard: st.knock.retard, soak: st.soak, opc: st.opc, reconnecting: st.reconnecting, now: Date.now(), mil: st.mil, dtcCount: st.dtcs?.length ?? 0 }, set, u)
+  const alerts = liveAlerts({ v, rpm: s?.rpm ?? null, speed: s?.speed ?? null, warmupSec: st.warmupSec, cooldownSec: st.cooldownSec, knockRetard: st.knock.retard, soak: st.soak, opc: st.opc, reconnecting: st.reconnecting, now: Date.now(), mil: st.mil, dtcCount: st.dtcs?.length ?? 0, verified: engine.connectKind === 'sim' ? undefined : set.verifiedSensors }, set, u)
     .map((a) => ({ text: a.text, color: LEVEL_COLOR[a.level], kind: a.kind }));
   if (set.stealth) return <Stealth alerts={alerts} />;
   // one banner: the most serious alert (red > violet > amber > cyan); tap to see the next
@@ -172,13 +174,25 @@ export function Dashboard({ goGarage }: { goGarage: () => void }) {
           </View>
 
           <View style={[d.grid, { width: W - 28 }]}>
-            <Tile style={d.cell} icon="temp" label="Oil temp" onPress={() => setSheet('oil')} confColor={st.status === 'live' ? confColor('oil') : undefined} value={t('oil', (x) => fmt.temp(x, u))} unit={fmt.tempUnit(u)} warn={oilState === 'hot'}
-              color={oilState === 'cold' ? '#4FC3F7' : undefined} sub={oilState === 'cold' ? 'WARMING UP' : pkT('oil', (x) => fmt.temp(x, u))} subColor={oilState === 'cold' ? C.accent : undefined} />
-            <Tile style={d.cell} icon="temp" label="Coolant" onPress={() => setSheet('coolant')} confColor={st.status === 'live' ? confColor('coolant') : undefined} value={t('coolant', (x) => fmt.temp(x, u))} unit={fmt.tempUnit(u)} warn={(cool ?? 0) > set.coolantHotC} sub={pkT('coolant', (x) => fmt.temp(x, u))} />
-            <Tile style={d.cell} icon="boost" label="Charge air" onPress={() => setSheet('iat')} confColor={st.status === 'live' ? confColor('iat') : undefined} value={t('iat', (x) => fmt.temp(x, u))} unit={fmt.tempUnit(u)} warn={catHot} sub={catHot ? 'HEAT SOAK' : pkT('iat', (x) => fmt.temp(x, u))} />
-            <Tile style={d.cell} icon="speed" label="Ign. timing" onPress={() => setSheet('timing')} confColor={st.status === 'live' ? confColor('timing') : undefined} value={t('timing', (x) => x, 1)} unit="°" />
-            <Tile style={d.cell} icon="rpm" label="Battery" onPress={() => setSheet('voltage')} confColor={st.status === 'live' ? confColor('voltage') : undefined} value={t('voltage', (x) => x, 1)} unit="V" warn={v.voltage != null && v.voltage < 12} />
-            <Tile style={d.cell} icon="g" label="Push score" onPress={() => setSheet('intensity')} confColor={st.status === 'live' ? confColor('intensity') : undefined} value={s ? Math.round(s.intensity * 100).toString() : '--'} unit="%" color={C.accent} />
+            {set.liveTiles.map((k) => {
+              switch (k) {
+                case 'oil': return <Tile key={k} style={d.cell} icon="temp" label="Oil temp" onPress={() => setSheet('oil')} confColor={st.status === 'live' ? confColor('oil') : undefined} value={t('oil', (x) => fmt.temp(x, u))} unit={fmt.tempUnit(u)} warn={oilState === 'hot'}
+                  color={oilState === 'cold' ? '#4FC3F7' : undefined} sub={oilState === 'cold' ? 'WARMING UP' : pkT('oil', (x) => fmt.temp(x, u))} subColor={oilState === 'cold' ? C.accent : undefined} />;
+                case 'coolant': return <Tile key={k} style={d.cell} icon="temp" label="Coolant" onPress={() => setSheet('coolant')} confColor={st.status === 'live' ? confColor('coolant') : undefined} value={t('coolant', (x) => fmt.temp(x, u))} unit={fmt.tempUnit(u)} warn={(cool ?? 0) > set.coolantHotC} sub={pkT('coolant', (x) => fmt.temp(x, u))} />;
+                case 'cat': return <Tile key={k} style={d.cell} icon="boost" label="Charge air" onPress={() => setSheet('iat')} confColor={st.status === 'live' ? confColor('iat') : undefined} value={t('iat', (x) => fmt.temp(x, u))} unit={fmt.tempUnit(u)} warn={catHot} sub={catHot ? 'HEAT SOAK' : pkT('iat', (x) => fmt.temp(x, u))} />;
+                case 'timing': return <Tile key={k} style={d.cell} icon="speed" label="Ign. timing" onPress={() => setSheet('timing')} confColor={st.status === 'live' ? confColor('timing') : undefined} value={t('timing', (x) => x, 1)} unit="°" />;
+                case 'battery': return <Tile key={k} style={d.cell} icon="rpm" label="Battery" onPress={() => setSheet('voltage')} confColor={st.status === 'live' ? confColor('voltage') : undefined} value={t('voltage', (x) => x, 1)} unit="V" warn={v.voltage != null && v.voltage < 12} />;
+                case 'push': return <Tile key={k} style={d.cell} icon="g" label="Push score" onPress={() => setSheet('intensity')} confColor={st.status === 'live' ? confColor('intensity') : undefined} value={s ? Math.round(s.intensity * 100).toString() : '--'} unit="%" color={C.accent} />;
+                default: {
+                  // a channel promoted from the Data tab: value, or the last good value and its age when it goes quiet
+                  const ch = customChannels().find((c) => c.key === k);
+                  const lg = engine.lastGood(k);
+                  const stale = lg != null && lg.ageMs > 3000;
+                  return <Tile key={k} style={d.cell} icon="boost" label={ch?.name ?? k} value={lg ? lg.v.toFixed(Math.abs(lg.v) < 100 ? 1 : 0) : '--'} unit={ch?.unit} color={stale ? C.dim : undefined}
+                    sub={!ch ? 'NO CODE YET' : stale ? `LAST GOOD ${fmtAge(lg!.ageMs).toUpperCase()}` : set.verifiedSensors.includes(k) ? 'VERIFIED' : 'UNVERIFIED'} />;
+                }
+              }
+            })}
           </View>
         </>
       )}

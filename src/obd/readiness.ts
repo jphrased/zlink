@@ -32,3 +32,26 @@ export function decodeReadiness(b: number[], at = Date.now()): Readiness | null 
 export function readyForInspection(r: Readiness): boolean {
   return !r.mil && r.monitors.filter((m) => !m.continuous && m.state === 'incomplete').length <= 1;
 }
+
+/** One monitor's state changes over time, oldest first (from the readiness log). */
+export type MonitorChange = { at: number; id: string; from: MonitorState | null; to: MonitorState };
+export function readinessChanges(log: { at: number; monitors: { id: string; state: MonitorState }[] }[]): MonitorChange[] {
+  const out: MonitorChange[] = [];
+  const last = new Map<string, MonitorState>();
+  for (const row of [...log].sort((a, b) => a.at - b.at)) {
+    for (const m of row.monitors) {
+      const prev = last.get(m.id) ?? null;
+      if (prev !== m.state) { out.push({ at: row.at, id: m.id, from: prev, to: m.state }); last.set(m.id, m.state); }
+    }
+  }
+  return out;
+}
+export const MONITOR_LABEL: Record<string, string> = Object.fromEntries([...CONTINUOUS, ...SPARK].map(([id, l]) => [id, l]));
+
+/** Log a new row only when something changed (or the last row is over a day old). */
+export function readinessWorthLogging(prev: { at: number; mil: boolean; dtcCount: number; monitors: { id: string; state: MonitorState }[] } | null, cur: Readiness): boolean {
+  if (!prev) return true;
+  if (prev.mil !== cur.mil || prev.dtcCount !== cur.dtcCount) return true;
+  if (cur.at - prev.at > 86400000) return true;
+  return cur.monitors.some((m) => prev.monitors.find((p) => p.id === m.id)?.state !== m.state);
+}

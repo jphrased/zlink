@@ -447,7 +447,9 @@ export function correlateHex(c: HexCapture): HexCandidate[] {
         const fit = xs.reduce((a, x, i) => a + (x - mx) * (ys[i] - my), 0) / xs.reduce((a, x) => a + (x - mx) ** 2, 0);
         const scale = snap(fit);
         const offset = my - scale * mx;
-        const off = Math.abs(offset - Math.round(offset)) < 0.6 ? Math.round(offset) : Math.round(offset * 10) / 10;
+        const span = Math.abs(scale) * (Math.max(...xs) - Math.min(...xs));
+        // an offset under 1 % of the signal's span is timing noise between the two reads, not part of the scaling
+        const off = Math.abs(offset) < 0.01 * span ? 0 : Math.abs(offset - Math.round(offset)) < 0.6 ? Math.round(offset) : Math.round(offset * 10) / 10;
         const formula = `${f.expr}${showScale(scale)}${Math.abs(off) >= 0.5 ? (off > 0 ? `+${off}` : `${off}`) : ''}`;
         best = { bytes: f.bytes, formula, matches: name, r: Math.round(r * 1000) / 1000, scale, offset, changing, min, max, nice: scale !== fit };
       }

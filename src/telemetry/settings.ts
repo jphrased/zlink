@@ -64,6 +64,8 @@ export type Settings = {
   obdCautionSeen: boolean;
   /** Run a parked adapter check (resting voltage, sleep) before live polling starts. */
   parkedCheck: boolean;
+  /** Data → Verify Sensors: channels whose latest gauge check matched (alerts for unverified slot channels stay off). */
+  verifiedSensors: string[];
 };
 
 const DEFAULTS: Settings = {
@@ -72,7 +74,7 @@ const DEFAULTS: Settings = {
   speedSource: 'rear', iatLocation: 'postIc', opcDelete: false, upgradedHx: false, curbKg: 1604, driverKg: 80, cdA: 0.66, opcRpm: 3500,
   haptics: true, voiceCues: false, watch: false, shiftLeadMs: 250, weather: true, ai: 'cloud',
   tires: DEFAULT_TIRES, shiftTarget: 'dash', dashShiftRpm: 6600, perGearShiftRpm: [6600, 6600, 6600, 6600, 6600, 6600], smodeOverride: 'auto', blipMinKmh: 24.1,
-  liveTiles: ['oil', 'coolant', 'cat', 'timing', 'battery', 'push'], serviceSchedule: 'normal', lastFuel: { aki: 93, ethanolPct: 0 }, obdCautionSeen: false, parkedCheck: true,
+  liveTiles: ['oil', 'coolant', 'cat', 'timing', 'battery', 'push'], serviceSchedule: 'normal', lastFuel: { aki: 93, ethanolPct: 0 }, obdCautionSeen: false, parkedCheck: true, verifiedSensors: [],
 };
 
 let current: Settings = DEFAULTS;

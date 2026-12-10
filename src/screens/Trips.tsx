@@ -1,9 +1,10 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Pressable, RefreshControl, ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
 import { C, F, pushColor, RADIUS, themed } from '../ui/theme';
-import { PushRing, RouteSilhouette } from '../ui/components';
+import { Chips, PushRing, RouteSilhouette } from '../ui/components';
+import { filterTrips, TRIP_FILTERS, TripFilter } from '../telemetry/tripFilter';
 import { fmt, useUnits } from '../ui/units';
-import { listTrips, TripSummary } from '../db/trips';
+import { listMods, listTrips, ModEntry, TripSummary } from '../db/trips';
 import { useEngine } from './useEngine';
 
 export function Trips({ open }: { open: (t: TripSummary) => void }) {
@@ -13,10 +14,13 @@ export function Trips({ open }: { open: (t: TripSummary) => void }) {
   const [all, setAll] = useState<TripSummary[]>([]);
   const [hideShort, setHideShort] = useState(true);
   const [loading, setLoading] = useState(false);
-  const load = useCallback(async () => { setLoading(true); setAll(await listTrips().catch(() => [])); setLoading(false); }, []);
+  const [filter, setFilter] = useState<TripFilter>('all');
+  const [mods, setMods] = useState<ModEntry[]>([]);
+  const load = useCallback(async () => { setLoading(true); setAll(await listTrips().catch(() => [])); setMods(await listMods().catch(() => [])); setLoading(false); }, []);
   useEffect(() => { load(); }, [load, st.recording]);
-  const trips = hideShort ? all.filter((x) => !x.short) : all;
-  const shortCount = all.length - all.filter((x) => !x.short).length;
+  const pool = filterTrips(all, filter, mods);
+  const trips = hideShort ? pool.filter((x) => !x.short) : pool;
+  const shortCount = pool.length - pool.filter((x) => !x.short).length;
 
   const total = trips.reduce((a, t) => a + t.distanceKm, 0);
   return (
@@ -30,6 +34,10 @@ export function Trips({ open }: { open: (t: TripSummary) => void }) {
         <Sum v={trips.length ? Math.max(...trips.map((x) => x.maxG)).toFixed(2) : '--'} l="PEAK G" c={C.accent2} />
         <Sum v={trips.length ? String(Math.max(...trips.map((x) => x.hardScore))) : '--'} l="BEST PUSH" c={C.accent} />
       </View>
+      <View style={{ marginBottom: 8 }}>
+        <Chips value={filter} options={TRIP_FILTERS} onChange={setFilter} />
+      </View>
+      {filter === 'sinceMod' && !mods.some((m) => m.kind === 'mod') && <Text style={{ color: C.faint, fontSize: 12, marginBottom: 6 }}>No mods logged yet (Garage → Mods), so this shows every trip.</Text>}
       {shortCount > 0 && (
         <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
           <Text style={{ color: C.dim, fontSize: 12, fontFamily: F.label, flex: 1 }}>Hide {shortCount} short errand{shortCount > 1 ? 's' : ''} (under 0.5 mi or 2 min)</Text>

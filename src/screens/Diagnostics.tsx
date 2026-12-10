@@ -1,6 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import { StyleSheet, Text, TextInput, View } from 'react-native';
 import { DtcCase, listDtcCases, setDtcNote } from '../db/trips';
+import { listReadiness, noteReadiness, ReadinessRow } from '../db/garage';
+import { MONITOR_LABEL, readinessChanges, readyForInspection } from '../obd/readiness';
 import { engine } from '../telemetry/engine';
 import { Button } from '../ui/components';
 import { C, F, themed } from '../ui/theme';
@@ -61,6 +63,61 @@ function NoteBox({ code, initial }: { code: string; initial: string }) {
     <TextInput value={v} onChangeText={setV} onEndEditing={() => setDtcNote(code, v).catch(() => undefined)} multiline
       placeholder="What I checked / replaced…" placeholderTextColor={C.faint} style={a.note} />
   );
+}
+
+const M_COLOR = { complete: '#2BD99F', incomplete: '#F5B800', unsupported: '#6B7280' } as const;
+
+/**
+ * Emissions readiness timeline (Mode 01 PID 01): each monitor's Complete / Incomplete / Unsupported state
+ * now, every change ZLink has seen with its time, and your notes. Read on every connect; logged only when
+ * something changed. With no adapter, it reminds you to check the dash instead.
+ */
+export function ReadinessTimeline() {
+  const a = useS();
+  const st = useEngine();
+  const [log, setLog] = useState<ReadinessRow[]>([]);
+  const [busy, setBusy] = useState(false);
+  const refresh = () => listReadiness().then(setLog).catch(() => undefined);
+  useEffect(() => { refresh(); }, [st.readiness?.at]);
+  const r = st.readiness;
+  const changes = readinessChanges(log).filter((c) => c.from != null).reverse().slice(0, 12);
+  const read = async () => { setBusy(true); await engine.readReadiness().catch(() => null); await refresh(); setBusy(false); };
+  return (
+    <View style={a.card}>
+      {st.status !== 'live' ? (
+        <Text style={a.now}><Text style={a.nowK}>CHECK ON DASH  </Text>No adapter connected. With the key on (engine off) the check-engine light should glow, then go out once the engine starts. If it stays on, connect ZLink to read the code.</Text>
+      ) : r ? (
+        <>
+          <Text style={a.now}><Text style={a.nowK}>CHECK-ENGINE LIGHT  </Text>{r.mil ? `ON (${r.dtcCount} emission code${r.dtcCount === 1 ? '' : 's'})` : 'off'}</Text>
+          <Text style={a.now}><Text style={a.nowK}>INSPECTION  </Text>{readyForInspection(r) ? 'likely ready (rule of thumb; your state may differ)' : 'not ready yet: drive more to finish the monitors'}</Text>
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 6 }}>
+            {r.monitors.filter((m) => m.state !== 'unsupported').map((m) => (
+              <Text key={m.id} style={[a.status, { color: M_COLOR[m.state], borderColor: M_COLOR[m.state] }]}>{m.label.toUpperCase()} · {m.state === 'complete' ? 'COMPLETE' : 'INCOMPLETE'}</Text>
+            ))}
+          </View>
+          <Text style={a.hint}>Unsupported on this car: {r.monitors.filter((m) => m.state === 'unsupported').map((m) => m.label).join(', ') || 'none'}.</Text>
+        </>
+      ) : <Text style={a.hint}>Monitors not read yet.</Text>}
+      {st.status === 'live' && <Button small kind="ghost" title={busy ? 'READING…' : 'READ MONITORS'} onPress={read} style={{ marginTop: 10, alignSelf: 'flex-start' }} />}
+      <Text style={a.section}>TIMELINE</Text>
+      {!changes.length && <Text style={a.hint}>Changes show up here (for example "Catalyst: incomplete → complete" after a drive cycle, or monitors resetting after codes are cleared or the battery is disconnected).</Text>}
+      {changes.map((c, i) => (
+        <Text key={i} style={a.meta}>{new Date(c.at).toLocaleString()} · {MONITOR_LABEL[c.id] ?? c.id}: {c.from} → <Text style={{ color: M_COLOR[c.to] }}>{c.to}</Text></Text>
+      ))}
+      {log.slice(0, 5).map((row) => (
+        <View key={row.id} style={a.case}>
+          <Text style={a.meta}>{new Date(row.at).toLocaleString()} · light {row.mil ? 'ON' : 'off'} · {row.monitors.filter((m) => m.state === 'incomplete').length} incomplete{row.tripId ? ` · trip #${row.tripId}` : ''}</Text>
+          <ReadinessNote id={row.id} initial={row.note ?? ''} />
+        </View>
+      ))}
+    </View>
+  );
+}
+
+function ReadinessNote({ id, initial }: { id: number; initial: string }) {
+  const a = useS();
+  const [v, setV] = useState(initial);
+  return <TextInput value={v} onChangeText={setV} onEndEditing={() => noteReadiness(id, v).catch(() => undefined)} placeholder="Note (e.g. cleared codes, battery swap, smog test)" placeholderTextColor={C.faint} style={a.note} />;
 }
 
 const useS = themed(() => StyleSheet.create({

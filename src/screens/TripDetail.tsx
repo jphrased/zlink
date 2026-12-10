@@ -442,6 +442,7 @@ export function TripDetail({ trip, back }: { trip: TripSummary; back: () => void
           <SectionTitle>RECORDING</SectionTitle>
           <Text style={x.shiftSum}>Recorded by {trip.source === 'sim' ? 'the demo drive (simulated)' : trip.source === 'phone' ? 'phone sensors only (no OBD-II)' : trip.source === 'watch' ? 'the watch alone (GPS + heart rate)' : 'OBD-II + phone'} · {trip.samples.toLocaleString()} frames</Text>
           <Text style={x.shiftSum}>Started: {REASON[trip.startReason ?? ''] ?? 'not recorded (older trip)'} · Ended: {REASON[trip.endReason ?? ''] ?? 'not recorded (older trip)'}</Text>
+          {trip.source === 'obd' && <Text style={x.shiftSum}>Battery: key-on resting {trip.restingV != null ? `${trip.restingV.toFixed(2)} V` : '-- (not measured this connect)'} · crank minimum {trip.crankMinV != null ? `${trip.crankMinV.toFixed(2)} V` : '-- (adapter connected after the engine started)'} · charging {trip.chargeV != null ? `${trip.chargeV.toFixed(2)} V` : '--'}</Text>}
           <Text style={x.shiftSum}>{linkMarks.length ? `⚡ ${linkMarks.length} OBD-II link marker${linkMarks.length > 1 ? 's' : ''}:` : 'No OBD-II dropouts in this trip.'}</Text>
           {linkMarks.map((m, i) => (
             <Pressable key={i} onPress={() => seek(m.idx)} style={x.runRow}>
