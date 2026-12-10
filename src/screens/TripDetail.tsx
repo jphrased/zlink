@@ -31,6 +31,12 @@ type Disagreement = { kind: 'wristOnly' | 'obdOnly'; t: number; idx: number; ms:
 const Q = { smooth: '#00E676', ok: '#F5B800', rough: '#FF2A3C' } as const;
 const fmtT = (ms: number) => { const sec = Math.max(0, (ms || 0) / 1000); return `${Math.floor(sec / 60)}:${String(Math.floor(sec % 60)).padStart(2, '0')}`; };
 
+const REASON: Record<string, string> = {
+  manual_rec: 'you pressed REC', engine_start: 'engine started (rpm above 400)', speed_threshold: 'moving above 10 mph (no adapter)',
+  car_bt_connect: "car's Bluetooth connected", watch_solo: 'watch solo drive', manual_stop: 'you pressed stop', engine_off: 'engine off for 15 s',
+  park_timeout: 'parked 5 minutes', bt_disconnect: "car's Bluetooth disconnected (90 s)", disconnect: 'adapter or app disconnected', crash_recovery: 'closed after an app crash',
+};
+
 export function TripDetail({ trip, back }: { trip: TripSummary; back: () => void }) {
   const u = useUnits();
   const theme = useSettings().theme;
@@ -396,10 +402,11 @@ export function TripDetail({ trip, back }: { trip: TripSummary; back: () => void
                 <Text style={x.shiftSum}>
                   <Text style={{ color: Q.smooth }}>{n('smooth')} smooth</Text> · <Text style={{ color: Q.ok }}>{n('ok')} ok</Text> · <Text style={{ color: Q.rough }}>{n('rough')} rough</Text>{slips ? ` · ${slips} clutch slip` : ''}
                 </Text>
+                <Text style={x.shiftSum}>Downshifts are marked S-Mode assisted or manual only when the car's S-Mode code is mapped (S-Mode can stay on between drives and switch itself off); otherwise "S-Mode unknown".</Text>
                 {sh.map((e, i) => (
                   <Pressable key={i} onPress={() => seek(e.idx)} style={x.runRow}>
                     <Text style={x.runKind}>{e.from} → {e.to} {e.to < e.from ? 'downshift' : 'upshift'}</Text>
-                    <Text style={x.runSlope}>{e.slip ? 'clutch slip' : `${e.mismatchPct.toFixed(0)}% rpm gap`}{e.ms ? ` · ${e.ms} ms` : ''}</Text>
+                    <Text style={x.runSlope}>{e.slip ? 'clutch slip' : `${e.mismatchPct.toFixed(0)}% rpm gap`}{e.ms ? ` · ${e.ms} ms` : ''}{e.to < e.from ? ` · ${e.assist === 'smode' ? 'S-Mode assisted' : e.assist === 'manual' ? 'manual blip' : 'S-Mode unknown'}` : ''}</Text>
                     <Text style={[x.runTime, { color: Q[e.quality] }]}>{fmtT(samples[e.idx]?.t - samples[0].t)}</Text>
                   </Pressable>
                 ))}
@@ -434,6 +441,7 @@ export function TripDetail({ trip, back }: { trip: TripSummary; back: () => void
           {tab === 'data' && <>
           <SectionTitle>RECORDING</SectionTitle>
           <Text style={x.shiftSum}>Recorded by {trip.source === 'sim' ? 'the demo drive (simulated)' : trip.source === 'phone' ? 'phone sensors only (no OBD-II)' : trip.source === 'watch' ? 'the watch alone (GPS + heart rate)' : 'OBD-II + phone'} · {trip.samples.toLocaleString()} frames</Text>
+          <Text style={x.shiftSum}>Started: {REASON[trip.startReason ?? ''] ?? 'not recorded (older trip)'} · Ended: {REASON[trip.endReason ?? ''] ?? 'not recorded (older trip)'}</Text>
           <Text style={x.shiftSum}>{linkMarks.length ? `⚡ ${linkMarks.length} OBD-II link marker${linkMarks.length > 1 ? 's' : ''}:` : 'No OBD-II dropouts in this trip.'}</Text>
           {linkMarks.map((m, i) => (
             <Pressable key={i} onPress={() => seek(m.idx)} style={x.runRow}>

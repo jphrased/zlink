@@ -30,12 +30,17 @@ export const SLOTS: { key: string; name: string; unit: string; fallback: string 
   { key: 'ws_fl', name: 'Wheel speed FL', unit: 'km/h', fallback: '' },
   { key: 'ws_fr', name: 'Wheel speed FR', unit: 'km/h', fallback: '' },
   // v0.5
-  { key: 'oilPress', name: 'Oil pressure', unit: 'kPa', fallback: 'None: the OPC watchdog stays off until found' },
-  { key: 'opcSol', name: 'OPC solenoid command (1 = high-pressure stage)', unit: '', fallback: 'Inferred from the pressure step' },
+  { key: 'oilPress', name: 'Oil pressure', unit: 'kPa', fallback: 'None: the Pressure Response Watchdog stays off until found' },
+  { key: 'opcSol', name: 'Oil pump high-pressure stage command (1 = high)', unit: '', fallback: 'Inferred from the pressure step' },
   { key: 'clutchSw', name: 'Clutch pedal switch (1 = pressed)', unit: '', fallback: 'Inferred from gear lock' },
   { key: 'brakeSw', name: 'Brake pedal switch (1 = pressed)', unit: '', fallback: 'Inferred from braking G' },
   { key: 'fuelPressHi', name: 'High-pressure fuel rail', unit: 'MPa', fallback: '' },
   { key: 'hxTemp', name: 'Charge-cooler coolant temp', unit: '°C', fallback: 'Estimated from CAT recovery' },
+  // v0.8
+  { key: 'transTemp', name: 'Transmission oil temp', unit: '°C', fallback: '' },
+  { key: 'turboSpd', name: 'Turbo speed', unit: 'rpm', fallback: 'Shown on the center-stack gauge only' },
+  { key: 'steer', name: 'Steering angle (0 = centered)', unit: '°', fallback: 'Unknown: Drag pre-flight shows it as unchecked' },
+  { key: 'launchCtl', name: 'Factory launch control active (1)', unit: '', fallback: 'Unknown: ZLink never guesses it' },
 ];
 
 /** Wheel-speed slots: polled at 10 Hz in Drag mode only, never in the other modes. */
@@ -60,6 +65,8 @@ export type ShiftEvent = {
   slip: boolean;
   quality: 'smooth' | 'ok' | 'rough';
   durationMs: number;
+  /** Only from the car's own S-Mode code (verified signal); the manual override never sets this. */
+  assist?: 'smode' | 'manual' | 'unknown';
 };
 
 export type ShiftHud = {
@@ -68,6 +75,10 @@ export type ShiftHud = {
   /** rev-match target while braking for a downshift (only when SynchroRev is off/unknown) */
   revMatch: { gear: number; rpm: number; lo: number; hi: number; inWindow: boolean } | null;
   smode: boolean | null;
+  /** where smode came from: the car's code, your manual override, or nothing */
+  smodeSrc?: 'code' | 'override' | null;
+  /** rev-match target hidden because you're below the low-speed cutoff */
+  belowBlipSpeed?: boolean;
   last: ShiftEvent | null;
 };
 
@@ -116,6 +127,8 @@ export class ShiftTracker {
           rpmBefore: this.lastLocked.rpm, rpmAfter: u.rpm, expected, mismatchPct, slip,
           quality: slip || mismatchPct > 12 ? 'rough' : mismatchPct > 5 ? 'ok' : 'smooth',
           durationMs: s.t - this.lastLocked.t,
+          // S-Mode can stay on across ignition cycles and switch itself off temporarily, so only the live code counts
+          assist: s.v.smode == null ? 'unknown' : s.v.smode >= 0.5 ? 'smode' : 'manual',
         };
         this.events.push(out);
         this.hud.last = out;
@@ -126,19 +139,25 @@ export class ShiftTracker {
       this.lastUnlocked = null;
       this.loadedUnlockMs = 0;
     }
-    const smode = s.v.smode != null ? s.v.smode >= 0.5 : null;
+    const code = s.v.smode != null ? s.v.smode >= 0.5 : null;
+    const ov = set.smodeOverride ?? 'auto';
+    const smode = ov === 'on' ? true : ov === 'off' ? false : code;
+    const smodeSrc: ShiftHud['smodeSrc'] = ov !== 'auto' ? 'override' : code != null ? 'code' : null;
+    const minKmh = set.blipMinKmh ?? 24.1;
     const top = set.transmission === 'MT' ? 6 : 9;
     const upshift = g != null && g < top && s.rpm >= Math.min(REDLINE - 300, shiftPoint(mode)) && s.throttle > (mode === 'daily' ? 10 : 50);
     // Braking with the clutch about to go in: show the blip target for one gear down.
     let revMatch: ShiftHud['revMatch'] = null;
     const cur = g ?? this.lastLocked?.gear ?? null;
-    if (smode !== true && set.transmission === 'MT' && cur != null && cur > 1 && s.gLon < -0.15 && s.throttle < 5 && s.speed > 15) {
+    const braking = set.transmission === 'MT' && cur != null && cur > 1 && s.gLon < -0.15 && s.throttle < 5;
+    const belowBlipSpeed = braking && s.speed <= minKmh;
+    if (smode !== true && braking && cur != null && s.speed > minKmh) {
       const rpm = rpmInGear(cur - 1, s.speed, set);
       // Heel-toe window: ±4% of the target (min ±150 rpm). Goes green once the blip lands inside it.
       const w = Math.max(150, rpm * 0.04);
       if (rpm < REDLINE - 200) revMatch = { gear: cur - 1, rpm, lo: rpm - w, hi: rpm + w, inWindow: s.rpm >= rpm - w && s.rpm <= rpm + w };
     }
-    this.hud = { upshift, revMatch, smode, last: this.hud.last };
+    this.hud = { upshift, revMatch, smode, smodeSrc, belowBlipSpeed, last: this.hud.last };
     return out;
   }
 }

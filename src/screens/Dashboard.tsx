@@ -1,18 +1,21 @@
 import React, { useEffect, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View } from 'react-native';
 import Svg, { Path } from 'react-native-svg';
 import { BarMeter, Button, Chips, GCircle, GearBadge, Icon, SectionTitle, ShiftLights, Tile } from '../ui/components';
 import { BoostGauge, Tach } from '../ui/gauges';
-import { ShiftHud, Stealth } from './LiveWidgets';
+import { cycleSmodeOverride, ShiftHud, Stealth } from './LiveWidgets';
 import { C, F, RADIUS, themed } from '../ui/theme';
 import { fmt, useUnits } from '../ui/units';
 import { engine } from '../telemetry/engine';
 import { DriveMode, setSettings, useSettings } from '../telemetry/settings';
 import { REDLINE } from '../telemetry/simModel';
 import { useEngine } from './useEngine';
-import { isHeatSoak, liveAlerts } from '../telemetry/alerts';
+import { isHeatSoak, KIND_LABEL, liveAlerts } from '../telemetry/alerts';
 import { raceShiftTarget } from '../telemetry/shiftCoach';
 import { ChannelSheet, confColor, SourceBadge } from './ChannelSheet';
+import { dragPreflight, factoryLaunchControl } from '../telemetry/dragPreflight';
+import type { RunResult } from '../telemetry/runs';
+import { listMods, ModEntry } from '../db/trips';
 
 const MODES: { key: DriveMode; label: string }[] = [
   { key: 'daily', label: 'DAILY' }, { key: 'backroad', label: 'BACKROAD' }, { key: 'circuit', label: 'CIRCUIT' }, { key: 'drag', label: 'DRAG' },
@@ -59,6 +62,7 @@ export function Dashboard({ goGarage }: { goGarage: () => void }) {
   const W = Math.min(width, 520);
   const [sheet, setSheet] = useState<string | null>(null);
   const [alertIdx, setAlertIdx] = useState(0);
+  const [peek, setPeek] = useState(false);
   const noRpm = engine.connectKind === 'phone';
   const speed = s ? fmt.speed(s.speed, u) : 0;
   const boost = s ? fmt.boost(s.boost, u) : 0;
@@ -71,8 +75,8 @@ export function Dashboard({ goGarage }: { goGarage: () => void }) {
   const oilState = oil == null ? null : oil < set.oilWarmC ? 'cold' : oil > set.oilHotC ? 'hot' : 'ok';
   const catHot = isHeatSoak(v, set);
   const LEVEL_COLOR = { crit: C.hot, knock: C.violet, warn: C.accent, info: C.accent2 } as const;
-  const alerts = liveAlerts({ v, rpm: s?.rpm ?? null, speed: s?.speed ?? null, warmupSec: st.warmupSec, cooldownSec: st.cooldownSec, knockRetard: st.knock.retard, soak: st.soak, opc: st.opc, reconnecting: st.reconnecting, now: Date.now() }, set, u)
-    .map((a) => ({ text: a.text, color: LEVEL_COLOR[a.level] }));
+  const alerts = liveAlerts({ v, rpm: s?.rpm ?? null, speed: s?.speed ?? null, warmupSec: st.warmupSec, cooldownSec: st.cooldownSec, knockRetard: st.knock.retard, soak: st.soak, opc: st.opc, reconnecting: st.reconnecting, now: Date.now(), mil: st.mil, dtcCount: st.dtcs?.length ?? 0 }, set, u)
+    .map((a) => ({ text: a.text, color: LEVEL_COLOR[a.level], kind: a.kind }));
   if (set.stealth) return <Stealth alerts={alerts} />;
   // one banner: the most serious alert (red > violet > amber > cyan); tap to see the next
   const ranked = alerts; // already sorted most serious first
@@ -106,7 +110,7 @@ export function Dashboard({ goGarage }: { goGarage: () => void }) {
           <Text style={d.speed}>{Math.round(speed)}</Text>
           <Text style={d.speedUnit}>{fmt.speedUnit(u).toUpperCase()}</Text>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, marginTop: 10 }}>
-            <Pressable onPress={() => setSheet('gear')}><GearBadge gear={s?.gear} size={50} unknown={noRpm} /></Pressable>
+            <Pressable onPress={() => setSheet('gear')} onLongPress={cycleSmodeOverride} delayLongPress={450}><GearBadge gear={s?.gear} size={50} unknown={noRpm} /></Pressable>
             <View>
               <Text style={[d.rpm, (s?.rpm ?? 0) > REDLINE - 300 && { color: C.hot }]}>{Math.round(s?.rpm ?? 0).toLocaleString()}</Text>
               <Text style={d.rpmL}>RPM</Text>
@@ -118,9 +122,29 @@ export function Dashboard({ goGarage }: { goGarage: () => void }) {
       {top && (
         <Pressable onPress={() => setAlertIdx((i) => i + 1)} style={[d.alert, { width: W - 28, borderColor: top.color, backgroundColor: top.color + '1F', shadowColor: top.color }]}>
           <Svg width={18} height={18} viewBox="0 0 24 24"><Path d="M12 3L2 21h20zM12 10v5M12 18h.01" stroke={top.color} strokeWidth={2.2} fill="none" strokeLinecap="round" strokeLinejoin="round" /></Svg>
-          <Text style={{ color: top.color, fontFamily: F.label, flex: 1, fontSize: 13 }}>{top.text}</Text>
-          {ranked.length > 1 && <Text style={{ color: top.color, fontFamily: F.mono, fontSize: 11 }}>+{ranked.length - 1}</Text>}
+          <View style={{ flex: 1 }}>
+            <Text style={[d.kindTag, { color: top.color }]}>{KIND_LABEL[top.kind]}</Text>
+            <Text style={{ color: top.color, fontFamily: F.label, fontSize: 13 }}>{top.text}</Text>
+          </View>
+          {ranked.length > 1 && (
+            <Pressable onPress={() => setPeek((p) => !p)} hitSlop={10} style={[d.peekBtn, { borderColor: top.color }]}>
+              <Text style={{ color: top.color, fontFamily: F.mono, fontSize: 11 }}>{peek ? '▲' : `+${ranked.length - 1}`}</Text>
+            </Pressable>
+          )}
         </Pressable>
+      )}
+      {top && peek && ranked.length > 1 && (
+        <View style={[d.drawer, { width: W - 28 }]}>
+          {ranked.filter((a) => a !== top).map((a, i) => (
+            <View key={i} style={d.drawerRow}>
+              <View style={[d.drawerDot, { backgroundColor: a.color }]} />
+              <View style={{ flex: 1 }}>
+                <Text style={[d.kindTag, { color: a.color }]}>{KIND_LABEL[a.kind]}</Text>
+                <Text style={{ color: C.text, fontSize: 12 }}>{a.text}</Text>
+              </View>
+            </View>
+          ))}
+        </View>
       )}
 
       {st.status !== 'live' && (
@@ -194,36 +218,68 @@ function PhonePanel({ width }: { width: number }) {
 function DragPanel({ width }: { width: number }) {
   const st = useEngine();
   const u = useUnits();
+  const set = useSettings();
   const d = useS();
+  const [saving, setSaving] = useState<RunResult | null>(null);
+  const [label, setLabel] = useState('');
+  const [mods, setMods] = useState<ModEntry[]>([]);
+  useEffect(() => { listMods().then((m) => setMods(m.filter((x) => x.kind === 'mod'))).catch(() => undefined); }, []);
   const color = st.drag.status === 'armed' ? C.good : st.drag.status === 'running' ? C.accent : C.faint;
-  const label = st.drag.status === 'armed' ? 'ARMED · LAUNCH WHEN READY' : st.drag.status === 'running' ? 'RUNNING' : 'COME TO A FULL STOP TO ARM';
+  const label0 = st.drag.status === 'armed' ? 'ARMED · LAUNCH WHEN READY' : st.drag.status === 'running' ? 'RUNNING' : 'COME TO A FULL STOP TO ARM';
   const recent = [...st.runs].reverse().slice(0, 12);
+  const v = st.sample?.v ?? {};
+  const pf = dragPreflight({ oilC: v.oil ?? null, steerDeg: v.steer ?? null, slopePct: engine.gradePct }, (c) => `${fmt.temp(c, u).toFixed(0)}${fmt.tempUnit(u)}`);
+  const lc = factoryLaunchControl(set.transmission, v.launchCtl);
+  const pc = (x: string) => (x === 'ok' ? C.good : x === 'fail' ? C.hot : C.faint);
+  const latestMod = mods[0];
+  const startSave = (r: RunResult) => { setSaving(r); setLabel(latestMod ? `After ${latestMod.title}` : 'Baseline'); };
   return (
     <View style={{ width }}>
+      <View style={[d.preflight, { borderColor: pf.ready ? C.good : C.line }]}>
+        <Text style={[d.dragStatus, { color: pf.ready ? C.good : C.dim, marginBottom: 4 }]}>PRE-FLIGHT {pf.ready ? '· READY' : ''}</Text>
+        {pf.checks.map((c) => (
+          <Text key={c.id} style={d.gSub}><Text style={{ color: pc(c.state) }}>{c.state === 'ok' ? '✓' : c.state === 'fail' ? '✕' : '?'}</Text> {c.label}: {c.detail}</Text>
+        ))}
+      </View>
       <View style={[d.dragCard, { borderColor: color }]}>
-        <Text style={[d.dragStatus, { color }]}>{label}</Text>
+        <Text style={d.timerName}>ZLINK LAUNCH TIMER</Text>
+        <Text style={[d.dragStatus, { color }]}>{label0}</Text>
         <Text style={d.dragTime}>{st.drag.status === 'running' ? st.drag.elapsed.toFixed(2) : '0.00'}<Text style={d.dragS}> s</Text></Text>
         <Text style={d.gSub}>{fmt.dist(st.drag.distM / 1000, u) < 1 && u === 'imperial' ? `${(st.drag.distM * 3.28084).toFixed(0)} ft` : `${st.drag.distM.toFixed(0)} m`}</Text>
         <View style={{ flexDirection: 'row', gap: 18, marginTop: 10 }}>
           <Text style={d.gSub}>RPM <Text style={{ color: C.accent }}>{Math.round(st.sample?.rpm ?? 0).toLocaleString()}</Text></Text>
           <Text style={d.gSub}>WHEEL SLIP <Text style={{ color: (st.sample?.v.slip ?? 0) > 15 ? C.hot : C.good }}>{st.sample?.v.slip != null ? `${st.sample.v.slip.toFixed(0)}%` : '--'}</Text></Text>
         </View>
+        <Text style={[d.gSub, { marginTop: 8 }]}>Factory 6MT Launch Control: <Text style={{ color: lc === 'active' ? C.good : C.dim }}>{lc === 'active' ? 'ACTIVE' : lc === 'off' ? 'OFF' : lc === 'n/a' ? 'not on 9AT setup' : 'unknown (code not mapped)'}</Text></Text>
       </View>
       <SectionTitle>RESULTS THIS SESSION</SectionTitle>
       {!recent.length && <Text style={d.note}>Times for 0-30, 0-60, 0-100 mph, 60 ft, 1/8 and 1/4 mile (with trap speed and launch RPM), plus rolling 30-70 and 40-80, appear here automatically. Only time runs where it's legal and safe.</Text>}
       {recent.map((r, i) => {
         const steep = r.slopePct != null && Math.abs(r.slopePct) > 1;
         return (
-          <View key={i} style={d.runRow}>
-            <Text style={d.runKind}>{r.kind}</Text>
-            <Text style={d.runSlope}>{r.slopePct == null ? 'slope ?' : `${r.slopePct > 0 ? '+' : ''}${r.slopePct.toFixed(1)}%${steep ? ' ⚠' : ''}`}</Text>
-            <View style={{ alignItems: 'flex-end' }}>
-              <Text style={d.runTime}>{r.seconds.toFixed(2)}s{r.trapKmh ? `  @ ${fmt.speed(r.trapKmh, u).toFixed(0)}` : ''}</Text>
-              {r.launchRpm != null && <Text style={d.gSub}>launch {r.launchRpm.toLocaleString()} rpm{r.slipPct != null ? ` · slip ${r.slipPct.toFixed(0)}%` : ''}</Text>}
+          <View key={`${r.t}-${r.kind}`} style={d.runRow}>
+            <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+              <Text style={d.runKind}>{r.kind}</Text>
+              <Text style={d.runSlope}>{r.slopePct == null ? 'slope ?' : `${r.slopePct > 0 ? '+' : ''}${r.slopePct.toFixed(1)}%${steep ? ' ⚠' : ''}`}</Text>
+              <View style={{ alignItems: 'flex-end', flex: 1 }}>
+                <Text style={d.runTime}>{r.seconds.toFixed(2)}s{r.trapKmh ? `  @ ${fmt.speed(r.trapKmh, u).toFixed(0)}` : ''}</Text>
+                {r.launchRpm != null && <Text style={d.gSub}>launch {r.launchRpm.toLocaleString()} rpm{r.slipPct != null ? ` · slip ${r.slipPct.toFixed(0)}%` : ''}</Text>}
+              </View>
             </View>
+            <View style={{ flexDirection: 'row', gap: 8, marginTop: 6 }}>
+              <Button small kind="ghost" title="DISCARD RUN" onPress={() => engine.discardRun(r)} />
+              {st.recording && <Button small kind="ghost" title="SAVE AS LABELED PULL" onPress={() => startSave(r)} />}
+            </View>
+            {saving === r && (
+              <View style={{ flexDirection: 'row', gap: 8, marginTop: 6 }}>
+                <TextInput value={label} onChangeText={setLabel} placeholder="Label (e.g. Baseline, After intake)" placeholderTextColor={C.faint} style={d.input} />
+                <Button small title="SAVE" onPress={async () => { if (label.trim()) { await engine.saveRunAsPull(r, label.trim(), latestMod?.id ?? null); setSaving(null); } }} />
+              </View>
+            )}
           </View>
         );
       })}
+      {recent.length > 0 && <Text style={d.note}>Labeled pulls join Setup A/B (Garage → Mods) with their label when the trip is saved. Discarded runs are left out of the trip.</Text>}
       {recent.length > 0 && <Button small kind="ghost" title="CLEAR RESULTS" onPress={() => engine.clearRuns()} style={{ marginTop: 10, alignSelf: 'flex-start' }} />}
     </View>
   );
@@ -250,6 +306,14 @@ const useS = themed(() => StyleSheet.create({
   cta: { backgroundColor: C.panel, borderRadius: RADIUS, borderWidth: 1, borderColor: C.line, borderTopColor: 'rgba(255,255,255,0.14)', padding: 16, marginTop: -10, marginBottom: 6 },
   ctaTitle: { color: C.text, fontSize: 14, fontFamily: F.label, textAlign: 'center' },
   alert: { flexDirection: 'row', alignItems: 'center', gap: 10, borderWidth: 1.5, borderRadius: 12, padding: 12, marginTop: 12, shadowOpacity: 0.5, shadowRadius: 12, elevation: 4 },
+  kindTag: { fontFamily: F.label, fontSize: 9, letterSpacing: 1, opacity: 0.85, marginBottom: 1 },
+  preflight: { backgroundColor: C.panel, borderWidth: 1, borderRadius: 12, padding: 10, marginTop: 10 },
+  timerName: { color: C.faint, fontFamily: F.label, fontSize: 9, letterSpacing: 1.4, marginBottom: 2 },
+  input: { flex: 1, color: C.text, fontFamily: F.mono, fontSize: 13, borderWidth: 1, borderColor: C.line, borderRadius: 10, paddingHorizontal: 10, paddingVertical: 6 },
+  peekBtn: { borderWidth: 1, borderRadius: 8, paddingHorizontal: 7, paddingVertical: 3 },
+  drawer: { backgroundColor: C.panel, borderWidth: 1, borderColor: C.line, borderRadius: 12, padding: 10, marginTop: 6, gap: 8 },
+  drawerRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 8 },
+  drawerDot: { width: 8, height: 8, borderRadius: 4, marginTop: 4 },
   row: { flexDirection: 'row', gap: 12, marginTop: 4 },
   card: { flex: 1, backgroundColor: C.panel, borderRadius: RADIUS, borderWidth: 1, borderColor: C.line, borderTopColor: 'rgba(255,255,255,0.14)', padding: 12, alignItems: 'center' },
   cardLabel: { color: C.dim, fontSize: 9, fontFamily: F.head, letterSpacing: 2, alignSelf: 'flex-start', marginBottom: 4 },
@@ -264,7 +328,7 @@ const useS = themed(() => StyleSheet.create({
   dragStatus: { fontFamily: F.head, letterSpacing: 1.8, fontSize: 12 },
   dragTime: { color: C.text, fontSize: 64, fontFamily: F.mono, fontVariant: ['tabular-nums'] },
   dragS: { fontSize: 20, color: C.dim },
-  runRow: { flexDirection: 'row', alignItems: 'center', paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: C.line },
+  runRow: { paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: C.line },
   runKind: { color: C.text, fontFamily: F.label, flex: 1 },
   runSlope: { color: C.dim, fontSize: 11, fontFamily: F.monoMed, width: 84 },
   runTime: { color: C.accent, fontFamily: F.mono, fontSize: 16, fontVariant: ['tabular-nums'] },

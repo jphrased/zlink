@@ -51,7 +51,7 @@ export function AdvancedSection() {
         <Text style={[g.label, { marginTop: 14 }]}>PID 0F intake temp sensor sits</Text>
         <Chips value={set.iatLocation} options={[{ key: 'postIc', label: 'After intercooler (CAT)' }, { key: 'preTurbo', label: 'Before turbos (ambient)' }]} onChange={(x) => setSettings({ iatLocation: x })} />
         <Text style={g.hint}>Test: after a hard pull, a post-intercooler sensor jumps 10°+ above ambient; a pre-turbo one barely moves. Intercooler efficiency and the heat-soak counter use this.</Text>
-        <Row label="OPC solenoid delete / block-off fitted (hides P06DA, skips the OPC step check)">
+        <Row label="OPC solenoid delete / block-off fitted (hides P06DA, skips the Pressure Response Watchdog step check)">
           <Switch value={set.opcDelete} onValueChange={(x) => setSettings({ opcDelete: x })} trackColor={{ true: C.accent }} />
         </Row>
         <Row label="Upgraded heat exchanger">

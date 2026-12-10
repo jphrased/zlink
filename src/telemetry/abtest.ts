@@ -20,7 +20,20 @@ export type PullAB = {
   peakWhp: number;
   catStart: number | null; catRise: number | null; // °C
   catRecoverSec: number | null; // to within 2 °C of the start, max 180 s
+  /** v0.8: saved from Drag mode with "Save as labeled pull" */
+  label?: string | null;
 };
+
+/** A labeled pull (start/end time saved from Drag mode) as a Pull over this trip's samples. null if it doesn't fit. */
+export function labeledToPull(s: Sample[], t0: number, t1: number): Pull | null {
+  let a = s.findIndex((x) => x.t >= t0); if (a < 0) return null;
+  let b = a; while (b < s.length - 1 && s[b + 1].t <= t1) b++;
+  if (b - a < 5) return null;
+  const gears = s.slice(a, b + 1).map((x) => x.gear).filter((g): g is number => g != null);
+  const counts = new Map<number, number>(); gears.forEach((g) => counts.set(g, (counts.get(g) ?? 0) + 1));
+  const gear = [...counts.entries()].sort((x, y) => y[1] - x[1])[0]?.[0] ?? 0;
+  return { t: s[a].t, gear, startIdx: a, endIdx: b, rpmFrom: s[a].rpm, rpmTo: s[b].rpm, seconds: (s[b].t - s[a].t) / 1000, peakWhp: 0, peakWhpRpm: 0, peakTq: 0, peakTqRpm: 0, corrected: false, quality: 0.5, curve: [] };
+}
 
 const cat = (s: Sample) => s.v.cact ?? s.v.iat ?? null;
 

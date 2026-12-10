@@ -7,13 +7,13 @@
  */
 import type { WatchCueKind, WatchShiftMode } from './watchBridge';
 import { predictRpm, shiftLeadMs } from '../telemetry/gearRatio';
+import { CooldownTracker } from '../telemetry/cooldown';
 
 export const F_TO_C = (f: number) => ((f - 32) * 5) / 9;
 export const OIL_WARM_C = F_TO_C(175); // 79.4
 const OIL_HOT_C = F_TO_C(245); // 118.3
 const COOL_HOT_C = F_TO_C(225); // 107.2
 const IAT_HOT_C = F_TO_C(135); // 57.2
-const COOLDOWN_OIL_C = F_TO_C(215); // 101.7
 
 export type Frame = {
   t: number; rpm: number; kph: number; throttle: number; boostKpa: number; gear: number | null;
@@ -94,10 +94,7 @@ export class WatchAlerts {
   private heatOn = false;
   private knockAt = -Infinity;
   private peakOil = 0;
-  private boostHist: { t: number; b: number }[] = [];
-  private movedSinceStop = false;
-  private stopSince: number | null = null;
-  private prompted = false;
+  private cool = new CooldownTracker();
 
   /** New drive cycle (phone connected to the car / sim). */
   reset() { Object.assign(this, new WatchAlerts()); }
@@ -120,18 +117,9 @@ export class WatchAlerts {
     const knock = (f.knockDeg ?? 0) > 3;
     const slip = (f.slipPct ?? 0) >= 15 && f.kph > 8;
     if ((knock || slip) && f.t - this.knockAt > 15000) { cues.push('knock'); this.knockAt = f.t; }
-    // 4) turbo cool-down prompt at a full stop after a hot or boosted run, once per stop
-    this.boostHist.push({ t: f.t, b: f.boostKpa });
-    while (this.boostHist.length && f.t - this.boostHist[0].t > 120000) this.boostHist.shift();
-    let cooldownSec: number | null = null;
-    if (f.kph > 20) { this.movedSinceStop = true; this.prompted = false; this.stopSince = null; }
-    if (f.kph < 1 && f.rpm > 300) {
-      this.stopSince ??= f.t;
-      const recentBoost = this.boostHist.reduce((m, x) => Math.max(m, x.b), 0);
-      if (this.movedSinceStop && !this.prompted && f.t - this.stopSince > 2000 && (this.peakOil > COOLDOWN_OIL_C || recentBoost > 60)) {
-        cooldownSec = 60; this.prompted = true; this.movedSinceStop = false;
-      }
-    } else if (f.kph >= 1) this.stopSince = null;
+    // 4) automatic turbo cool-down at a full stop after sustained boost or hot oil (shared with the phone)
+    const cd = this.cool.feed({ t: f.t, kph: f.kph, rpm: f.rpm, boostKpa: f.boostKpa, oilC: f.oilC });
+    const cooldownSec = cd.started ? cd.totalSec : null;
     return { cues, cooldownSec, heatReason };
   }
 }

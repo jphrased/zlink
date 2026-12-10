@@ -378,7 +378,7 @@ private fun LaunchCard(s: WatchUi, vm: ZLinkWatchViewModel) {
         Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp)).background(Card).border(1.dp, Red, RoundedCornerShape(22.dp)).padding(10.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Text("LAUNCH TIMER", color = Red, fontSize = 11.sp, fontWeight = FontWeight.Bold, fontFamily = Mono)
+        Text("ZLINK LAUNCH TIMER", color = Red, fontSize = 11.sp, fontWeight = FontWeight.Bold, fontFamily = Mono)
         when (l.phase) {
             "armed" -> {
                 val left = l.goAt - s.now

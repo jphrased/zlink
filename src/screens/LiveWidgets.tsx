@@ -3,7 +3,7 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 import Svg, { Path, Rect } from 'react-native-svg';
 import { C, F, RADIUS, themed } from '../ui/theme';
 import { fmt, useUnits } from '../ui/units';
-import { useSettings } from '../telemetry/settings';
+import { settings, useSettings } from '../telemetry/settings';
 import { tireBand } from '../telemetry/derived';
 import { setSettings } from '../telemetry/settings';
 import { useEngine } from './useEngine';
@@ -11,12 +11,25 @@ import { useEngine } from './useEngine';
 const ORD = ['', '1ST', '2ND', '3RD', '4TH', '5TH', '6TH', '7TH', '8TH', '9TH'];
 const Q_COLOR = { smooth: '#00E676', ok: '#F5B800', rough: '#FF2A3C' } as const;
 
+/**
+ * Long-press the shift guide (or the gear box): manual SynchroRev override for this drive,
+ * Auto (the car's S-Mode code, if mapped) → Forced ON (blip targets hidden) → Forced OFF (always shown).
+ * Coaching only: replay never labels a shift "S-Mode assisted" from the override.
+ */
+export function cycleSmodeOverride() {
+  const o = settings().smodeOverride;
+  setSettings({ smodeOverride: o === 'auto' ? 'on' : o === 'on' ? 'off' : 'auto' });
+}
+
 /** Shift timing guide under the tach: SHIFT cue, rev-match target, or the last shift's grade. */
 export function ShiftHud({ width }: { width: number }) {
   const st = useEngine();
+  const u = useUnits();
   const x = useS();
   const h = st.shiftHud;
-  const smode = h.smode == null ? 'S-MODE ?' : h.smode ? 'SYNCHROREV ON' : 'SYNCHROREV OFF';
+  const set = useSettings();
+  const ov = set.smodeOverride;
+  const smode = ov === 'on' ? 'SYNCHROREV ON · MANUAL' : ov === 'off' ? 'SYNCHROREV OFF · MANUAL' : h.smode == null ? 'S-MODE ? · HOLD' : h.smode ? 'SYNCHROREV ON' : 'SYNCHROREV OFF';
   let main: React.ReactNode;
   if (h.upshift) {
     main = <Text style={[x.hudMain, { color: C.good, textShadowColor: C.good }]}>▲ SHIFT NOW</Text>;
@@ -34,12 +47,14 @@ export function ShiftHud({ width }: { width: number }) {
         <Text style={{ color: C.dim, fontFamily: F.monoMed }}>  {h.last.mismatchPct.toFixed(0)}% off</Text>
       </Text>
     );
+  } else if (h.belowBlipSpeed && !h.smode) {
+    main = <Text style={[x.hudMain, { color: C.faint, textShadowColor: 'transparent', fontSize: 11 }]}>NO BLIP TARGET BELOW {u === 'imperial' ? `${Math.round(set.blipMinKmh / 1.609)} MPH` : `${Math.round(set.blipMinKmh)} KM/H`}</Text>;
   } else main = <Text style={[x.hudMain, { color: C.faint, textShadowColor: 'transparent', fontSize: 12 }]}>SHIFT GUIDE READY</Text>;
   return (
-    <View style={[x.hud, { width }, h.upshift && { borderColor: C.good }, !!h.revMatch && { borderColor: h.revMatch.inWindow ? C.good : C.accent2 }]}>
+    <Pressable onLongPress={cycleSmodeOverride} delayLongPress={450} style={[x.hud, { width }, h.upshift && { borderColor: C.good }, !!h.revMatch && { borderColor: h.revMatch.inWindow ? C.good : C.accent2 }]}>
       <View style={{ flex: 1 }}>{main}</View>
-      <Text style={[x.hudTag, h.smode && { color: C.good, borderColor: C.good }]}>{smode}</Text>
-    </View>
+      <Text style={[x.hudTag, h.smode && { color: C.good, borderColor: C.good }, ov !== 'auto' && { borderStyle: 'dashed' }]}>{smode}</Text>
+    </Pressable>
   );
 }
 

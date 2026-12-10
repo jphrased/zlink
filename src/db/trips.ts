@@ -7,11 +7,11 @@ import { Corner, findCorners } from '../telemetry/corners';
 import { ShiftTracker } from '../telemetry/derived';
 import { settings } from '../telemetry/settings';
 import type { HabitCell } from '../telemetry/shiftCoach';
-import { pullMetrics, PullAB } from '../telemetry/abtest';
+import { labeledToPull, pullMetrics, PullAB } from '../telemetry/abtest';
 import { tripBaseline, TripBaseline } from '../telemetry/baseline';
 import { boostRetention, BoostRetention, densityAltitudeFt, findPulls, Pull, spoolRamp, SpoolRamp } from '../telemetry/virtualDyno';
 
-export type ShiftLog = { idx: number; from: number; to: number; quality: 'smooth' | 'ok' | 'rough'; mismatchPct: number; slip: boolean; ms?: number };
+export type ShiftLog = { idx: number; from: number; to: number; quality: 'smooth' | 'ok' | 'rough'; mismatchPct: number; slip: boolean; ms?: number; assist?: 'smode' | 'manual' | 'unknown' };
 export type Health = { knockEvents: number; maxKnock: number; minIcEff: number | null; heatSoakSec: number; maxWgdc: number | null; maxSlip: number | null };
 
 export type TripEvent = { kind: 'topSpeed' | 'peakBoost' | 'hardBrake' | 'peakLateral' | 'hardPull'; label: string; idx: number; t: number; value: number };
@@ -64,6 +64,11 @@ export type TripSummary = {
   source?: 'obd' | 'phone' | 'sim' | 'watch'; // what recorded it (sim = demo drive)
   pullAB?: PullAB[]; // per-pull metrics for Setup A/B tests
   baseline?: TripBaseline; // per-trip inputs for My Z Baseline
+  // added in v0.8
+  startReason?: string | null; // manual_rec, engine_start, speed_threshold, car_bt_connect, watch_solo
+  endReason?: string | null; // manual_stop, engine_off, park_timeout, bt_disconnect, disconnect, crash_recovery
+  restingV?: number | null; // key-on, engine-off port voltage (parked check)
+  chargeV?: number | null; // median engine-running voltage
 };
 
 export type FocusChannel = 'rpm' | 'boost' | 'speed' | 'throttle' | 'gLat' | 'cat' | 'oil';
@@ -225,6 +230,12 @@ const MIGRATIONS: string[] = [
   `,
 ];
 
+export type TripStartReason = 'manual_rec' | 'engine_start' | 'speed_threshold' | 'car_bt_connect' | 'watch_solo';
+export type TripEndReason = 'manual_stop' | 'engine_off' | 'park_timeout' | 'bt_disconnect' | 'disconnect' | 'crash_recovery' | 'watch_solo';
+export async function setTripReason(tripId: number, which: 'start' | 'end', reason: string) {
+  await (await db()).runAsync(`UPDATE trips SET ${which === 'start' ? 'start_reason' : 'end_reason'} = ? WHERE id = ?`, reason, tripId);
+}
+
 export async function addWatchEvent(tripId: number, t: number, kind: string, ms: number | null = null, score: number | null = null) {
   const d = await db();
   await d.runAsync('INSERT INTO watch_events (trip_id, t, kind, ms, score) VALUES (?, ?, ?, ?, ?)', tripId, t, kind, ms, score);
@@ -303,7 +314,9 @@ export async function finishTrip(tripId: number, endedAt: number, mode: string, 
   const summary = summarize(tripId, samples, mode);
   summary.source = source ?? (mode === 'watch' ? 'watch' : samples.some((x) => x.rpm > 0) ? 'obd' : 'phone');
   const d = await db();
-  const w = await d.getFirstAsync<{ weather_json: string | null }>('SELECT weather_json FROM trips WHERE id = ?', tripId);
+  const w = await d.getFirstAsync<{ weather_json: string | null; start_reason: string | null; end_reason: string | null }>('SELECT weather_json, start_reason, end_reason FROM trips WHERE id = ?', tripId);
+  summary.startReason = w?.start_reason ?? (mode === 'watch' ? 'watch_solo' : null);
+  summary.endReason = w?.end_reason ?? (mode === 'watch' ? 'watch_solo' : 'crash_recovery');
   if (w?.weather_json) {
     summary.weather = JSON.parse(w.weather_json) as Weather;
     summary.densityAltFt = Math.round(summary.weather.densityAltFt);
@@ -321,6 +334,17 @@ export async function finishTrip(tripId: number, endedAt: number, mode: string, 
   const hrRows = await d.getAllAsync<{ t: number; hr: number }>('SELECT t, hr FROM biometrics WHERE trip_id = ? ORDER BY t', tripId).catch(() => []);
   summary.merged = mergeDebrief(samples, summary, hrRows, bms.map((b) => b.t), evs);
   summary.pullAB = (summary.pulls ?? []).map((p) => pullMetrics(tripId, samples, p, summary.ambientC ?? null));
+  // v0.8: pulls you saved from Drag mode ("Save as labeled pull") feed the A/B test with their label
+  const lps = await d.getAllAsync<{ t0: number; t1: number; label: string }>('SELECT t0, t1, label FROM labeled_pulls WHERE trip_id = ?', tripId).catch(() => []);
+  for (const lp of lps) {
+    const hit = summary.pullAB.find((x) => x.t >= lp.t0 - 2000 && x.t <= lp.t1);
+    if (hit) { hit.label = lp.label; continue; }
+    const p = labeledToPull(samples, lp.t0, lp.t1);
+    if (p) summary.pullAB.push({ ...pullMetrics(tripId, samples, p, summary.ambientC ?? null), label: lp.label });
+  }
+  // v0.8: runs you discarded in Drag mode don't count
+  const disc = await d.getAllAsync<{ t: number; run_name: string }>('SELECT t, run_name FROM discarded_runs WHERE trip_id = ?', tripId).catch(() => []);
+  if (disc.length) summary.runs = summary.runs.filter((r) => !disc.some((x) => Math.abs(x.t - r.t) < 1500 && x.run_name === r.kind));
   summary.baseline = tripBaseline(samples, summary);
   const bio = await d.getAllAsync<{ hr: number }>('SELECT hr FROM biometrics WHERE trip_id = ?', tripId);
   if (bio.length) { summary.hrMax = Math.max(...bio.map((b) => b.hr)); summary.hrAvg = Math.round(bio.reduce((a, b) => a + b.hr, 0) / bio.length); }
@@ -567,10 +591,11 @@ function routeShape(s: Sample[], n = 48): [number, number][] {
 }
 
 function shiftLog(s: Sample[], mode: string): ShiftLog[] {
-  const tr = new ShiftTracker(), set = settings(), out: ShiftLog[] = [];
+  // replay never uses the live manual S-Mode override: only the car's own code labels a shift
+  const tr = new ShiftTracker(), set = { ...settings(), smodeOverride: 'auto' as const }, out: ShiftLog[] = [];
   s.forEach((x, idx) => {
     const e = tr.feed(x, set, mode);
-    if (e) out.push({ idx, from: e.from, to: e.to, quality: e.quality, mismatchPct: Math.round(e.mismatchPct * 10) / 10, slip: e.slip, ms: e.durationMs });
+    if (e) out.push({ idx, from: e.from, to: e.to, quality: e.quality, mismatchPct: Math.round(e.mismatchPct * 10) / 10, slip: e.slip, ms: e.durationMs, assist: e.assist });
   });
   return out;
 }

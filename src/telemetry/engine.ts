@@ -16,6 +16,10 @@ import { recordDtcScan } from '../db/trips';
 import { notifyCaution } from './phoneNative';
 import { ParkedCheck, parkedVerdict } from './parked';
 import { raceShiftTarget } from './shiftCoach';
+import { CooldownTracker } from './cooldown';
+import type { Readiness } from '../obd/readiness';
+import { discardRun, saveLabeledPull } from '../db/garage';
+import { setTripReason, TripEndReason, TripStartReason } from '../db/trips';
 import { addBookmark, addWatchEvent, appendSamples, createTrip, finishTrip, listDynoRuns, listTrips, loadHabits, recoverOpenTrips, saveHabits, setTripWeather, Weather } from '../db/trips';
 import { CoachOut, curveFromDyno, ShiftCoach } from './shiftCoach';
 import { fetchWeather } from './weather';
@@ -73,8 +77,11 @@ export type EngineState = {
   soak: { delta: number; pullsLeft: number; cruiseSecPerPull: number; limit: number } | null; // heat-soak predictor
   opc: OpcEvent | null; // last OPC watchdog event this session
   warmupSec: number | null; // seconds until oil is warm (null = unknown, 0 = warm)
-  cooldownSec: number; // recommended idle before shut-off
+  cooldownSec: number; // seconds left on the automatic turbo cool-down countdown (0 = none)
+  cooldownTotal: number;
   parked: ParkedCheck | null; // v0.8 parked adapter check at connect
+  mil: boolean | null; // check-engine light (Mode 01 PID 01), null = not read yet
+  readiness: Readiness | null; // emissions monitors from the last Mode 01 PID 01 read
   phone: PhoneState | null; // phone-only session (no OBD-II)
   neutral: boolean; // OBD: ratio matches no gear above 5 mph for > 150 ms (clutch in / neutral)
   hr: number | null; // driver heart rate from the watch
@@ -88,7 +95,7 @@ const initial: EngineState = {
   history: [], dtcs: null, dtcPending: [], dtcPermanent: [], peaks: {}, hz: 0, runs: [], drag: { status: 'idle', elapsed: 0, distM: 0 }, imuLearned: 0, adapter: '',
   reconnecting: false, dropouts: 0, shiftHud: { upshift: false, revMatch: null, smode: null, last: null }, shifts: [],
   knock: { retard: 0, estimated: true }, ic: null, taper: 0,
-  soak: null, opc: null, warmupSec: null, cooldownSec: 0, parked: null, hr: null, phone: null, neutral: false,
+  soak: null, opc: null, warmupSec: null, cooldownSec: 0, cooldownTotal: 0, parked: null, mil: null, readiness: null, hr: null, phone: null, neutral: false,
   coach: { cue: null, target: null, active: false, learned: false }, weather: null,
 };
 
@@ -100,6 +107,10 @@ class TelemetryEngine {
   elm: Elm327 | null = null;
   /** Key-on, engine-off port voltage from the parked check (My Z Baseline: resting voltage). */
   restingV: number | null = null;
+  private cool = new CooldownTracker();
+  /** what opened this session (car Bluetooth auto-start) and why it's closing, for trip start/end reasons */
+  sessionOrigin: 'car_bt' | null = null;
+  endHint: TripEndReason | null = null;
   private sim: SimModel | null = null;
   private simTimer: ReturnType<typeof setInterval> | null = null;
   private imu = new PhoneImu();
@@ -228,7 +239,8 @@ class TelemetryEngine {
       // your own torque shape (best recent 3rd/4th pull) if the virtual dyno has one
       listDynoRuns().then((runs) => { const r = runs.find((x) => x.curve.length >= 6); if (r) this.coach.setTorqueCurve(curveFromDyno(r.curve)); }).catch(() => undefined);
       this.opcW = new OpcWatchdog();
-      this.wShift = new WatchShiftCues(); this.wAlerts = new WatchAlerts(); this.peakBoost = 0;
+      this.wShift = new WatchShiftCues(); this.wAlerts = new WatchAlerts(); this.peakBoost = 0; this.cool = new CooldownTracker();
+      if (settings().smodeOverride !== 'auto') setSettings({ smodeOverride: 'auto' }); // the manual S-Mode override is per drive
       if (await initWatch()) { this.stopHr?.(); this.stopHr = startHeartRate(); }
       setWatchSession(true);
       this.running = true;
@@ -241,7 +253,8 @@ class TelemetryEngine {
 
   async disconnect(reset = true) {
     this.running = false;
-    if (this.state.recording) await this.stopTrip();
+    if (this.state.recording) await this.stopTrip(false, this.endHint ?? 'disconnect');
+    this.endHint = null; this.sessionOrigin = null;
     if (this.simTimer) clearInterval(this.simTimer);
     this.simTimer = null;
     this.sim = null;
@@ -428,6 +441,8 @@ class TelemetryEngine {
     this.feedWatch(s, v, coach.target, knock, slip, set);
     const slowTick = Math.floor(t / 1000) !== Math.floor((this.lastSlowTick ?? 0) / 1000);
     if (slowTick) this.lastSlowTick = t;
+    const cd = this.cool.feed({ t, kph: speed, rpm, boostKpa: boost, oilC: v.oil ?? null });
+    if (cd.started) this.callout(`Turbo cool-down. Idle about ${cd.totalSec} seconds before switching off.`);
 
     // peaks
     const peaks = { ...this.state.peaks };
@@ -452,7 +467,7 @@ class TelemetryEngine {
       drag: { status: this.runs.status, elapsed: this.runs.elapsed, distM: this.runs.distM },
       shiftHud: hud, coach, knock: { retard: knock, estimated: this.knockG.estimated }, ic, taper, soak, hr,
       ...(opc ? { opc } : {}),
-      ...(slowTick ? { warmupSec: warmupEta(this.hist, set.oilWarmC), cooldownSec: turboCooldownSec(this.hist) } : {}),
+      ...(slowTick || cd.started ? { warmupSec: warmupEta(this.hist, set.oilWarmC), cooldownSec: cd.active ? cd.leftSec : 0, cooldownTotal: cd.totalSec } : {}),
       ...(shift ? { shifts: [...this.state.shifts.slice(-49), shift] } : {}),
       ...(newRuns.length ? { runs: [...this.state.runs, ...newRuns] } : {}),
     }, newRuns.length > 0 || shift != null);
@@ -471,7 +486,7 @@ class TelemetryEngine {
   private async record(s: Sample) {
     const set = settings();
     const phoneOnly = this.kind === 'phone';
-    if (!this.state.recording && set.autoRecord && !this.manualStop && (phoneOnly ? s.speed > 15 : s.rpm > 400)) await this.startTrip();
+    if (!this.state.recording && set.autoRecord && !this.manualStop && (phoneOnly ? s.speed > 15 : s.rpm > 400)) await this.startTrip(this.sessionOrigin === 'car_bt' ? 'car_bt_connect' : phoneOnly ? 'speed_threshold' : 'engine_start');
     if (!this.state.recording || this.state.tripId == null) return;
     this.buffer.push(s);
     if (s.t - this.lastFlush > 2000) {
@@ -483,21 +498,22 @@ class TelemetryEngine {
     if (phoneOnly) {
       // no engine data: parked 5 minutes ends the trip (car Bluetooth disconnect ends it sooner)
       if (s.speed < 1) this.stillSince ??= s.t; else this.stillSince = null;
-      if (this.stillSince && s.t - this.stillSince > 300000) await this.stopTrip();
+      if (this.stillSince && s.t - this.stillSince > 300000) await this.stopTrip(false, 'park_timeout');
       return;
     }
     if (s.rpm < 1) this.zeroRpmSince ??= s.t;
     else this.zeroRpmSince = null;
-    if (this.zeroRpmSince && s.t - this.zeroRpmSince > 15000) await this.stopTrip();
+    if (this.zeroRpmSince && s.t - this.zeroRpmSince > 15000) await this.stopTrip(false, 'engine_off');
   }
 
-  async startTrip() {
+  async startTrip(reason: TripStartReason = 'manual_rec') {
     if (this.state.recording) return;
     const t = Date.now();
     this.manualStop = false;
     this.set({ recording: true, tripStartedAt: t });
     this.tripKind = this.kind === 'sim' ? 'sim' : this.kind === 'phone' ? 'phone' : 'obd';
     const id = await createTrip(t, settings().driveMode);
+    setTripReason(id, 'start', reason).catch(() => undefined);
     // 5 s pre-roll so the summary sees the crank (cold-crank battery dip) and the launch
     this.buffer = this.hist.filter((x) => x.t >= t - 5000 && x.t < t);
     setHrTrip(id);
@@ -509,12 +525,13 @@ class TelemetryEngine {
   }
 
   /** manual = user pressed stop: no auto-restart until reconnect */
-  async stopTrip(manual = false) {
+  async stopTrip(manual = false, reason?: TripEndReason) {
     const id = this.state.tripId;
     this.set({ recording: false, tripId: null, tripStartedAt: null });
     if (manual) this.manualStop = true;
     if (id == null) return;
     await appendSamples(id, this.buffer).catch(() => undefined);
+    await setTripReason(id, 'end', reason ?? (manual ? 'manual_stop' : 'disconnect')).catch(() => undefined);
     this.buffer = [];
     setHrTrip(null);
     this.weatherFor = null;
@@ -597,7 +614,8 @@ class TelemetryEngine {
     if (settings().cabinDb) await startSoundMeter().catch(() => false);
     this.set({ status: 'live', source: 'Phone sensors', supported: [], message: 'Phone only (no OBD-II)', adapter: '', phone: { gear: null, shifts: 0, lastShiftMs: null, avgShiftMs: null, gradePct: null, gainM: 0, db: null, dbPeak: null, best060: null, last060: null, best600: null } });
     activateKeepAwakeAsync('zlink').catch(() => undefined);
-    this.wShift = new WatchShiftCues(); this.wAlerts = new WatchAlerts(); this.peakBoost = 0;
+    this.wShift = new WatchShiftCues(); this.wAlerts = new WatchAlerts(); this.peakBoost = 0; this.cool = new CooldownTracker();
+      if (settings().smodeOverride !== 'auto') setSettings({ smodeOverride: 'auto' }); // the manual S-Mode override is per drive
     if (await initWatch()) { this.stopHr?.(); this.stopHr = startHeartRate(); }
     setWatchSession(true);
     sendWake();
@@ -714,6 +732,20 @@ class TelemetryEngine {
 
   resetPeaks() { this.set({ peaks: {} }); }
   clearRuns() { this.runs.results = []; this.set({ runs: [] }); }
+  /** Drag → Discard run: gone from this session's results, and left out of the trip summary. */
+  discardRun(r: RunResult) {
+    this.runs.results = this.runs.results.filter((x) => x !== r);
+    this.set({ runs: this.state.runs.filter((x) => x !== r) });
+    discardRun(this.state.tripId, r.t, r.kind).catch(() => undefined);
+  }
+  /** Drag → Save as labeled pull: the run's time window feeds Setup A/B under this label. */
+  async saveRunAsPull(r: RunResult, label: string, modId: number | null) {
+    if (this.state.tripId == null) return false;
+    await saveLabeledPull({ tripId: this.state.tripId, t0: r.t, t1: r.endT, kind: /^\d+-\d+ mph$/.test(r.kind) && !r.kind.startsWith('0-') ? 'rolling' : 'standing', runName: r.kind, label, modId });
+    return true;
+  }
+  /** Road grade (%) from altitude over the last ~150 m, for the Drag pre-flight. */
+  get gradePct() { return this.coach.grade; }
   calibrateImu() { return this.imu.calibrate(); }
 
   async readDtcs() {
@@ -761,6 +793,7 @@ async function startForCar() {
   const set = settings();
   if (set.linkMode !== 'auto' || !set.carAutoStart || engine.state.status === 'live' || engine.state.status === 'connecting') return;
   await engine.connect('phone');
+  engine.sessionOrigin = 'car_bt';
   const tryAdapter = () => {
     const a = settings().lastAdapter;
     if (!a || engine.connectKind !== 'phone') { if (upgradeTimer) clearInterval(upgradeTimer); upgradeTimer = null; return; }
@@ -777,7 +810,7 @@ onCarBt((connected) => {
   carStop = setTimeout(async () => {
     carStop = null;
     if (carConnected()) return;
-    if (engine.state.recording) await engine.stopTrip();
+    if (engine.state.recording) await engine.stopTrip(false, 'bt_disconnect');
     if (engine.connectKind === 'phone') await engine.disconnect();
   }, 90000);
 });
