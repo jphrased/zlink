@@ -46,12 +46,37 @@ adb install ZLink-Wear.apk
 "Success" means it's on the watch. Find **ZLink** in the watch's app list.
 
 ## 5. Test it
-1. Open ZLink on the watch. Allow the **sensors** permission (for heart rate).
-2. On the phone: ZLink → **Garage → Cues & Watch** → turn on **Galaxy Watch companion** → tap **TEST WATCH BUZZ**. You should feel a double buzz on your wrist.
-3. Start the simulator (or connect to the car) with the watch app open: the ring shows RPM, the centre shows gear and speed, and the bottom shows oil temp, push score and heart rate.
+1. Open ZLink on the watch and allow the **sensors** permission (heart rate). You land on the **gate screen**:
+   - **✓ Linked: (phone)**: the Bluetooth link is fine.
+   - **✓ ZLink installed on phone**: Google's watch link can see the phone app.
+   - **✓ Phone app replied**: the phone answered the handshake (works even with ZLink in the background). Tap **PING PHONE** to retry.
+2. Tap **TEST BUZZ**: it plays the selected shift mode's pattern on the watch itself. No buzz means Do Not Disturb, Bedtime or Theatre mode is on.
+3. On the phone, connect to the car or start the simulator. The watch unlocks into the **cockpit** by itself, and goes back to the gate when the session stops.
+
+### The cockpit
+- **RPM ring** around the edge: green, then amber near the shift point, red past it. The white tick is the shift point, the amber tick the pre-shift warning.
+- **Centre**: gear, RPM, mode and shift point, speed and heart rate.
+- **Turn the bezel** (or scroll) to the five shift modes. Tap one to switch, and you feel its pattern:
+  - **Street / Cruise**: one soft tick at about 3,200 rpm (later when you're heavy on the throttle).
+  - **Spirited / Canyon**: double-tap warning at 5,800, firm pulse at 6,400.
+  - **Track / Redline**: urgent triple pulse at 6,750, before fuel cut.
+  - **Auto-Smart**: Street until the oil reaches 175 °F, Spirited when you push. Silent when stopped.
+  - **Stealth / Mute**: no shift buzzes. Heat, knock and oil-pressure alerts stay on.
+- **Thermal & Boost**: oil (COLD / READY / HOT), coolant, intake air, and boost with peak hold. Swipe right to go back.
+- **Bookmark**: double-press the **Back** button (or tap BOOKMARK). It marks that moment in the trip with a light tick, and the drive debrief comments on it.
+
+### Buzzes you'll feel without looking
+- **Oil warm-up**: a double tap, once per drive, when the oil passes 175 °F.
+- **Heat**: slow, heavy pulses if oil is over 245 °F, coolant over 225 °F or intake air over 135 °F (at most every 90 s).
+- **Knock or wheelspin**: a sharp triple buzz.
+- **Turbo cool-down**: at a full stop after a hot or boosted run, the watch shows a 60-second countdown and buzzes gently when it's done.
+
+Lower your wrist and the watch switches to a dim, low-power view. Buzzes keep working, even with the watch app closed.
+
+**Galaxy Watch Ultra tip:** set the orange **Quick button** to open ZLink (Settings → Advanced features → Customise buttons → Quick button), so one press brings up the cockpit.
 
 ## 6. Clean up
-Turn **Wireless debugging** and **ADB debugging** off again on the watch (they drain the battery). Updating later is the same steps 2–4, using the new ZLink-Wear.apk; there's no need to re-enable developer mode.
+Turn **Wireless debugging** and **ADB debugging** off again on the watch (they drain the battery). Updating later is the same steps 2–4 with `adb install -r ZLink-Wear.apk`. You don't need to turn on developer mode again.
 
 ## If something goes wrong
 - **`adb` isn't recognized / command not found:** the terminal isn't in the `platform-tools` folder. Redo step 2.4. On Mac remember the `./`.
