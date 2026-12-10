@@ -89,8 +89,9 @@ export class RunTracker {
           out.push({ kind: name, seconds: (te - st.t0) / 1000, trapKmh: p.speed + f * (s.speed - p.speed), slopePct: slope(st.alt0, st.dist), distM: d, t: st.t0, endT: te, ...extra });
         }
       }
-      // run over: lifted (lost 5 km/h from peak) or quarter mile done
-      if (s.speed < st.maxV - 5 || st.done.has('1/4 mile')) { this.standing = null; this.status = 'idle'; }
+      // run over: lifted (lost 5 km/h from peak), quarter mile done, or not a launch at all (no 60 mph within 15 s:
+      // an ordinary pull-away that later speeds up must not become a "27 s 0–60")
+      if (s.speed < st.maxV - 5 || st.done.has('1/4 mile') || (!st.done.has('0-60 mph') && s.t - st.t0 > 15000)) { this.standing = null; this.status = 'idle'; }
     }
 
     // --- rolling runs ---

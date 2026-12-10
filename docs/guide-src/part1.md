@@ -9,16 +9,16 @@ A companion app on the Galaxy Watch puts shift cues and alerts on your wrist as 
 <span class="b b-test">BUILT · UNTESTED</span> compiled and published, not yet tried on the real car, phone or watch ·
 <span class="b b-plan">PLANNED</span> specified, not built yet ·
 <span class="b b-no">NOT POSSIBLE</span> blocked by Android, Samsung or the hardware.
-Nothing has been driven on the real car yet: no adapter has been bought, so every "built" feature has only run on the simulator.</div>
+Nothing has been driven on the real car yet: no adapter has been bought, so every "built" feature has only run on the simulator and in the automated tests (Part 3, v0.7).</div>
 
 <div class="facts">
 <div><b>Car</b><span>2025 Nissan Z · 6MT · VR30DDTT 3.0 L twin-turbo</span></div>
 <div><b>Phone</b><span>Android, app installed as an APK (sideloaded)</span></div>
 <div><b>Adapter</b><span>OBDLink MX+ (Bluetooth Classic) or CX (Bluetooth LE); any ELM327-compatible adapter works. Optional: the phone works without one</span></div>
-<div><b>Watch</b><span>Galaxy Watch Ultra (Wear OS), ZLink-Wear app 0.4, sideloaded from a computer</span></div>
-<div><b>Version</b><span>Phone v0.6 + connection passes 1–3 · watch 0.4 · v0.4 roadmap partly planned</span></div>
+<div><b>Watch</b><span>Galaxy Watch Ultra (Wear OS), ZLink-Wear app 0.5, sideloaded from a computer</span></div>
+<div><b>Version</b><span>Phone v0.7 (data honesty, A/B tests, baseline, code history, backup, cleaner screens) · watch 0.5 · checked by an automated test suite before every release</span></div>
 <div><b>Try without the car</b><span>Built-in demo drive (Garage tab) and the web preview</span></div>
-<div><b>Install</b><span>See Part 4 · Install and update</span></div>
+<div><b>Install</b><span>See Part 7 · Install and update</span></div>
 </div>
 
 ## How ZLink reads the car
@@ -37,24 +37,9 @@ Nothing has been driven on the real car yet: no adapter has been bought, so ever
 
 **Nissan-only data.** Oil pressure, per-cylinder knock, wastegate duty, transmission temperature, TPMS, wheel speeds and S-Mode status sit behind Nissan's own Mode 22 codes. Nissan doesn't publish them for the RZ34. ZLink includes a scanner to find them on your car. Each one you find can be assigned to a "feature slot", and the matching feature switches from its estimate to the real value.
 
-# Part 2 · The phone app today
+# Part 3 · The phone app today
 
-## The app at a glance
-
-Screens from the demo drive. The phone app shows the same layout with live car data.
-
-<div class="gallery">
-<figure><img src="live1.png"><figcaption>Live: tach, gear, shift guide</figcaption></figure>
-<figure><img src="live2.png"><figcaption>Live: boost, G-force, vitals</figcaption></figure>
-<figure><img src="live3.png"><figcaption>Live: engine health, tires, warnings</figcaption></figure>
-<figure><img src="drag.png"><figcaption>Drag mode: timer and results</figcaption></figure>
-<figure><img src="stealth.png"><figcaption>Stealth mode</figcaption></figure>
-<figure><img src="trips.png"><figcaption>Trips list</figcaption></figure>
-<figure><img src="trip1.png"><figcaption>Trip: heat map and callouts</figcaption></figure>
-<figure><img src="trip2.png"><figcaption>Trip: synced chart and stats</figcaption></figure>
-<figure><img src="trip3.png"><figcaption>Trip: health and shift grades</figcaption></figure>
-<figure><img src="trip4.png"><figcaption>Trip: corner analysis</figcaption></figure>
-</div>
+Pictures of every screen are in Part 2.
 
 ## Live screen
 
@@ -79,20 +64,10 @@ The S-Mode tag shows SynchroRev on, off or unknown.
     - ACCEL / BRAKE / L / R labels
     - a comet trail of the last second and a dashed red ring at the session's peak G
 - **Throttle and Engine Load bars.**
-- **Six vitals tiles.** Oil temp (blue with "WARMING UP" when cold), coolant, charge air ("HEAT SOAK" when hot), ignition timing, battery voltage, live Push score. Each shows its session peak.
-
-- **VR30DDTT Health card.**
-    - **Intercooler efficiency.** Measured if the car reports compressor outlet temperature, otherwise estimated from boost.
-    - **Knock Guard.** "OK", or the degrees of timing retard.
-    - **Wastegate duty.** When available.
-    - **Boost taper.** How much boost falls off at high rpm on a full-throttle pull.
-- **Tire card.** Pressure and air temperature for each wheel, coloured blue (cold), green (optimal), orange (hot) or red (overheated). It needs the TPMS codes from your car. The demo shows simulated tires.
-- **Smart warnings.**
-    - amber "Oil warming up: Keep under 4,000 RPM until 176°F"
-    - yellow "Heat Soak – High Charge Temp" above 135°F
-    - violet "Timing Retard Detected: −2.5° (Fuel/Heat Limit)"
-    - red for hot oil or coolant
-    - amber while reconnecting
+- **Six vitals tiles.** Oil temp (blue with "WARMING UP" when cold), coolant, charge air ("HEAT SOAK" when hot), ignition timing, battery voltage, live Push score. Each shows its session peak, and a small dot shows where the number comes from.
+- **One alert banner.** Only the most important warning shows, under the tach, with "+1" if more are waiting. In order: oil pressure, hot oil or coolant, knock ("Timing Retard Detected: −2.5°"), heat soak above 135 °F, oil warming up ("Keep under 4,000 RPM until 175 °F"), reconnecting.
+- **Tap any reading** for a sheet that says where it comes from (OBD, phone, watch or simulator), whether it is measured, estimated, stale or unavailable, and which PID it uses. Long-press resets peaks.
+- **Moved to the Data tab in v0.7:** the VR30DDTT Health card (intercooler efficiency, Knock Guard, wastegate duty, boost taper) and the tire card (TPMS pressure and temperature per wheel, once the codes are found).
 
 ## Drag mode
 
@@ -115,7 +90,9 @@ A black screen with dim speed and gear only, so OLED pixels stay off and the pho
 
 ## Trip detail and playback
 
-- **Header.** Date, time, mode, Push label and ring.
+Since v0.7 the page reads top to bottom: the debrief (at most three points, each with a "Show me this moment" button), then the map with the playback scrubber, then three tabs (**Driving**, **Engine**, **Data**), and an **Analyze** view with the full shift and corner tables.
+
+- **Header.** Date, time, mode, Push label and ring, plus weather and density altitude.
 - **Map.** Tactical dark map (real street tiles on the phone) with the route coloured by your choice of heat mode:
     - Throttle + boost, G-force, Speed, or Gear
     - a halo under the route, green start and red finish dots
@@ -138,7 +115,8 @@ A black screen with dim speed and gear only, so OLED pixels stay off and the pho
 
 - **Phone sensors.** Lateral and longitudinal G with sparklines, calculated gear, GPS position, altitude.
 - **Every standard reading the car reports.** Live, with sparklines.
-- **Trouble codes.** Read with one tap (Mode 03).
+- **VR30DDTT health and tires** (moved here from Live in v0.7).
+- **Trouble codes.** Stored (Mode 03), pending (Mode 07) and permanent (Mode 0A) codes with the Mode 02 freeze frame, kept as a case history (see v0.7).
 - **Mode 22 scanner.**
     - Pick a module (engine 7E0, transmission 7E1, or 7E2/7E3) and a code range, then scan while parked with the engine running.
     - Re-read any hit while revving or warming up to see what it tracks.

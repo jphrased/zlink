@@ -3,7 +3,7 @@ import { describe, expect, test } from '@jest/globals';
  * Full simulated drive through the real telemetry code: cold start → warm-up → 1–6 upshifts →
  * rev-matched downshifts → WOT pulls → 0–60 launch → OBD dropout / gap → shutoff.
  */
-import { referenceDrive, ScriptedDrive } from '../src/telemetry/simScript';
+import { pullSession, referenceDrive, ScriptedDrive } from '../src/telemetry/simScript';
 import { gearLabel, selectGear } from '../src/telemetry/gearSelect';
 import { GearTracker } from '../src/telemetry/gearRatio';
 import { channelMeta } from '../src/telemetry/sources';
@@ -212,6 +212,10 @@ describe('trip numbers stay bounded (no NaN / Infinity)', () => {
     expect(r).toBeDefined();
     expect(r.seconds).toBeGreaterThan(3.5);
     expect(r.seconds).toBeLessThan(6.5);
+  });
+  test('an ordinary pull-away that later speeds up is not timed as a 0–60', () => {
+    const gentle = summarize(2, pullSession().samples, 'daily'); // gentle pull-away, WOT roll-ons much later
+    expect(gentle.runs.find((x) => x.kind === '0-60 mph')).toBeUndefined();
   });
   test('time-in-range histograms add up to 100 % and skip the gaps', () => {
     for (const k of Object.keys(METRICS) as MetricKey[]) {

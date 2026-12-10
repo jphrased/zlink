@@ -1,4 +1,4 @@
-# Part 6 · Under the hood
+# Part 7 · Under the hood
 
 ## Technology
 
@@ -16,7 +16,8 @@
 | Phone sensors | expo-sensors (100 Hz motion, barometer), expo-location, expo-speech | Phone-only mode, grade, voice callouts |
 | AI | Claude (claude-opus-5-5) with your own key, on-device rules fallback | Debriefs and insights; key kept in expo-secure-store |
 | Weather | Open-Meteo | Free, no key |
-| Builds | GitHub Actions → ZLink.apk and ZLink-Wear.apk on the "latest" release | Every push builds fresh install files |
+| Tests | Jest 30 (app, with a scripted drive simulator), JUnit 4 (watch), APK check with apkanalyzer | Nothing is published unless every check passes |
+| Builds | GitHub Actions → ZLink.apk and ZLink-Wear.apk on the "latest" release, minified with R8 | Every push builds fresh install files |
 
 ## Code map
 
@@ -33,6 +34,8 @@
 | `modules/zlink-wear/` | Native phone side: watch listener, car Bluetooth receiver, trip foreground service, sound meter |
 | `wear/` | The Galaxy Watch app: cockpit, haptic engine, solo service, wrist kinematics, direct OBD |
 | `preview/` | Web preview that runs the same analysis code on a simulated drive |
+| `test/` | App tests and the fakes for native modules (database, files, storage) |
+| `scripts/` | APK check run after each build |
 | `docs/` | Specifications, this guide, the watch sideload guide |
 
 ## Install and update
