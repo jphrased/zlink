@@ -5,6 +5,8 @@ import { AT_FINAL, AT_RATIOS, MT_FINAL, MT_RATIOS } from './simModel';
 export type DriveMode = 'daily' | 'backroad' | 'circuit' | 'drag';
 export type Settings = {
   units: 'imperial' | 'metric';
+  /** auto: watch link, trips and (later) car-Bluetooth sessions start by themselves. manual: you start them. */
+  linkMode: 'auto' | 'manual';
   theme: 'night' | 'day';
   transmission: 'MT' | 'AT';
   tireCircM: number;
@@ -36,7 +38,7 @@ export type Settings = {
 };
 
 const DEFAULTS: Settings = {
-  units: 'imperial', theme: 'night', transmission: 'MT', tireCircM: 2.09, autoRecord: true, flipLateral: false,
+  linkMode: 'auto', units: 'imperial', theme: 'night', transmission: 'MT', tireCircM: 2.09, autoRecord: true, flipLateral: false,
   driveMode: 'daily', oilWarmC: 80, oilHotC: 130, coolantHotC: 108, catHotC: 57, tireColdC: 25, tireHotC: 55, stealth: false,
   speedSource: 'rear', iatLocation: 'postIc', opcDelete: false, upgradedHx: false, curbKg: 1604, driverKg: 80, cdA: 0.66, opcRpm: 3500,
   haptics: true, voiceCues: false, watch: false, shiftLeadMs: 250, weather: true, ai: 'cloud',

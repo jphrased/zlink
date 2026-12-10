@@ -51,16 +51,24 @@ export const WATCH_MODES: { id: WatchShiftMode; label: string; detail: string }[
  */
 export type Pattern = { timings: number[]; amplitudes: number[] };
 export const PATTERNS = {
-  street: { timings: [0, 40], amplitudes: [0, 170] },
-  spiritedPre: { timings: [0, 35, 40, 35], amplitudes: [0, 200, 0, 200] },
-  spiritedShift: { timings: [0, 90], amplitudes: [0, 255] },
-  track: { timings: [0, 50, 30, 50, 30, 80], amplitudes: [0, 255, 0, 255, 0, 255] },
-  warmup: { timings: [0, 60, 60, 60], amplitudes: [0, 180, 0, 180] },
-  heat: { timings: [0, 250, 200, 250], amplitudes: [0, 110, 0, 110] },
-  knock: { timings: [0, 30, 40, 30, 40, 30], amplitudes: [0, 255, 0, 255, 0, 255] },
+  // shift cues (mode-aware)
+  street: { timings: [0, 35], amplitudes: [0, 140] },
+  spiritedPre: { timings: [0, 30, 45, 30], amplitudes: [0, 160, 0, 160] },
+  spiritedShift: { timings: [0, 85], amplitudes: [0, 240] },
+  track: { timings: [0, 45, 30, 45, 30, 80], amplitudes: [0, 255, 0, 255, 0, 255] },
+  // engine and thermal protection
+  warmup: { timings: [0, 50, 70, 90], amplitudes: [0, 150, 0, 230] },
+  heat: { timings: [0, 240, 180, 240], amplitudes: [0, 255, 0, 255] },
+  knock: { timings: [0, 25, 25, 25, 25, 25, 25, 25], amplitudes: [0, 255, 0, 255, 0, 255, 0, 255] },
   critical: { timings: [0, 1200], amplitudes: [0, 255] },
-  bookmark: { timings: [0, 30], amplitudes: [0, 120] },
-  cooldownDone: { timings: [0, 120, 150, 120], amplitudes: [0, 90, 0, 90] },
+  // driver habit and track
+  shifterRest: { timings: [0, 25, 120, 25], amplitudes: [0, 110, 0, 110] },
+  launch1: { timings: [0, 60], amplitudes: [0, 180] },
+  launch2: { timings: [0, 60], amplitudes: [0, 200] },
+  launchGo: { timings: [0, 140], amplitudes: [0, 255] },
+  hit60: { timings: [0, 70, 50, 110], amplitudes: [0, 220, 0, 255] },
+  bookmark: { timings: [0, 35], amplitudes: [0, 200] },
+  cooldownDone: { timings: [0, 80, 100, 80], amplitudes: [0, 160, 0, 160] },
   revMatch: { timings: [0, 40], amplitudes: [0, 160] },
   soft: { timings: [0, 30], amplitudes: [0, 90] },
 } satisfies Record<string, Pattern>;
@@ -78,6 +86,10 @@ type NativeWear = {
   getShiftMode?(): string;
   setShiftMode?(mode: string): void;
   drainPending?(): { path: string; json: string }[];
+  setTopology?(t: string): void;
+  listSoloTrips?(): string[];
+  readSoloTrip?(id: string): string | null;
+  deleteSoloTrip?(id: string): boolean;
 };
 export type WatchStatus = { linked: string[]; withApp: string[]; listening: boolean; error?: string };
 const native = requireOptionalNativeModule<NativeWear>('ZLinkWear');
@@ -129,7 +141,7 @@ export type WatchFrame = {
   oilC: number | null; coolC: number | null; iatC: number | null;
   boostKpa: number | null; peakBoostKpa: number | null;
   target: number | null; pre: number | null; eff: string | null; // effective shift mode (auto resolves to street/spirited)
-  mode: WatchShiftMode; drive: string; push: number; imp: boolean;
+  mode: WatchShiftMode; drive: string; push: number; imp: boolean; topo?: string;
 };
 let lastFrame = 0;
 /** ~4 Hz frame for the watch cockpit (small JSON over Bluetooth; buzzes go separately and instantly). */
@@ -162,6 +174,17 @@ export function onWatchShiftMode(fn: (m: WatchShiftMode) => void) { modeListener
 let lastHeard: number | null = null;
 const heardListeners = new Set<(t: number) => void>();
 let bookmarkHandler: ((t: number) => void) | null = null;
+let soloHandler: (() => void) | null = null;
+/** Called when a watch-only trip lands in the inbox (and once at start for anything left over). */
+export function onSoloTrip(fn: () => void) { soloHandler = fn; setTimeout(fn, 3000); }
+export const soloInbox = () => native?.listSoloTrips?.() ?? [];
+export const readSoloTrip = (id: string) => native?.readSoloTrip?.(id) ?? null;
+export function finishSoloTrip(id: string) {
+  native?.deleteSoloTrip?.(id);
+  if (native) native.sendMessage('/zlink/solo_trip_ack', JSON.stringify({ id })).catch(() => undefined);
+}
+/** Tells the native side the current topology (included in the watch handshake reply). */
+export function setPhoneTopology(t: string) { native?.setTopology?.(t); }
 /** The engine registers this so watch bookmarks land in the active trip. */
 export function onWatchBookmark(fn: (t: number) => void) { bookmarkHandler = fn; }
 export function onWatchMessage(fn: (t: number) => void): () => void { heardListeners.add(fn); return () => { heardListeners.delete(fn); }; }
@@ -186,6 +209,9 @@ function handle(path: string, json: string, replay: boolean) {
   switch (path) {
     case PATHS.setShiftMode:
       if (WATCH_MODES.some((x) => x.id === m.mode)) setWatchShiftMode(m.mode, true);
+      break;
+    case '/zlink/solo_trip':
+      soloHandler?.();
       break;
     case PATHS.bookmark:
       bookmarkHandler?.(typeof m.t === 'number' ? m.t : Date.now());

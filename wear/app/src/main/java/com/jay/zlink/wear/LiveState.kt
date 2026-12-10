@@ -41,7 +41,19 @@ data class TelemetryFrame(
 }
 
 /** What the phone said in reply to our handshake (sent natively by the phone, even in the background). */
-data class Ack(val session: Boolean, val js: Boolean, val shiftMode: String, val at: Long)
+data class Ack(val session: Boolean, val js: Boolean, val shiftMode: String, val topology: String, val at: Long)
+
+/** Live numbers while the watch records on its own (solo mode). */
+data class SoloStats(
+    val recording: Boolean = false,
+    val kph: Double? = null,
+    val gpsFix: Boolean = false,
+    val startedAt: Long = 0L,
+    val distKm: Double = 0.0,
+    val last060: Double? = null,
+    val best060: Double? = null,
+    val bookmarks: Int = 0,
+)
 
 /** Process-wide state shared by the listener service, PhoneLink and the ViewModel. */
 object LiveState {
@@ -62,13 +74,17 @@ object LiveState {
     val cooldownSec = MutableStateFlow(60)
     val ambient = MutableStateFlow(false)
     val bookmarks = MutableStateFlow(0)
+    val solo = MutableStateFlow(SoloStats())
+    /** Solo trips stored on the watch, waiting to go to the phone. */
+    val pendingSync = MutableStateFlow(0)
+    val syncNote = MutableStateFlow<String?>(null)
 
     fun heard() { lastHeard.value = System.currentTimeMillis() }
 
     fun onAck(json: String) {
         val o = try { JSONObject(json) } catch (_: Exception) { return }
         val mode = o.optString("shiftMode", shiftMode.value)
-        ack.value = Ack(o.optBoolean("session"), o.optBoolean("js"), mode, System.currentTimeMillis())
+        ack.value = Ack(o.optBoolean("session"), o.optBoolean("js"), mode, o.optString("topology", ""), System.currentTimeMillis())
         shiftMode.value = mode
         if (!o.optBoolean("session")) sessionEndedAt.value = System.currentTimeMillis()
     }

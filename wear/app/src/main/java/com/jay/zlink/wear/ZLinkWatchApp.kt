@@ -63,10 +63,20 @@ private const val ARC_SWEEP = 270f
 fun ZLinkWatchApp(vm: ZLinkWatchViewModel) {
     val s by vm.ui.collectAsStateWithLifecycle()
     Box(Modifier.fillMaxSize().background(Black)) {
+        val nav = rememberSwipeDismissableNavController()
         when {
             s.ambient -> AmbientView(s)
-            !s.unlocked -> GateScreen(s, vm)
-            else -> Cockpit(s, vm)
+            else -> SwipeDismissableNavHost(navController = nav, startDestination = "home") {
+                composable("home") {
+                    when {
+                        s.unlocked -> ShiftScreen(s, vm, { nav.navigate("thermal") }, { nav.navigate("settings") })
+                        s.topology == Topology.WATCH_STANDALONE -> SoloScreen(s, vm) { nav.navigate("settings") }
+                        else -> GateScreen(s, vm) { nav.navigate("settings") }
+                    }
+                }
+                composable("thermal") { ThermalScreen(s) }
+                composable("settings") { SettingsScreen(s, vm) }
+            }
         }
         if (s.cooldownLeftSec > 0 && !s.ambient) CooldownOverlay(s) { vm.dismissCooldown() }
     }
@@ -74,7 +84,7 @@ fun ZLinkWatchApp(vm: ZLinkWatchViewModel) {
 
 // ---------------------------------------------------------------- State A: the gate
 @Composable
-private fun GateScreen(s: WatchUi, vm: ZLinkWatchViewModel) {
+private fun GateScreen(s: WatchUi, vm: ZLinkWatchViewModel, openSettings: () -> Unit) {
     val list = rememberScalingLazyListState()
     Scaffold(positionIndicator = { PositionIndicator(scalingLazyListState = list) }) {
         ScalingLazyColumn(state = list, modifier = Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -109,9 +119,13 @@ private fun GateScreen(s: WatchUi, vm: ZLinkWatchViewModel) {
                     color = Dim, fontSize = 11.sp, textAlign = TextAlign.Center, modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
                 )
             }
+            if (s.probing) item { StatusLine("Looking for the phone…", Amber) }
+            else if (s.linkMode == "manual") item { StatusLine("MANUAL mode: pick what to do", Dim) }
             item { BigButton("TEST BUZZ", "${modeLabel(s.shiftMode)} pattern", Amber) { vm.testBuzz() } }
             item { BigButton("PING PHONE", s.lastHeard?.let { "last heard ${ago(s.now - it)}" } ?: "wake the phone app", Cyan) { vm.ping() } }
+            if (s.linkMode == "manual") item { BigButton("START SOLO", if (s.locationAllowed) "record on the watch only" else "needs location permission", Color.White) { vm.startSolo() } }
             items(SHIFT_MODES.size) { i -> val (id, label) = SHIFT_MODES[i]; ModeCard(label, id == s.shiftMode) { vm.selectMode(id) } }
+            item { BigButton("SETTINGS", "${s.linkMode.uppercase()} · haptics ${s.intensity}", Dim, openSettings) }
             if (s.heartRate != null) item { Text("♥ ${s.heartRate}", color = Red, fontSize = 13.sp, fontFamily = Mono) }
         }
     }
@@ -119,16 +133,7 @@ private fun GateScreen(s: WatchUi, vm: ZLinkWatchViewModel) {
 
 // ---------------------------------------------------------------- State B: unlocked cockpit
 @Composable
-private fun Cockpit(s: WatchUi, vm: ZLinkWatchViewModel) {
-    val nav = rememberSwipeDismissableNavController()
-    SwipeDismissableNavHost(navController = nav, startDestination = "shift") {
-        composable("shift") { ShiftScreen(s, vm) { nav.navigate("thermal") } }
-        composable("thermal") { ThermalScreen(s) }
-    }
-}
-
-@Composable
-private fun ShiftScreen(s: WatchUi, vm: ZLinkWatchViewModel, openThermal: () -> Unit) {
+private fun ShiftScreen(s: WatchUi, vm: ZLinkWatchViewModel, openThermal: () -> Unit, openSettings: () -> Unit) {
     val f = s.frame ?: return
     val list = rememberScalingLazyListState(initialCenterItemIndex = 0)
     Box(Modifier.fillMaxSize().background(Black)) {
@@ -137,7 +142,7 @@ private fun ShiftScreen(s: WatchUi, vm: ZLinkWatchViewModel, openThermal: () -> 
             ScalingLazyColumn(state = list, modifier = Modifier.fillMaxSize().padding(horizontal = 14.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 item {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text("● ${shortName(s.phoneName)} LINKED", color = Green, fontSize = 9.sp, fontFamily = Mono, letterSpacing = 1.sp)
+                        Text("● ${shortName(s.phoneName)} LINKED · ${Topology.label(s.topology)}", color = Green, fontSize = 8.sp, fontFamily = Mono, letterSpacing = 1.sp)
                         Text(gearText(f.gear), color = Color.White, fontSize = 64.sp, fontWeight = FontWeight.Bold, fontFamily = Mono)
                         Text("${f.rpm?.roundToInt() ?: "--"} RPM", color = Color.White, fontSize = 15.sp, fontFamily = Mono)
                         val eff = f.eff?.uppercase()
@@ -155,7 +160,56 @@ private fun ShiftScreen(s: WatchUi, vm: ZLinkWatchViewModel, openThermal: () -> 
                 items(SHIFT_MODES.size) { i -> val (id, label) = SHIFT_MODES[i]; ModeCard(label, id == s.shiftMode) { vm.selectMode(id) } }
                 item { BigButton("THERMAL & BOOST", "oil · coolant · IAT · boost", Cyan, openThermal) }
                 item { BigButton("BOOKMARK", if (s.bookmarks > 0) "${s.bookmarks} this session · or double-press Back" else "or double-press Back", Color.White) { vm.bookmark() } }
+                item { BigButton("SETTINGS", "${s.linkMode.uppercase()} · haptics ${s.intensity}", Dim, openSettings) }
             }
+        }
+    }
+}
+
+// ---------------------------------------------------------------- Watch standalone (solo)
+@Composable
+private fun SoloScreen(s: WatchUi, vm: ZLinkWatchViewModel, openSettings: () -> Unit) {
+    val list = rememberScalingLazyListState(initialCenterItemIndex = 0)
+    val so = s.solo
+    val imp = true // solo has no phone settings; mph like the car
+    Scaffold(positionIndicator = { PositionIndicator(scalingLazyListState = list) }) {
+        ScalingLazyColumn(state = list, modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            item {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Box(Modifier.clip(RoundedCornerShape(10.dp)).background(Card).padding(horizontal = 8.dp, vertical = 2.dp)) {
+                        Text(Topology.label(Topology.WATCH_STANDALONE), color = Amber, fontSize = 9.sp, fontFamily = Mono)
+                    }
+                    Text(so.kph?.let { "${(if (imp) it * 0.621371 else it).roundToInt()}" } ?: "--", color = Color.White, fontSize = 56.sp, fontWeight = FontWeight.Bold, fontFamily = Mono)
+                    Text(if (so.gpsFix) "MPH (watch GPS)" else if (!s.locationAllowed) "allow location for GPS" else "waiting for GPS…", color = Dim, fontSize = 10.sp, fontFamily = Mono)
+                    Text(
+                        if (so.recording) "● REC ${mmss((s.now - so.startedAt) / 1000)} · ${"%.1f".format(so.distKm * 0.621371)} mi" else "Recording starts when you move",
+                        color = if (so.recording) Red else Dim, fontSize = 10.sp, fontFamily = Mono,
+                    )
+                    Text("♥ ${s.heartRate ?: "--"}   0-60 ${so.last060?.let { "%.1fs".format(it) } ?: "--"} (best ${so.best060?.let { "%.1f".format(it) } ?: "--"})", color = Dim, fontSize = 10.sp, fontFamily = Mono)
+                }
+            }
+            item { BigButton("BOOKMARK", if (so.bookmarks > 0) "${so.bookmarks} this trip · or double-press Back" else "or double-press Back", Color.White) { vm.bookmark() } }
+            item { BigButton("RETRY PHONE LINK", s.syncNote ?: if (s.pendingSync > 0) "${s.pendingSync} trip(s) waiting to sync" else "phone out of range", Cyan) { vm.ping() } }
+            if (so.recording) item { BigButton("END TRIP", "saves it; syncs when the phone is back", Red) { vm.endSolo() } }
+            item { BigButton("TEST BUZZ", "${modeLabel(s.shiftMode)} pattern", Amber) { vm.testBuzz() } }
+            item { BigButton("SETTINGS", "${s.linkMode.uppercase()} · haptics ${s.intensity}", Dim, openSettings) }
+        }
+    }
+}
+
+@Composable
+private fun SettingsScreen(s: WatchUi, vm: ZLinkWatchViewModel) {
+    val list = rememberScalingLazyListState()
+    Scaffold(positionIndicator = { PositionIndicator(scalingLazyListState = list) }) {
+        ScalingLazyColumn(state = list, modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            item { Text("SETTINGS", color = Amber, fontSize = 14.sp, fontWeight = FontWeight.Bold, fontFamily = Mono) }
+            item { StatusLine("Phone link", Dim) }
+            item { ModeCard("AUTO", s.linkMode == "auto") { vm.setLinkMode("auto") } }
+            item { ModeCard("MANUAL", s.linkMode == "manual") { vm.setLinkMode("manual") } }
+            item { Text("Auto: unlocks with the phone, or goes solo after 5 s without it. Manual: stays on the gate until you choose.", color = Dim, fontSize = 9.sp, textAlign = TextAlign.Center) }
+            item { StatusLine("Haptic strength", Dim) }
+            items(3) { i -> val v = listOf("light", "medium", "strong")[i]; ModeCard(v.uppercase(), s.intensity == v) { vm.setIntensity(v) } }
+            item { Text("Heat, knock and oil-pressure alerts never drop below 80 %.", color = Dim, fontSize = 9.sp, textAlign = TextAlign.Center) }
         }
     }
 }
@@ -305,6 +359,7 @@ private fun speedText(f: TelemetryFrame) = f.kph?.let { if (f.imperial) "${(it *
 private fun temp(c: Double?, imp: Boolean) = c?.let { if (imp) "${(it * 9 / 5 + 32).roundToInt()}°" else "${it.roundToInt()}°" } ?: "--"
 private fun tempColor(c: Double?, hotC: Double) = when { c == null -> Dim; c > hotC -> Red; else -> Color.White }
 private fun boost(kpa: Double?, imp: Boolean) = kpa?.let { if (imp) "%.1f".format(it * 0.145038) else "%.2f".format(it / 100) } ?: "--"
+private fun mmss(sec: Long) = "%d:%02d".format(sec / 60, sec % 60)
 private fun ago(ms: Long): String = when {
     ms < 60_000 -> "${(ms / 1000).coerceAtLeast(0)}s ago"
     ms < 3_600_000 -> "${ms / 60_000}m ago"

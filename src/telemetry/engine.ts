@@ -19,6 +19,9 @@ import { filterDtcs, OpcEvent, OpcWatchdog } from './virtualDyno';
 import { CueEdges } from './cues';
 import { cooldownPrompt, currentHr, getWatchShiftMode, initWatch, initWatchHub, onWatchBookmark, onWatchMessage, sendFrame, setHrTrip, setWatchSession, startHeartRate, watchBuzz } from '../wear/watchBridge';
 import { WatchAlerts, WatchShiftCues } from '../wear/watchCoach';
+import { phoneTopology, Topology } from './topology';
+import { importSoloTrips } from '../wear/soloImport';
+import { onSoloTrip, setPhoneTopology, watchLastHeard } from '../wear/watchBridge';
 import * as Haptics from 'expo-haptics';
 import { buildDebriefInput, debriefTrip, spokenRecap } from '../ai/raceEngineer';
 import * as Speech from 'expo-speech';
@@ -427,8 +430,14 @@ class TelemetryEngine {
     sendFrame({
       rpm: v.rpm ?? null, gear: s.gear, kph: v.speed ?? null, oilC: v.oil ?? null, coolC: v.coolant ?? null, iatC: v.iat ?? null,
       boostKpa: v.map != null ? s.boost : null, peakBoostKpa: v.map != null ? this.peakBoost : null,
-      target: sh.target ?? coachTarget, pre: sh.pre, eff: sh.eff, mode, drive: set.driveMode, push: Math.round(s.intensity * 100), imp: set.units === 'imperial',
+      target: sh.target ?? coachTarget, pre: sh.pre, eff: sh.eff, mode, drive: set.driveMode, push: Math.round(s.intensity * 100), imp: set.units === 'imperial', topo: this.topology(s.t),
     }, s.t);
+  }
+
+  /** Current hardware topology (phone view). */
+  topology(now = Date.now()): Topology {
+    const heard = watchLastHeard();
+    return phoneTopology(this.state.status === 'live', heard != null && now - heard < 30_000);
   }
 
   /** Bookmark from the watch button: lands in the active trip as a moment for the debrief. */
@@ -454,4 +463,8 @@ export const engine = new TelemetryEngine();
 // Watch hub: always listening; opening the watch app turns the watch link on by itself.
 initWatchHub();
 onWatchBookmark((t) => engine.bookmark(t));
-onWatchMessage(() => { if (!settings().watch) setSettings({ watch: true }); });
+onWatchMessage(() => { if (!settings().watch && settings().linkMode === 'auto') setSettings({ watch: true }); });
+// watch-only trips recorded while the phone was away
+onSoloTrip(() => { importSoloTrips().catch(() => undefined); });
+// keep the native handshake reply current
+setInterval(() => setPhoneTopology(engine.topology()), 2000);

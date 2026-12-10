@@ -100,10 +100,10 @@ export class WatchAlerts {
     const clear = (f.oilC ?? 0) < OIL_HOT_C - 3 && (f.coolC ?? 0) < COOL_HOT_C - 3 && (f.iatC ?? 0) < IAT_HOT_C - 3;
     if (hot && (!this.heatOn || f.t - this.heatAt > 90000)) { cues.push('heat'); this.heatAt = f.t; this.heatOn = true; heatReason = hot; }
     else if (clear) this.heatOn = false;
-    // 3) knock retard or wheelspin: immediate, 5 s debounce
-    const knock = (f.knockDeg ?? 0) >= 2;
+    // 3) knock retard (> 3°) or wheelspin: immediate, 15 s debounce
+    const knock = (f.knockDeg ?? 0) > 3;
     const slip = (f.slipPct ?? 0) >= 15 && f.kph > 8;
-    if ((knock || slip) && f.t - this.knockAt > 5000) { cues.push('knock'); this.knockAt = f.t; }
+    if ((knock || slip) && f.t - this.knockAt > 15000) { cues.push('knock'); this.knockAt = f.t; }
     // 4) turbo cool-down prompt at a full stop after a hot or boosted run, once per stop
     this.boostHist.push({ t: f.t, b: f.boostKpa });
     while (this.boostHist.length && f.t - this.boostHist[0].t > 120000) this.boostHist.shift();

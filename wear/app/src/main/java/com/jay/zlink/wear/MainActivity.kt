@@ -18,8 +18,9 @@ class MainActivity : ComponentActivity() {
     private val main = Handler(Looper.getMainLooper())
     private var pendingBack: Runnable? = null
 
-    private val askSensors = registerForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
-        if (ok) vm.startHeartRate()
+    private val askPerms = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { res ->
+        if (res[Manifest.permission.BODY_SENSORS] == true) vm.startHeartRate()
+        if (res[Manifest.permission.ACCESS_FINE_LOCATION] == true) vm.locationAllowed = true
     }
 
     // Wrist down: the app stays on the always-on screen in a static low-power view; buzzes keep working.
@@ -37,10 +38,20 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
-        val granted = ContextCompat.checkSelfPermission(this, Manifest.permission.BODY_SENSORS) == PackageManager.PERMISSION_GRANTED
+        WatchPrefs.init(this)
+        val granted = has(Manifest.permission.BODY_SENSORS)
+        vm.locationAllowed = has(Manifest.permission.ACCESS_FINE_LOCATION)
         vm.onStart(granted)
-        if (!granted) askSensors.launch(Manifest.permission.BODY_SENSORS)
+        // heart rate, watch GPS for solo trips, and the solo-mode notification
+        val want = buildList {
+            if (!granted) add(Manifest.permission.BODY_SENSORS)
+            if (!vm.locationAllowed) { add(Manifest.permission.ACCESS_FINE_LOCATION); add(Manifest.permission.ACCESS_COARSE_LOCATION) }
+            if (android.os.Build.VERSION.SDK_INT >= 33 && !has(Manifest.permission.POST_NOTIFICATIONS)) add(Manifest.permission.POST_NOTIFICATIONS)
+        }
+        if (want.isNotEmpty()) askPerms.launch(want.toTypedArray())
     }
+
+    private fun has(p: String) = ContextCompat.checkSelfPermission(this, p) == PackageManager.PERMISSION_GRANTED
 
     override fun onStop() {
         vm.onStop()
@@ -58,7 +69,8 @@ class MainActivity : ComponentActivity() {
             if (event.action == KeyEvent.ACTION_UP && event.repeatCount == 0) vm.bookmark()
             return true
         }
-        if (code == KeyEvent.KEYCODE_BACK && vm.ui.value.unlocked) {
+        val st = vm.ui.value
+        if (code == KeyEvent.KEYCODE_BACK && (st.unlocked || st.topology == Topology.WATCH_STANDALONE)) {
             if (event.action == KeyEvent.ACTION_UP) {
                 val p = pendingBack
                 if (p != null) {

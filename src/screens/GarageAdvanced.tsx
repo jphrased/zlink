@@ -5,6 +5,8 @@ import { C, F, themed } from '../ui/theme';
 import { setSettings, useSettings } from '../telemetry/settings';
 import { getApiKey, setApiKey } from '../ai/claude';
 import { addMod, deleteMod, listMods, loadHabits, ModEntry } from '../db/trips';
+import { engine } from '../telemetry/engine';
+import { TOPOLOGY_LABEL } from '../telemetry/topology';
 import { getWatchShiftMode, initWatch, onWatchMessage, onWatchShiftMode, setWatchShiftMode, testWatch, WATCH_MODES, WatchShiftMode, watchStatus, WatchStatus, watchAvailable, watchLastHeard } from '../wear/watchBridge';
 
 /** Garage → Advanced: PID verification flags, vehicle setup, cues, watch. */
@@ -84,6 +86,9 @@ export function AdvancedSection() {
         <Row label="Spoken cues and end-of-drive recap (car Bluetooth audio)">
           <Switch value={set.voiceCues} onValueChange={(x) => setSettings({ voiceCues: x })} trackColor={{ true: C.accent }} />
         </Row>
+        <Text style={[g.hint, { color: C.text, marginTop: 0 }]}>Connection: {TOPOLOGY_LABEL[engine.topology(now)]}</Text>
+        <Chips value={set.linkMode} options={[{ key: 'auto', label: 'AUTO' }, { key: 'manual', label: 'MANUAL' }]} onChange={(x) => setSettings({ linkMode: x })} />
+        <Text style={g.hint}>{set.linkMode === 'auto' ? 'Auto: the watch link turns on when the watch app opens, and watch-only trips import by themselves.' : 'Manual: nothing connects or starts until you do it here or on the Live screen.'}</Text>
         <Row label={`Galaxy Watch companion${set.watch ? (watchOk ? ' · watch linked' : ' · no watch linked') : ''}`}>
           <Switch value={set.watch} onValueChange={async (x) => { setSettings({ watch: x }); if (x) setWatchOk(await initWatch()); }} trackColor={{ true: C.accent }} />
         </Row>
