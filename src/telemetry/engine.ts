@@ -318,7 +318,7 @@ class TelemetryEngine {
       knock: knock >= 2, oilPressure: !!opc && opc.kind !== 'lag', heatSoak: !!soak && soak.pullsLeft === 0 && soak.delta > 15,
       reconnect: this.state.reconnecting,
     }, t);
-    if (set.watch) pushTile({ oilC: v.oil ?? null, push: Math.round(s.intensity * 100), gear: s.gear }, t);
+    if (set.watch) pushTile({ oilC: v.oil ?? null, push: Math.round(s.intensity * 100), gear: s.gear, rpm: v.rpm ?? null, target: coach.target, kph: v.speed ?? null, boostKpa: v.map != null ? boost : null, mode: set.driveMode, imp: set.units === 'imperial' }, t);
     const slowTick = Math.floor(t / 1000) !== Math.floor((this.lastSlowTick ?? 0) / 1000);
     if (slowTick) this.lastSlowTick = t;
 

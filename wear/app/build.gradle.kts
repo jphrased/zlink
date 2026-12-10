@@ -1,0 +1,61 @@
+plugins {
+    id("com.android.application")
+    id("org.jetbrains.kotlin.android")
+    id("org.jetbrains.kotlin.plugin.compose")
+}
+
+// The watch app MUST share the phone app's applicationId and signing key, or Google Play
+// services won't pass messages between them. CI points this at the phone build's keystore
+// (android/app/debug.keystore after `expo prebuild`).
+val keystorePath = (findProperty("zlinkKeystore") as String?) ?: "../../android/app/debug.keystore"
+
+android {
+    namespace = "com.jay.zlink.wear"
+    compileSdk = 35
+
+    defaultConfig {
+        applicationId = "com.jay.zlink"
+        minSdk = 30 // Wear OS 3+ (Galaxy Watch4 and newer)
+        targetSdk = 34
+        versionCode = 1
+        versionName = "0.1.0"
+    }
+
+    signingConfigs {
+        create("zlink") {
+            storeFile = file(keystorePath)
+            storePassword = "android"
+            keyAlias = "androiddebugkey"
+            keyPassword = "android"
+        }
+    }
+
+    buildTypes {
+        release {
+            isMinifyEnabled = false
+            signingConfig = signingConfigs.getByName("zlink")
+        }
+        debug {
+            signingConfig = signingConfigs.getByName("zlink")
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+    kotlinOptions { jvmTarget = "17" }
+    buildFeatures { compose = true }
+}
+
+dependencies {
+    implementation(platform("androidx.compose:compose-bom:2024.12.01"))
+    implementation("androidx.compose.ui:ui")
+    implementation("androidx.compose.foundation:foundation")
+    implementation("androidx.wear.compose:compose-material:1.4.0")
+    implementation("androidx.wear.compose:compose-foundation:1.4.0")
+    implementation("androidx.activity:activity-compose:1.9.3")
+    implementation("androidx.core:core-ktx:1.15.0")
+    implementation("androidx.lifecycle:lifecycle-runtime-compose:2.8.7")
+    implementation("com.google.android.gms:play-services-wearable:19.0.0")
+}

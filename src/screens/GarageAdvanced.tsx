@@ -5,7 +5,7 @@ import { C, F, themed } from '../ui/theme';
 import { setSettings, useSettings } from '../telemetry/settings';
 import { getApiKey, setApiKey } from '../ai/claude';
 import { addMod, deleteMod, listMods, loadHabits, ModEntry } from '../db/trips';
-import { initWatch, watchAvailable } from '../wear/watchBridge';
+import { initWatch, testWatch, watchAvailable } from '../wear/watchBridge';
 
 /** Garage → Advanced: PID verification flags, vehicle setup, cues, watch. */
 export function AdvancedSection() {
@@ -66,10 +66,13 @@ export function AdvancedSection() {
         <Row label="Spoken cues and end-of-drive recap (car Bluetooth audio)">
           <Switch value={set.voiceCues} onValueChange={(x) => setSettings({ voiceCues: x })} trackColor={{ true: C.accent }} />
         </Row>
-        <Row label={`Galaxy Watch companion${set.watch ? (watchOk ? ' · paired' : ' · watch app not found') : ''}`}>
+        <Row label={`Galaxy Watch companion${set.watch ? (watchOk ? ' · watch connected' : ' · no watch found') : ''}`}>
           <Switch value={set.watch} onValueChange={async (x) => { setSettings({ watch: x }); if (x) setWatchOk(await initWatch()); }} trackColor={{ true: C.accent }} />
         </Row>
-        <Text style={g.hint}>The watch needs the separate ZLink Wear app installed on it. Until then this switch does nothing.</Text>
+        {set.watch && (
+          <Button small kind="ghost" title="TEST WATCH BUZZ" onPress={async () => setWatchOk(await testWatch())} style={{ marginTop: 6 }} />
+        )}
+        <Text style={g.hint}>Needs the ZLink watch app (ZLink-Wear.apk) installed on the watch. Test should give a double buzz on your wrist.</Text>
       </View>
     </>
   );

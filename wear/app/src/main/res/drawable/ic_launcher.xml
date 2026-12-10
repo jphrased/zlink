@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Obsidian disc, Ikazuchi-yellow ring and lightning Z -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="48dp" android:height="48dp"
+    android:viewportWidth="48" android:viewportHeight="48">
+    <path android:fillColor="#07090C" android:pathData="M24,0a24,24 0,1 1,0 48a24,24 0,1 1,0 -48z" />
+    <path android:strokeColor="#F5B800" android:strokeWidth="2.5" android:fillColor="#00000000"
+        android:pathData="M24,4a20,20 0,1 1,0 40a20,20 0,1 1,0 -40z" />
+    <path android:fillColor="#F5B800" android:pathData="M15,14h18l-11,13h9l-13,9l4,-9h-7l10,-9h-10z" />
+</vector>

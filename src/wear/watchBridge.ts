@@ -5,17 +5,16 @@
  * cue throttling, tile updates, and heart-rate ingestion into trips. It talks to the watch
  * through an optional native module, `ZLinkWear`.
  *
- * What it needs that JavaScript can't provide (see docs/feature-spec-v0.5.md §4.1):
- *  1. A small Expo native module (Kotlin, in modules/zlink-wear) on the phone that wraps
- *     Google's Wearable Data Layer (MessageClient / DataClient from play-services-wearable).
- *  2. A separate Wear OS app (Kotlin + Compose for Wear OS) installed on the watch:
- *     Health Services for live heart rate, the Vibrator API for the patterns below, and a
- *     Tiles API tile for Oil Temp + Push Score. It must share the phone app's package name
- *     (com.jay.zlink) and signing key so the Data Layer pairs them. It is sideloaded to the
- *     watch over Wi-Fi ADB; Expo can't build Wear OS apps.
- * Until both exist, every call here is a safe no-op and `watchAvailable()` is false.
+ * The native pieces:
+ *  1. modules/zlink-wear: local Expo module (Kotlin) wrapping Google's Wearable Data Layer
+ *     (NodeClient + MessageClient from play-services-wearable). Autolinked from ./modules.
+ *  2. wear/: the separate Wear OS app (Kotlin + Compose for Wear OS) for the watch: wrist
+ *     haptics, live screen, heart rate. Same applicationId (com.jay.zlink) and signing key
+ *     as the phone app so the Data Layer pairs them. CI publishes it as ZLink-Wear.apk;
+ *     it is sideloaded to the watch over Wi-Fi ADB (docs/watch-sideload.md).
+ * If the module is missing (e.g. Expo Go or web), every call here is a safe no-op.
  */
-import { NativeEventEmitter, NativeModules } from 'react-native';
+import { requireOptionalNativeModule } from 'expo';
 import type { CueKind } from '../telemetry/cues';
 import { appendBiometrics } from '../db/trips';
 
@@ -49,9 +48,9 @@ const PATTERN_FOR: Record<CueKind, keyof typeof PATTERNS> = {
 type NativeWear = {
   isPaired(): Promise<boolean>;
   sendMessage(path: string, json: string): Promise<void>;
+  addListener(event: 'message', fn: (e: { path: string; json: string }) => void): { remove(): void };
 };
-const native: NativeWear | undefined = (NativeModules as any).ZLinkWear;
-const emitter = native ? new NativeEventEmitter(native as any) : null;
+const native = requireOptionalNativeModule<NativeWear>('ZLinkWear');
 
 let paired = false;
 export async function initWatch(): Promise<boolean> {
@@ -71,10 +70,18 @@ export function watchCue(kind: CueKind) {
   send(PATHS.cue, { kind, ...PATTERNS[p] });
 }
 
+/** Garage "Test watch" button: re-checks the link and sends a double buzz. Returns false if no watch is connected. */
+export async function testWatch(): Promise<boolean> {
+  if (!(await initWatch())) return false;
+  send(PATHS.cue, { kind: 'test', ...PATTERNS.double });
+  return true;
+}
+
 let lastTile = 0;
-/** Tile / complication data, at most once a second (the watch tile refreshes itself less often). */
-export function pushTile(d: { oilC: number | null; push: number; gear: number | null }, now = Date.now()) {
-  if (now - lastTile < 1000) return;
+export type TileData = { oilC: number | null; push: number; gear: number | null; rpm: number | null; target: number | null; kph: number | null; boostKpa: number | null; mode: string; imp: boolean };
+/** Live data for the watch screen, 4× a second (small JSON over Bluetooth; haptic cues go separately and instantly). */
+export function pushTile(d: TileData, now = Date.now()) {
+  if (now - lastTile < 250) return;
   lastTile = now;
   send(PATHS.tile, { ...d, t: now });
 }
@@ -103,9 +110,9 @@ function flush() {
 }
 
 export function startHeartRate() {
-  if (!emitter) return () => undefined;
-  const sub = emitter.addListener('message', (raw: unknown) => {
-    const e = raw as { path: string; json: string };
+  if (!native) return () => undefined;
+  const sub = native.addListener('message', (e) => {
+    if (e.path === PATHS.hello) { paired = true; return; } // watch app opened after the phone connected
     if (e.path !== PATHS.hr) return;
     try {
       const m = JSON.parse(e.json) as { t: number; bpm: number };
