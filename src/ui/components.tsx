@@ -151,8 +151,9 @@ export function RouteSilhouette({ shape, width, height, color = C.accent }: { sh
 }
 
 /** Glowing 6MT gear badge. */
-export function GearBadge({ gear, size = 64 }: { gear: number | null | undefined; size?: number }) {
-  const g = gear ? String(gear) : 'N';
+export function GearBadge({ gear, size = 64, unknown }: { gear: number | null | undefined; size?: number; unknown?: boolean }) {
+  // unknown: no engine rpm (phone-only) — show -- rather than guess a gear from speed
+  const g = unknown ? '--' : gear ? String(gear) : 'N';
   return (
     <View style={{ width: size, height: size, borderRadius: 12, borderWidth: 1.5, borderColor: C.accent, backgroundColor: 'rgba(245,184,0,0.10)', alignItems: 'center', justifyContent: 'center', shadowColor: C.accent, shadowOpacity: 0.8, shadowRadius: 12, elevation: 8 }}>
       <Text style={{ color: C.accent, fontFamily: F.mono, fontSize: size * 0.55, lineHeight: size * 0.7, textShadowColor: C.accent, textShadowRadius: 10 }}>{g}</Text>
@@ -189,20 +190,21 @@ export function Sparkline({ data, width, height, color = C.accent, min, max }: {
   );
 }
 
-export function Tile({ label, value, unit, color, style, warn, sub, subColor, icon }: { label: string; value: string; unit?: string; color?: string; style?: ViewStyle; warn?: boolean; sub?: string; subColor?: string; icon?: IconName }) {
+export function Tile({ label, value, unit, color, style, warn, sub, subColor, icon, onPress, confColor }: { label: string; value: string; unit?: string; color?: string; style?: ViewStyle; warn?: boolean; sub?: string; subColor?: string; icon?: IconName; onPress?: () => void; confColor?: string }) {
   const s = useBase();
   return (
-    <View style={[s.tile, warn && { borderColor: C.hot }, style]}>
+    <Pressable disabled={!onPress} onPress={onPress} style={[s.tile, warn && { borderColor: C.hot }, style]}>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5, marginBottom: 4 }}>
         {icon ? <Icon name={icon} size={11} color={color ?? C.accent} /> : null}
-        <Text style={[s.tileLabel, { marginBottom: 0 }]}>{label.toUpperCase()}</Text>
+        <Text style={[s.tileLabel, { marginBottom: 0, flex: 1 }]}>{label.toUpperCase()}</Text>
+        {confColor ? <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: confColor }} /> : null}
       </View>
       <View style={{ flexDirection: 'row', alignItems: 'baseline' }}>
         <Text style={[s.tileValue, color ? { color } : null, warn ? { color: C.hot } : null]}>{value}</Text>
         {unit ? <Text style={s.tileUnit}> {unit}</Text> : null}
       </View>
       {sub ? <Text style={[s.tileSub, subColor ? { color: subColor } : null]}>{sub}</Text> : null}
-    </View>
+    </Pressable>
   );
 }
 

@@ -144,7 +144,7 @@ private fun ShiftScreen(s: WatchUi, vm: ZLinkWatchViewModel, openThermal: () -> 
                 item {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Text("● ${shortName(s.phoneName)} LINKED · ${Topology.label(s.topology)}", color = Green, fontSize = 8.sp, fontFamily = Mono, letterSpacing = 1.sp)
-                        Text(gearText(f.gear), color = Color.White, fontSize = 64.sp, fontWeight = FontWeight.Bold, fontFamily = Mono)
+                        Text(if (f.rpm == null) "--" else gearText(f.gear), color = Color.White, fontSize = 64.sp, fontWeight = FontWeight.Bold, fontFamily = Mono)
                         Text("${f.rpm?.roundToInt() ?: "--"} RPM", color = Color.White, fontSize = 15.sp, fontFamily = Mono)
                         val eff = f.eff?.uppercase()
                         Text(

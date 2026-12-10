@@ -12,7 +12,7 @@ export type Channel = { key: string; label: string; color: string; get: (s: Samp
  */
 export function MultiChart({ samples, channels, from, to, idx, width, laneH = 54, onSeek, events, highlight, range }: {
   samples: Sample[]; channels: Channel[]; from: number; to: number; idx: number; width: number; laneH?: number;
-  onSeek: (i: number) => void; events?: { idx: number; color: string }[];
+  onSeek: (i: number) => void; events?: { idx: number; color: string; toIdx?: number; strong?: boolean }[];
   /** "Show me this moment": lanes to emphasise (others dim) and the sample range to shade */
   highlight?: string[] | null; range?: [number, number] | null;
 }) {
@@ -74,9 +74,13 @@ export function MultiChart({ samples, channels, from, to, idx, width, laneH = 54
             <Polyline points={lanes[k].line} stroke={ch.color} strokeWidth={highlight?.includes(ch.key) ? 2.4 : 1.6} opacity={dim(ch.key)} fill="none" transform={`translate(0 ${6 + k * laneH})`} />
           </React.Fragment>
         ))}
-        {events?.filter((e) => e.idx >= from && e.idx < to).map((e, i) => {
-          const x = ((e.idx - from) / (span - 1)) * width;
-          return <Line key={i} x1={x} x2={x} y1={4} y2={H + 6} stroke={e.color} strokeDasharray="2 3" strokeWidth={1} />;
+        {events?.filter((e) => (e.toIdx ?? e.idx) >= from && e.idx < to).map((e, i) => {
+          const x = ((Math.max(e.idx, from) - from) / (span - 1)) * width;
+          if (e.toIdx != null) { // a recording gap: shaded band
+            const x2 = ((Math.min(e.toIdx, to - 1) - from) / (span - 1)) * width;
+            return <Rect key={i} x={x} y={4} width={Math.max(2, x2 - x)} height={H + 2} fill={e.color} opacity={0.18} />;
+          }
+          return <Line key={i} x1={x} x2={x} y1={4} y2={H + 6} stroke={e.color} strokeDasharray={e.strong ? undefined : '2 3'} strokeWidth={e.strong ? 2 : 1} />;
         })}
         {idx >= from && idx < to && <>
           <Line x1={cx} x2={cx} y1={0} y2={H + 6} stroke={C.accent} strokeOpacity={0.25} strokeWidth={7} />

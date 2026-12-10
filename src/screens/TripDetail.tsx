@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { WebView } from 'react-native-webview';
 import { MAP_HTML } from '../map/mapHtml';
-import { deleteTrip, getSamples, listTrips, TripEvent, TripSummary } from '../db/trips';
+import { deleteTrip, getSamples, getTripEvents, listTrips, TripEvent, TripSummary } from '../db/trips';
 import { Corner, matchCorners } from '../telemetry/corners';
 import { exportCsv, exportGpx } from '../db/export';
 import { HeatMode, heatValue, Sample } from '../telemetry/types';
@@ -47,6 +47,25 @@ export function TripDetail({ trip, back }: { trip: TripSummary; back: () => void
   const mapReady = useRef(false);
 
   useEffect(() => { getSamples(trip.id).then(setSamples); }, [trip.id]);
+  const [tev, setTev] = useState<{ id: number; t: number; kind: string; ms: number | null; score: number | null }[]>([]);
+  useEffect(() => { getTripEvents(trip.id).then(setTev).catch(() => undefined); }, [trip.id]);
+  // OBD-II link drops / reconnects (stored events) plus any recording gap > 2 s (older trips)
+  const linkMarks = useMemo(() => {
+    if (!samples?.length) return [] as { idx: number; toIdx?: number; color: string; label: string; t: number }[];
+    const at = (t: number) => { let lo = 0, hi = samples.length - 1; while (lo < hi) { const m = (lo + hi) >> 1; if (samples[m].t < t) lo = m + 1; else hi = m; } return lo; };
+    const out: { idx: number; toIdx?: number; color: string; label: string; t: number }[] = [];
+    for (const e of tev) {
+      if (e.kind === 'obdDrop') out.push({ idx: at(e.t), color: '#FF2A3C', label: 'OBD link lost', t: e.t });
+      else if (e.kind === 'obdBack') out.push({ idx: at(e.t), toIdx: undefined, color: '#00E676', label: `OBD back (${((e.ms ?? 0) / 1000).toFixed(1)} s gap)`, t: e.t });
+      else if (e.kind === 'obdLost') out.push({ idx: at(e.t), color: '#FF2A3C', label: 'OBD link ended', t: e.t });
+      else if (e.kind === 'obdConnect') out.push({ idx: at(e.t), color: '#00E5FF', label: 'OBD connected', t: e.t });
+    }
+    for (let i = 1; i < samples.length; i++) {
+      const dt = samples[i].t - samples[i - 1].t;
+      if (dt > 2000 && !out.some((o) => Math.abs(o.t - samples[i].t) < dt + 3000)) out.push({ idx: i - 1, toIdx: i, color: '#FF8A3D', label: `${(dt / 1000).toFixed(1)} s gap`, t: samples[i - 1].t });
+    }
+    return out;
+  }, [samples, tev]);
   const [best, setBest] = useState<(Corner | null)[]>([]);
   useEffect(() => {
     if (!trip.corners?.length) return;
@@ -71,7 +90,10 @@ export function TripDetail({ trip, back }: { trip: TripSummary; back: () => void
     post({ type: 'corners', corners: (trip.corners ?? []).map((c) => ({ lat: c.lat, lon: c.lon, n: c.n, idx: c.apexIdx })) });
     post({
       type: 'pins',
-      pins: trip.events.filter((e) => samples[e.idx]?.lat != null).map((e) => ({ lat: samples[e.idx].lat, lon: samples[e.idx].lon, label: pinLabel(e), idx: e.idx, color: EVENT_COLOR[e.kind] })),
+      pins: [
+        ...trip.events.filter((e) => samples[e.idx]?.lat != null).map((e) => ({ lat: samples[e.idx].lat, lon: samples[e.idx].lon, label: pinLabel(e), idx: e.idx, color: EVENT_COLOR[e.kind] })),
+        ...linkMarks.filter((m) => samples[m.idx]?.lat != null).map((m) => ({ lat: samples[m.idx].lat, lon: samples[m.idx].lon, label: '⚡ ' + m.label, idx: m.idx, color: m.color })),
+      ],
     });
   };
   const pinLabel = (e: TripEvent) => {
@@ -83,7 +105,7 @@ export function TripDetail({ trip, back }: { trip: TripSummary; back: () => void
       case 'hardPull': return `+${e.value.toFixed(2)} g`;
     }
   };
-  useEffect(() => { if (mapReady.current) sendMap(); }, [samples, theme, u]);
+  useEffect(() => { if (mapReady.current) sendMap(); }, [samples, theme, u, linkMarks]);
   useEffect(() => { post({ type: 'mode', i: HEAT.findIndex((h) => h.key === heatMode) }); }, [heatMode]);
 
   // Playback clock
@@ -245,7 +267,8 @@ export function TripDetail({ trip, back }: { trip: TripSummary; back: () => void
             </Pressable>
           )}
           <MultiChart samples={samples} channels={channels} from={from} to={to} idx={idx} width={W} onSeek={seek} highlight={focus?.channels} range={focus?.range}
-            events={trip.events.map((e) => ({ idx: e.idx, color: EVENT_COLOR[e.kind] }))} />
+            events={[...trip.events.map((e) => ({ idx: e.idx, color: EVENT_COLOR[e.kind] })), ...linkMarks.map((m) => ({ idx: m.idx, toIdx: m.toIdx, color: m.color, strong: true }))]} />
+          {linkMarks.length > 0 && <Text style={{ color: C.dim, fontSize: 11, marginTop: 4 }}>⚡ {linkMarks.length} OBD-II link marker{linkMarks.length > 1 ? 's' : ''}: {linkMarks.slice(0, 3).map((m) => m.label).join(' · ')}{linkMarks.length > 3 ? ' …' : ''}</Text>}
           <View style={x.controls}>
             <Pressable onPress={() => jump(-1)} style={x.ctl}><Icon name="back" size={16} color={C.text} /></Pressable>
             <Pressable onPress={() => { if (idx >= samples.length - 1) setIdx(0); setPlaying(!playing); }} style={[x.ctl, x.play]}>

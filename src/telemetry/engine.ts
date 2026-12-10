@@ -20,10 +20,11 @@ import { CueEdges } from './cues';
 import { cooldownPrompt, currentHr, getWatchShiftMode, initWatch, initWatchHub, onWatchBookmark, onWatchMessage, sendFrame, setHrTrip, setWatchSession, startHeartRate, watchBuzz } from '../wear/watchBridge';
 import { WatchAlerts, WatchShiftCues } from '../wear/watchCoach';
 import { GearTracker } from './gearRatio';
-import { BaroGrade, estimateGear, StandaloneShiftDetector } from './standalone';
+import { BaroGrade, StandaloneShiftDetector } from './standalone';
 import { askNotifications, carConnected, consumeAutoStart, soundLevel, startSoundMeter, stopSoundMeter } from './phoneNative';
 import { Barometer } from 'expo-sensors';
 import { phoneTopology, Topology } from './topology';
+import { ChannelMeta, channelMeta, Setup } from './sources';
 import { importSoloTrips } from '../wear/soloImport';
 import { onCarBt, onSoloTrip, onWatchEvent, sendToWatch, sendWake, setPhoneTopology, watchLastHeard } from '../wear/watchBridge';
 import * as Haptics from 'expo-haptics';
@@ -117,6 +118,34 @@ class TelemetryEngine {
   private running = false;
   private paused = false; // scanner borrows the adapter
   private values: Record<string, number> = {};
+  /** Per-channel last-update time and update rate (EMA of the interval), for source/confidence badges. */
+  private seenAt: Record<string, number> = {};
+  private interval: Record<string, number> = {};
+  private mark(obj: Record<string, number | null | undefined>, t = Date.now()) {
+    for (const k in obj) {
+      if (obj[k] == null) continue;
+      const prev = this.seenAt[k];
+      if (prev != null && t > prev) this.interval[k] = this.interval[k] == null ? t - prev : this.interval[k] * 0.8 + (t - prev) * 0.2;
+      this.seenAt[k] = t;
+    }
+  }
+  /** Source, confidence, origin and rate for one live channel (Live-screen bottom sheet). */
+  channelInfo(key: string): ChannelMeta {
+    const setup: Setup = this.state.status !== 'live' ? 'none' : this.kind === 'sim' ? 'sim' : this.kind === 'phone' ? 'phone' : 'obd';
+    const alias: Record<string, string> = { throttle: this.values.pedal != null ? 'pedal' : 'throttle', boost: 'map', gear: 'rpm', intensity: 'speed', gLat: '_imu', gLon: '_imu', icEff: 'iat', knock: 'timing' };
+    const k = alias[key] ?? key;
+    const now = Date.now();
+    const seen = key === 'hr' ? (this.state.hr != null ? watchLastHeard() : null) : this.seenAt[k] ?? null;
+    const iv = this.interval[k];
+    const hasValue = key === 'hr' ? this.state.hr != null : key === 'gLat' || key === 'gLon' || key === 'intensity' ? this.state.sample != null : this.values[k] != null;
+    const slots = customChannels().map((c) => c.key);
+    return channelMeta(key, {
+      setup, hasValue, ageMs: seen != null ? now - seen : null, hz: iv ? Math.round((1000 / iv) * 10) / 10 : null,
+      watchLinked: (() => { const h = watchLastHeard(); return h != null && now - h < 30000; })(),
+      slotAssigned: key === 'icEff' ? slots.includes('compOut') : key === 'knock' ? slots.includes('knock') : false,
+    });
+  }
+  private dropAt: number | null = null;
   private buffer: Sample[] = [];
   private lastFlush = 0;
   private lastSpeed: { t: number; v: number } | null = null;
@@ -240,11 +269,12 @@ class TelemetryEngine {
     while (this.running && this.elm) {
       if (this.paused) { await new Promise((r) => setTimeout(r, 100)); continue; }
       try {
-        Object.assign(this.values, await this.elm.readMany(fast));
+        const fr = await this.elm.readMany(fast);
+        Object.assign(this.values, fr); this.mark(fr);
         if (slow.length) {
           const p = slow[slowIdx++ % slow.length];
           const v = await this.elm.read(p);
-          if (v != null) this.values[p.key] = v;
+          if (v != null) { this.values[p.key] = v; this.mark({ [p.key]: v }); }
         }
         // Polling budget: wheel-speed DIDs (ws_*) run at 10 Hz each, in Drag mode ONLY, so the other
         // modes keep the whole bus for RPM / boost / throttle. Other Mode 22 channels share ~1 query/s.
@@ -259,14 +289,14 @@ class TelemetryEngine {
           const b = await this.elm.query22(ch.did, ch.header);
           await this.elm.engineHeader();
           const v = b ? evalFormula(ch.formula, b) : null;
-          if (v != null) this.values[ch.key] = v;
+          if (v != null) { this.values[ch.key] = v; this.mark({ [ch.key]: v }); }
         } else if (cc.length && Date.now() - lastCustom > 1000 / cc.length) {
           lastCustom = Date.now();
           const ch = cc[customIdx++ % cc.length];
           const b = await this.elm.query22(ch.did, ch.header);
           await this.elm.engineHeader();
           const v = b ? evalFormula(ch.formula, b) : null;
-          if (v != null) this.values[ch.key] = v;
+          if (v != null) { this.values[ch.key] = v; this.mark({ [ch.key]: v }); }
         }
         failures = 0;
       } catch {
@@ -292,6 +322,8 @@ class TelemetryEngine {
     const kind = this.kind, prev = this.elm;
     if (!kind || kind === 'sim' || kind === 'phone' || !prev) return false;
     this.set({ reconnecting: true, message: 'Reconnecting…' });
+    const t0 = Date.now();
+    this.linkEvent(t0, 'obdDrop');
     await prev.close().catch(() => undefined);
     for (let i = 0; i < 25 && this.running; i++) {
       try {
@@ -300,13 +332,21 @@ class TelemetryEngine {
         await elm.resume(prev);
         this.elm = elm;
         this.set({ reconnecting: false, dropouts: this.state.dropouts + 1, message: `Protocol ${elm.protocol}` });
+        this.linkEvent(Date.now(), 'obdBack', Date.now() - t0);
         return true;
       } catch {
         await new Promise((r) => setTimeout(r, Math.min(3000, 150 * 2 ** i)));
       }
     }
     this.set({ reconnecting: false });
+    this.linkEvent(Date.now(), 'obdLost', Date.now() - t0);
     return false;
+  }
+
+  /** Adapter link changes, stored with the trip so replay can mark them (obdDrop / obdBack / obdLost / obdConnect). */
+  private linkEvent(t: number, kind: string, ms: number | null = null) {
+    const id = this.state.tripId;
+    if (id != null) addWatchEvent(id, t, kind, ms).catch(() => undefined);
   }
 
   private emit(t: number) {
@@ -331,9 +371,11 @@ class TelemetryEngine {
       if (this.fix) ({ lat, lon, alt, heading } = this.fix);
     }
     const gTot = Math.hypot(gLat, gLon);
+    if (this.sim) this.mark(v, t);
+    this.mark({ _imu: 1 }, t);
     const phoneOnly = this.kind === 'phone';
     let gear: number | null;
-    if (phoneOnly) gear = this.shiftDet.gear ?? estimateGear(speed, settings().tireCircM);
+    if (phoneOnly) gear = null; // speed alone can't tell gears apart: show -- rather than guess
     else if (settings().transmission === 'MT') { const g = this.gearT.feed(rpm, speed, settings().tireCircM, t); gear = g.gear; if (g.neutral !== this.state.neutral) this.set({ neutral: g.neutral }, false); }
     else gear = gearFrom(rpm, speed);
     const s: Sample = { t, lat, lon, alt, heading, speed, rpm, throttle, boost, gear, gLat, gLon, gTot, intensity: 0, v: { ...v } };
@@ -610,9 +652,10 @@ class TelemetryEngine {
     const f = this.fix;
     const fresh = f && now - f.t < 3000;
     this.values.speed = fresh && f!.speed != null ? f!.speed : 0;
+    if (fresh && f!.speed != null && f!.t !== this.seenAt.speed) this.mark({ speed: f!.speed }, f!.t);
     const db = soundLevel();
-    if (db != null) this.values.cabinDb = Math.round(db);
-    if (this.baro.gradePct != null) this.values.grade = this.baro.gradePct;
+    if (db != null) { this.values.cabinDb = Math.round(db); this.mark({ cabinDb: db }); }
+    if (this.baro.gradePct != null) { this.values.grade = this.baro.gradePct; this.mark({ grade: this.baro.gradePct }); }
     if (this.baro.altM != null) this.values.baroAlt = this.baro.altM;
     this.emit(now);
     if (Math.floor(now / 1000) !== Math.floor((now - 50) / 1000)) {
@@ -641,6 +684,7 @@ class TelemetryEngine {
     this.elm = elm;
     setSettings({ lastAdapter: kind });
     const supported = elm.supportedDefs();
+    this.linkEvent(Date.now(), 'obdConnect');
     this.set({ status: 'live', source: transport.name, supported, phone: null, message: `Protocol ${elm.protocol}`, adapter: `${elm.isStn ? 'STN' : 'ELM327'}${elm.batch > 1 ? `, ${elm.batch}-PID batching` : ''}` });
     this.loop();
     return true;

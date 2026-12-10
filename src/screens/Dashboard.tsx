@@ -10,6 +10,7 @@ import { engine } from '../telemetry/engine';
 import { DriveMode, setSettings, useSettings } from '../telemetry/settings';
 import { REDLINE } from '../telemetry/simModel';
 import { useEngine } from './useEngine';
+import { ChannelSheet, confColor, SourceBadge } from './ChannelSheet';
 
 const MODES: { key: DriveMode; label: string }[] = [
   { key: 'daily', label: 'DAILY' }, { key: 'backroad', label: 'BACKROAD' }, { key: 'circuit', label: 'CIRCUIT' }, { key: 'drag', label: 'DRAG' },
@@ -54,6 +55,8 @@ export function Dashboard({ goGarage }: { goGarage: () => void }) {
   const v = s?.v ?? {};
   const pk = st.peaks;
   const W = Math.min(width, 520);
+  const [sheet, setSheet] = useState<string | null>(null);
+  const noRpm = engine.connectKind === 'phone';
   const speed = s ? fmt.speed(s.speed, u) : 0;
   const boost = s ? fmt.boost(s.boost, u) : 0;
   const trail = st.history.slice(-30).map((h) => ({ gLat: h.gLat, gLon: h.gLon }));
@@ -92,18 +95,20 @@ export function Dashboard({ goGarage }: { goGarage: () => void }) {
             <Pressable onPress={() => setSettings({ stealth: true })} hitSlop={8} style={d.stealthBtn}>
               <Svg width={14} height={14} viewBox="0 0 24 24"><Path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z" stroke={C.dim} strokeWidth={2} fill="none" strokeLinejoin="round" /></Svg>
             </Pressable>
+            <SourceBadge />
             <StatusPill />
           </View>
         </View>
         <Chips value={set.driveMode} options={MODES} onChange={mode} />
       </View>
 
-      <Pressable onLongPress={() => engine.resetPeaks()} style={{ marginTop: 6 }}>
+      <ChannelSheet channel={sheet} onClose={() => setSheet(null)} />
+      <Pressable onPress={() => setSheet(noRpm ? 'speed' : 'rpm')} onLongPress={() => engine.resetPeaks()} style={{ marginTop: 6 }}>
         <Tach size={W - 28} rpm={s?.rpm ?? 0} peak={pk.rpm} redline={REDLINE} band={st.shiftHud.revMatch ? { lo: st.shiftHud.revMatch.lo, hi: st.shiftHud.revMatch.hi, ok: st.shiftHud.revMatch.inWindow } : null}>
           <Text style={d.speed}>{Math.round(speed)}</Text>
           <Text style={d.speedUnit}>{fmt.speedUnit(u).toUpperCase()}</Text>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, marginTop: 10 }}>
-            <GearBadge gear={s?.gear} size={50} />
+            <Pressable onPress={() => setSheet('gear')}><GearBadge gear={s?.gear} size={50} unknown={noRpm} /></Pressable>
             <View>
               <Text style={[d.rpm, (s?.rpm ?? 0) > REDLINE - 300 && { color: C.hot }]}>{Math.round(s?.rpm ?? 0).toLocaleString()}</Text>
               <Text style={d.rpmL}>RPM</Text>
@@ -126,15 +131,15 @@ export function Dashboard({ goGarage }: { goGarage: () => void }) {
       {set.driveMode === 'drag' ? <DragPanel width={W - 28} /> : (
         <>
           <View style={[d.row, { width: W - 28 }]}>
-            <View style={d.card}>
+            <Pressable style={d.card} onPress={() => setSheet('boost')}>
               <Text style={d.cardLabel}>TURBO BOOST</Text>
               <BoostGauge size={(W - 28 - 12) / 2 - 24} value={boost} min={u === 'imperial' ? -15 : -1} max={u === 'imperial' ? 20 : 1.4} unit={fmt.boostUnit(u)} digits={u === 'imperial' ? 1 : 2} peak={pk.boost != null ? fmt.boost(pk.boost, u) : undefined} />
-            </View>
-            <View style={d.card}>
+            </Pressable>
+            <Pressable style={d.card} onPress={() => setSheet('gLat')}>
               <Text style={d.cardLabel}>G-FORCE</Text>
               <GCircle size={(W - 28 - 12) / 2 - 24} gLat={s?.gLat ?? 0} gLon={s?.gLon ?? 0} trail={trail} peak={pk.gTot} />
               <Text style={d.gText}>{(s?.gTot ?? 0).toFixed(2)}<Text style={d.gUnit}> g</Text></Text>
-            </View>
+            </Pressable>
           </View>
 
           <View style={[d.bars, { width: W - 28 }]}>
@@ -143,13 +148,13 @@ export function Dashboard({ goGarage }: { goGarage: () => void }) {
           </View>
 
           <View style={[d.grid, { width: W - 28 }]}>
-            <Tile style={d.cell} icon="temp" label="Oil temp" value={t('oil', (x) => fmt.temp(x, u))} unit={fmt.tempUnit(u)} warn={oilState === 'hot'}
+            <Tile style={d.cell} icon="temp" label="Oil temp" onPress={() => setSheet('oil')} confColor={st.status === 'live' ? confColor('oil') : undefined} value={t('oil', (x) => fmt.temp(x, u))} unit={fmt.tempUnit(u)} warn={oilState === 'hot'}
               color={oilState === 'cold' ? '#4FC3F7' : undefined} sub={oilState === 'cold' ? 'WARMING UP' : pkT('oil', (x) => fmt.temp(x, u))} subColor={oilState === 'cold' ? C.accent : undefined} />
-            <Tile style={d.cell} icon="temp" label="Coolant" value={t('coolant', (x) => fmt.temp(x, u))} unit={fmt.tempUnit(u)} warn={(cool ?? 0) > set.coolantHotC} sub={pkT('coolant', (x) => fmt.temp(x, u))} />
-            <Tile style={d.cell} icon="boost" label="Charge air" value={t('iat', (x) => fmt.temp(x, u))} unit={fmt.tempUnit(u)} warn={catHot} sub={catHot ? 'HEAT SOAK' : pkT('iat', (x) => fmt.temp(x, u))} />
-            <Tile style={d.cell} icon="speed" label="Ign. timing" value={t('timing', (x) => x, 1)} unit="°" />
-            <Tile style={d.cell} icon="rpm" label="Battery" value={t('voltage', (x) => x, 1)} unit="V" warn={v.voltage != null && v.voltage < 12} />
-            <Tile style={d.cell} icon="g" label="Push score" value={s ? Math.round(s.intensity * 100).toString() : '--'} unit="%" color={C.accent} />
+            <Tile style={d.cell} icon="temp" label="Coolant" onPress={() => setSheet('coolant')} confColor={st.status === 'live' ? confColor('coolant') : undefined} value={t('coolant', (x) => fmt.temp(x, u))} unit={fmt.tempUnit(u)} warn={(cool ?? 0) > set.coolantHotC} sub={pkT('coolant', (x) => fmt.temp(x, u))} />
+            <Tile style={d.cell} icon="boost" label="Charge air" onPress={() => setSheet('iat')} confColor={st.status === 'live' ? confColor('iat') : undefined} value={t('iat', (x) => fmt.temp(x, u))} unit={fmt.tempUnit(u)} warn={catHot} sub={catHot ? 'HEAT SOAK' : pkT('iat', (x) => fmt.temp(x, u))} />
+            <Tile style={d.cell} icon="speed" label="Ign. timing" onPress={() => setSheet('timing')} confColor={st.status === 'live' ? confColor('timing') : undefined} value={t('timing', (x) => x, 1)} unit="°" />
+            <Tile style={d.cell} icon="rpm" label="Battery" onPress={() => setSheet('voltage')} confColor={st.status === 'live' ? confColor('voltage') : undefined} value={t('voltage', (x) => x, 1)} unit="V" warn={v.voltage != null && v.voltage < 12} />
+            <Tile style={d.cell} icon="g" label="Push score" onPress={() => setSheet('intensity')} confColor={st.status === 'live' ? confColor('intensity') : undefined} value={s ? Math.round(s.intensity * 100).toString() : '--'} unit="%" color={C.accent} />
           </View>
           <HealthCard width={W - 28} />
           <TireCard width={W - 28} />
@@ -180,7 +185,7 @@ function PhonePanel({ width }: { width: number }) {
       <Text style={d.cardLabel}>PHONE ONLY · NO OBD-II</Text>
       <View style={{ flexDirection: 'row', justifyContent: 'space-around', marginTop: 8 }}>
         <View style={{ alignItems: 'center' }}><Text style={d.gText}>{s ? fmt.speed(s.speed, u).toFixed(0) : '--'}</Text><Text style={d.cardLabel}>{imp ? 'MPH (GPS)' : 'KM/H (GPS)'}</Text></View>
-        <View style={{ alignItems: 'center' }}><Text style={d.gText}>{p.gear ?? s?.gear ?? '–'}</Text><Text style={d.cardLabel}>EST. GEAR</Text></View>
+        <View style={{ alignItems: 'center' }}><Text style={[d.gText, { color: C.faint }]}>--</Text><Text style={d.cardLabel}>GEAR · NEEDS RPM</Text></View>
         <View style={{ alignItems: 'center' }}><Text style={d.gText}>{p.best060 != null ? p.best060.toFixed(1) : '--'}</Text><Text style={d.cardLabel}>BEST 0-60 S</Text></View>
       </View>
       <View style={{ flexDirection: 'row', justifyContent: 'space-around', marginTop: 10 }}>
@@ -189,7 +194,7 @@ function PhonePanel({ width }: { width: number }) {
         <Text style={d.note}>Cabin {p.db != null ? `${p.db} dB` : 'off'}{p.dbPeak ? ` (pk ${p.dbPeak})` : ''}</Text>
       </View>
       {p.best600 != null && <Text style={d.note}>Best 60-0: {imp ? `${Math.round(p.best600 * 3.281)} ft` : `${Math.round(p.best600)} m`}</Text>}
-      <Text style={d.note}>Gear and shifts are estimated from GPS speed and the phone's G-sensor. Connect an adapter any time and this session upgrades without ending the trip.</Text>
+      <Text style={d.note}>Speed is measured by GPS; shifts are estimated from the phone's G-sensor. Gear needs engine rpm, so it shows -- until an adapter connects. Connect one any time and this session upgrades without ending the trip.</Text>
     </View>
   );
 }

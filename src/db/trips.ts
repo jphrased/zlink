@@ -547,3 +547,8 @@ function health(s: Sample[]): Health {
   }
   return { knockEvents, maxKnock, minIcEff: minIc, heatSoakSec: Math.round(soak), maxWgdc: maxW, maxSlip };
 }
+
+/** Driver / link events for one trip (wrist shifts, launches, adapter drop / reconnect markers). */
+export async function getTripEvents(tripId: number): Promise<{ id: number; t: number; kind: string; ms: number | null; score: number | null }[]> {
+  return (await db()).getAllAsync<{ id: number; t: number; kind: string; ms: number | null; score: number | null }>('SELECT id, t, kind, ms, score FROM watch_events WHERE trip_id = ? ORDER BY t', tripId).catch(() => []);
+}
