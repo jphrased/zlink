@@ -213,6 +213,11 @@ export class Elm327 {
     return ff;
   }
 
+  /** Battery voltage at the OBD port (pin 16), measured by the adapter itself: works with the engine off. */
+  async readVoltage(): Promise<number | null> {
+    try { const r = await this.send('ATRV', 1500); const m = r.match(/(\d+(?:\.\d+)?)\s*V?/i); return m ? parseFloat(m[1]) : null; } catch { return null; }
+  }
+
   close() {
     return this.t.close();
   }

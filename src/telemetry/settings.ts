@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from 'react';
 import { Storage } from 'expo-sqlite/kv-store';
 import { AT_FINAL, AT_RATIOS, MT_FINAL, MT_RATIOS } from './simModel';
+import { DEFAULT_TIRES, TireSetup } from './tires';
 
 export type DriveMode = 'daily' | 'backroad' | 'circuit' | 'drag';
 export type Settings = {
@@ -17,7 +18,8 @@ export type Settings = {
   carAutoStart: boolean;
   theme: 'night' | 'day';
   transmission: 'MT' | 'AT';
-  tireCircM: number;
+  tireCircM: number; // rear (driven) rolling circumference, derived from tires.rear
+  tires: TireSetup; // front/rear sizes and cold target pressures (staggered on the RZ34)
   autoRecord: boolean;
   flipLateral: boolean;
   driveMode: DriveMode;
@@ -43,6 +45,25 @@ export type Settings = {
   shiftLeadMs: number; // circuit/drag shift cue fires this early (reaction time)
   weather: boolean; // fetch Open-Meteo conditions at trip start (sends the rounded start location to open-meteo.com)
   ai: 'cloud' | 'rules' | 'off'; // race-engineer engine: cloud = Claude with your own key (falls back to rules), rules = on-device only
+  // v0.8 · shift cues and S-Mode
+  /** Circuit/Drag shift point source: the rpm you set in the Z's cluster shift indicator, one rpm per gear, or the old limiter rule. */
+  shiftTarget: 'dash' | 'perGear' | 'limiter';
+  dashShiftRpm: number; // what the cluster's programmable shift indicator is set to
+  perGearShiftRpm: number[]; // gears 1..6 (Custom by gear)
+  /** Manual SynchroRev override until the Nissan S-Mode code is mapped: auto = use the code (or unknown). */
+  smodeOverride: 'auto' | 'on' | 'off';
+  /** Below this speed ZLink hides rev-match blip targets (assumed S-Mode low-speed cutoff; not confirmed in the manual). */
+  blipMinKmh: number;
+  /** Live vitals tiles, 6 keys: built-ins (oil, coolant, cat, timing, battery, push) or a feature-slot id (oilPress, wgdc, transTemp…). */
+  liveTiles: string[];
+  /** Factory service planner schedule. */
+  serviceSchedule: 'normal' | 'severe' | 'track';
+  /** 93 AKI first; octane and ethanol are stored separately on fill-ups. */
+  lastFuel: { aki: number; ethanolPct: number };
+  /** Seen the Nissan OBD-II device caution (Garage onboarding). */
+  obdCautionSeen: boolean;
+  /** Run a parked adapter check (resting voltage, sleep) before live polling starts. */
+  parkedCheck: boolean;
 };
 
 const DEFAULTS: Settings = {
@@ -50,6 +71,8 @@ const DEFAULTS: Settings = {
   driveMode: 'daily', oilWarmC: 79.4, oilHotC: 130, coolantHotC: 108, catHotC: 57.2, tireColdC: 25, tireHotC: 55, stealth: false,
   speedSource: 'rear', iatLocation: 'postIc', opcDelete: false, upgradedHx: false, curbKg: 1604, driverKg: 80, cdA: 0.66, opcRpm: 3500,
   haptics: true, voiceCues: false, watch: false, shiftLeadMs: 250, weather: true, ai: 'cloud',
+  tires: DEFAULT_TIRES, shiftTarget: 'dash', dashShiftRpm: 6600, perGearShiftRpm: [6600, 6600, 6600, 6600, 6600, 6600], smodeOverride: 'auto', blipMinKmh: 24.1,
+  liveTiles: ['oil', 'coolant', 'cat', 'timing', 'battery', 'push'], serviceSchedule: 'normal', lastFuel: { aki: 93, ethanolPct: 0 }, obdCautionSeen: false, parkedCheck: true,
 };
 
 let current: Settings = DEFAULTS;

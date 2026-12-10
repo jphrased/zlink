@@ -47,6 +47,7 @@ export function simTransport(model: SimModel): Transport {
       return '7F 22 31';
     }
     if (cmd === 'ATDPN') return 'A6';
+    if (cmd === 'ATRV') return `${(model.st.rpm > 300 ? 14.2 : 12.6).toFixed(1)}V`;
     if (cmd.startsWith('AT')) return 'OK';
     if (cmd === '03') return '43 00';
     const m = cmd.match(/^01((?:[0-9A-F]{2}){1,6})$/);

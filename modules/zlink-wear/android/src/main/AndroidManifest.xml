@@ -9,6 +9,8 @@
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <!-- optional: lets ZLink open itself when the car's Bluetooth connects -->
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+    <!-- Garage → Reliability: one tap opens Android's "always run in background" dialog (sideloaded app) -->
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
     <application>
         <!-- Woken by Google Play services for anything the ZLink watch app sends, even when the
              phone app is in the background. Answers the watch's handshake natively, so the watch

@@ -10,6 +10,8 @@ type N = {
   carState?(): { connectedAt: number; disconnectedAt: number };
   canDrawOverlays?(): boolean; openOverlaySettings?(): void;
   consumeAutoStart?(): string | null;
+  ignoresBatteryOptimizations?(): boolean; isBackgroundRestricted?(): boolean; requestUnrestrictedBattery?(): void; openAppSettings?(): void;
+  notify?(id: number, title: string, text: string): boolean;
 };
 const n = requireOptionalNativeModule<N>('ZLinkWear');
 
@@ -36,3 +38,11 @@ export const consumeAutoStart = () => n?.consumeAutoStart?.() ?? null;
 export async function askNotifications() {
   if (Platform.OS === 'android' && Number(Platform.Version) >= 33) await PermissionsAndroid.request('android.permission.POST_NOTIFICATIONS' as any).catch(() => undefined);
 }
+
+// ---- Android system readiness (Garage → Reliability) ----
+/** null = can't tell (not Android / old build). */
+export const batteryUnrestricted = (): boolean | null => (n?.ignoresBatteryOptimizations ? n.ignoresBatteryOptimizations() : null);
+export const backgroundRestricted = (): boolean | null => (n?.isBackgroundRestricted ? n.isBackgroundRestricted() : null);
+export const requestUnrestrictedBattery = () => n?.requestUnrestrictedBattery?.();
+export const openAppSettings = () => n?.openAppSettings?.();
+export const notifyCaution = (id: number, title: string, text: string) => n?.notify?.(id, title, text) ?? false;

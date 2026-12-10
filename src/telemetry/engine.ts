@@ -13,6 +13,9 @@ import { RunResult, RunTracker } from './runs';
 import { customChannels, evalFormula } from './custom';
 import { BoostWatch, HeatSoakPredictor, icEfficiency, isWheelSlot, KnockGuard, ShiftEvent, ShiftHud, ShiftTracker, turboCooldownSec, warmupEta, wheelSlip } from './derived';
 import { recordDtcScan } from '../db/trips';
+import { notifyCaution } from './phoneNative';
+import { ParkedCheck, parkedVerdict } from './parked';
+import { raceShiftTarget } from './shiftCoach';
 import { addBookmark, addWatchEvent, appendSamples, createTrip, finishTrip, listDynoRuns, listTrips, loadHabits, recoverOpenTrips, saveHabits, setTripWeather, Weather } from '../db/trips';
 import { CoachOut, curveFromDyno, ShiftCoach } from './shiftCoach';
 import { fetchWeather } from './weather';
@@ -71,6 +74,7 @@ export type EngineState = {
   opc: OpcEvent | null; // last OPC watchdog event this session
   warmupSec: number | null; // seconds until oil is warm (null = unknown, 0 = warm)
   cooldownSec: number; // recommended idle before shut-off
+  parked: ParkedCheck | null; // v0.8 parked adapter check at connect
   phone: PhoneState | null; // phone-only session (no OBD-II)
   neutral: boolean; // OBD: ratio matches no gear above 5 mph for > 150 ms (clutch in / neutral)
   hr: number | null; // driver heart rate from the watch
@@ -84,7 +88,7 @@ const initial: EngineState = {
   history: [], dtcs: null, dtcPending: [], dtcPermanent: [], peaks: {}, hz: 0, runs: [], drag: { status: 'idle', elapsed: 0, distM: 0 }, imuLearned: 0, adapter: '',
   reconnecting: false, dropouts: 0, shiftHud: { upshift: false, revMatch: null, smode: null, last: null }, shifts: [],
   knock: { retard: 0, estimated: true }, ic: null, taper: 0,
-  soak: null, opc: null, warmupSec: null, cooldownSec: 0, hr: null, phone: null, neutral: false,
+  soak: null, opc: null, warmupSec: null, cooldownSec: 0, parked: null, hr: null, phone: null, neutral: false,
   coach: { cue: null, target: null, active: false, learned: false }, weather: null,
 };
 
@@ -94,6 +98,8 @@ class TelemetryEngine {
   state: EngineState = initial;
   private listeners = new Set<() => void>();
   elm: Elm327 | null = null;
+  /** Key-on, engine-off port voltage from the parked check (My Z Baseline: resting voltage). */
+  restingV: number | null = null;
   private sim: SimModel | null = null;
   private simTimer: ReturnType<typeof setInterval> | null = null;
   private imu = new PhoneImu();
@@ -201,6 +207,15 @@ class TelemetryEngine {
       await this.elm.init();
       const supported = this.elm.supportedDefs();
       if (!supported.length) throw new Error('Adapter connected, but the car did not answer. Is the ignition on?');
+      // Parked adapter check (Garage → Reliability): port voltage before live polling starts
+      if (settings().parkedCheck) {
+        const volts = await this.elm.readVoltage();
+        const rpm = await this.elm.read(supported.find((p) => p.key === 'rpm') ?? supported[0]).catch(() => null);
+        const pc = parkedVerdict(volts, supported.some((p) => p.key === 'rpm') ? rpm : null);
+        this.set({ parked: pc });
+        if (pc.verdict === 'low' && !pc.engineOn && kind !== 'sim') notifyCaution(4101, 'Car battery is low', pc.text);
+        if (!pc.engineOn && volts != null) this.restingV = volts;
+      }
       this.set({
         status: 'live', source: transport.name, supported, message: `Protocol ${this.elm.protocol}`,
         adapter: `${this.elm.isStn ? 'STN' : 'ELM327'}${this.elm.batch > 1 ? `, ${this.elm.batch}-PID batching` : ''}`,
@@ -519,6 +534,7 @@ class TelemetryEngine {
     const mode = getWatchShiftMode();
     this.peakBoost = Math.max(this.peakBoost, s.boost);
     const f = toCoachFrame(s, knock, slip);
+    this.wShift.dashRpm = set.shiftTarget === 'limiter' ? null : (g) => raceShiftTarget(g ?? 3, set);
     const sh = this.wShift.feed(f, mode);
     const al = this.wAlerts.feed(f);
     if (al.cues.includes('warmup')) this.callout('Oil temp ready');

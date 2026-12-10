@@ -92,6 +92,18 @@ export class ShiftHabits {
   }
 }
 
+/**
+ * Circuit / Drag shift point. Default is Match My Dash: the rpm you set in the Z's cluster shift
+ * indicator, so the phone bar, the wrist buzz and the dash light agree. Custom by gear: one rpm per gear.
+ * 'limiter' keeps the old torque-crossover rule (usually near the limiter on the VR30).
+ */
+export function raceShiftTarget(gear: number, set: Pick<Settings, 'shiftTarget' | 'dashShiftRpm' | 'perGearShiftRpm'>, optimal: number[] = optimalShiftRpms()): number {
+  const clamp = (r: number) => Math.max(3000, Math.min(REDLINE - 50, r));
+  if (set.shiftTarget === 'dash') return clamp(set.dashShiftRpm);
+  if (set.shiftTarget === 'perGear') return clamp(set.perGearShiftRpm[gear - 1] ?? set.dashShiftRpm);
+  return optimal[gear - 1];
+}
+
 // ---- live coach ----
 export class ShiftCoach {
   habits = new ShiftHabits();
@@ -154,7 +166,7 @@ export class ShiftCoach {
       if (s.throttle < 50) return { ...off, target };
     } else {
       cue = 'shiftRace';
-      target = this.optimal[g - 1];
+      target = raceShiftTarget(g, set, this.optimal);
       if (s.throttle < 80) return { ...off, target };
       // reaction lead: fire this much early so the hand moves at the right time
       target -= Math.max(0, this.rpmRate) * (set.shiftLeadMs / 1000);

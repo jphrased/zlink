@@ -11,6 +11,7 @@ import { DriveMode, setSettings, useSettings } from '../telemetry/settings';
 import { REDLINE } from '../telemetry/simModel';
 import { useEngine } from './useEngine';
 import { isHeatSoak, liveAlerts } from '../telemetry/alerts';
+import { raceShiftTarget } from '../telemetry/shiftCoach';
 import { ChannelSheet, confColor, SourceBadge } from './ChannelSheet';
 
 const MODES: { key: DriveMode; label: string }[] = [
@@ -81,7 +82,7 @@ export function Dashboard({ goGarage }: { goGarage: () => void }) {
   return (
     <ScrollView style={{ flex: 1, backgroundColor: C.bg }} contentContainerStyle={{ padding: 14, paddingBottom: 40, alignItems: 'center' }}>
       <View style={{ width: W - 28 }}>
-        <ShiftLights rpm={s?.rpm ?? 0} shift={REDLINE - 300} />
+        <ShiftLights rpm={s?.rpm ?? 0} shift={set.shiftTarget === 'limiter' ? REDLINE - 300 : raceShiftTarget(s?.gear ?? 3, set)} />
         <View style={[d.header]}>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
             <Svg width={14} height={18} viewBox="0 0 16 20"><Path d="M10 1L2 11h5l-2 8 9-11H9z" fill={C.accent} /></Svg>

@@ -32,6 +32,8 @@ export const PATHS = {
   bookmark: '/zlink/bookmark_event', // watch → phone: { t }
   bio: '/zlink/driver_biometrics', // watch → phone: { t, bpm }
   hr: '/zlink/hr', // legacy heart rate
+  ping: '/zlink/ping', // phone → watch: { id } (Garage health check; the watch echoes it)
+  pong: '/zlink/pong', // watch → phone: { id }
 } as const;
 
 /** The watch's shift-cue modes (chosen on the watch or in Garage). */
@@ -110,6 +112,19 @@ export const watchAvailable = () => paired;
 function send(path: string, body: object) {
   if (!native || !paired) return;
   native.sendMessage(path, JSON.stringify(body)).catch(() => { paired = false; });
+}
+
+const pings = new Map<string, (t: number) => void>();
+/** Round trip phone → watch → phone in ms, or null if the watch didn't answer within timeoutMs. */
+export function pingWatch(timeoutMs = 3000): Promise<number | null> {
+  if (!native) return Promise.resolve(null);
+  const id = Math.random().toString(36).slice(2, 10);
+  const t0 = Date.now();
+  return new Promise((res) => {
+    const timer = setTimeout(() => { pings.delete(id); res(null); }, timeoutMs);
+    pings.set(id, (t) => { clearTimeout(timer); res(t - t0); });
+    native.sendMessage(PATHS.ping, JSON.stringify({ id, t: t0 })).catch(() => { clearTimeout(timer); pings.delete(id); res(null); });
+  });
 }
 
 /** Wrist haptic by watch kind (throttling is done by the caller). */
@@ -216,6 +231,11 @@ function handle(path: string, json: string, replay: boolean) {
     heardListeners.forEach((l) => l(lastHeard!));
   }
   switch (path) {
+    case PATHS.pong: {
+      const p = pings.get(m.id);
+      if (p) { pings.delete(m.id); p(Date.now()); }
+      return;
+    }
     case PATHS.setShiftMode:
       if (WATCH_MODES.some((x) => x.id === m.mode)) setWatchShiftMode(m.mode, true);
       break;

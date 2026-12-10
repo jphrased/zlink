@@ -103,7 +103,9 @@ export type ModEntry = {
   id: number; at: number;
   kind: 'mod' | 'fuel' | 'setup' | 'service';
   title: string; // "Heat exchanger", "Fill-up", "Tire pressures 34/36"
-  octane?: '91' | '93' | 'E30' | 'E85' | string | null; // for fuel entries
+  octane?: '91' | '93' | 'E30' | 'E85' | string | null; // for fuel entries (label)
+  aki?: number | null; // v0.8: octane (AKI) and ethanol % stored separately
+  ethanol_pct?: number | null;
   notes?: string | null;
 };
 
@@ -195,6 +197,31 @@ const MIGRATIONS: string[] = [
     seen_count INTEGER NOT NULL DEFAULT 1, trip_ids TEXT, freeze TEXT, note TEXT, cleared_at INTEGER
   );
   ALTER TABLE watch_events ADD COLUMN review TEXT;
+  `,
+  // v6 (v0.8): trip start/end reasons, fuel octane + ethanol, service planner, labeled pulls,
+  // discarded runs, factory-gauge sensor checks, emissions-readiness timeline
+  `
+  ALTER TABLE trips ADD COLUMN start_reason TEXT;
+  ALTER TABLE trips ADD COLUMN end_reason TEXT;
+  ALTER TABLE mods_log ADD COLUMN aki REAL;
+  ALTER TABLE mods_log ADD COLUMN ethanol_pct REAL;
+  CREATE TABLE IF NOT EXISTS service_log (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL, odo_mi REAL, item TEXT NOT NULL, action TEXT NOT NULL,
+    value REAL, oil_spec TEXT, oil_used TEXT, notes TEXT
+  );
+  CREATE INDEX IF NOT EXISTS service_item_at ON service_log(item, at);
+  CREATE TABLE IF NOT EXISTS labeled_pulls (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, trip_id INTEGER, t0 INTEGER NOT NULL, t1 INTEGER NOT NULL, kind TEXT, run_name TEXT,
+    label TEXT, mod_id INTEGER, created_at INTEGER NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS discarded_runs (trip_id INTEGER, t INTEGER NOT NULL, run_name TEXT);
+  CREATE TABLE IF NOT EXISTS sensor_checks (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL, channel TEXT NOT NULL, zlink_value REAL, gauge_value REAL,
+    unit TEXT, source TEXT, verdict TEXT, note TEXT
+  );
+  CREATE TABLE IF NOT EXISTS readiness_log (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL, trip_id INTEGER, mil INTEGER, dtc_count INTEGER, monitors TEXT, note TEXT
+  );
   `,
 ];
 
@@ -355,7 +382,7 @@ export async function setDebrief(tripId: number, text: string, model: string) {
   await (await db()).runAsync('UPDATE trips SET ai_debrief = ?, ai_model = ? WHERE id = ?', text, model, tripId);
 }
 export async function addMod(m: Omit<ModEntry, 'id'>) {
-  const r = await (await db()).runAsync('INSERT INTO mods_log (at, kind, title, octane, notes) VALUES (?,?,?,?,?)', m.at, m.kind, m.title, m.octane ?? null, m.notes ?? null);
+  const r = await (await db()).runAsync('INSERT INTO mods_log (at, kind, title, octane, notes, aki, ethanol_pct) VALUES (?,?,?,?,?,?,?)', m.at, m.kind, m.title, m.octane ?? null, m.notes ?? null, m.aki ?? null, m.ethanol_pct ?? null);
   return Number(r.lastInsertRowId);
 }
 export async function listMods(): Promise<ModEntry[]> {

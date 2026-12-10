@@ -59,6 +59,37 @@ class ZLinkWearModule : Module() {
         .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
       context.startActivity(i)
     }
+    // ---- Android system readiness (Garage → Reliability) ----
+    /** true = battery "Unrestricted" (exempt from Doze / App Standby for ZLink). */
+    Function("ignoresBatteryOptimizations") {
+      context.getSystemService(android.os.PowerManager::class.java)?.isIgnoringBatteryOptimizations(context.packageName) ?: false
+    }
+    /** true = the user set ZLink's battery use to "Restricted" (background work is blocked). */
+    Function("isBackgroundRestricted") {
+      if (android.os.Build.VERSION.SDK_INT >= 28) context.getSystemService(android.app.ActivityManager::class.java)?.isBackgroundRestricted ?: false else false
+    }
+    /** Android's own "Let app always run in background?" dialog; falls back to the app's settings page. */
+    Function("requestUnrestrictedBattery") {
+      val pkg = android.net.Uri.parse("package:" + context.packageName)
+      try {
+        context.startActivity(android.content.Intent(android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, pkg).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+      } catch (_: Exception) {
+        context.startActivity(android.content.Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, pkg).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+      }
+    }
+    /** App info page (Samsung: Battery → Unrestricted lives here). */
+    Function("openAppSettings") {
+      context.startActivity(android.content.Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, android.net.Uri.parse("package:" + context.packageName)).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+    }
+    /** One local notification (parked battery caution etc.). Needs POST_NOTIFICATIONS on Android 13+. */
+    Function("notify") { id: Int, title: String, text: String ->
+      val nm = context.getSystemService(android.app.NotificationManager::class.java) ?: return@Function false
+      nm.createNotificationChannel(android.app.NotificationChannel("caution", "Car cautions", android.app.NotificationManager.IMPORTANCE_HIGH))
+      val n = android.app.Notification.Builder(context, "caution")
+        .setSmallIcon(android.R.drawable.stat_sys_warning).setContentTitle(title).setContentText(text)
+        .setStyle(android.app.Notification.BigTextStyle().bigText(text)).setAutoCancel(true).build()
+      try { nm.notify(id, n); true } catch (_: SecurityException) { false }
+    }
     /** "car" if ZLink was opened by the car-Bluetooth trigger (consumed once). */
     Function("consumeAutoStart") {
       val act = appContext.currentActivity

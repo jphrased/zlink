@@ -9,12 +9,7 @@ import { FoundDevice, requestBlePermissions, scan } from '../obd/ble';
 import { bondedDevices, ClassicDevice, classicPermissions } from '../obd/classic';
 import { useEngine } from './useEngine';
 import { AdvancedSection, AiSection, BaselineSection, DataSection, ModsSection } from './GarageAdvanced';
-
-const TIRES = [
-  { label: 'Performance 275/35R19 (2.12 m)', circ: 2.12 },
-  { label: 'Wider 285/35R19 (2.14 m)', circ: 2.14 },
-  { label: 'Sport 245/45R18 (2.10 m)', circ: 2.1 },
-];
+import { ObdCautionCard, ReliabilitySection, ServicePlanner, TireSection } from './GarageReady';
 
 export function Garage({ onConnected }: { onConnected: () => void }) {
   const st = useEngine();
@@ -62,6 +57,7 @@ export function Garage({ onConnected }: { onConnected: () => void }) {
         </View>
       ) : (
         <>
+          <ObdCautionCard />
           <Button title={scanning ? 'SCANNING…' : 'FIND ADAPTER'} onPress={startScan} style={{ marginTop: 6 }} />
           <Button title="TRY DEMO DRIVE (NO CAR NEEDED)" kind="ghost" onPress={() => connect('sim')} style={{ marginTop: 10 }} />
           {st.status === 'connecting' && (
@@ -93,13 +89,8 @@ export function Garage({ onConnected }: { onConnected: () => void }) {
       <SectionTitle>CAR</SectionTitle>
       <View style={g.card}>
         <Row label="Transmission"><Chips value={set.transmission} options={[{ key: 'MT', label: '6MT' }, { key: 'AT', label: '9AT' }]} onChange={(x) => setSettings({ transmission: x })} /></Row>
-        <Text style={g.rowLabel}>Tires (for gear calculation)</Text>
-        <View style={{ gap: 6, marginTop: 6 }}>
-          {TIRES.map((t) => (
-            <Button key={t.label} small title={t.label} kind={Math.abs(set.tireCircM - t.circ) < 0.005 ? 'primary' : 'ghost'} onPress={() => setSettings({ tireCircM: t.circ })} />
-          ))}
-        </View>
       </View>
+      <TireSection />
 
       <SectionTitle>DISPLAY & RECORDING</SectionTitle>
       <View style={g.card}>
@@ -121,6 +112,8 @@ export function Garage({ onConnected }: { onConnected: () => void }) {
         <Stepper label="Charge air heat soak above" c={set.catHotC} onChange={(c) => setSettings({ catHotC: c })} />
       </View>
       <Text style={g.small}>These are starting points, not Nissan figures. Adjust once you've seen your car's normal temperatures.</Text>
+      <ServicePlanner />
+      <ReliabilitySection />
       <AiSection />
       <ModsSection />
       <BaselineSection />

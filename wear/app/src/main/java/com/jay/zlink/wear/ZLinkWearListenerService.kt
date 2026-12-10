@@ -15,6 +15,8 @@ class ZLinkWearListenerService : WearableListenerService() {
         LiveState.heard()
         when (e.path) {
             "/zlink/cue" -> HapticEngine.playJson(this, json)
+            // Garage health check: echo straight back so the phone can time the round trip
+            "/zlink/ping" -> com.google.android.gms.wearable.Wearable.getMessageClient(this).sendMessage(e.sourceNodeId, "/zlink/pong", e.data)
             "/zlink/handshake_ack" -> LiveState.onAck(json)
             "/zlink/launch_result" -> LiveState.launch.value = LaunchState.fromJson(json)
             "/zlink/wake_session" -> WakeNotice.show(this)

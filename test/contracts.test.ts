@@ -39,7 +39,7 @@ describe('identity', () => {
 
 // [path, direction, wakes the receiver from the background?]
 const WATCH_TO_PHONE = ['/zlink/handshake', '/zlink/set_shift_mode', '/zlink/bookmark_event', '/zlink/driver_biometrics', '/zlink/launch_arm', '/zlink/wrist_shift', '/zlink/habit'];
-const PHONE_TO_WATCH_BG = ['/zlink/cue', '/zlink/cooldown_prompt', '/zlink/session', '/zlink/handshake_ack', '/zlink/solo_trip_ack', '/zlink/wake_session', '/zlink/launch_result'];
+const PHONE_TO_WATCH_BG = ['/zlink/cue', '/zlink/cooldown_prompt', '/zlink/session', '/zlink/handshake_ack', '/zlink/solo_trip_ack', '/zlink/wake_session', '/zlink/launch_result', '/zlink/ping'];
 const PHONE_TO_WATCH_FG = ['/zlink/telemetry_frame']; // 4 Hz, only to the open watch screen (never wakes it)
 
 describe('message paths', () => {
@@ -59,6 +59,10 @@ describe('message paths', () => {
   });
   test.each(PHONE_TO_WATCH_BG)('phone → watch %s wakes the watch app (declared in its listener service)', (p) => {
     expect(WEAR_MANIFEST).toContain(`android:path="${p}"`);
+  });
+  test('health-check ping: the watch echoes /zlink/ping back as /zlink/pong, and the phone listens for it', () => {
+    expect(WEAR).toMatch(/"\/zlink\/ping" -> .*sendMessage\(e\.sourceNodeId, "\/zlink\/pong"/);
+    expect(lit(PHONE, '/zlink/pong')).toBe(true);
   });
   test('telemetry frames never wake the watch (foreground only)', () => {
     for (const p of PHONE_TO_WATCH_FG) expect(WEAR_MANIFEST).not.toContain(`android:path="${p}"`);

@@ -7,6 +7,7 @@ import { getApiKey, setApiKey } from '../ai/claude';
 import { addMod, deleteMod, listMods, listTrips, loadHabits, ModEntry } from '../db/trips';
 import { BaselineProfile, buildProfile } from '../telemetry/baseline';
 import { SetupAB } from './SetupAB';
+import { beyondStockFuel, FUEL_CHOICES, fuelLabel } from '../telemetry/service';
 import { exportBackup, restoreBackup } from '../db/backup';
 import { engine } from '../telemetry/engine';
 import { TOPOLOGY_LABEL } from '../telemetry/topology';
@@ -68,7 +69,27 @@ export function AdvancedSection() {
       <SectionTitle>SHIFT COACH</SectionTitle>
       <View style={g.card}>
         <Text style={g.row}>Daily: {habitTrips == null ? '…' : habitTrips >= 5 ? 'learned your shift habits' : `learning your shift habits (${habitTrips}/5 trips)`}</Text>
-        <Text style={g.hint}>Daily taps once at your own usual upshift for that throttle and hill. Backroad double-pulses at the torque handoff, never mid-corner. Circuit and Drag triple-burst just before the ideal shift point, early by your reaction time.</Text>
+        <Text style={g.hint}>Daily taps once at your own usual upshift for that throttle and hill. Backroad double-pulses at the torque handoff, never mid-corner. Circuit and Drag triple-burst just before your shift point, early by your reaction time.</Text>
+        <Text style={[g.label, { marginTop: 12 }]}>Circuit / Drag shift point</Text>
+        <Chips value={set.shiftTarget} options={[{ key: 'dash', label: 'Match my dash' }, { key: 'perGear', label: 'Custom by gear' }, { key: 'limiter', label: 'Torque crossover' }]} onChange={(x) => setSettings({ shiftTarget: x })} />
+        {set.shiftTarget === 'dash' && (
+          <>
+            <Row label={`Cluster shift indicator set to · ${set.dashShiftRpm.toLocaleString()} rpm`}>
+              <Step onMinus={() => setSettings({ dashShiftRpm: Math.max(3000, set.dashShiftRpm - 100) })} onPlus={() => setSettings({ dashShiftRpm: Math.min(6800, set.dashShiftRpm + 100) })} />
+            </Row>
+            <Text style={g.hint}>Enter the rpm you set for the shift indicator in the Z's digital cluster. The phone shift lights, the Circuit/Drag cue and the watch's Spirited and Track buzzes then line up with your dash (cues still fire slightly early by your reaction lead).</Text>
+          </>
+        )}
+        {set.shiftTarget === 'perGear' && (
+          <>
+            {set.perGearShiftRpm.slice(0, 5).map((r, i) => (
+              <Row key={i} label={`${i + 1} → ${i + 2} · ${r.toLocaleString()} rpm`}>
+                <Step onMinus={() => setSettings({ perGearShiftRpm: set.perGearShiftRpm.map((x, j) => (j === i ? Math.max(3000, x - 100) : x)) })} onPlus={() => setSettings({ perGearShiftRpm: set.perGearShiftRpm.map((x, j) => (j === i ? Math.min(6800, x + 100) : x)) })} />
+              </Row>
+            ))}
+          </>
+        )}
+        {set.shiftTarget === 'limiter' && <Text style={g.hint}>Shifts where the next gear gives more wheel torque. With the VR30's flat torque this is near the limiter.</Text>}
         <Row label={`Reaction lead (Circuit / Drag) · ${set.shiftLeadMs} ms`}>
           <Step onMinus={() => setSettings({ shiftLeadMs: Math.max(0, set.shiftLeadMs - 25) })} onPlus={() => setSettings({ shiftLeadMs: Math.min(600, set.shiftLeadMs + 25) })} />
         </Row>
@@ -190,10 +211,10 @@ export function AiSection() {
   );
 }
 
-const FUELS = ['91', '93', 'E30', 'E85'] as const;
 /** Mod & setup change log + fuel fill-ups (feeds trend charts and the octane-sensitivity check). */
 export function ModsSection() {
   const g = useS();
+  const set = useSettings();
   const [mods, setMods] = useState<ModEntry[]>([]);
   const [title, setTitle] = useState('');
   const [ab, setAb] = useState(false);
@@ -204,9 +225,16 @@ export function ModsSection() {
       <SectionTitle>MODS, SETUP & FUEL LOG</SectionTitle>
       <View style={g.card}>
         <Text style={g.label}>Filled up with</Text>
-        <View style={{ flexDirection: 'row', gap: 6, marginTop: 6 }}>
-          {FUELS.map((f) => <Button key={f} small kind="ghost" title={f} onPress={async () => { await addMod({ at: Date.now(), kind: 'fuel', title: `Fill-up ${f}`, octane: f }); refresh(); }} />)}
+        <View style={{ flexDirection: 'row', gap: 6, marginTop: 6, flexWrap: 'wrap' }}>
+          {FUEL_CHOICES.map((f) => (
+            <Button key={f.label} small kind={fuelLabel(set.lastFuel) === fuelLabel(f.fuel) ? 'primary' : 'ghost'} title={f.label} onPress={async () => {
+              await addMod({ at: Date.now(), kind: 'fuel', title: `Fill-up ${fuelLabel(f.fuel)}`, octane: f.label, aki: f.fuel.aki, ethanol_pct: f.fuel.ethanolPct });
+              setSettings({ lastFuel: f.fuel }); refresh();
+            }} />
+          ))}
         </View>
+        <Text style={g.hint}>Octane (AKI) and ethanol % are saved separately. 93 AKI pump gas is the default. E30 and E85 are above the ethanol Nissan specifies for a stock Z: only with a tune made for it.</Text>
+        {beyondStockFuel(set.lastFuel) && <Text style={[g.hint, { color: C.warn }]}>Last fill-up {fuelLabel(set.lastFuel)}: beyond Nissan's stock fuel guidance.</Text>}
         <View style={{ flexDirection: 'row', gap: 8, marginTop: 12 }}>
           <TextInput value={title} onChangeText={setTitle} placeholder="Mod or setup change (e.g. Heat exchanger)" placeholderTextColor={C.faint} style={g.input} />
           <Button small title="ADD" onPress={async () => { if (title.trim()) { await addMod({ at: Date.now(), kind: 'mod', title: title.trim() }); setTitle(''); refresh(); } }} />
