@@ -156,7 +156,6 @@ private fun ShiftScreen(s: WatchUi, vm: ZLinkWatchViewModel, openThermal: () -> 
                             color = Amber, fontSize = 10.sp, fontFamily = Mono,
                         )
                         Text("${speedText(f)}   ♥ ${s.heartRate ?: "--"}", color = Dim, fontSize = 10.sp, fontFamily = Mono)
-                        WristBadge(s)
                     }
                 }
                 if (showLaunch(s, f.kph)) item { LaunchCard(s, vm) }
@@ -193,7 +192,6 @@ private fun SoloScreen(s: WatchUi, vm: ZLinkWatchViewModel, openSettings: () -> 
                         if (s.obdRpm != null) "OBD ${s.obdRpm.roundToInt()} RPM · ${s.obdKph?.let { (it * 0.621371).roundToInt() } ?: "--"} MPH" else s.obdStatus ?: "Direct OBD: starting…",
                         color = if (s.obdRpm != null) Green else Dim, fontSize = 9.sp, fontFamily = Mono, textAlign = TextAlign.Center,
                     )
-                    WristBadge(s)
                 }
             }
             if (showLaunch(s, s.obdKph ?: so.kph) || (so.gpsFix && (s.obdKph ?: so.kph ?: 9.0) < 2)) item { LaunchCard(s, vm) }
@@ -363,17 +361,6 @@ private fun CalibrationScreen(s: WatchUi, vm: ZLinkWatchViewModel) {
             }
         }
     }
-}
-
-/** Right-wrist shift kinematics for this drive. */
-@Composable
-private fun WristBadge(s: WatchUi) {
-    val w = s.wrist
-    if (!s.wristLive && w.shifts == 0) return
-    Text(
-        if (w.shifts == 0) "✋ wrist tracking on" else "✋ ${w.shifts} shifts · ${w.avgMs} ms avg · last ${w.lastMs} ms / ${w.lastSmooth}%",
-        color = Cyan, fontSize = 9.sp, fontFamily = Mono, textAlign = TextAlign.Center,
-    )
 }
 
 private fun showLaunch(s: WatchUi, kph: Double?): Boolean {

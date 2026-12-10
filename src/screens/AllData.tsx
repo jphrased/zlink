@@ -1,6 +1,7 @@
 import { Diagnostics } from './Diagnostics';
 import React, { useRef, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View } from 'react-native';
+import { HealthCard, TireCard } from './LiveWidgets';
 import { Button, Chips, SectionTitle, Sparkline } from '../ui/components';
 import { C, F, themed } from '../ui/theme';
 import { display, useUnits } from '../ui/units';
@@ -20,6 +21,7 @@ export function AllData() {
   const a = useS();
   const [channels, setChannels] = useState(customChannels());
   const v = st.sample?.v ?? {};
+  const W = Math.min(useWindowDimensions().width, 520);
   const remove = (key: string) => { const c = channels.filter((x) => x.key !== key); saveCustomChannels(c); setChannels(c); };
   return (
     <ScrollView style={{ flex: 1, backgroundColor: C.bg }} contentContainerStyle={{ padding: 16, paddingBottom: 60 }} keyboardShouldPersistTaps="handled">
@@ -29,10 +31,12 @@ export function AllData() {
       </Text>
       {st.status === 'live' && (
         <>
+          <HealthCard width={W - 32} />
+          <TireCard width={W - 32} />
           <SectionTitle>PHONE SENSORS</SectionTitle>
           <Row name="Lateral G" value={(st.sample?.gLat ?? 0).toFixed(2)} unit="g" spark={st.history.map((h) => h.gLat)} />
           <Row name="Longitudinal G" value={(st.sample?.gLon ?? 0).toFixed(2)} unit="g" spark={st.history.map((h) => h.gLon)} />
-          <Row name="Calculated gear" value={st.sample?.gear ? String(st.sample.gear) : 'N'} unit="" />
+          <Row name="Calculated gear" value={engine.connectKind === 'phone' ? '-- (needs rpm)' : st.sample?.gear ? String(st.sample.gear) : 'N'} unit="" />
           <Row name="GPS" value={st.sample?.lat != null ? `${st.sample.lat.toFixed(5)}, ${st.sample.lon!.toFixed(5)}` : 'no fix'} unit="" />
           <Row name="Altitude" value={st.sample?.alt != null ? st.sample.alt.toFixed(0) : '--'} unit="m" />
 

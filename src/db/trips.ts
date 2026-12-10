@@ -616,3 +616,10 @@ export async function closeDb() {
   dbp = null;
   await d?.closeAsync().catch(() => undefined);
 }
+
+/** Confirm / dismiss a wrist-vs-OBD shift disagreement. Stored as a watch_events row "review:<kind>" (ms 1 = real shift, 0 = not). */
+export async function reviewShift(tripId: number, t: number, kind: 'wristOnly' | 'obdOnly', review: 'confirmed' | 'dismissed') {
+  const d = await db();
+  await d.runAsync('DELETE FROM watch_events WHERE trip_id = ? AND t = ? AND kind = ?', tripId, t, 'review:' + kind);
+  await d.runAsync('INSERT INTO watch_events (trip_id, t, kind, ms, review) VALUES (?, ?, ?, ?, ?)', tripId, t, 'review:' + kind, review === 'confirmed' ? 1 : 0, review);
+}

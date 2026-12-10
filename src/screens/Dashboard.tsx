@@ -3,7 +3,7 @@ import { Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } fr
 import Svg, { Path } from 'react-native-svg';
 import { BarMeter, Button, Chips, GCircle, GearBadge, Icon, SectionTitle, ShiftLights, Tile } from '../ui/components';
 import { BoostGauge, Tach } from '../ui/gauges';
-import { HealthCard, ShiftHud, Stealth, TireCard } from './LiveWidgets';
+import { ShiftHud, Stealth } from './LiveWidgets';
 import { C, F, RADIUS, themed } from '../ui/theme';
 import { fmt, useUnits } from '../ui/units';
 import { engine } from '../telemetry/engine';
@@ -56,6 +56,7 @@ export function Dashboard({ goGarage }: { goGarage: () => void }) {
   const pk = st.peaks;
   const W = Math.min(width, 520);
   const [sheet, setSheet] = useState<string | null>(null);
+  const [alertIdx, setAlertIdx] = useState(0);
   const noRpm = engine.connectKind === 'phone';
   const speed = s ? fmt.speed(s.speed, u) : 0;
   const boost = s ? fmt.boost(s.boost, u) : 0;
@@ -79,6 +80,10 @@ export function Dashboard({ goGarage }: { goGarage: () => void }) {
   if (s && s.rpm > 400 && s.rpm < 1100 && s.speed < 2 && st.cooldownSec > 0) alerts.push({ text: `Turbo cool-down: idle about ${st.cooldownSec}s before switching off.`, color: C.accent2 });
   if (st.reconnecting) alerts.push({ text: 'Adapter dropped out. Reconnecting; the trip keeps recording.', color: C.accent });
   if (set.stealth) return <Stealth alerts={alerts} />;
+  // one banner: the most serious alert (red > violet > amber > cyan); tap to see the next
+  const rank = (c: string) => (c === C.hot ? 0 : c === C.violet ? 1 : c === C.accent ? 2 : 3);
+  const ranked = [...alerts].sort((a, b) => rank(a.color) - rank(b.color));
+  const top = ranked.length ? ranked[alertIdx % ranked.length] : null;
   const mode = (m: DriveMode) => { setSettings({ driveMode: m }); engine.setSimDrag(m === 'drag'); };
 
   return (
@@ -117,6 +122,13 @@ export function Dashboard({ goGarage }: { goGarage: () => void }) {
         </Tach>
       </Pressable>
       {st.status === 'live' && <ShiftHud width={W - 28} />}
+      {top && (
+        <Pressable onPress={() => setAlertIdx((i) => i + 1)} style={[d.alert, { width: W - 28, borderColor: top.color, backgroundColor: top.color + '1F', shadowColor: top.color }]}>
+          <Svg width={18} height={18} viewBox="0 0 24 24"><Path d="M12 3L2 21h20zM12 10v5M12 18h.01" stroke={top.color} strokeWidth={2.2} fill="none" strokeLinecap="round" strokeLinejoin="round" /></Svg>
+          <Text style={{ color: top.color, fontFamily: F.label, flex: 1, fontSize: 13 }}>{top.text}</Text>
+          {ranked.length > 1 && <Text style={{ color: top.color, fontFamily: F.mono, fontSize: 11 }}>+{ranked.length - 1}</Text>}
+        </Pressable>
+      )}
 
       {st.status !== 'live' && (
         <View style={[d.cta, { width: W - 28 }]}>
@@ -142,11 +154,6 @@ export function Dashboard({ goGarage }: { goGarage: () => void }) {
             </Pressable>
           </View>
 
-          <View style={[d.bars, { width: W - 28 }]}>
-            <BarMeter label="THROTTLE" value={s?.throttle ?? 0} max={100} color={C.good} text={s ? `${s.throttle.toFixed(0)}%` : '--'} />
-            <BarMeter label="ENGINE LOAD" value={v.load ?? 0} max={100} color={C.accent} text={v.load != null ? `${v.load.toFixed(0)}%` : '--'} />
-          </View>
-
           <View style={[d.grid, { width: W - 28 }]}>
             <Tile style={d.cell} icon="temp" label="Oil temp" onPress={() => setSheet('oil')} confColor={st.status === 'live' ? confColor('oil') : undefined} value={t('oil', (x) => fmt.temp(x, u))} unit={fmt.tempUnit(u)} warn={oilState === 'hot'}
               color={oilState === 'cold' ? '#4FC3F7' : undefined} sub={oilState === 'cold' ? 'WARMING UP' : pkT('oil', (x) => fmt.temp(x, u))} subColor={oilState === 'cold' ? C.accent : undefined} />
@@ -156,17 +163,9 @@ export function Dashboard({ goGarage }: { goGarage: () => void }) {
             <Tile style={d.cell} icon="rpm" label="Battery" onPress={() => setSheet('voltage')} confColor={st.status === 'live' ? confColor('voltage') : undefined} value={t('voltage', (x) => x, 1)} unit="V" warn={v.voltage != null && v.voltage < 12} />
             <Tile style={d.cell} icon="g" label="Push score" onPress={() => setSheet('intensity')} confColor={st.status === 'live' ? confColor('intensity') : undefined} value={s ? Math.round(s.intensity * 100).toString() : '--'} unit="%" color={C.accent} />
           </View>
-          <HealthCard width={W - 28} />
-          <TireCard width={W - 28} />
         </>
       )}
-      {alerts.map((a, i) => (
-        <View key={i} style={[d.alert, { width: W - 28, borderColor: a.color, backgroundColor: a.color + '1F', shadowColor: a.color }]}>
-          <Svg width={18} height={18} viewBox="0 0 24 24"><Path d="M12 3L2 21h20zM12 10v5M12 18h.01" stroke={a.color} strokeWidth={2.2} fill="none" strokeLinecap="round" strokeLinejoin="round" /></Svg>
-          <Text style={{ color: a.color, fontFamily: F.label, flex: 1, fontSize: 13 }}>{a.text}</Text>
-        </View>
-      ))}
-      {set.driveMode !== 'drag' && <Text style={d.note}>Red ticks indicate session peaks. Long-press the gauge to reset.</Text>}
+      {set.driveMode !== 'drag' && <Text style={d.note}>Tap any gauge or tile to see where its number comes from. Long-press the tach to reset peaks. Engine health and tires are on the Data tab.</Text>}
       {st.status === 'live' && st.imuLearned < 0.5 && <Text style={d.note}>G-sensor is learning which way the phone faces. Drive normally for a minute.</Text>}
     </ScrollView>
   );

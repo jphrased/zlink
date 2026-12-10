@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { WebView } from 'react-native-webview';
 import { MAP_HTML } from '../map/mapHtml';
-import { deleteTrip, getSamples, getTripEvents, listTrips, TripEvent, TripSummary } from '../db/trips';
+import { deleteTrip, getSamples, getTripEvents, listTrips, reviewShift, TripEvent, TripSummary } from '../db/trips';
 import { Corner, matchCorners } from '../telemetry/corners';
 import { exportCsv, exportGpx } from '../db/export';
 import { HeatMode, heatValue, Sample } from '../telemetry/types';
@@ -25,6 +25,8 @@ const HEAT: { key: HeatMode; label: string }[] = [
 ];
 const EVENT_COLOR: Record<TripEvent['kind'], string> = { topSpeed: '#F5B800', peakBoost: '#00E5FF', hardBrake: '#FF2A3C', peakLateral: '#B57BFF', hardPull: '#00E676' };
 const ZOOMS = [1, 4, 16];
+const TABS = [{ key: 'driving' as const, label: 'DRIVING' }, { key: 'engine' as const, label: 'ENGINE' }, { key: 'data' as const, label: 'DATA' }];
+type Disagreement = { kind: 'wristOnly' | 'obdOnly'; t: number; idx: number; ms: number | null; label: string; review: 'confirmed' | 'dismissed' | null };
 const Q = { smooth: '#00E676', ok: '#F5B800', rough: '#FF2A3C' } as const;
 const fmtT = (ms: number) => { const sec = Math.max(0, (ms || 0) / 1000); return `${Math.floor(sec / 60)}:${String(Math.floor(sec % 60)).padStart(2, '0')}`; };
 
@@ -44,6 +46,7 @@ export function TripDetail({ trip, back }: { trip: TripSummary; back: () => void
   const playbackY = useRef(0);
   const [focus, setFocus] = useState<{ channels: string[]; range: [number, number] } | null>(null);
   const [hist, setHist] = useState<MetricKey | null>(null);
+  const [tab, setTab] = useState<'driving' | 'engine' | 'data' | 'analyze'>('driving');
   const mapReady = useRef(false);
 
   useEffect(() => { getSamples(trip.id).then(setSamples); }, [trip.id]);
@@ -71,6 +74,23 @@ export function TripDetail({ trip, back }: { trip: TripSummary; back: () => void
     if (!trip.corners?.length) return;
     listTrips().then((all) => setBest(matchCorners(trip.corners!, all.filter((o) => o.id !== trip.id && o.corners).map((o) => o.corners!)))).catch(() => undefined);
   }, [trip.id]);
+  // Wrist (watch) vs OBD-II shift disagreements, for confirm / dismiss review
+  const wrist = useMemo(() => tev.filter((e) => e.kind === 'wristShift'), [tev]);
+  const disagree = useMemo(() => {
+    if (!samples?.length || !wrist.length || !trip.shifts?.length) return [] as Disagreement[];
+    const reviews = new Map(tev.filter((e) => e.kind.startsWith('review:')).map((e) => [`${e.kind.slice(7)}@${e.t}`, e.ms === 1 ? 'confirmed' : 'dismissed'] as const));
+    const obd = trip.shifts.map((sh) => ({ t: samples[sh.idx]?.t ?? 0, idx: sh.idx, label: `${sh.from} → ${sh.to}` }));
+    const t0 = wrist[0].t - 5000, t1 = wrist[wrist.length - 1].t + 5000;
+    const at = (t: number) => { let lo = 0, hi = samples.length - 1; while (lo < hi) { const m = (lo + hi) >> 1; if (samples[m].t < t) lo = m + 1; else hi = m; } return lo; };
+    const out: Disagreement[] = [];
+    for (const w of wrist) if (!obd.some((o) => Math.abs(o.t - w.t) < 1500)) out.push({ kind: 'wristOnly', t: w.t, idx: at(w.t), ms: w.ms != null ? Math.round(w.ms) : null, label: 'Wrist throw', review: reviews.get(`wristOnly@${w.t}`) ?? null });
+    for (const o of obd) if (o.t > t0 && o.t < t1 && !wrist.some((w) => Math.abs(o.t - w.t) < 1500)) out.push({ kind: 'obdOnly', t: o.t, idx: o.idx, ms: null, label: o.label, review: reviews.get(`obdOnly@${o.t}`) ?? null });
+    return out.sort((p, q) => p.t - q.t);
+  }, [samples, tev, wrist, trip.shifts]);
+  const review = async (g: Disagreement, r: 'confirmed' | 'dismissed') => {
+    await reviewShift(trip.id, g.t, g.kind, r).catch(() => undefined);
+    setTev(await getTripEvents(trip.id));
+  };
   const post = (o: object) => web.current?.postMessage(JSON.stringify(o));
   const hasGps = useMemo(() => (samples ?? []).some((s) => s.lat != null), [samples]);
 
@@ -207,6 +227,8 @@ export function TripDetail({ trip, back }: { trip: TripSummary; back: () => void
         </View>
       </View>
 
+      <View style={{ paddingHorizontal: 16 }}><DebriefCard trip={trip} onShowMoment={showMoment} max={3} /></View>
+
       {/* Pane 1: map */}
       <View style={{ paddingHorizontal: 16, marginTop: 12 }}>
         <Chips value={heatMode} options={HEAT} onChange={setHeatMode} />
@@ -242,7 +264,7 @@ export function TripDetail({ trip, back }: { trip: TripSummary; back: () => void
               </View>
               <View style={[x.gcard, { flex: 1, alignItems: 'stretch' }]}>
                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 6 }}>
-                  <GearBadge gear={cur.gear} size={54} />
+                  <GearBadge gear={cur.gear} size={54} unknown={trip.source === 'phone' || trip.source === 'watch'} />
                   <View style={{ flex: 1 }}>
                     <Text style={[x.big, { color: cur.rpm > 6500 ? C.hot : C.accent }]}>{Math.round(cur.rpm).toLocaleString()}</Text>
                     <Text style={x.gLbl}>RPM</Text>
@@ -292,7 +314,8 @@ export function TripDetail({ trip, back }: { trip: TripSummary; back: () => void
             <Text style={{ color: C.faint, fontSize: 10, fontFamily: F.label, flex: 1, textAlign: 'right' }}>Skip buttons jump between peaks</Text>
           </View>
 
-          <DebriefCard trip={trip} onShowMoment={showMoment} />
+          <View style={{ marginTop: 14 }}><Chips value={tab} options={TABS} onChange={(t) => setTab(t)} /></View>
+          {tab === 'driving' && <>
           <SectionTitle>TRIP</SectionTitle>
           <View style={x.grid}>
             <Tile style={x.cell} icon="dist" label="Distance" value={fmt.dist(trip.distanceKm, u).toFixed(1)} unit={fmt.distUnit(u)} />
@@ -311,6 +334,32 @@ export function TripDetail({ trip, back }: { trip: TripSummary; back: () => void
             <Tile style={x.cell} icon="g" label="Max lateral" value={trip.maxLatG.toFixed(2)} unit="g" />
             <Tile style={x.cell} icon="g" label="Hardest brake" value={trip.maxBrakeG.toFixed(2)} unit="g" />
           </View>
+          {trip.runs.length > 0 && <SectionTitle>ACCELERATION RUNS</SectionTitle>}
+          {trip.runs.map((r) => (
+            <Pressable key={r.kind} onPress={() => seek(Math.max(0, samples.findIndex((s) => s.t >= r.t)))} style={x.runRow}>
+              <Text style={x.runKind}>{r.kind}</Text>
+              <Text style={x.runSlope}>{r.slopePct == null ? 'slope ?' : `${r.slopePct > 0 ? '+' : ''}${r.slopePct.toFixed(1)}% slope`}</Text>
+              <Text style={x.runTime}>{r.seconds.toFixed(2)}s{r.trapKmh ? ` @ ${fmt.speed(r.trapKmh, u).toFixed(0)}` : ''}{trip.densityAltFt != null ? <Text style={{ color: C.faint, fontSize: 10 }}>{`  DA ${u === 'imperial' ? trip.densityAltFt.toLocaleString() + ' ft' : Math.round(trip.densityAltFt * 0.3048) + ' m'}`}</Text> : null}</Text>
+            </Pressable>
+          ))}
+          {trip.shifts && trip.shifts.length > 0 && (() => {
+            const sh = trip.shifts!, n = (q: string) => sh.filter((e) => e.quality === q).length;
+            return (
+              <>
+                <SectionTitle>SHIFTS · {sh.length}</SectionTitle>
+                <View style={x.shiftBar}>
+                  {(['smooth', 'ok', 'rough'] as const).map((q) => n(q) > 0 && <View key={q} style={{ flex: n(q), backgroundColor: Q[q] }} />)}
+                </View>
+                <Text style={x.shiftSum}><Text style={{ color: Q.smooth }}>{n('smooth')} smooth</Text> · <Text style={{ color: Q.ok }}>{n('ok')} ok</Text> · <Text style={{ color: Q.rough }}>{n('rough')} rough</Text></Text>
+              </>
+            );
+          })()}
+          {wrist.length > 0 && <Text style={x.shiftSum}>✋ Wrist: {wrist.length} throws · avg {Math.round(wrist.reduce((a, e) => a + (e.ms ?? 0), 0) / wrist.length)} ms · smoothness {Math.round(wrist.reduce((a, e) => a + (e.score ?? 0), 0) / wrist.length)}%</Text>}
+          {trip.corners && trip.corners.length > 0 && <Text style={x.shiftSum}>{trip.corners.length} corners detected.</Text>}
+          <Button title={`ANALYZE SHIFTS & CORNERS ›${disagree.length ? `  (${disagree.length} to review)` : ''}`} kind="ghost" onPress={() => setTab('analyze')} style={{ marginTop: 12 }} />
+          </>}
+
+          {tab === 'engine' && <>
           <SectionTitle>VR30DDTT THERMAL PEAKS · TAP FOR TIME IN RANGE</SectionTitle>
           <View style={x.thermal}>
             <Therm onPress={() => setHist('oil')} l="OIL" v={T(trip.maxOil)} unit={fmt.tempUnit(u)} c={trip.maxOil == null ? C.faint : trip.maxOil > 130 ? C.hot : trip.maxOil > 115 ? C.accent : C.good} f={(trip.maxOil ?? 0) / 150} />
@@ -329,6 +378,27 @@ export function TripDetail({ trip, back }: { trip: TripSummary; back: () => void
               </View>
             </>
           )}
+          <DynoCard trip={trip} width={width - 32} />
+          </>}
+
+          {tab === 'analyze' && <>
+          <Pressable onPress={() => setTab('driving')} hitSlop={8}><Text style={[x.back, { marginTop: 12 }]}>‹ BACK TO SUMMARY</Text></Pressable>
+          {disagree.length > 0 && (
+            <>
+              <SectionTitle>WRIST vs OBD-II · REVIEW {disagree.length}</SectionTitle>
+              <Text style={x.fine}>Where the watch's wrist sensor and the engine rpm disagree about a shift. Confirm or dismiss each one; your answers are saved and used to tune the wrist thresholds.</Text>
+              {disagree.map((g) => (
+                <View key={g.kind + g.t} style={x.runRow}>
+                  <Pressable onPress={() => seek(g.idx)} style={{ flex: 1 }}>
+                    <Text style={x.runKind}>{g.kind === 'wristOnly' ? `Wrist throw (${g.ms ?? '--'} ms), no gear change in rpm` : `${g.label}: rpm shows a shift, wrist didn't`}</Text>
+                    <Text style={x.runSlope}>{fmtT(g.t - samples[0].t)}{g.review ? ` · ${g.review}` : ''}</Text>
+                  </Pressable>
+                  <Text onPress={() => review(g, 'confirmed')} style={[x.tag, g.review === 'confirmed' && { color: C.good, borderColor: C.good }]}>REAL SHIFT</Text>
+                  <Text onPress={() => review(g, 'dismissed')} style={[x.tag, g.review === 'dismissed' && { color: C.hot, borderColor: C.hot }]}>NOT A SHIFT</Text>
+                </View>
+              ))}
+            </>
+          )}
           {trip.shifts && trip.shifts.length > 0 && (() => {
             const sh = trip.shifts!, n = (q: string) => sh.filter((e) => e.quality === q).length, slips = sh.filter((e) => e.slip).length;
             return (
@@ -340,11 +410,11 @@ export function TripDetail({ trip, back }: { trip: TripSummary; back: () => void
                 <Text style={x.shiftSum}>
                   <Text style={{ color: Q.smooth }}>{n('smooth')} smooth</Text> · <Text style={{ color: Q.ok }}>{n('ok')} ok</Text> · <Text style={{ color: Q.rough }}>{n('rough')} rough</Text>{slips ? ` · ${slips} clutch slip` : ''}
                 </Text>
-                {sh.filter((e) => e.quality === 'rough').slice(0, 6).map((e, i) => (
+                {sh.map((e, i) => (
                   <Pressable key={i} onPress={() => seek(e.idx)} style={x.runRow}>
                     <Text style={x.runKind}>{e.from} → {e.to} {e.to < e.from ? 'downshift' : 'upshift'}</Text>
-                    <Text style={x.runSlope}>{e.slip ? 'clutch slip' : `${e.mismatchPct.toFixed(0)}% rpm gap`}</Text>
-                    <Text style={[x.runTime, { color: Q.rough }]}>{fmtT(samples[e.idx]?.t - samples[0].t)}</Text>
+                    <Text style={x.runSlope}>{e.slip ? 'clutch slip' : `${e.mismatchPct.toFixed(0)}% rpm gap`}{e.ms ? ` · ${e.ms} ms` : ''}</Text>
+                    <Text style={[x.runTime, { color: Q[e.quality] }]}>{fmtT(samples[e.idx]?.t - samples[0].t)}</Text>
                   </Pressable>
                 ))}
               </>
@@ -373,13 +443,16 @@ export function TripDetail({ trip, back }: { trip: TripSummary; back: () => void
               <Text style={x.fine}>Speeds in {fmt.speedUnit(u)}. Green or red next to the apex speed compares with your best at the same bend on other trips. Tap a row to jump there.</Text>
             </>
           )}
-          <DynoCard trip={trip} width={width - 32} />
-          {trip.runs.length > 0 && <SectionTitle>ACCELERATION RUNS</SectionTitle>}
-          {trip.runs.map((r) => (
-            <Pressable key={r.kind} onPress={() => seek(Math.max(0, samples.findIndex((s) => s.t >= r.t)))} style={x.runRow}>
-              <Text style={x.runKind}>{r.kind}</Text>
-              <Text style={x.runSlope}>{r.slopePct == null ? 'slope ?' : `${r.slopePct > 0 ? '+' : ''}${r.slopePct.toFixed(1)}% slope`}</Text>
-              <Text style={x.runTime}>{r.seconds.toFixed(2)}s{r.trapKmh ? ` @ ${fmt.speed(r.trapKmh, u).toFixed(0)}` : ''}{trip.densityAltFt != null ? <Text style={{ color: C.faint, fontSize: 10 }}>{`  DA ${u === 'imperial' ? trip.densityAltFt.toLocaleString() + ' ft' : Math.round(trip.densityAltFt * 0.3048) + ' m'}`}</Text> : null}</Text>
+          </>}
+
+          {tab === 'data' && <>
+          <SectionTitle>RECORDING</SectionTitle>
+          <Text style={x.shiftSum}>Recorded by {trip.source === 'sim' ? 'the demo drive (simulated)' : trip.source === 'phone' ? 'phone sensors only (no OBD-II)' : trip.source === 'watch' ? 'the watch alone (GPS + heart rate)' : 'OBD-II + phone'} · {trip.samples.toLocaleString()} frames</Text>
+          <Text style={x.shiftSum}>{linkMarks.length ? `⚡ ${linkMarks.length} OBD-II link marker${linkMarks.length > 1 ? 's' : ''}:` : 'No OBD-II dropouts in this trip.'}</Text>
+          {linkMarks.map((m, i) => (
+            <Pressable key={i} onPress={() => seek(m.idx)} style={x.runRow}>
+              <Text style={[x.runKind, { color: m.color }]}>{m.label}</Text>
+              <Text style={x.runTime}>{fmtT(m.t - samples[0].t)}</Text>
             </Pressable>
           ))}
           <SectionTitle>EXPORT</SectionTitle>
@@ -387,6 +460,7 @@ export function TripDetail({ trip, back }: { trip: TripSummary; back: () => void
             <Button title="CSV" kind="ghost" onPress={() => exportCsv(trip)} style={{ flex: 1 }} />
             <Button title="GPX" kind="ghost" onPress={() => exportGpx(trip)} style={{ flex: 1 }} />
           </View>
+          </>}
         </View>
       )}
       {samples && <TimeInRange samples={samples} metric={hist} onClose={() => setHist(null)} onJump={(a, b, f) => showWindow(a, b, [f, 'rpm', 'throttle'].filter((k, i, arr) => arr.indexOf(k) === i))} />}
@@ -444,4 +518,5 @@ const useS = themed(() => StyleSheet.create({
   runKind: { color: C.text, fontFamily: F.label, letterSpacing: 0.5, flex: 1 },
   runSlope: { color: C.dim, fontSize: 11, fontFamily: F.monoMed, width: 96 },
   runTime: { color: C.accent, fontFamily: F.mono, fontSize: 15, fontVariant: ['tabular-nums'] },
+  tag: { color: C.dim, fontFamily: F.label, fontSize: 9, letterSpacing: 1, borderWidth: 1, borderColor: C.line, borderRadius: 6, paddingHorizontal: 6, paddingVertical: 4, marginLeft: 6 },
 }));

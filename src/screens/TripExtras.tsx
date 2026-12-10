@@ -10,7 +10,7 @@ import { C, F, RADIUS, themed } from '../ui/theme';
 /** Race-engineer debrief (cached in trips.ai_debrief; generated on first open if missing). */
 const CAT_COLOR: Record<EngineerInsight['category'], string> = { knock: '#8B5CF6', thermal: '#FF7A1A', shift: '#F5B800', boost: '#00E5FF', corner: '#10B981', bookmark: '#F5F5F5' };
 
-export function DebriefCard({ trip, onShowMoment }: { trip: TripSummary; onShowMoment?: (i: EngineerInsight) => void }) {
+export function DebriefCard({ trip, onShowMoment, max = 3 }: { trip: TripSummary; onShowMoment?: (i: EngineerInsight) => void; max?: number }) {
   const set = useSettings();
   const x = useS();
   const [d, setD] = useState<{ text: string; insights: EngineerInsight[]; model: string; error?: string } | null>(null);
@@ -23,7 +23,7 @@ export function DebriefCard({ trip, onShowMoment }: { trip: TripSummary; onShowM
   if (set.ai === 'off' || trip.short) return null;
   return (
     <>
-      <SectionTitle>RACE ENGINEER</SectionTitle>
+      <SectionTitle>AI DEBRIEF</SectionTitle>
       <View style={x.card}>
         {busy && !d ? <ActivityIndicator color={C.accent} /> : <Text style={x.body}>{d?.text ?? ''}</Text>}
         <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginTop: 8 }}>
@@ -31,7 +31,7 @@ export function DebriefCard({ trip, onShowMoment }: { trip: TripSummary; onShowM
           {set.ai === 'cloud' && <Text style={x.link} onPress={() => run(true)}>{busy ? '…' : 'REGENERATE'}</Text>}
         </View>
       </View>
-      {(d?.insights ?? []).map((ins) => (
+      {(d?.insights ?? []).slice(0, max).map((ins) => (
         <View key={ins.id} style={[x.ins, { borderLeftColor: CAT_COLOR[ins.category] }]}>
           <Text style={[x.insCat, { color: CAT_COLOR[ins.category] }]}>{ins.category.toUpperCase()}</Text>
           <Text style={x.insT}>{ins.summary}</Text>
