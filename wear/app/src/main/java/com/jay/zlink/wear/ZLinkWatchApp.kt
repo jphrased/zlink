@@ -187,6 +187,7 @@ private fun SoloScreen(s: WatchUi, vm: ZLinkWatchViewModel, openSettings: () -> 
                         if (so.recording) "● REC ${mmss((s.now - so.startedAt) / 1000)} · ${"%.1f".format(so.distKm * 0.621371)} mi" else "Recording starts when you move",
                         color = if (so.recording) Red else Dim, fontSize = 10.sp, fontFamily = Mono,
                     )
+                    s.wrist.let { w -> val tot = w.shifterMs + w.wheelMs + w.otherMs; if (tot > 60_000) Text("✋ shifter ${w.shifterMs / 1000}s (${w.shifterMs * 100 / tot}%) · wheel ${w.wheelMs / 1000}s (${w.wheelMs * 100 / tot}%)", color = Dim, fontSize = 9.sp, fontFamily = Mono) }
                     Text("♥ ${s.heartRate ?: "--"}   0-60 ${so.last060?.let { "%.1fs".format(it) } ?: "--"} (best ${so.best060?.let { "%.1f".format(it) } ?: "--"})", color = Dim, fontSize = 10.sp, fontFamily = Mono)
                     if (s.directObd) Text(
                         if (s.obdRpm != null) "OBD ${s.obdRpm.roundToInt()} RPM · ${s.obdKph?.let { (it * 0.621371).roundToInt() } ?: "--"} MPH" else s.obdStatus ?: "Direct OBD: starting…",
@@ -218,7 +219,8 @@ private fun SettingsScreen(s: WatchUi, vm: ZLinkWatchViewModel, openCalib: () ->
             items(3) { i -> val v = listOf("light", "medium", "strong")[i]; ModeCard(v.uppercase(), s.intensity == v) { vm.setIntensity(v) } }
             item { Text("Heat, knock and oil-pressure alerts never drop below 80 %.", color = Dim, fontSize = 9.sp, textAlign = TextAlign.Center) }
             item { StatusLine("Shift hand (right wrist)", Dim) }
-            item { BigButton("GATE CALIBRATION", if (s.gatesCalibrated) "calibrated · tap to redo" else "not set · every clean throw counts", Amber, openCalib) }
+            item { BigButton("GATE CALIBRATION", if (s.gatesCalibrated) "confidence ${s.calibConfidence ?: 0}% · tap to redo" else "not set · every clean throw counts", Amber, openCalib) }
+            s.calibWarn?.let { w -> item { StatusLine("LOW CONFIDENCE: $w", Red) } }
             if (s.gatesCalibrated) item { BigButton("CLEAR CALIBRATION", null, Dim) { vm.clearCalibration() } }
             s.calibNote?.let { n -> item { StatusLine(n, Green) } }
             item { StatusLine("Direct OBD-II (experimental)", Dim) }
@@ -346,7 +348,8 @@ private fun CalibrationScreen(s: WatchUi, vm: ZLinkWatchViewModel) {
             if (s.calibStep < 0) {
                 item { Text("Parked, engine off, seated as you drive. Put your hand where it rests at each spot, tap CAPTURE and hold still 1.5 s. Wheel, then gears 1 to 6, then R.", color = Dim, fontSize = 10.sp, textAlign = TextAlign.Center) }
                 item { BigButton("START", "8 positions", Green) { vm.startCalibration() } }
-                s.calibNote?.let { n -> item { StatusLine(n, Green) } }
+                s.calibNote?.let { n -> item { StatusLine(n, if (s.calibWarn != null) Amber else Green) } }
+                s.calibWarn?.let { w -> item { StatusLine(w, Red) } }
             } else {
                 val key = GateCalibration.STEPS[s.calibStep]
                 item {

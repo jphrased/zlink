@@ -56,7 +56,7 @@ data class SoloStats(
 )
 
 /** Right-wrist shift kinematics for this drive (cockpit badge). */
-data class WristStats(val shifts: Int = 0, val avgMs: Int = 0, val lastMs: Int = 0, val lastSmooth: Int = 0, val rests: Int = 0, val at: Long = 0L)
+data class WristStats(val shifts: Int = 0, val avgMs: Int = 0, val lastMs: Int = 0, val lastSmooth: Int = 0, val rests: Int = 0, val at: Long = 0L, val shifterMs: Long = 0L, val wheelMs: Long = 0L, val otherMs: Long = 0L)
 
 /** Launch timer card: idle → armed (countdown) → result. */
 data class LaunchState(

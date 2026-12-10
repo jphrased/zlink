@@ -346,6 +346,7 @@ export function TripDetail({ trip, back }: { trip: TripSummary; back: () => void
               </>
             );
           })()}
+          {trip.merged?.driverKinematics.handTime && <Text style={x.shiftSum}>✋ Right hand: shifter {trip.merged.driverKinematics.handTime.shifterSec} s ({trip.merged.driverKinematics.handTime.shifterPct}%) · wheel {trip.merged.driverKinematics.handTime.wheelSec} s ({trip.merged.driverKinematics.handTime.wheelPct}%) while moving</Text>}
           {wrist.length > 0 && <Text style={x.shiftSum}>✋ Wrist: {wrist.length} throws · avg {Math.round(wrist.reduce((a, e) => a + (e.ms ?? 0), 0) / wrist.length)} ms · smoothness {Math.round(wrist.reduce((a, e) => a + (e.score ?? 0), 0) / wrist.length)}%</Text>}
           {trip.corners && trip.corners.length > 0 && <Text style={x.shiftSum}>{trip.corners.length} corners detected.</Text>}
           <Button title={`ANALYZE SHIFTS & CORNERS ›${disagree.length ? `  (${disagree.length} to review)` : ''}`} kind="ghost" onPress={() => setTab('analyze')} style={{ marginTop: 12 }} />
@@ -375,6 +376,17 @@ export function TripDetail({ trip, back }: { trip: TripSummary; back: () => void
 
           {tab === 'analyze' && <>
           <Pressable onPress={() => setTab('driving')} hitSlop={8}><Text style={[x.back, { marginTop: 12 }]}>‹ BACK TO SUMMARY</Text></Pressable>
+          {trip.merged?.driverKinematics.handTime && (() => {
+            const h = trip.merged!.driverKinematics.handTime!;
+            return (
+              <>
+                <SectionTitle>RIGHT HAND · SHIFTER vs WHEEL</SectionTitle>
+                <BarMeter label="On the shifter" value={h.shifterPct} max={100} color={C.accent} text={`${h.shifterSec} s · ${h.shifterPct}%`} />
+                <BarMeter label="On the wheel" value={h.wheelPct} max={100} color={C.accent2} text={`${h.wheelSec} s · ${h.wheelPct}%`} />
+                <Text style={x.fine}>From the watch's gate calibration while the car was moving; the rest ({h.otherSec} s) was neither. Resting a hand on the shifter can load the shift forks and keeps a hand off the wheel. Accuracy depends on the calibration confidence shown on the watch.</Text>
+              </>
+            );
+          })()}
           {disagree.length > 0 && (
             <>
               <SectionTitle>WRIST vs OBD-II · REVIEW {disagree.length}</SectionTitle>

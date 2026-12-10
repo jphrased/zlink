@@ -106,6 +106,7 @@ class WearBackgroundSessionService : Service(), LocationListener, SensorEventLis
     }
 
     private fun enterLinked() {
+        flushDwell(System.currentTimeMillis())
         endTrip()
         stopObd()
         if (gpsOn) { (getSystemService(Context.LOCATION_SERVICE) as LocationManager).removeUpdates(this); gpsOn = false }
@@ -118,6 +119,7 @@ class WearBackgroundSessionService : Service(), LocationListener, SensorEventLis
 
     override fun onDestroy() {
         main.removeCallbacksAndMessages(null)
+        flushDwell(System.currentTimeMillis())
         endTrip()
         stopObd()
         wrist?.stop()
@@ -139,6 +141,7 @@ class WearBackgroundSessionService : Service(), LocationListener, SensorEventLis
                 val lastFrame = LiveState.frame.value?.receivedAt ?: startedAt
                 if (LiveState.sessionEndedAt.value > startedAt || now - lastFrame > 120_000) { stopSelf(); return }
             }
+            if (now - lastDwellAt >= 30_000) { lastDwellAt = now; flushDwell(now) }
             // solo launch timeout: no 60 mph within 20 s of GO
             goAt?.let { g -> if (now - g > 20_000) { goAt = null; LiveState.launch.value = LiveState.launch.value.copy(phase = "result", reactionMs = reactionMs, at = now) } }
             main.postDelayed(this, 5000)
@@ -156,6 +159,16 @@ class WearBackgroundSessionService : Service(), LocationListener, SensorEventLis
         LiveState.recordThrow(t, ms, smooth)
         if (mode == MODE_LINKED) link.wristShift(t, ms, smooth)
         else file?.let { SoloTripStore.append(it, JSONObject().put("t", t).put("ws", ms).put("sm", smooth)) }
+    }
+
+    private var lastDwellAt = 0L
+    /** Shifter vs wheel time: totals on the watch, deltas to the phone (linked) or the solo trip file. */
+    private fun flushDwell(t: Long) {
+        val d = wrist?.takeDwell() ?: return
+        if (d.sum() == 0L) return
+        LiveState.wrist.value = LiveState.wrist.value.let { it.copy(shifterMs = it.shifterMs + d[0], wheelMs = it.wheelMs + d[1], otherMs = it.otherMs + d[2]) }
+        if (mode == MODE_LINKED) link.dwell(t, d)
+        else file?.let { SoloTripStore.append(it, JSONObject().put("t", t).put("dw", org.json.JSONArray(d.toList()))) }
     }
 
     private fun onRest(t: Long) {

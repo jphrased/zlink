@@ -12,7 +12,9 @@ export type UnifiedDebrief = {
   engineMetrics: { peakBoostPsi: number | null; maxOilF: number | null; maxCoolantF: number | null; maxIatF: number | null; warmUpMin: number | null } | null;
   driverKinematics: {
     totalShifts: number; avgShiftMs: number | null; fastest23Ms: number | null; avgSmoothness: number | null;
-    shifterRestWarnings: number; peakLaunchG: number | null; best060s: number | null; reactionMs: number | null;
+    shifterRestWarnings: number; peakLaunchG: number | null;
+    /** v0.8: right hand on the shifter vs the wheel while moving (needs a calibrated watch gate incl. WHEEL) */
+    handTime: HandTime | null; best060s: number | null; reactionMs: number | null;
     source: 'obd' | 'phone' | 'wrist' | 'mixed' | 'none';
   };
   biometricsAndBookmarks: {
@@ -20,6 +22,22 @@ export type UnifiedDebrief = {
     bookmarks: { t: number; snapshot: { kmh: number; rpm: number; gear: number | null; g: number; boostPsi: number; hr: number | null } }[];
   };
 };
+
+export type HandTime = { shifterSec: number; wheelSec: number; otherSec: number; shifterPct: number; wheelPct: number };
+
+/** A watch dwell message ({shifter, wheel, other} ms since the last one) as watch_events rows. */
+export function dwellEvents(t: number, m: { shifter?: unknown; wheel?: unknown; other?: unknown }): { t: number; kind: string; ms: number }[] {
+  const n = (x: unknown) => (typeof x === 'number' && isFinite(x) && x >= 0 ? x : 0);
+  return ([['dwellShifter', n(m.shifter)], ['dwellWheel', n(m.wheel)], ['dwellOther', n(m.other)]] as const).filter(([, ms]) => ms > 0).map(([kind, ms]) => ({ t, kind, ms }));
+}
+
+export function handTime(events: WatchEvent[]): HandTime | null {
+  const sum = (k: string) => events.filter((e) => e.kind === k).reduce((a, e) => a + (e.ms ?? 0), 0);
+  const s = sum('dwellShifter'), w = sum('dwellWheel'), o = sum('dwellOther');
+  const tot = s + w + o;
+  if (tot < 30000) return null;
+  return { shifterSec: Math.round(s / 1000), wheelSec: Math.round(w / 1000), otherSec: Math.round(o / 1000), shifterPct: Math.round((s / tot) * 100), wheelPct: Math.round((w / tot) * 100) };
+}
 
 const cToF = (c: number | null | undefined) => (c == null ? null : Math.round(c * 9 / 5 + 32));
 const kpaToPsi = (k: number) => Math.round(k * 0.145038 * 10) / 10;
@@ -73,6 +91,7 @@ export function mergeDebrief(
       fastest23Ms: fast23,
       avgSmoothness: smooth.length ? Math.round(smooth.reduce((a, b) => a + b, 0) / smooth.length) : null,
       shifterRestWarnings: events.filter((e) => e.kind === 'shifterRest').length,
+      handTime: handTime(events),
       peakLaunchG: peakLaunchG != null ? Math.round(peakLaunchG * 100) / 100 : null,
       best060s: best060 != null ? Math.round(best060 * 100) / 100 : null,
       reactionMs: launches.length ? Math.min(...launches.map((l) => l.ms ?? Infinity)) : null,

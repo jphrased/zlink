@@ -41,6 +41,9 @@ data class WatchUi(
     val calibStep: Int = -1,          // index into GateCalibration.STEPS, -1 = not calibrating
     val calibCapturing: Boolean = false,
     val calibNote: String? = null,
+    /** v0.8: how distinguishable the saved gate positions are (null = not calibrated) and a warning when too close. */
+    val calibConfidence: Int? = null,
+    val calibWarn: String? = null,
     val directObd: Boolean = false,
     val obdStatus: String? = null,
     val obdRpm: Double? = null,
@@ -167,7 +170,9 @@ class ZLinkWatchViewModel(app: Application) : AndroidViewModel(app) {
             calibNote = null
             if (calibStep >= GateCalibration.STEPS.size - 1) {
                 GateCalibration.save(HashMap(captured))
-                calibNote = "Saved ${captured.size} positions"
+                val c = WristKinematicsCore.calibrationConfidence(captured)
+                calibNote = "Saved ${captured.size} positions · confidence ${c.pct}%"
+                if (c.warn != null) HapticEngine.play(getApplication(), "soft")
                 stopCalibration(keepNote = true)
             } else calibStep++
             refresh()
@@ -245,6 +250,8 @@ class ZLinkWatchViewModel(app: Application) : AndroidViewModel(app) {
             calibStep = calibStep,
             calibCapturing = calibCapturing,
             calibNote = calibNote,
+            calibConfidence = GateCalibration.gates().takeIf { it.isNotEmpty() }?.let { WristKinematicsCore.calibrationConfidence(it).pct },
+            calibWarn = GateCalibration.gates().takeIf { it.isNotEmpty() }?.let { WristKinematicsCore.calibrationConfidence(it).warn },
             directObd = WatchPrefs.directObd(),
             obdStatus = LiveState.obdStatus.value,
             obdRpm = if (obdLive) LiveState.obdFrame.value?.first else null,

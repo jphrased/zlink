@@ -66,6 +66,9 @@ class RightWristKinematicsEngine(
         }
     }
 
+    /** Shifter / wheel / other ms since the last call (then reset). */
+    fun takeDwell(): LongArray = core.takeDwell()
+
     // ---- calibration capture (driven by the UI) ----
     fun beginCapture() { capture = mutableListOf() }
     fun endCapture(): FloatArray? {

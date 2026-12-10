@@ -106,4 +106,43 @@ class WristKinematicsTest {
         assertEquals(0, WristKinematicsCore.smoothness(400f))
         assertEquals(50, WristKinematicsCore.smoothness(230f))
     }
+
+    // ---- v0.8: dwell (shifter vs wheel) and calibration confidence ----
+    private fun gate(spacing: Double, wheelAt: Double = -90.0): Map<String, FloatArray> = mapOf(
+        "WHEEL" to quat(wheelAt), "R" to quat(-spacing), "1" to quat(0.0), "2" to quat(spacing * 0.5), "3" to quat(spacing * 1.5),
+        "4" to quat(spacing * 2.0), "5" to quat(spacing * 3.0), "6" to quat(spacing * 3.5),
+    )
+
+    @Test fun dwellSplitsShifterWheelAndOther() {
+        val r = Rig(gate(16.0))
+        r.calm(10_000, quat(-90.0))  // hand on the wheel
+        r.calm(4_000, quat(24.0))     // resting on the shifter (4th)
+        r.calm(2_000, quat(150.0))    // somewhere else (phone, mirror)
+        val d = r.core.takeDwell()
+        assertTrue("wheel ${d[1]}", d[1] in 9_800..10_100)
+        assertTrue("shifter ${d[0]}", d[0] in 3_900..4_100)
+        assertTrue("other ${d[2]}", d[2] in 1_900..2_100)
+        assertEquals(0L, r.core.takeDwell().sum()) // reset after take
+    }
+
+    @Test fun dwellNotCountedParkedOrUncalibrated() {
+        val parked = Rig(gate(16.0), speed = 0.0); parked.calm(5_000, quat(-90.0))
+        assertEquals(0L, parked.core.takeDwell().sum())
+        val noWheel = Rig(gate(16.0).filterKeys { it != "WHEEL" }); noWheel.calm(5_000, quat(0.0))
+        assertEquals(0L, noWheel.core.takeDwell().sum())
+    }
+
+    @Test fun calibrationConfidenceWarnsWhenNeighboursAreTooClose() {
+        val good = WristKinematicsCore.calibrationConfidence(gate(30.0))
+        assertEquals(100, good.pct)
+        assertNull(good.warn)
+        val tight = WristKinematicsCore.calibrationConfidence(gate(10.0)) // 1–2 only 5° apart
+        assertTrue("pct ${tight.pct}", tight.pct < 20)
+        assertNotNull(tight.warn)
+        assertTrue(tight.warn!!, tight.warn!!.contains("1st and 2nd"))
+        val wheelClose = WristKinematicsCore.calibrationConfidence(gate(30.0, wheelAt = -30.0)) // wheel 30° from 1st/R
+        assertEquals("WHEEL", wheelClose.a)
+        assertTrue("pct ${wheelClose.pct}", wheelClose.pct < 60)
+        assertEquals(0, WristKinematicsCore.calibrationConfidence(emptyMap()).pct)
+    }
 }

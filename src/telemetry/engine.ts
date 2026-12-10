@@ -38,6 +38,7 @@ import { importSoloTrips } from '../wear/soloImport';
 import { onCarBt, onSoloTrip, onWatchEvent, sendToWatch, sendWake, setPhoneTopology, watchLastHeard } from '../wear/watchBridge';
 import * as Haptics from 'expo-haptics';
 import { buildDebriefInput, debriefTrip, spokenRecap } from '../ai/raceEngineer';
+import { dwellEvents } from '../ai/debriefMerger';
 import * as Speech from 'expo-speech';
 
 export type Status = 'idle' | 'connecting' | 'live' | 'error';
@@ -806,6 +807,7 @@ onWatchEvent((path, m) => {
   if (path === '/zlink/launch_arm') { engine.armLaunch(); return; }
   if (path === '/zlink/wrist_shift') { engine.wristThrow(Date.now()); if (id != null) addWatchEvent(id, t, 'wristShift', m.ms ?? null, m.smooth ?? null).catch(() => undefined); }
   if (path === '/zlink/habit' && m.kind === 'shifterRest' && id != null) addWatchEvent(id, t, 'shifterRest').catch(() => undefined);
+  if (path === '/zlink/habit' && m.kind === 'dwell' && id != null) for (const e of dwellEvents(t, m)) addWatchEvent(id, e.t, e.kind, e.ms).catch(() => undefined);
 });
 // watch-only trips recorded while the phone was away
 onSoloTrip(() => { importSoloTrips().catch(() => undefined); });

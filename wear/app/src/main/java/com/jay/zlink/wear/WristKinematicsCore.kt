@@ -15,6 +15,10 @@ import kotlin.math.sqrt
  *    With a calibrated gate, a throw only counts if the hand ends within 25° of a gear position.
  *  - Shifter rest: hand within 20° of a gear position for > 10 s above 40 km/h with no throw → nudge
  *    (30 s cooldown).
+ *  - Dwell (v0.8): while moving (> 5 km/h) with a calibrated WHEEL, time is split into shifter (hand within
+ *    25° of a gear and nearer a gear than the wheel), wheel (within 25° of WHEEL and nearer it), or other.
+ *  - Calibration confidence (v0.8): how far apart neighbouring gate positions are. Wrist orientation
+ *    changes only a little between gears, so positions captured too close together can't be told apart.
  */
 class WristKinematicsCore(
     private val gates: () -> Map<String, FloatArray>,
@@ -36,6 +40,10 @@ class WristKinematicsCore(
     private var lastThrowAt = 0L
     private var inZoneSince: Long? = null
     private var lastRestAt = 0L
+    private var lastStepT = 0L
+    var shifterMs = 0L; private set
+    var wheelMs = 0L; private set
+    var otherMs = 0L; private set
 
     fun gyro(mag: Float) { gyroMag = mag }
     fun orientation(q: FloatArray) { System.arraycopy(q, 0, quat, 0, 4); haveQuat = true }
@@ -52,6 +60,17 @@ class WristKinematicsCore(
     }
 
     private fun step(t: Long) {
+        // dwell: shifter vs wheel time while driving
+        val dt = if (lastStepT in 1 until t) min(t - lastStepT, 200L) else 0L
+        lastStepT = t
+        if (dt > 0 && haveQuat && speedKmh() > 5) {
+            when (zone(gates(), quat)) {
+                Zone.SHIFTER -> shifterMs += dt
+                Zone.WHEEL -> wheelMs += dt
+                Zone.OTHER -> otherMs += dt
+                null -> Unit
+            }
+        }
         val calm = gyroMag < CALM_GYRO && accMag < CALM_ACC
         val active = gyroMag > ACTIVE_GYRO || accMag > ACTIVE_ACC
         if (!moving) {
@@ -88,7 +107,54 @@ class WristKinematicsCore(
         return g.values.any { angleDeg(it, quat) < GATE_DEG }
     }
 
+    /** Shifter / wheel / other totals since the last call, then reset (sent to the phone every 30 s). */
+    fun takeDwell(): LongArray { val r = longArrayOf(shifterMs, wheelMs, otherMs); shifterMs = 0; wheelMs = 0; otherMs = 0; return r }
+
+    enum class Zone { SHIFTER, WHEEL, OTHER }
+
+    /** Calibration confidence: 0–100 %, the closest neighbouring pair and its angle (null pair = not enough positions). */
+    data class Confidence(val pct: Int, val a: String?, val b: String?, val deg: Double, val warn: String?)
+
     companion object {
+        /** Gate positions next to each other on the 6MT H-pattern (R is beside 1), plus the wheel vs every gear. */
+        val NEIGHBOURS = listOf("1" to "2", "3" to "4", "5" to "6", "1" to "3", "3" to "5", "2" to "4", "4" to "6", "R" to "1", "R" to "2")
+        const val NEAR_DEG = 4.0   // closer than this: indistinguishable
+        const val CLEAR_DEG = 14.0 // this far apart or more: 100 %
+        const val WHEEL_MIN_DEG = 25.0 // wheel must sit outside the gear zone…
+        const val WHEEL_CLEAR_DEG = 45.0 // …and this far for 100 %
+
+        /** Which zone an orientation is in (null when WHEEL isn't calibrated). */
+        fun zone(g: Map<String, FloatArray>, q: FloatArray): Zone? {
+            val wheel = g["WHEEL"] ?: return null
+            val gears = g.filterKeys { it != "WHEEL" }.values
+            if (gears.isEmpty()) return null
+            val dw = angleDeg(wheel, q)
+            val dg = gears.minOf { angleDeg(it, q) }
+            return when {
+                dg < GATE_DEG && dg < dw -> Zone.SHIFTER
+                dw < GATE_DEG && dw <= dg -> Zone.WHEEL
+                else -> Zone.OTHER
+            }
+        }
+
+        fun calibrationConfidence(g: Map<String, FloatArray>): Confidence {
+            val pairs = NEIGHBOURS.mapNotNull { (a, b) -> val qa = g[a]; val qb = g[b]; if (qa != null && qb != null) Triple(a, b, angleDeg(qa, qb)) else null }
+            if (pairs.isEmpty()) return Confidence(0, null, null, 0.0, "Not enough gate positions saved")
+            val worst = pairs.minByOrNull { it.third }!!
+            var pct = (((worst.third - NEAR_DEG) / (CLEAR_DEG - NEAR_DEG)).coerceIn(0.0, 1.0) * 100).toInt()
+            var a = worst.first; var b = worst.second; var deg = worst.third
+            g["WHEEL"]?.let { w ->
+                val near = g.filterKeys { it != "WHEEL" }.map { (k, q) -> k to angleDeg(w, q) }.minByOrNull { it.second }
+                if (near != null) {
+                    val wp = (((near.second - WHEEL_MIN_DEG) / (WHEEL_CLEAR_DEG - WHEEL_MIN_DEG)).coerceIn(0.0, 1.0) * 100).toInt()
+                    if (wp < pct) { pct = wp; a = "WHEEL"; b = near.first; deg = near.second }
+                }
+            }
+            val nm = { k: String -> if (k == "WHEEL") "wheel" else if (k == "R") "R" else "${k}${when (k) { "1" -> "st"; "2" -> "nd"; "3" -> "rd"; else -> "th" }}" }
+            val warn = if (pct >= 60) null else "${nm(a)} and ${nm(b)} are only ${deg.toInt()}° apart. Redo with your hand fully in each spot."
+            return Confidence(pct, a, b, deg, warn)
+        }
+
         const val CALM_GYRO = 0.6f
         const val CALM_ACC = 1.0f
         const val ACTIVE_GYRO = 1.5f

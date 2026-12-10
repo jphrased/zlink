@@ -3,12 +3,13 @@
  * heart rate, bookmarks and 0–60 runs recorded by the watch while the phone was out of range.
  * G-forces are estimated from GPS (dv/dt and speed × turn rate); there is no engine data.
  */
+import { dwellEvents } from '../ai/debriefMerger';
 import type { Sample } from '../telemetry/types';
 import { intensityOf } from '../telemetry/types';
 import { addBookmark, addWatchEvent, appendBiometrics, appendSamples, createTrip, finishTrip } from '../db/trips';
 import { finishSoloTrip, readSoloTrip, soloInbox } from './watchBridge';
 
-type Line = { t: number; lat?: number; lon?: number; alt?: number; kph?: number; brg?: number; hr?: number; bm?: 1; run?: string; sec?: number; end?: number; meta?: 1; ws?: number; sm?: number; rest?: 1; rx?: number; rpm?: number };
+type Line = { t: number; lat?: number; lon?: number; alt?: number; kph?: number; brg?: number; hr?: number; bm?: 1; run?: string; sec?: number; end?: number; meta?: 1; ws?: number; sm?: number; rest?: 1; dw?: number[]; rx?: number; rpm?: number };
 
 let busy = false;
 export async function importSoloTrips(): Promise<number> {
@@ -57,6 +58,7 @@ async function importOne(text: string): Promise<boolean> {
   // right-wrist kinematics recorded on the watch: shift throws, shifter-rest nudges, launches
   for (const w of lines.filter((x) => x.ws != null)) await addWatchEvent(id, w.t, 'wristShift', w.ws!, w.sm ?? null);
   for (const r of lines.filter((x) => x.rest)) await addWatchEvent(id, r.t, 'shifterRest');
+  for (const d of lines.filter((x) => Array.isArray(x.dw))) for (const e of dwellEvents(d.t, { shifter: d.dw![0], wheel: d.dw![1], other: d.dw![2] })) await addWatchEvent(id, e.t, e.kind, e.ms);
   for (const r of lines.filter((x) => x.run === '0-60')) await addWatchEvent(id, r.t, 'launch', r.rx ?? null, r.sec ?? null);
   await finishTrip(id, lines.find((x) => x.end)?.end ?? samples[samples.length - 1].t, 'watch');
   return true;

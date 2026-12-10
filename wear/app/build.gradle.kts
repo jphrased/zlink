@@ -17,8 +17,8 @@ android {
         applicationId = "com.jay.zlink"
         minSdk = 30 // Wear OS 3+ (Galaxy Watch4 and newer)
         targetSdk = 34
-        versionCode = 8
-        versionName = "0.5.0"
+        versionCode = 9
+        versionName = "0.6.0"
     }
 
     signingConfigs {

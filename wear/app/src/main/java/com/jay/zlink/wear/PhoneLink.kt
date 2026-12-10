@@ -81,6 +81,8 @@ class PhoneLink(private val context: Context) {
 
     fun wristShift(t: Long, ms: Long, smooth: Int) = send("/zlink/wrist_shift", JSONObject().put("t", t).put("ms", ms).put("smooth", smooth))
     fun habit(kind: String, t: Long) = send("/zlink/habit", JSONObject().put("kind", kind).put("t", t))
+    /** v0.8: shifter / wheel / other hand time since the last send (ms), on the habit path. */
+    fun dwell(t: Long, d: LongArray) = send("/zlink/habit", JSONObject().put("kind", "dwell").put("t", t).put("shifter", d[0]).put("wheel", d[1]).put("other", d[2]))
 
     private fun readShift(item: com.google.android.gms.wearable.DataItem) {
         val m = DataMapItem.fromDataItem(item).dataMap.getString("mode") ?: return
