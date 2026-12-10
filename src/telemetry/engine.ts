@@ -19,16 +19,23 @@ import { filterDtcs, OpcEvent, OpcWatchdog } from './virtualDyno';
 import { CueEdges } from './cues';
 import { cooldownPrompt, currentHr, getWatchShiftMode, initWatch, initWatchHub, onWatchBookmark, onWatchMessage, sendFrame, setHrTrip, setWatchSession, startHeartRate, watchBuzz } from '../wear/watchBridge';
 import { WatchAlerts, WatchShiftCues } from '../wear/watchCoach';
+import { GearTracker } from './gearRatio';
+import { BaroGrade, estimateGear, StandaloneShiftDetector } from './standalone';
+import { askNotifications, carConnected, consumeAutoStart, soundLevel, startSoundMeter, stopSoundMeter } from './phoneNative';
+import { Barometer } from 'expo-sensors';
 import { phoneTopology, Topology } from './topology';
 import { importSoloTrips } from '../wear/soloImport';
-import { onSoloTrip, setPhoneTopology, watchLastHeard } from '../wear/watchBridge';
+import { onCarBt, onSoloTrip, sendWake, setPhoneTopology, watchLastHeard } from '../wear/watchBridge';
 import * as Haptics from 'expo-haptics';
 import { buildDebriefInput, debriefTrip, spokenRecap } from '../ai/raceEngineer';
 import * as Speech from 'expo-speech';
 
 export type Status = 'idle' | 'connecting' | 'live' | 'error';
 export type Peaks = Record<string, number>;
-export type ConnectKind = 'sim' | { ble: string } | { classic: string };
+export type ConnectKind = 'sim' | 'phone' | { ble: string } | { classic: string };
+
+/** Phone-only (no OBD-II) live numbers. */
+export type PhoneState = { gear: number | null; shifts: number; lastShiftMs: number | null; avgShiftMs: number | null; gradePct: number | null; gainM: number; db: number | null; dbPeak: number | null; best060: number | null; last060: number | null; best600: number | null };
 
 export type EngineState = {
   status: Status;
@@ -59,6 +66,8 @@ export type EngineState = {
   opc: OpcEvent | null; // last OPC watchdog event this session
   warmupSec: number | null; // seconds until oil is warm (null = unknown, 0 = warm)
   cooldownSec: number; // recommended idle before shut-off
+  phone: PhoneState | null; // phone-only session (no OBD-II)
+  neutral: boolean; // OBD: ratio matches no gear above 5 mph for > 150 ms (clutch in / neutral)
   hr: number | null; // driver heart rate from the watch
   // v0.6
   coach: CoachOut; // shift coach target / state
@@ -70,7 +79,7 @@ const initial: EngineState = {
   history: [], dtcs: null, peaks: {}, hz: 0, runs: [], drag: { status: 'idle', elapsed: 0, distM: 0 }, imuLearned: 0, adapter: '',
   reconnecting: false, dropouts: 0, shiftHud: { upshift: false, revMatch: null, smode: null, last: null }, shifts: [],
   knock: { retard: 0, estimated: true }, ic: null, taper: 0,
-  soak: null, opc: null, warmupSec: null, cooldownSec: 0, hr: null,
+  soak: null, opc: null, warmupSec: null, cooldownSec: 0, hr: null, phone: null, neutral: false,
   coach: { cue: null, target: null, active: false, learned: false }, weather: null,
 };
 
@@ -96,6 +105,12 @@ class TelemetryEngine {
   private wShift = new WatchShiftCues();
   private wAlerts = new WatchAlerts();
   private peakBoost = 0;
+  private gearT = new GearTracker();
+  private shiftDet = new StandaloneShiftDetector();
+  private baro = new BaroGrade();
+  private baroSub: { remove(): void } | null = null;
+  private phoneTimer: ReturnType<typeof setInterval> | null = null;
+  private stillSince: number | null = null;
   private weatherFor: number | null = null; // trip id waiting for a GPS fix to fetch weather
   private stopHr: (() => void) | null = null;
   private running = false;
@@ -127,7 +142,10 @@ class TelemetryEngine {
   setSimDrag(on: boolean) { if (this.sim) this.sim.dragDemo = on; }
 
   async connect(kind: ConnectKind) {
+    // phone-only session running and an adapter shows up: upgrade in place, same trip
+    if (this.kind === 'phone' && this.running && kind !== 'phone' && kind !== 'sim') return this.upgradeFromPhone(kind);
     await this.disconnect();
+    if (kind === 'phone') return this.startPhone();
     await recoverOpenTrips().catch(() => undefined);
     this.set({ ...initial, status: 'connecting', message: 'Connecting to adapter…' });
     this.kind = kind;
@@ -140,6 +158,7 @@ class TelemetryEngine {
         transport = simTransport(this.sim);
       } else {
         transport = 'ble' in kind ? await connectBle(kind.ble) : await connectClassic(kind.classic);
+        setSettings({ lastAdapter: kind });
         await this.imu.start().catch(() => undefined);
         await this.gps.start((f) => (this.fix = f)).catch(() => undefined);
       }
@@ -179,6 +198,11 @@ class TelemetryEngine {
     this.imu.stop();
     this.stopHr?.(); this.stopHr = null;
     setWatchSession(false);
+    if (this.phoneTimer) clearInterval(this.phoneTimer);
+    this.phoneTimer = null;
+    this.baroSub?.remove(); this.baroSub = null;
+    this.imu.onLon = null;
+    stopSoundMeter();
     this.gps.stop();
     await this.elm?.close().catch(() => undefined);
     this.elm = null;
@@ -189,6 +213,9 @@ class TelemetryEngine {
     this.shiftT = new ShiftTracker();
     this.knockG = new KnockGuard();
     this.boostW = new BoostWatch();
+    this.gearT = new GearTracker();
+    this.shiftDet = new StandaloneShiftDetector();
+    this.baro = new BaroGrade();
     deactivateKeepAwake('zlink');
     if (reset) this.set({ ...initial });
   }
@@ -261,7 +288,7 @@ class TelemetryEngine {
   /** Re-open the same adapter and resume without re-discovery. Retries with backoff for about a minute. */
   private async reconnect(): Promise<boolean> {
     const kind = this.kind, prev = this.elm;
-    if (!kind || kind === 'sim' || !prev) return false;
+    if (!kind || kind === 'sim' || kind === 'phone' || !prev) return false;
     this.set({ reconnecting: true, message: 'Reconnecting…' });
     await prev.close().catch(() => undefined);
     for (let i = 0; i < 25 && this.running; i++) {
@@ -295,13 +322,19 @@ class TelemetryEngine {
       ({ gLat, gLon, lat, lon, alt, heading } = this.sim.st);
     } else {
       this.imu.teach(this.gLonObd, speed);
+      this.imu.autoZero(speed, t);
       if (this.imu.learned > 0.5) { gLat = this.imu.gLat; gLon = this.imu.gLon; }
       else { gLon = this.gLonObd; gLat = ((speed / 3.6) * this.imu.yawRate) / 9.81; }
       if (settings().flipLateral) gLat = -gLat;
       if (this.fix) ({ lat, lon, alt, heading } = this.fix);
     }
     const gTot = Math.hypot(gLat, gLon);
-    const s: Sample = { t, lat, lon, alt, heading, speed, rpm, throttle, boost, gear: gearFrom(rpm, speed), gLat, gLon, gTot, intensity: 0, v: { ...v } };
+    const phoneOnly = this.kind === 'phone';
+    let gear: number | null;
+    if (phoneOnly) gear = this.shiftDet.gear ?? estimateGear(speed, settings().tireCircM);
+    else if (settings().transmission === 'MT') { const g = this.gearT.feed(rpm, speed, settings().tireCircM, t); gear = g.gear; if (g.neutral !== this.state.neutral) this.set({ neutral: g.neutral }, false); }
+    else gear = gearFrom(rpm, speed);
+    const s: Sample = { t, lat, lon, alt, heading, speed, rpm, throttle, boost, gear, gLat, gLon, gTot, intensity: 0, v: { ...v } };
     s.intensity = intensityOf(s);
 
     // Derived channels (recorded with the trip so playback and summaries can use them)
@@ -329,7 +362,7 @@ class TelemetryEngine {
       knock: knock >= 2, oilPressure: !!opc && opc.kind !== 'lag', heatSoak: !!soak && soak.pullsLeft === 0 && soak.delta > 15,
       reconnect: this.state.reconnecting,
     }, t);
-    if (set.watch) this.feedWatch(s, v, coach.target, knock, slip, set);
+    this.feedWatch(s, v, coach.target, knock, slip, set);
     const slowTick = Math.floor(t / 1000) !== Math.floor((this.lastSlowTick ?? 0) / 1000);
     if (slowTick) this.lastSlowTick = t;
 
@@ -340,6 +373,14 @@ class TelemetryEngine {
       if (val != null && (peaks[k] == null || val > peaks[k])) peaks[k] = val;
     }
     const newRuns = this.runs.feed(s);
+    for (const r of newRuns) {
+      const imp = set.units === 'imperial';
+      if (r.kind === '0-60 mph') this.callout(`0 to 60: ${r.seconds.toFixed(1)} seconds`);
+      if (r.kind === '60-0 mph') this.callout(`60 to 0: ${imp ? Math.round(r.distM * 3.281) + ' feet' : Math.round(r.distM) + ' metres'}`);
+      const p = this.state.phone;
+      if (p && r.kind === '0-60 mph') this.set({ phone: { ...p, last060: r.seconds, best060: Math.min(r.seconds, p.best060 ?? r.seconds) } }, false);
+      if (p && r.kind === '60-0 mph') this.set({ phone: { ...p, best600: Math.min(r.distM, p.best600 ?? r.distM) } }, false);
+    }
     this.hist.push(s);
     while (this.hist.length && t - this.hist[0].t > 60000) this.hist.shift();
     this.set({
@@ -365,7 +406,8 @@ class TelemetryEngine {
 
   private async record(s: Sample) {
     const set = settings();
-    if (!this.state.recording && set.autoRecord && !this.manualStop && s.rpm > 400) await this.startTrip();
+    const phoneOnly = this.kind === 'phone';
+    if (!this.state.recording && set.autoRecord && !this.manualStop && (phoneOnly ? s.speed > 15 : s.rpm > 400)) await this.startTrip();
     if (!this.state.recording || this.state.tripId == null) return;
     this.buffer.push(s);
     if (s.t - this.lastFlush > 2000) {
@@ -373,6 +415,12 @@ class TelemetryEngine {
       const batch = this.buffer;
       this.buffer = [];
       appendSamples(this.state.tripId, batch).catch(() => undefined);
+    }
+    if (phoneOnly) {
+      // no engine data: parked 5 minutes ends the trip (car Bluetooth disconnect ends it sooner)
+      if (s.speed < 1) this.stillSince ??= s.t; else this.stillSince = null;
+      if (this.stillSince && s.t - this.stillSince > 300000) await this.stopTrip();
+      return;
     }
     if (s.rpm < 1) this.zeroRpmSince ??= s.t;
     else this.zeroRpmSince = null;
@@ -423,6 +471,8 @@ class TelemetryEngine {
     const f = { t: s.t, rpm: s.rpm, kph: s.speed, throttle: s.throttle, boostKpa: s.boost, gear: s.gear, oilC: v.oil ?? null, coolC: v.coolant ?? null, iatC: v.iat ?? null, knockDeg: knock, slipPct: slip };
     const sh = this.wShift.feed(f, mode);
     const al = this.wAlerts.feed(f);
+    if (al.cues.includes('warmup')) this.callout('Oil temp ready');
+    if (!set.watch) return;
     // safety first: knock/heat beat a shift cue in the same frame
     const kinds = [...al.cues, ...sh.cues];
     if (kinds.length) watchBuzz(kinds[0]);
@@ -433,6 +483,8 @@ class TelemetryEngine {
       target: sh.target ?? coachTarget, pre: sh.pre, eff: sh.eff, mode, drive: set.driveMode, push: Math.round(s.intensity * 100), imp: set.units === 'imperial', topo: this.topology(s.t),
     }, s.t);
   }
+
+  get connectKind() { return this.kind; }
 
   /** Current hardware topology (phone view). */
   topology(now = Date.now()): Topology {
@@ -446,6 +498,96 @@ class TelemetryEngine {
     if (id == null) return;
     addBookmark(id, t).catch(() => undefined);
     if (settings().haptics) Haptics.selectionAsync().catch(() => undefined);
+    this.callout('Bookmark saved');
+  }
+
+  /** Spoken callouts over car Bluetooth / speaker: always, or only while no watch is linked. */
+  callout(text: string) {
+    const c = settings().voiceCallouts;
+    if (c === 'off') return;
+    if (c === 'noWatch') { const h = watchLastHeard(); if (h != null && Date.now() - h < 30000) return; }
+    Speech.speak(text, { rate: 1.05 });
+  }
+
+  /** Phone-only session: GPS + 100 Hz IMU + barometer (+ optional cabin sound level). No adapter needed. */
+  private async startPhone() {
+    this.kind = 'phone';
+    this.set({ ...initial, status: 'connecting', message: 'Starting phone sensors…' });
+    await this.imu.start().catch(() => undefined);
+    await this.gps.start((f) => (this.fix = f)).catch(() => undefined);
+    askNotifications();
+    this.imu.onLon = (g, t) => {
+      const shift = this.shiftDet.feed(g, t, this.fix?.speed ?? 0, settings().tireCircM);
+      if (shift) this.onPhoneShift(shift.ms);
+    };
+    try {
+      if (await Barometer.isAvailableAsync()) {
+        Barometer.setUpdateInterval(500);
+        this.baroSub = Barometer.addListener((b) => {
+          const v = this.fix?.speed ?? 0;
+          this.baro.feed(b.pressure, (v / 3.6) * 0.5);
+        });
+      }
+    } catch {}
+    if (settings().cabinDb) await startSoundMeter().catch(() => false);
+    this.set({ status: 'live', source: 'Phone sensors', supported: [], message: 'Phone only (no OBD-II)', adapter: '', phone: { gear: null, shifts: 0, lastShiftMs: null, avgShiftMs: null, gradePct: null, gainM: 0, db: null, dbPeak: null, best060: null, last060: null, best600: null } });
+    activateKeepAwakeAsync('zlink').catch(() => undefined);
+    this.wShift = new WatchShiftCues(); this.wAlerts = new WatchAlerts(); this.peakBoost = 0;
+    if (await initWatch()) { this.stopHr?.(); this.stopHr = startHeartRate(); }
+    setWatchSession(true);
+    sendWake();
+    this.running = true;
+    this.phoneTimer = setInterval(() => this.phoneTick(), 50);
+  }
+
+  private shiftMsSum = 0;
+  private onPhoneShift(ms: number) {
+    const p = this.state.phone; if (!p) return;
+    this.shiftMsSum += ms;
+    const n = p.shifts + 1;
+    this.set({ phone: { ...p, shifts: n, lastShiftMs: Math.round(ms), avgShiftMs: Math.round(this.shiftMsSum / n), gear: this.shiftDet.gear } }, false);
+  }
+
+  private phoneTick() {
+    if (!this.running || this.kind !== 'phone') return;
+    const now = Date.now();
+    const f = this.fix;
+    const fresh = f && now - f.t < 3000;
+    this.values.speed = fresh && f!.speed != null ? f!.speed : 0;
+    const db = soundLevel();
+    if (db != null) this.values.cabinDb = Math.round(db);
+    if (this.baro.gradePct != null) this.values.grade = this.baro.gradePct;
+    if (this.baro.altM != null) this.values.baroAlt = this.baro.altM;
+    this.emit(now);
+    if (Math.floor(now / 1000) !== Math.floor((now - 50) / 1000)) {
+      const p = this.state.phone;
+      if (p) this.set({ phone: { ...p, gear: this.state.sample?.gear ?? null, gradePct: this.baro.gradePct, gainM: Math.round(this.baro.gainM), db: db != null ? Math.round(db) : null, dbPeak: db != null ? Math.max(p.dbPeak ?? 0, Math.round(db)) : p.dbPeak } }, false);
+    }
+  }
+
+  /** OBD adapter connected during a phone-only session: switch to full telemetry without ending the trip. */
+  private async upgradeFromPhone(kind: Exclude<ConnectKind, 'phone' | 'sim'>) {
+    let elm: Elm327;
+    let transport: Transport;
+    try {
+      transport = 'ble' in kind ? await connectBle(kind.ble) : await connectClassic(kind.classic);
+      elm = new Elm327(transport);
+      await elm.init();
+      if (!elm.supportedDefs().length) throw new Error('no PIDs');
+    } catch (e: any) {
+      this.set({ message: `Adapter not reachable, staying phone-only (${e?.message ?? e})` });
+      return false;
+    }
+    if (this.phoneTimer) clearInterval(this.phoneTimer);
+    this.phoneTimer = null;
+    this.imu.onLon = null;
+    this.kind = kind;
+    this.elm = elm;
+    setSettings({ lastAdapter: kind });
+    const supported = elm.supportedDefs();
+    this.set({ status: 'live', source: transport.name, supported, phone: null, message: `Protocol ${elm.protocol}`, adapter: `${elm.isStn ? 'STN' : 'ELM327'}${elm.batch > 1 ? `, ${elm.batch}-PID batching` : ''}` });
+    this.loop();
+    return true;
   }
 
   resetPeaks() { this.set({ peaks: {} }); }
@@ -466,5 +608,35 @@ onWatchBookmark((t) => engine.bookmark(t));
 onWatchMessage(() => { if (!settings().watch && settings().linkMode === 'auto') setSettings({ watch: true }); });
 // watch-only trips recorded while the phone was away
 onSoloTrip(() => { importSoloTrips().catch(() => undefined); });
+// Zero-touch trips: the car's Bluetooth connects → phone-only session (upgrades to OBD-II if the
+// last adapter answers); disconnects → the trip is saved 90 s later unless the car comes back.
+let carStop: ReturnType<typeof setTimeout> | null = null;
+let upgradeTimer: ReturnType<typeof setInterval> | null = null;
+async function startForCar() {
+  const set = settings();
+  if (set.linkMode !== 'auto' || !set.carAutoStart || engine.state.status === 'live' || engine.state.status === 'connecting') return;
+  await engine.connect('phone');
+  const tryAdapter = () => {
+    const a = settings().lastAdapter;
+    if (!a || engine.connectKind !== 'phone') { if (upgradeTimer) clearInterval(upgradeTimer); upgradeTimer = null; return; }
+    engine.connect(a).catch(() => undefined);
+  };
+  tryAdapter();
+  let tries = 0;
+  if (upgradeTimer) clearInterval(upgradeTimer);
+  upgradeTimer = setInterval(() => { if (++tries > 10) { clearInterval(upgradeTimer!); upgradeTimer = null; return; } tryAdapter(); }, 60000);
+}
+onCarBt((connected) => {
+  if (connected) { if (carStop) clearTimeout(carStop); carStop = null; startForCar().catch(() => undefined); return; }
+  if (carStop) clearTimeout(carStop);
+  carStop = setTimeout(async () => {
+    carStop = null;
+    if (carConnected()) return;
+    if (engine.state.recording) await engine.stopTrip();
+    if (engine.connectKind === 'phone') await engine.disconnect();
+  }, 90000);
+});
+setTimeout(() => { if (consumeAutoStart() === 'car' || carConnected()) startForCar().catch(() => undefined); }, 1500);
+
 // keep the native handshake reply current
 setInterval(() => setPhoneTopology(engine.topology()), 2000);

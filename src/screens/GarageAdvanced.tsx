@@ -7,6 +7,7 @@ import { getApiKey, setApiKey } from '../ai/claude';
 import { addMod, deleteMod, listMods, loadHabits, ModEntry } from '../db/trips';
 import { engine } from '../telemetry/engine';
 import { TOPOLOGY_LABEL } from '../telemetry/topology';
+import { bondedDevices, canAutoOpen, carDevice, openAutoOpenSettings, setCarDevice, startSoundMeter, stopSoundMeter } from '../telemetry/phoneNative';
 import { getWatchShiftMode, initWatch, onWatchMessage, onWatchShiftMode, setWatchShiftMode, testWatch, WATCH_MODES, WatchShiftMode, watchStatus, WatchStatus, watchAvailable, watchLastHeard } from '../wear/watchBridge';
 
 /** Garage → Advanced: PID verification flags, vehicle setup, cues, watch. */
@@ -78,6 +79,8 @@ export function AdvancedSection() {
         <Text style={g.hint}>Sends the trip's start location, rounded to about 1 km, to open-meteo.com once per trip. Nothing else leaves the phone. Used for humidity-corrected density altitude, dyno correction, heat-soak context and wet/cold grip notes.</Text>
       </View>
 
+      <CarSection />
+
       <SectionTitle>CUES & WATCH</SectionTitle>
       <View style={g.card}>
         <Row label="Phone vibration for shift, rev-match and critical alerts">
@@ -114,6 +117,40 @@ export function AdvancedSection() {
         )}
         {set.watch && watchMsg && <Text style={[g.hint, { color: watchOk ? C.text : C.hot }]}>{watchMsg}</Text>}
         <Text style={g.hint}>Needs the ZLink watch app (ZLink-Wear.apk) installed on the watch. Opening ZLink on the watch turns this on by itself. The test plays the selected mode's shift buzz on your wrist.</Text>
+      </View>
+    </>
+  );
+}
+
+/** Garage → Car: zero-touch trips from the head unit's Bluetooth, callouts, cabin sound. */
+function CarSection() {
+  const set = useSettings();
+  const g = useS();
+  const [car, setCar] = useState(carDevice());
+  const [list, setList] = useState<{ name: string; address: string }[] | null>(null);
+  const [autoOpen, setAutoOpen] = useState(canAutoOpen());
+  return (
+    <>
+      <SectionTitle>CAR BLUETOOTH & PHONE-ONLY</SectionTitle>
+      <View style={g.card}>
+        <Row label="Start a phone-only session when the car's Bluetooth connects">
+          <Switch value={set.carAutoStart} onValueChange={(x) => setSettings({ carAutoStart: x })} trackColor={{ true: C.accent }} />
+        </Row>
+        <Text style={g.hint}>Car: {car.name ?? (car.address ? car.address : 'any device named NISSAN or MY-CAR')}. Records GPS, G-force, shifts, 0-60 and grade with no adapter, and upgrades to OBD-II when your last adapter answers. Saved 90 s after the car disconnects.</Text>
+        <Button small kind="ghost" title={list ? 'HIDE DEVICES' : 'PICK YOUR CAR'} onPress={() => setList(list ? null : bondedDevices())} style={{ marginTop: 6 }} />
+        {list?.map((d) => (
+          <Button key={d.address} small kind={car.address === d.address ? 'primary' : 'ghost'} title={d.name} onPress={() => { setCarDevice(d.name, d.address); setCar({ name: d.name, address: d.address }); setList(null); }} style={{ marginTop: 4 }} />
+        ))}
+        {list && list.length === 0 && <Text style={g.hint}>No paired devices visible (allow Nearby devices for ZLink).</Text>}
+        <Button small kind="ghost" title={autoOpen ? 'ZLINK CAN OPEN ITSELF ✓' : 'LET ZLINK OPEN ITSELF'} onPress={() => { openAutoOpenSettings(); setTimeout(() => setAutoOpen(canAutoOpen()), 4000); }} style={{ marginTop: 6 }} />
+        <Text style={g.hint}>{autoOpen ? 'ZLink opens when the car connects.' : 'Android blocks apps from opening in the background. Without "Display over other apps" you get a notification to tap instead.'}</Text>
+
+        <Text style={[g.hint, { color: C.text, marginTop: 10 }]}>Voice callouts (oil ready, 0-60, bookmark)</Text>
+        <Chips value={set.voiceCallouts} options={[{ key: 'off', label: 'Off' }, { key: 'noWatch', label: 'When no watch' }, { key: 'always', label: 'Always' }]} onChange={(x) => setSettings({ voiceCallouts: x })} />
+        <Row label="Cabin sound level (mic level only, nothing recorded)">
+          <Switch value={set.cabinDb} onValueChange={async (x) => { if (x) { const ok = await startSoundMeter(); setSettings({ cabinDb: ok }); stopSoundMeter(); } else setSettings({ cabinDb: false }); }} trackColor={{ true: C.accent }} />
+        </Row>
+        <Text style={g.hint}>Approximate, unweighted dB for spotting exhaust and spool peaks next to your G and boost. Each 50 ms of audio is reduced to one number in memory and discarded.</Text>
       </View>
     </>
   );

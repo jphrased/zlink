@@ -5,7 +5,7 @@
  */
 const G = 9.81;
 // 6-speed manual, from Nissan's published US spec sheet
-export const MT_RATIOS = [3.795, 2.325, 1.625, 1.272, 1.0, 0.795];
+export const MT_RATIOS = [3.794, 2.324, 1.624, 1.271, 1.0, 0.794]; // FS6R31A
 export const MT_FINAL = 3.538;
 export const AT_RATIOS = [5.425, 3.263, 2.249, 1.649, 1.221, 1.0, 0.862, 0.713, 0.597];
 export const AT_FINAL = 3.133;

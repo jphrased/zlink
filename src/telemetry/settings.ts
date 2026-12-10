@@ -7,6 +7,14 @@ export type Settings = {
   units: 'imperial' | 'metric';
   /** auto: watch link, trips and (later) car-Bluetooth sessions start by themselves. manual: you start them. */
   linkMode: 'auto' | 'manual';
+  /** last OBD adapter that worked (auto-upgrade a phone-only session) */
+  lastAdapter: { ble: string } | { classic: string } | null;
+  /** spoken callouts (oil ready, 0-60, bookmark): never, only when no watch is linked, or always */
+  voiceCallouts: 'off' | 'noWatch' | 'always';
+  /** cabin sound level from the mic (memory-only RMS, nothing recorded) */
+  cabinDb: boolean;
+  /** start a phone-only session when the car's Bluetooth connects */
+  carAutoStart: boolean;
   theme: 'night' | 'day';
   transmission: 'MT' | 'AT';
   tireCircM: number;
@@ -38,7 +46,7 @@ export type Settings = {
 };
 
 const DEFAULTS: Settings = {
-  linkMode: 'auto', units: 'imperial', theme: 'night', transmission: 'MT', tireCircM: 2.09, autoRecord: true, flipLateral: false,
+  linkMode: 'auto', lastAdapter: null, voiceCallouts: 'noWatch', cabinDb: false, carAutoStart: true, units: 'imperial', theme: 'night', transmission: 'MT', tireCircM: 2.12, autoRecord: true, flipLateral: false,
   driveMode: 'daily', oilWarmC: 80, oilHotC: 130, coolantHotC: 108, catHotC: 57, tireColdC: 25, tireHotC: 55, stealth: false,
   speedSource: 'rear', iatLocation: 'postIc', opcDelete: false, upgradedHx: false, curbKg: 1604, driverKg: 80, cdA: 0.66, opcRpm: 3500,
   haptics: true, voiceCues: false, watch: false, shiftLeadMs: 250, weather: true, ai: 'cloud',
@@ -65,7 +73,7 @@ export function gearFrom(rpm: number, speedKmh: number, s: Settings = current): 
   const wheelRpm = (speedKmh / 3.6 / s.tireCircM) * 60;
   const overall = rpm / wheelRpm;
   const [ratios, fd] = s.transmission === 'MT' ? [MT_RATIOS, MT_FINAL] : [AT_RATIOS, AT_FINAL];
-  let best: number | null = null, err = 0.07;
+  let best: number | null = null, err = 0.08; // ±8 % (FS6R31A spec)
   ratios.forEach((r, i) => {
     const e = Math.abs(overall / (r * fd) - 1);
     if (e < err) { err = e; best = i + 1; }

@@ -117,10 +117,12 @@ export function Dashboard({ goGarage }: { goGarage: () => void }) {
         <View style={[d.cta, { width: W - 28 }]}>
           <Text style={d.ctaTitle}>{st.status === 'connecting' || st.status === 'error' ? st.message : 'Not connected'}</Text>
           {st.status !== 'connecting' && <Button title="CONNECT TO YOUR Z" onPress={goGarage} style={{ marginTop: 12, alignSelf: 'stretch' }} />}
+          {st.status !== 'connecting' && <Button title="PHONE ONLY (NO ADAPTER)" kind="ghost" onPress={() => engine.connect('phone')} style={{ marginTop: 8, alignSelf: 'stretch' }} />}
         </View>
       )}
 
 
+      {st.phone && <PhonePanel width={W - 28} />}
       {set.driveMode === 'drag' ? <DragPanel width={W - 28} /> : (
         <>
           <View style={[d.row, { width: W - 28 }]}>
@@ -162,6 +164,33 @@ export function Dashboard({ goGarage }: { goGarage: () => void }) {
       {set.driveMode !== 'drag' && <Text style={d.note}>Red ticks indicate session peaks. Long-press the gauge to reset.</Text>}
       {st.status === 'live' && st.imuLearned < 0.5 && <Text style={d.note}>G-sensor is learning which way the phone faces. Drive normally for a minute.</Text>}
     </ScrollView>
+  );
+}
+
+/** Phone-only session (no OBD-II): estimated gear, shifts from the phone's own G, timers, grade, cabin sound. */
+function PhonePanel({ width }: { width: number }) {
+  const st = useEngine();
+  const u = useUnits();
+  const d = useS();
+  const p = st.phone!;
+  const s = st.sample;
+  const imp = u === 'imperial';
+  return (
+    <View style={[d.card, { width, flex: 0, marginTop: 10 }]}>
+      <Text style={d.cardLabel}>PHONE ONLY · NO OBD-II</Text>
+      <View style={{ flexDirection: 'row', justifyContent: 'space-around', marginTop: 8 }}>
+        <View style={{ alignItems: 'center' }}><Text style={d.gText}>{s ? fmt.speed(s.speed, u).toFixed(0) : '--'}</Text><Text style={d.cardLabel}>{imp ? 'MPH (GPS)' : 'KM/H (GPS)'}</Text></View>
+        <View style={{ alignItems: 'center' }}><Text style={d.gText}>{p.gear ?? s?.gear ?? '–'}</Text><Text style={d.cardLabel}>EST. GEAR</Text></View>
+        <View style={{ alignItems: 'center' }}><Text style={d.gText}>{p.best060 != null ? p.best060.toFixed(1) : '--'}</Text><Text style={d.cardLabel}>BEST 0-60 S</Text></View>
+      </View>
+      <View style={{ flexDirection: 'row', justifyContent: 'space-around', marginTop: 10 }}>
+        <Text style={d.note}>Shifts {p.shifts}{p.avgShiftMs != null ? ` · avg ${p.avgShiftMs} ms` : ''}</Text>
+        <Text style={d.note}>Grade {p.gradePct != null ? `${p.gradePct > 0 ? '+' : ''}${p.gradePct.toFixed(1)}%` : '--'}</Text>
+        <Text style={d.note}>Cabin {p.db != null ? `${p.db} dB` : 'off'}{p.dbPeak ? ` (pk ${p.dbPeak})` : ''}</Text>
+      </View>
+      {p.best600 != null && <Text style={d.note}>Best 60-0: {imp ? `${Math.round(p.best600 * 3.281)} ft` : `${Math.round(p.best600)} m`}</Text>}
+      <Text style={d.note}>Gear and shifts are estimated from GPS speed and the phone's G-sensor. Connect an adapter any time and this session upgrades without ending the trip.</Text>
+    </View>
   );
 }
 

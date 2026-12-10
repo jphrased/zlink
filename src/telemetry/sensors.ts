@@ -55,6 +55,12 @@ export class PhoneImu {
   private ah: V3 = { x: 0, y: 0, z: 0 }; // smoothed horizontal accel (m/s²), phone frame
   private calib: V3[] | null = null;
   private sub: { remove(): void } | null = null;
+  /** 100 Hz longitudinal G (once the forward axis is learned), for the phone-only shift detector. */
+  onLon: ((gLon: number, t: number) => void) | null = null;
+  private still: V3[] = [];
+  private stillSince: number | null = null;
+  private lastAutoZero = 0;
+  private rawLin: V3 = { x: 0, y: 0, z: 0 };
 
   async start() {
     if (!(await DeviceMotion.isAvailableAsync())) return;
@@ -65,6 +71,8 @@ export class PhoneImu {
       if (ag) this.grav = add(this.grav, mul(sub(lin ? sub(ag, lin) : ag, this.grav), 0.02));
       const down = unit(this.grav);
       if (lin) {
+        this.rawLin = lin;
+        if (this.stillSince != null) { this.still.push(lin); if (this.still.length > 200) this.still.shift(); }
         let a = sub(lin, this.bias);
         a = sub(a, mul(down, dot(a, down)));
         if (this.calib) this.calib.push(a);
@@ -80,6 +88,7 @@ export class PhoneImu {
         const right = cross(down, f);
         this.gLon = dot(this.ah, f) / 9.81;
         this.gLat = (dot(this.ah, right) / 9.81) * (this.latSign < 0 ? -1 : 1);
+        this.onLon?.(this.gLon, Date.now());
       }
     });
   }
@@ -97,6 +106,22 @@ export class PhoneImu {
       const raw = dot(this.ah, cross(down, f)) / 9.81;
       if (Math.abs(expected) > 0.15) this.latSign += Math.sign(raw * expected);
       this.latSign = Math.max(-50, Math.min(50, this.latSign));
+    }
+  }
+
+  /**
+   * Auto-zero: whenever the car has been stopped for > 2 s, the average reading of the last
+   * second becomes the new bias (removes mount tilt / sensor drift) without forgetting which way
+   * the phone faces. Call every frame with the road speed.
+   */
+  autoZero(speedKmh: number, t: number) {
+    if (speedKmh > 0.8) { this.stillSince = null; this.still = []; return; }
+    this.stillSince ??= t;
+    if (t - this.stillSince > 2000 && t - this.lastAutoZero > 5000 && this.still.length >= 100) {
+      const m = mul(this.still.reduce(add, { x: 0, y: 0, z: 0 }), 1 / this.still.length);
+      if (norm(sub(m, this.bias)) < 1.5) this.bias = add(mul(this.bias, 0.5), mul(m, 0.5)); // ignore a phone being handled
+      this.lastAutoZero = t;
+      this.still = [];
     }
   }
 

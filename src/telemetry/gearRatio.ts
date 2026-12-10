@@ -1,0 +1,53 @@
+/**
+ * FS6R31A 6-speed manual (2025 Nissan Z, RZ34) gear maths.
+ *   ratio = (rpm × tireCircM × 60) / (speedKmh × 1000 × finalDrive)
+ * matched to the nearest gear within ±8 %. Above 5 mph, a ratio that fits no gear for more than
+ * 150 ms means neutral / clutch in. Also: predictive redline lead from dRPM/dt so a shift cue
+ * lands on time despite Bluetooth OBD-II lag.
+ */
+export const FS6R31A = { ratios: [3.794, 2.324, 1.624, 1.271, 1.0, 0.794], reverse: 3.446, final: 3.538 } as const;
+export const DEFAULT_TIRE_CIRC_M = 2.12; // 275/35R19 rear, ~2.12 m (285/35R19 ~2.14 m)
+
+export function overallRatio(rpm: number, speedKmh: number, tireCircM: number, final: number = FS6R31A.final) {
+  return (rpm * tireCircM * 60) / (speedKmh * 1000 * final);
+}
+
+/** Nearest gear (1–6) within ±8 %, or null. */
+export function matchGear(rpm: number, speedKmh: number, tireCircM: number, ratios: readonly number[] = FS6R31A.ratios, final: number = FS6R31A.final, tol = 0.08): number | null {
+  if (speedKmh < 4 || rpm < 600) return null;
+  const r = overallRatio(rpm, speedKmh, tireCircM, final);
+  let best: number | null = null, err = tol;
+  ratios.forEach((g, i) => { const e = Math.abs(r / g - 1); if (e < err) { err = e; best = i + 1; } });
+  return best;
+}
+
+export type GearState = { gear: number | null; neutral: boolean };
+
+/** Debounced gear: holds the last gear through brief mismatches; flags neutral / clutch-in after 150 ms. */
+export class GearTracker {
+  private last: number | null = null;
+  private outSince: number | null = null;
+  feed(rpm: number, speedKmh: number, tireCircM: number, t: number): GearState {
+    const g = matchGear(rpm, speedKmh, tireCircM);
+    if (g != null) { this.last = g; this.outSince = null; return { gear: g, neutral: false }; }
+    if (speedKmh < 8) { this.outSince = null; this.last = null; return { gear: null, neutral: false } } // < 5 mph: stopped / creeping
+    this.outSince ??= t;
+    if (t - this.outSince > 150) return { gear: null, neutral: true };
+    return { gear: this.last, neutral: false };
+  }
+}
+
+/** rpm the engine will be at `leadMs` from now, given the current rate of rise (rpm/s). */
+export function predictRpm(rpm: number, rpmPerSec: number, leadMs: number) {
+  return rpm + Math.max(0, rpmPerSec) * (leadMs / 1000);
+}
+
+/** Lead used for shift cues: 280 ms in 1st/2nd (fast-revving gears), 120 ms above. */
+export function shiftLeadMs(gear: number | null) {
+  return gear === 1 || gear === 2 ? 280 : 120;
+}
+
+/** Engine rpm in a gear at a road speed (for standalone gear estimates and rev-match targets). */
+export function rpmAt(gear: number, speedKmh: number, tireCircM: number) {
+  return (speedKmh * 1000 * FS6R31A.final * FS6R31A.ratios[gear - 1]) / (tireCircM * 60);
+}

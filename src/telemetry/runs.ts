@@ -26,6 +26,7 @@ const ROLLING: [number, number][] = [[30, 70], [40, 80]];
 const DIST: [string, number][] = [['60 ft', 18.288], ['1/8 mile', 201.168], ['1/4 mile', 402.336]];
 
 type Standing = { t0: number; alt0: number | null; dist: number; maxV: number; done: Set<string>; launchRpm: number; slip: number | null };
+type Braking = { t0: number; dist: number; minV: number };
 type Rolling = { lo: number; hi: number; t0: number; alt0: number | null; dist: number; maxV: number };
 
 export class RunTracker {
@@ -33,6 +34,7 @@ export class RunTracker {
   private stoppedSince: number | null = null;
   private standing: Standing | null = null;
   private rolling: Rolling[] = [];
+  private braking: Braking | null = null;
   results: RunResult[] = [];
   /** Live state for the Drag screen */
   status: 'idle' | 'armed' | 'running' = 'idle';
@@ -108,6 +110,23 @@ export class RunTracker {
       }
       return s.speed > r.maxV - 4 && s.speed > r.lo * MPH - 3;
     });
+
+    // --- 60–0 mph braking: starts crossing 60 mph downward, must decelerate all the way to a stop ---
+    const b60 = 60 * MPH;
+    if (!this.braking && p.speed >= b60 && s.speed < b60) this.braking = { t0: cross(b60), dist: 0, minV: s.speed };
+    const br = this.braking;
+    if (br) {
+      br.dist += ds;
+      if (s.speed > br.minV + 2) this.braking = null; // got back on the gas: not a stop
+      else {
+        br.minV = Math.min(br.minV, s.speed);
+        if (s.speed < 0.5) {
+          const secs = (s.t - br.t0) / 1000;
+          if (secs < 8) out.push({ kind: '60-0 mph', seconds: secs, slopePct: null, distM: br.dist, t: br.t0, endT: s.t });
+          this.braking = null;
+        }
+      }
+    }
 
     this.results.push(...out);
     return out;

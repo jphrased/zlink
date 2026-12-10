@@ -58,6 +58,7 @@
                 <data android:scheme="wear" android:host="*" android:path="/zlink/session" />
                 <data android:scheme="wear" android:host="*" android:path="/zlink/handshake_ack" />
                 <data android:scheme="wear" android:host="*" android:path="/zlink/solo_trip_ack" />
+                <data android:scheme="wear" android:host="*" android:path="/zlink/wake_session" />
             </intent-filter>
         </service>
 

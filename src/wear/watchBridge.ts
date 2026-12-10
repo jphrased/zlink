@@ -155,6 +155,8 @@ export function setWatchSession(active: boolean) {
   native?.setSession?.(active);
   if (!active) send(PATHS.session, { active: false, t: Date.now() });
 }
+/** Tells the watch a session started, so it can offer the cockpit even if its app is closed. */
+export function sendWake() { send('/zlink/wake_session', { t: Date.now() }); }
 export function cooldownPrompt(sec: number) {
   send(PATHS.cooldown, { sec, t: Date.now() });
 }
@@ -175,6 +177,9 @@ let lastHeard: number | null = null;
 const heardListeners = new Set<(t: number) => void>();
 let bookmarkHandler: ((t: number) => void) | null = null;
 let soloHandler: (() => void) | null = null;
+let carHandler: ((connected: boolean) => void) | null = null;
+/** Car head-unit Bluetooth connected / disconnected (from the native receiver). */
+export function onCarBt(fn: (connected: boolean) => void) { carHandler = fn; }
 /** Called when a watch-only trip lands in the inbox (and once at start for anything left over). */
 export function onSoloTrip(fn: () => void) { soloHandler = fn; setTimeout(fn, 3000); }
 export const soloInbox = () => native?.listSoloTrips?.() ?? [];
@@ -210,6 +215,9 @@ function handle(path: string, json: string, replay: boolean) {
     case PATHS.setShiftMode:
       if (WATCH_MODES.some((x) => x.id === m.mode)) setWatchShiftMode(m.mode, true);
       break;
+    case '/zlink/car_bt':
+      carHandler?.(!!m.connected);
+      return;
     case '/zlink/solo_trip':
       soloHandler?.();
       break;

@@ -11,8 +11,9 @@ import { useEngine } from './useEngine';
 import { AdvancedSection, AiSection, ModsSection } from './GarageAdvanced';
 
 const TIRES = [
-  { label: 'Performance 275/35R19', circ: 2.09 },
-  { label: 'Sport 245/45R18', circ: 2.1 },
+  { label: 'Performance 275/35R19 (2.12 m)', circ: 2.12 },
+  { label: 'Wider 285/35R19 (2.14 m)', circ: 2.14 },
+  { label: 'Sport 245/45R18 (2.10 m)', circ: 2.1 },
 ];
 
 export function Garage({ onConnected }: { onConnected: () => void }) {
