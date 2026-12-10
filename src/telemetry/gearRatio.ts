@@ -12,9 +12,16 @@ export function overallRatio(rpm: number, speedKmh: number, tireCircM: number, f
   return (rpm * tireCircM * 60) / (speedKmh * 1000 * final);
 }
 
+/**
+ * Below this the engine is at or near idle. With the clutch in, an idling engine "matches" some gear by
+ * coincidence at every speed under ~45 km/h (800 rpm = 6th at 38 km/h, 5th at 30, 4th at 24…), which made
+ * phantom gears and phantom shifts while coasting to a stop. Real driving in gear below 1,000 rpm is lugging.
+ */
+export const IDLE_CEILING_RPM = 1000;
+
 /** Nearest gear (1–6) within ±8 %, or null. */
 export function matchGear(rpm: number, speedKmh: number, tireCircM: number, ratios: readonly number[] = FS6R31A.ratios, final: number = FS6R31A.final, tol = 0.08): number | null {
-  if (speedKmh < 4 || rpm < 600) return null;
+  if (speedKmh < 4 || rpm < IDLE_CEILING_RPM) return null;
   const r = overallRatio(rpm, speedKmh, tireCircM, final);
   let best: number | null = null, err = tol;
   ratios.forEach((g, i) => { const e = Math.abs(r / g - 1); if (e < err) { err = e; best = i + 1; } });
@@ -23,13 +30,19 @@ export function matchGear(rpm: number, speedKmh: number, tireCircM: number, rati
 
 export type GearState = { gear: number | null; neutral: boolean };
 
-/** Debounced gear: holds the last gear through brief mismatches; flags neutral / clutch-in after 150 ms. */
+/**
+ * Debounced gear: a new gear must match on two samples in a row (a heel-toe blip sweeps the rpm through
+ * other gears' ratios for one sample, which used to log phantom shifts); holds the last gear through brief
+ * mismatches; flags neutral / clutch-in after 150 ms.
+ */
 export class GearTracker {
   private last: number | null = null;
   private outSince: number | null = null;
+  private pending: number | null = null;
   feed(rpm: number, speedKmh: number, tireCircM: number, t: number): GearState {
     const g = matchGear(rpm, speedKmh, tireCircM);
-    if (g != null) { this.last = g; this.outSince = null; return { gear: g, neutral: false }; }
+    if (g != null && (g === this.last || g === this.pending)) { this.last = g; this.pending = null; this.outSince = null; return { gear: g, neutral: false }; }
+    this.pending = g; // first sighting of a different gear: confirm on the next sample
     if (speedKmh < 8) { this.outSince = null; this.last = null; return { gear: null, neutral: false } } // < 5 mph: stopped / creeping
     this.outSince ??= t;
     if (t - this.outSince > 150) return { gear: null, neutral: true };

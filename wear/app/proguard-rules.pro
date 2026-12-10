@@ -14,3 +14,18 @@
 -dontwarn javax.annotation.**
 -dontwarn org.checkerframework.**
 -dontwarn com.google.j2objc.annotations.**
+
+# Components the system starts by name (AGP keeps manifest entries; explicit so the CI check has a contract)
+-keep class com.jay.zlink.wear.MainActivity { <init>(); }
+-keep class com.jay.zlink.wear.ZLinkWearListenerService { *; }
+-keep class com.jay.zlink.wear.WearBackgroundSessionService { *; }
+-keep class com.jay.zlink.wear.CooldownReceiver { <init>(); }
+# Play Services Wearable: listener service base and the Data Layer clients
+-keep class * extends com.google.android.gms.wearable.WearableListenerService { *; }
+-keep class com.google.android.gms.wearable.DataClient { *; }
+-keep class com.google.android.gms.wearable.MessageClient { *; }
+-keep class com.google.android.gms.wearable.ChannelClient { *; }
+-keep class com.google.android.gms.wearable.ChannelClient$* { *; }
+-keep class com.google.android.gms.wearable.CapabilityClient { *; }
+# BuildConfig
+-keep class **.BuildConfig { *; }

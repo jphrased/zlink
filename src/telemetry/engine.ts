@@ -8,7 +8,7 @@ import { Transport } from '../obd/transport';
 import { SimModel } from './simModel';
 import { PhoneGps, PhoneImu } from './sensors';
 import { Sample, intensityOf } from './types';
-import { gearFrom, setSettings, settings } from './settings';
+import { setSettings, settings } from './settings';
 import { RunResult, RunTracker } from './runs';
 import { customChannels, evalFormula } from './custom';
 import { BoostWatch, HeatSoakPredictor, icEfficiency, isWheelSlot, KnockGuard, ShiftEvent, ShiftHud, ShiftTracker, turboCooldownSec, warmupEta, wheelSlip } from './derived';
@@ -19,8 +19,9 @@ import { fetchWeather } from './weather';
 import { filterDtcs, OpcEvent, OpcWatchdog } from './virtualDyno';
 import { CueEdges } from './cues';
 import { cooldownPrompt, currentHr, getWatchShiftMode, initWatch, initWatchHub, onWatchBookmark, onWatchMessage, sendFrame, setHrTrip, setWatchSession, startHeartRate, watchBuzz } from '../wear/watchBridge';
-import { WatchAlerts, WatchShiftCues } from '../wear/watchCoach';
+import { toCoachFrame, WatchAlerts, WatchShiftCues } from '../wear/watchCoach';
 import { GearTracker } from './gearRatio';
+import { selectGear } from './gearSelect';
 import { BaroGrade, StandaloneShiftDetector } from './standalone';
 import { askNotifications, carConnected, consumeAutoStart, soundLevel, startSoundMeter, stopSoundMeter } from './phoneNative';
 import { Barometer } from 'expo-sensors';
@@ -377,10 +378,10 @@ class TelemetryEngine {
     if (this.sim) this.mark(v, t);
     this.mark({ _imu: 1 }, t);
     const phoneOnly = this.kind === 'phone';
-    let gear: number | null;
-    if (phoneOnly) gear = null; // speed alone can't tell gears apart: show -- rather than guess
-    else if (settings().transmission === 'MT') { const g = this.gearT.feed(rpm, speed, settings().tireCircM, t); gear = g.gear; if (g.neutral !== this.state.neutral) this.set({ neutral: g.neutral }, false); }
-    else gear = gearFrom(rpm, speed);
+    // speed alone can't tell gears apart: phone-only shows -- rather than guess (gearSelect.ts)
+    const pick = selectGear(this.gearT, phoneOnly ? 'phone' : this.sim ? 'sim' : 'obd', rpm, speed, t, settings());
+    const gear = pick.gear;
+    if (pick.neutral !== this.state.neutral) this.set({ neutral: pick.neutral }, false);
     const s: Sample = { t, lat, lon, alt, heading, speed, rpm, throttle, boost, gear, gLat, gLon, gTot, intensity: 0, v: { ...v } };
     s.intensity = intensityOf(s);
 
@@ -517,7 +518,7 @@ class TelemetryEngine {
   private feedWatch(s: Sample, v: Record<string, number>, coachTarget: number | null, knock: number, slip: number | null, set: ReturnType<typeof settings>) {
     const mode = getWatchShiftMode();
     this.peakBoost = Math.max(this.peakBoost, s.boost);
-    const f = { t: s.t, rpm: s.rpm, kph: s.speed, throttle: s.throttle, boostKpa: s.boost, gear: s.gear, oilC: v.oil ?? null, coolC: v.coolant ?? null, iatC: v.iat ?? null, knockDeg: knock, slipPct: slip };
+    const f = toCoachFrame(s, knock, slip);
     const sh = this.wShift.feed(f, mode);
     const al = this.wAlerts.feed(f);
     if (al.cues.includes('warmup')) this.callout('Oil temp ready');

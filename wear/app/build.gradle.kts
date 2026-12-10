@@ -52,6 +52,8 @@ android {
     }
     kotlinOptions { jvmTarget = "17" }
     buildFeatures { compose = true }
+    // JVM unit tests (wrist kinematics, waveforms, gate/solo rules, bridge contract): pure Kotlin, no device
+    testOptions { unitTests.isReturnDefaultValues = true }
 }
 
 dependencies {
@@ -69,4 +71,5 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.8.7")
     implementation("com.google.android.gms:play-services-wearable:19.0.0")
     implementation("androidx.fragment:fragment-ktx:1.8.5") // play-services pulls an old Fragment; registerForActivityResult needs 1.3+
+    testImplementation("junit:junit:4.13.2")
 }

@@ -47,7 +47,7 @@ export type Settings = {
 
 const DEFAULTS: Settings = {
   linkMode: 'auto', lastAdapter: null, voiceCallouts: 'noWatch', cabinDb: false, carAutoStart: true, units: 'imperial', theme: 'night', transmission: 'MT', tireCircM: 2.12, autoRecord: true, flipLateral: false,
-  driveMode: 'daily', oilWarmC: 80, oilHotC: 130, coolantHotC: 108, catHotC: 57, tireColdC: 25, tireHotC: 55, stealth: false,
+  driveMode: 'daily', oilWarmC: 79.4, oilHotC: 130, coolantHotC: 108, catHotC: 57.2, tireColdC: 25, tireHotC: 55, stealth: false,
   speedSource: 'rear', iatLocation: 'postIc', opcDelete: false, upgradedHx: false, curbKg: 1604, driverKg: 80, cdA: 0.66, opcRpm: 3500,
   haptics: true, voiceCues: false, watch: false, shiftLeadMs: 250, weather: true, ai: 'cloud',
 };

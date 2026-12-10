@@ -12,7 +12,7 @@ import android.os.VibratorManager
 import org.json.JSONObject
 
 /**
- * Every wrist signature in one place (mirrored by PATTERNS in src/wear/watchBridge.ts).
+ * Plays the wrist signatures (table in HapticWaves.kt, mirrored by PATTERNS in src/wear/watchBridge.ts).
  *  - timings alternate off/on in ms, amplitudes 0–255 per segment
  *  - priority queue: a safety alert cuts off a shift tick; a lower-priority cue that arrives
  *    while a higher one is still playing is dropped (a stale shift cue is worse than none)
@@ -20,43 +20,11 @@ import org.json.JSONObject
  *  - watches without amplitude control fall back to on/off timings
  */
 object HapticEngine {
-    enum class Priority { HABIT, SHIFT, EVENT, SAFETY }
-    data class Wave(val timings: LongArray, val amps: IntArray, val priority: Priority) {
-        val durationMs get() = timings.sum()
-    }
+    val WAVES: Map<String, Wave> get() = HapticWaves.WAVES
 
-    private fun w(p: Priority, timings: LongArray, amps: IntArray) = Wave(timings, amps, p)
-
-    val WAVES: Map<String, Wave> = mapOf(
-        // shift cues (mode-aware)
-        "street" to w(Priority.SHIFT, longArrayOf(0, 35), intArrayOf(0, 140)),
-        "spiritedPre" to w(Priority.SHIFT, longArrayOf(0, 30, 45, 30), intArrayOf(0, 160, 0, 160)),
-        "spiritedShift" to w(Priority.SHIFT, longArrayOf(0, 85), intArrayOf(0, 240)),
-        "track" to w(Priority.SHIFT, longArrayOf(0, 45, 30, 45, 30, 80), intArrayOf(0, 255, 0, 255, 0, 255)),
-        // engine and thermal protection
-        "warmup" to w(Priority.EVENT, longArrayOf(0, 50, 70, 90), intArrayOf(0, 150, 0, 230)),
-        "heat" to w(Priority.SAFETY, longArrayOf(0, 240, 180, 240), intArrayOf(0, 255, 0, 255)),
-        "knock" to w(Priority.SAFETY, longArrayOf(0, 25, 25, 25, 25, 25, 25, 25), intArrayOf(0, 255, 0, 255, 0, 255, 0, 255)),
-        "critical" to w(Priority.SAFETY, longArrayOf(0, 1200), intArrayOf(0, 255)), // oil pressure
-        // driver habit and track
-        "shifterRest" to w(Priority.HABIT, longArrayOf(0, 25, 120, 25), intArrayOf(0, 110, 0, 110)),
-        "launch1" to w(Priority.EVENT, longArrayOf(0, 60), intArrayOf(0, 180)),
-        "launch2" to w(Priority.EVENT, longArrayOf(0, 60), intArrayOf(0, 200)),
-        "launchGo" to w(Priority.EVENT, longArrayOf(0, 140), intArrayOf(0, 255)),
-        "hit60" to w(Priority.EVENT, longArrayOf(0, 70, 50, 110), intArrayOf(0, 220, 0, 255)),
-        "bookmark" to w(Priority.EVENT, longArrayOf(0, 35), intArrayOf(0, 200)),
-        "cooldownDone" to w(Priority.EVENT, longArrayOf(0, 80, 100, 80), intArrayOf(0, 160, 0, 160)),
-        // misc
-        "revMatch" to w(Priority.SHIFT, longArrayOf(0, 40), intArrayOf(0, 160)),
-        "soft" to w(Priority.HABIT, longArrayOf(0, 30), intArrayOf(0, 90)),
-    )
-
-    /** Watch-side safety net on top of the phone's debouncing. */
-    private val MIN_GAP = mapOf("heat" to 90_000L, "warmup" to 60_000L, "knock" to 15_000L, "critical" to 3_000L, "shifterRest" to 30_000L)
-    private val lastAt = HashMap<String, Long>()
-    private var playingUntil = 0L
-    private var playingPriority = Priority.HABIT
-    private val main = Handler(Looper.getMainLooper())
+    /** Decides what plays (pure, unit-tested): per-cue minimum gaps and priority preemption. */
+    val policy = HapticPolicy()
+    private val main by lazy { Handler(Looper.getMainLooper()) }
 
     /** Mode → confirmation / test pattern. */
     fun forMode(mode: String) = when (mode) {
@@ -89,12 +57,7 @@ object HapticEngine {
 
     @Synchronized private fun play(context: Context, kind: String, wave: Wave) {
         val now = System.currentTimeMillis()
-        val gap = MIN_GAP[kind] ?: 0L
-        if (gap > 0 && now - (lastAt[kind] ?: 0L) < gap) return
-        if (now < playingUntil && wave.priority < playingPriority) return // something more important is on the wrist
-        lastAt[kind] = now
-        playingUntil = now + wave.durationMs
-        playingPriority = wave.priority
+        if (!policy.admit(kind, wave, now)) return
         LiveState.cue.value = kind to now
         vibrate(context, wave)
     }

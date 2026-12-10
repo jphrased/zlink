@@ -1,4 +1,5 @@
 import React from 'react';
+import { gearLabel } from '../telemetry/gearSelect';
 import { Pressable, StyleSheet, Text, View, ViewStyle } from 'react-native';
 import Svg, { Circle, Defs, G, Line, LinearGradient, Path, Polyline, RadialGradient, Stop, Text as SvgText } from 'react-native-svg';
 import { C, F, heat, pushColor, pushLabel, RADIUS, themed } from './theme';
@@ -153,7 +154,7 @@ export function RouteSilhouette({ shape, width, height, color = C.accent }: { sh
 /** Glowing 6MT gear badge. */
 export function GearBadge({ gear, size = 64, unknown }: { gear: number | null | undefined; size?: number; unknown?: boolean }) {
   // unknown: no engine rpm (phone-only) — show -- rather than guess a gear from speed
-  const g = unknown ? '--' : gear ? String(gear) : 'N';
+  const g = gearLabel({ gear, known: !unknown });
   return (
     <View style={{ width: size, height: size, borderRadius: 12, borderWidth: 1.5, borderColor: C.accent, backgroundColor: 'rgba(245,184,0,0.10)', alignItems: 'center', justifyContent: 'center', shadowColor: C.accent, shadowOpacity: 0.8, shadowRadius: 12, elevation: 8 }}>
       <Text style={{ color: C.accent, fontFamily: F.mono, fontSize: size * 0.55, lineHeight: size * 0.7, textShadowColor: C.accent, textShadowRadius: 10 }}>{g}</Text>

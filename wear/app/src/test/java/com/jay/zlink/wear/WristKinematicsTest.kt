@@ -1,0 +1,109 @@
+package com.jay.zlink.wear
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.sin
+
+/** Synthetic right-wrist traces at 50 Hz (20 ms) through the same core the watch runs. */
+class WristKinematicsTest {
+    private data class Shift(val t: Long, val ms: Long, val smooth: Int)
+
+    private class Rig(gates: Map<String, FloatArray> = emptyMap(), var speed: Double = 60.0) {
+        val shifts = mutableListOf<Shift>()
+        val rests = mutableListOf<Long>()
+        val core = WristKinematicsCore({ gates }, { speed }, { t, ms, s -> shifts += Shift(t, ms, s) }, { rests += it })
+        var t = 1_000_000L
+        fun sample(acc: Float, gyro: Float, q: FloatArray? = null) { q?.let { core.orientation(it) }; core.gyro(gyro); core.accel(t, acc); t += 20 }
+        fun calm(ms: Long, q: FloatArray? = null) = repeat((ms / 20).toInt()) { sample(0.3f, 0.2f, q) }
+        /** A throw: smooth bell-shaped accel/gyro for `ms`, peak accel `peak` m/s². */
+        fun throwHand(ms: Long, peak: Float, end: FloatArray? = null) {
+            val n = (ms / 20).toInt()
+            for (i in 0 until n) { val x = sin(PI * (i + 0.5) / n).toFloat(); sample(maxOf(2.6f, peak * x), 1.6f + 2f * x, if (i == n - 1) end else null) }
+        }
+        /** A notchy throw: the hand slams into the gate (a 30 m/s² spike in one sample). */
+        fun notchyThrow(ms: Long) { val n = (ms / 20).toInt(); for (i in 0 until n) sample(if (i == n / 2) 30f else 4f, 2.5f) }
+    }
+
+    private fun quat(axisZdeg: Double): FloatArray { val h = Math.toRadians(axisZdeg) / 2; return floatArrayOf(cos(h).toFloat(), 0f, 0f, sin(h).toFloat()) }
+
+    @Test fun cleanThrowIsTimedFromOnsetToSettle() {
+        val r = Rig()
+        r.calm(500); r.throwHand(300, 6f); r.calm(400)
+        assertEquals(1, r.shifts.size)
+        val s = r.shifts[0]
+        assertTrue("throw ms ${s.ms}", s.ms in 280..340)
+        assertTrue("smooth ${s.smooth}", s.smooth in 0..100)
+    }
+
+    @Test fun notchyThrowScoresLowerThanACleanOne() {
+        val a = Rig(); a.calm(500); a.throwHand(300, 6f); a.calm(400)
+        val b = Rig(); b.calm(500); b.notchyThrow(300); b.calm(400)
+        assertEquals(1, b.shifts.size)
+        assertTrue("clean ${a.shifts[0].smooth} vs notchy ${b.shifts[0].smooth}", a.shifts[0].smooth > b.shifts[0].smooth)
+        assertTrue(b.shifts[0].smooth < 30)
+    }
+
+    @Test fun tooFastOrTooLongIsNotAShift() {
+        val r = Rig()
+        r.calm(500); r.throwHand(80, 6f); r.calm(400) // a twitch
+        r.calm(500); r.throwHand(1_800, 4f); r.calm(400) // reaching for something
+        r.calm(500); r.throwHand(3_000, 4f); r.calm(400) // waving
+        assertEquals(emptyList<Shift>(), r.shifts)
+    }
+
+    @Test fun needsCalmBeforeTheThrow() {
+        val r = Rig()
+        r.throwHand(300, 6f); r.calm(400) // no calm lead-in
+        assertEquals(0, r.shifts.size)
+    }
+
+    @Test fun withACalibratedGateOnlyThrowsThatEndInAGearCount() {
+        val gates = mapOf("WHEEL" to quat(90.0), "3" to quat(0.0), "4" to quat(-40.0))
+        val r = Rig(gates)
+        r.calm(500, quat(85.0)); r.throwHand(300, 6f, end = quat(5.0)); r.calm(400, quat(5.0)) // ends at 3rd
+        assertEquals(1, r.shifts.size)
+        r.calm(1_000, quat(85.0)); r.throwHand(300, 6f, end = quat(80.0)); r.calm(400, quat(80.0)) // back to the wheel
+        assertEquals("a throw back to the wheel is not a shift", 1, r.shifts.size)
+    }
+
+    @Test fun shifterRestNudgesAfter10sAbove40kmh() {
+        val gates = mapOf("WHEEL" to quat(90.0), "3" to quat(0.0))
+        val r = Rig(gates, speed = 80.0)
+        r.calm(9_000, quat(10.0))
+        assertEquals(0, r.rests.size)
+        r.calm(2_000, quat(10.0))
+        assertEquals(1, r.rests.size)
+        r.calm(20_000, quat(10.0))
+        assertEquals("30 s cooldown", 1, r.rests.size)
+        r.calm(12_000, quat(10.0))
+        assertEquals(2, r.rests.size)
+    }
+
+    @Test fun noShifterRestAtLowSpeedOrWithTheHandOnTheWheel() {
+        val gates = mapOf("WHEEL" to quat(90.0), "3" to quat(0.0))
+        val slow = Rig(gates, speed = 25.0); slow.calm(15_000, quat(5.0))
+        assertEquals(0, slow.rests.size)
+        val wheel = Rig(gates, speed = 90.0); wheel.calm(15_000, quat(88.0))
+        assertEquals(0, wheel.rests.size)
+    }
+
+    @Test fun calibrationAveragesAHoldAndHandlesTheDoubleCover() {
+        val held = (0 until 75).map { i -> val q = quat(30.0 + (if (i % 2 == 0) 2.0 else -2.0)); if (i % 3 == 0) FloatArray(4) { -q[it] } else q }
+        val avg = WristKinematicsCore.averageQuaternion(held)
+        assertNotNull(avg)
+        assertTrue("angle ${WristKinematicsCore.angleDeg(avg!!, quat(30.0))}", WristKinematicsCore.angleDeg(avg, quat(30.0)) < 1.0)
+        assertNull("too short a hold", WristKinematicsCore.averageQuaternion(held.take(9)))
+    }
+
+    @Test fun smoothnessScale() {
+        assertEquals(100, WristKinematicsCore.smoothness(40f))
+        assertEquals(100, WristKinematicsCore.smoothness(60f))
+        assertEquals(0, WristKinematicsCore.smoothness(400f))
+        assertEquals(50, WristKinematicsCore.smoothness(230f))
+    }
+}

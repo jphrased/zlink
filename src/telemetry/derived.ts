@@ -1,6 +1,7 @@
 import { Sample } from './types';
 import { Settings } from './settings';
 import { AT_FINAL, AT_RATIOS, MT_FINAL, MT_RATIOS, REDLINE } from './simModel';
+import { matchGear } from './gearRatio';
 
 /**
  * Values ZLink works out from the raw channels: shift quality and rev-match
@@ -97,7 +98,10 @@ export class ShiftTracker {
     if (g == null) {
       if (s.speed > 8) {
         this.unlockedSince ??= s.t;
-        this.lastUnlocked = { rpm: s.rpm, speed: s.speed };
+        // A sample that already matches a gear (waiting for the gear tracker's 2-sample confirmation) is the
+        // clutch coming up, not "engine speed before it bit": keep the clutch-in rpm we already have.
+        const lockingIn = set.transmission === 'MT' && matchGear(s.rpm, s.speed, set.tireCircM) != null;
+        if (!lockingIn || !this.lastUnlocked) this.lastUnlocked = { rpm: s.rpm, speed: s.speed };
         if (s.throttle > 20) this.loadedUnlockMs += dt;
       }
     } else {

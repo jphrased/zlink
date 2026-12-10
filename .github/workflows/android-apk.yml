@@ -1,46 +1,84 @@
 name: Build Android APK
+# Every push: tests first, then the phone and watch release builds, then an R8 check on each APK.
+# Only when all of that passes are the APKs published to the "latest" release. A failure anywhere
+# stops the run and the previous good APKs stay on "latest".
 on:
   push:
     branches: [main]
   workflow_dispatch:
+concurrency:
+  group: android-apk-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
-  apk:
+  test:
+    name: Pre-release tests
     runs-on: ubuntu-latest
-    permissions:
-      contents: write
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5
         with: { node-version: 22, cache: npm }
       - uses: actions/setup-java@v5
         with: { distribution: temurin, java-version: 17 }
-      # GitHub's Ubuntu runners already include the Android SDK (ANDROID_HOME)
+      - uses: gradle/actions/setup-gradle@v4
+        with: { gradle-version: '8.11.1' }
       - run: npm ci
-      - run: npx tsc --noEmit
+      - name: Typecheck (tsc)
+        run: npx tsc --noEmit
+      - name: Jest (simulated drive, gear, alerts, gap markers, dyno/push/histograms, A/B, baseline, backup, phone↔watch contract)
+        run: npm test
+      - name: Watch unit tests (waveforms, safety preemption, gate/solo topology, wrist throws, shifter rest, calibration, bridge contract)
+        run: gradle -p wear testReleaseUnitTest --no-daemon
+      - name: Watch test report
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with: { name: wear-test-report, path: wear/app/build/reports/tests/, if-no-files-found: ignore }
+      - name: Explain
+        if: failure()
+        run: |
+          echo "::error title=Pre-release tests failed::Tests failed, so no APK was built or published. The previous APKs on the latest release are unchanged."
+          echo "### ❌ Pre-release tests failed: nothing was built or published" >> "$GITHUB_STEP_SUMMARY"
+
+  apk:
+    name: Phone APK (release + R8 check)
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with: { node-version: 22, cache: npm }
+      - uses: actions/setup-java@v5
+        with: { distribution: temurin, java-version: 17 }
+      # GitHub's Ubuntu runners already include the Android SDK (ANDROID_HOME), apkanalyzer included
+      - run: npm ci
       - run: npx expo prebuild --platform android --no-install
       - name: Assemble release APK (debug-key signed, fine for sideloading; arm64 only = every modern Android phone, smaller and faster)
         run: cd android && ./gradlew assembleRelease --no-daemon -PreactNativeArchitectures=arm64-v8a
       - run: cp android/app/build/outputs/apk/release/app-release.apk ZLink.apk
+      - name: Verify R8 kept every component and reflective entry point
+        run: >
+          scripts/verify-apk.sh ZLink.apk
+          com.jay.zlink.MainActivity
+          com.jay.zlinkwear.ZLinkWearModule#definition
+          com.jay.zlinkwear.ZLinkPhoneWearableService#onMessageReceived
+          com.jay.zlinkwear.ZLinkPhoneWearableService#onChannelOpened
+          com.jay.zlinkwear.ZLinkTripService#onStartCommand
+          com.jay.zlinkwear.CarBluetoothReceiver#onReceive
+          com.google.android.gms.wearable.WearableListenerService
+          expo.modules.sqlite.SQLiteModule
+          com.bleplx.BlePlxModule
+          kjd.reactnative.bluetooth.RNBluetoothClassicModule
       - uses: actions/upload-artifact@v4
         with: { name: ZLink-apk, path: ZLink.apk }
       - name: Share the signing key with the watch build (Expo's public debug key; the watch app must match it)
         uses: actions/upload-artifact@v4
         with: { name: signing-key, path: android/app/debug.keystore, retention-days: 1 }
-      - name: Publish as "latest" release so the phone can download it
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: latest
-          name: ZLink latest build
-          prerelease: true
-          files: ZLink.apk
 
   wear:
     # ZLink for Wear OS (Galaxy Watch). Separate Gradle project in wear/, signed with the
     # phone build's key so Google's Wearable Data Layer lets the two apps talk.
+    name: Watch APK (release + R8 check)
     needs: apk
     runs-on: ubuntu-latest
-    permissions:
-      contents: write
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-java@v5
@@ -52,12 +90,35 @@ jobs:
       - name: Assemble watch APK
         run: gradle -p wear assembleRelease --no-daemon -PzlinkKeystore=$GITHUB_WORKSPACE/keystore/debug.keystore
       - run: cp wear/app/build/outputs/apk/release/app-release.apk ZLink-Wear.apk
+      - name: Verify R8 kept every component and reflective entry point
+        run: >
+          scripts/verify-apk.sh ZLink-Wear.apk
+          com.jay.zlink.wear.MainActivity
+          com.jay.zlink.wear.ZLinkWearListenerService#onMessageReceived
+          com.jay.zlink.wear.WearBackgroundSessionService#onStartCommand
+          com.jay.zlink.wear.CooldownReceiver#onReceive
+          com.google.android.gms.wearable.WearableListenerService
       - uses: actions/upload-artifact@v4
         with: { name: ZLink-Wear-apk, path: ZLink-Wear.apk }
-      - name: Add to the "latest" release
+
+  publish:
+    name: Publish to "latest"
+    needs: [apk, wear]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { name: ZLink-apk }
+      - uses: actions/download-artifact@v4
+        with: { name: ZLink-Wear-apk }
+      - name: Publish both APKs as the "latest" release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: latest
           name: ZLink latest build
           prerelease: true
-          files: ZLink-Wear.apk
+          files: |
+            ZLink.apk
+            ZLink-Wear.apk
+      - run: echo "### ✅ Tests, release builds and R8 checks passed; ZLink.apk and ZLink-Wear.apk published to latest" >> "$GITHUB_STEP_SUMMARY"

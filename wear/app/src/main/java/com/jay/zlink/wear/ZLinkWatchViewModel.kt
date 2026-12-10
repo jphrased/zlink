@@ -9,26 +9,6 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 
-/** The six ways ZLink can be wired up (the phone decides the first four; the watch the last two). */
-object Topology {
-    const val FULL_TRIO = "FULL_TRIO"                 // phone + watch + OBD-II
-    const val PHONE_OBD = "PHONE_OBD"                 // phone + OBD-II, no watch (never seen on the watch)
-    const val PHONE_WATCH_FUSION = "PHONE_WATCH_FUSION" // phone + watch, no OBD-II
-    const val PHONE_STANDALONE = "PHONE_STANDALONE"   // phone only (never seen on the watch)
-    const val WATCH_STANDALONE = "WATCH_STANDALONE"   // watch alone: own GPS + HR, syncs later
-    const val WATCH_DIRECT_OBD = "WATCH_DIRECT_OBD"   // watch + BLE OBD-II (experimental)
-    const val GATE = "GATE"                           // probing, or manual mode waiting for you
-
-    fun label(t: String) = when (t) {
-        FULL_TRIO -> "PHONE + WATCH + OBD"
-        PHONE_WATCH_FUSION -> "PHONE + WATCH"
-        WATCH_STANDALONE -> "⌚ SOLO MODE (LTE/GPS)"
-        WATCH_DIRECT_OBD -> "⌚ DIRECT OBD"
-        PHONE_OBD, PHONE_STANDALONE -> "PHONE"
-        else -> "LINKING…"
-    }
-}
-
 data class WatchUi(
     val now: Long = 0L,
     val topology: String = Topology.GATE,
@@ -208,22 +188,22 @@ class ZLinkWatchViewModel(app: Application) : AndroidViewModel(app) {
     private fun refresh() {
         val now = System.currentTimeMillis()
         val f = LiveState.frame.value
-        val fresh = f != null && now - f.receivedAt < 3000 && f.receivedAt > LiveState.sessionEndedAt.value
         val cdUntil = LiveState.cooldownUntil.value
         val ack = LiveState.ack.value
-        val linked = ack != null && now - ack.at < 25_000 // keepalive runs every 10 s
         val mode = WatchPrefs.linkMode()
-        val probing = !linked && now - probeStartedAt < 5_000
-        val obdLive = now - LiveState.obdAt.value < 3000
-        val topology = when {
-            linked -> ack!!.topology.ifEmpty { Topology.PHONE_WATCH_FUSION }
-            WearBackgroundSessionService.solo && obdLive -> Topology.WATCH_DIRECT_OBD
-            WearBackgroundSessionService.solo -> Topology.WATCH_STANDALONE
-            mode == "auto" && !probing -> Topology.WATCH_STANDALONE
-            else -> Topology.GATE
-        }
+        val d = LinkRules.decide(LinkRules.Input(
+            now = now, ackAt = ack?.at, ackTopology = ack?.topology,
+            frameReceivedAt = f?.receivedAt, sessionEndedAt = LiveState.sessionEndedAt.value,
+            probeStartedAt = probeStartedAt, mode = mode,
+            soloRunning = WearBackgroundSessionService.solo, obdAt = LiveState.obdAt.value,
+        ))
+        val fresh = d.unlocked
+        val linked = d.linked
+        val probing = d.probing
+        val obdLive = d.obdLive
+        val topology = d.topology
         // phone unreachable for 5 s in auto mode: record on the watch instead of waiting on the gate
-        if (topology == Topology.WATCH_STANDALONE && !WearBackgroundSessionService.solo && mode == "auto" && (locationAllowed || WatchPrefs.directObd()) && now - lastSoloTry > 15_000) {
+        if (d.startSolo && (locationAllowed || WatchPrefs.directObd()) && now - lastSoloTry > 15_000) {
             lastSoloTry = now
             WearBackgroundSessionService.start(getApplication())
         }

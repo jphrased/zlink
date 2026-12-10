@@ -1,0 +1,96 @@
+import { describe, expect, test } from '@jest/globals';
+/**
+ * Phone ↔ watch contract, checked from the source of both apps (the Kotlin can't run here, but its
+ * strings, manifests and tables can be read): same applicationId, every /zlink/* path has a sender and
+ * a receiver, background paths are declared in the manifests, capabilities match, and the phone's
+ * waveform table is identical to the watch's HapticWaves table.
+ */
+import * as fs from 'fs';
+import * as path from 'path';
+import { PATHS, PATTERNS } from '../src/wear/watchBridge';
+
+const ROOT = path.join(__dirname, '..');
+const read = (p: string) => fs.readFileSync(path.join(ROOT, p), 'utf8');
+const walk = (dir: string, ext: RegExp): string[] => fs.readdirSync(path.join(ROOT, dir), { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(path.join(dir, e.name), ext) : ext.test(e.name) ? [path.join(dir, e.name)] : []));
+const cat = (files: string[]) => files.map(read).join('\n');
+
+const WEAR = cat(walk('wear/app/src/main/java', /\.kt$/));
+const PHONE_KT = cat(walk('modules/zlink-wear/android/src/main/java', /\.kt$/));
+const PHONE_TS = cat([...walk('src', /\.tsx?$/)]);
+const PHONE = PHONE_KT + '\n' + PHONE_TS;
+const WEAR_MANIFEST = read('wear/app/src/main/AndroidManifest.xml');
+const PHONE_MANIFEST = read('modules/zlink-wear/android/src/main/AndroidManifest.xml');
+const lit = (src: string, p: string) => src.includes(`"${p}"`) || src.includes(`'${p}'`) || src.includes(`PATHS.${Object.entries(PATHS).find(([, v]) => v === p)?.[0] ?? '§'}`);
+
+describe('identity', () => {
+  test('phone and watch share applicationId com.jay.zlink (Data Layer pairing needs it)', () => {
+    const phone = JSON.parse(read('app.json')).expo.android.package;
+    const wear = read('wear/app/build.gradle.kts').match(/applicationId\s*=\s*"([^"]+)"/)![1];
+    expect(phone).toBe('com.jay.zlink');
+    expect(wear).toBe(phone);
+  });
+  test('capabilities: phone advertises zlink_phone (watch looks for it), watch advertises zlink_wear (phone looks for it)', () => {
+    expect(read('modules/zlink-wear/android/src/main/res/values/wear.xml')).toMatch(/<item>zlink_phone<\/item>/);
+    expect(read('wear/app/src/main/res/values/wear.xml')).toMatch(/<item>zlink_wear<\/item>/);
+    expect(WEAR).toMatch(/getCapability\("zlink_phone"/);
+    expect(PHONE_KT).toMatch(/getCapability\("zlink_wear"/);
+  });
+});
+
+// [path, direction, wakes the receiver from the background?]
+const WATCH_TO_PHONE = ['/zlink/handshake', '/zlink/set_shift_mode', '/zlink/bookmark_event', '/zlink/driver_biometrics', '/zlink/launch_arm', '/zlink/wrist_shift', '/zlink/habit'];
+const PHONE_TO_WATCH_BG = ['/zlink/cue', '/zlink/cooldown_prompt', '/zlink/session', '/zlink/handshake_ack', '/zlink/solo_trip_ack', '/zlink/wake_session', '/zlink/launch_result'];
+const PHONE_TO_WATCH_FG = ['/zlink/telemetry_frame']; // 4 Hz, only to the open watch screen (never wakes it)
+
+describe('message paths', () => {
+  test('the paths Jay listed are in the phone protocol table', () => {
+    expect(PATHS).toMatchObject({ handshake: '/zlink/handshake', setShiftMode: '/zlink/set_shift_mode', bookmark: '/zlink/bookmark_event', bio: '/zlink/driver_biometrics', frame: '/zlink/telemetry_frame' });
+    for (const p of Object.values(PATHS)) expect(p.startsWith('/zlink/')).toBe(true);
+  });
+  test.each(WATCH_TO_PHONE)('watch → phone %s: sent by the watch, handled by the phone, inside the phone service filter', (p) => {
+    expect(WEAR).toContain(`"${p}"`);
+    expect(lit(PHONE, p)).toBe(true);
+    const prefix = PHONE_MANIFEST.match(/MESSAGE_RECEIVED[\s\S]*?pathPrefix="([^"]+)"/)![1];
+    expect(p.startsWith(prefix)).toBe(true);
+  });
+  test.each([...PHONE_TO_WATCH_BG, ...PHONE_TO_WATCH_FG])('phone → watch %s: sent by the phone, handled by the watch', (p) => {
+    expect(lit(PHONE, p)).toBe(true);
+    expect(WEAR).toMatch(new RegExp(`"${p.replace(/\//g, '\\/')}"\\s*->`));
+  });
+  test.each(PHONE_TO_WATCH_BG)('phone → watch %s wakes the watch app (declared in its listener service)', (p) => {
+    expect(WEAR_MANIFEST).toContain(`android:path="${p}"`);
+  });
+  test('telemetry frames never wake the watch (foreground only)', () => {
+    for (const p of PHONE_TO_WATCH_FG) expect(WEAR_MANIFEST).not.toContain(`android:path="${p}"`);
+  });
+  test('watch manifest only declares paths the watch actually handles', () => {
+    const declared = [...WEAR_MANIFEST.matchAll(/android:path="([^"]+)"/g)].map((m) => m[1]);
+    expect(declared.sort()).toEqual([...PHONE_TO_WATCH_BG].sort());
+  });
+  test('solo trip sync: watch opens /zlink/solo_trip/<id> channels; phone filters and accepts exactly that prefix', () => {
+    expect(WEAR).toContain('"/zlink/solo_trip/${');
+    expect(PHONE_MANIFEST).toMatch(/CHANNEL_EVENT[\s\S]*?pathPrefix="\/zlink\/solo_trip\/"/);
+    expect(PHONE_KT).toContain('startsWith("/zlink/solo_trip/")');
+    expect(PHONE_TS).toContain("'/zlink/solo_trip_ack'");
+  });
+  test('shift-mode state is mirrored as a DataItem at /zlink/shift_state on both sides', () => {
+    expect(PHONE_KT).toContain('PutDataMapRequest.create("/zlink/shift_state")');
+    expect(WEAR).toContain('"/zlink/shift_state"');
+  });
+});
+
+describe('wrist waveforms', () => {
+  const kt = read('wear/app/src/main/java/com/jay/zlink/wear/HapticWaves.kt');
+  const waves = Object.fromEntries([...kt.matchAll(/"(\w+)" to w\(Priority\.(\w+), longArrayOf\(([^)]*)\), intArrayOf\(([^)]*)\)\)/g)].map((m) => [m[1], { priority: m[2], timings: m[3].split(',').map(Number), amplitudes: m[4].split(',').map(Number) }]));
+  test('phone PATTERNS and watch HapticWaves.WAVES list the same cues with identical timings and amplitudes', () => {
+    expect(Object.keys(waves).sort()).toEqual(Object.keys(PATTERNS).sort());
+    for (const [k, p] of Object.entries(PATTERNS)) {
+      expect(waves[k].timings).toEqual(p.timings);
+      expect(waves[k].amplitudes).toEqual(p.amplitudes);
+    }
+  });
+  test('safety cues (heat, knock, critical) outrank shift cues', () => {
+    for (const k of ['heat', 'knock', 'critical']) expect(waves[k].priority).toBe('SAFETY');
+    for (const k of ['street', 'spiritedPre', 'spiritedShift', 'track']) expect(waves[k].priority).toBe('SHIFT');
+  });
+});

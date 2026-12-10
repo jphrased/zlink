@@ -20,6 +20,11 @@ export type Frame = {
   oilC: number | null; coolC: number | null; iatC: number | null; knockDeg: number | null; slipPct: number | null;
 };
 
+/** Sample → coach frame (the engine and the tests build frames the same way). */
+export function toCoachFrame(s: { t: number; rpm: number; speed: number; throttle: number; boost: number; gear: number | null; v: Record<string, number | undefined> }, knockDeg: number | null, slipPct: number | null): Frame {
+  return { t: s.t, rpm: s.rpm, kph: s.speed, throttle: s.throttle, boostKpa: s.boost, gear: s.gear, oilC: s.v.oil ?? null, coolC: s.v.coolant ?? null, iatC: s.v.cact ?? s.v.iat ?? null, knockDeg, slipPct };
+}
+
 export const SHIFT_POINTS = { street: 3200, spiritedPre: 5800, spirited: 6400, track: 6750 } as const;
 
 export type ShiftOut = { cues: WatchCueKind[]; eff: 'street' | 'spirited' | 'track' | null; target: number | null; pre: number | null };

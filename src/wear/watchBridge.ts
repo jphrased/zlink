@@ -46,7 +46,7 @@ export const WATCH_MODES: { id: WatchShiftMode; label: string; detail: string }[
 
 /**
  * Wrist waveforms for VibrationEffect.createWaveform(timings, amplitudes, -1): timings alternate
- * off/on in ms; amplitudes 0–255 (0 = off). The watch has the same table built in (HapticEngine.kt)
+ * off/on in ms; amplitudes 0–255 (0 = off). The watch has the same table built in (HapticWaves.kt)
  * and uses it by `kind`; the timings travel too so the two can never disagree.
  */
 export type Pattern = { timings: number[]; amplitudes: number[] };

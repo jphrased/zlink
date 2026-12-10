@@ -10,6 +10,7 @@ import { engine } from '../telemetry/engine';
 import { DriveMode, setSettings, useSettings } from '../telemetry/settings';
 import { REDLINE } from '../telemetry/simModel';
 import { useEngine } from './useEngine';
+import { isHeatSoak, liveAlerts } from '../telemetry/alerts';
 import { ChannelSheet, confColor, SourceBadge } from './ChannelSheet';
 
 const MODES: { key: DriveMode; label: string }[] = [
@@ -64,25 +65,16 @@ export function Dashboard({ goGarage }: { goGarage: () => void }) {
   const t = (key: string, conv: (x: number) => number, dp = 0) => (v[key] != null ? conv(v[key]).toFixed(dp) : '--');
   const pkT = (key: string, conv: (x: number) => number) => (pk[key] != null ? `PEAK ${conv(pk[key]).toFixed(0)}` : undefined);
 
-  // Thermal guardrails
-  const oil = v.oil, cool = v.coolant, cat = v.cact ?? v.iat;
+  // Thermal guardrails and other alerts (rules in telemetry/alerts.ts, shared with the tests)
+  const oil = v.oil, cool = v.coolant;
   const oilState = oil == null ? null : oil < set.oilWarmC ? 'cold' : oil > set.oilHotC ? 'hot' : 'ok';
-  const catHot = cat != null && cat > set.catHotC;
-  const alerts: { text: string; color: string }[] = [];
-  const eta = st.warmupSec != null && st.warmupSec > 0 ? ` (~${Math.floor(st.warmupSec / 60)}m ${String(st.warmupSec % 60).padStart(2, '0')}s)` : '';
-  if (oilState === 'cold') alerts.push({ text: `Oil warming up: Keep under 4,000 RPM until ${fmt.temp(set.oilWarmC, u).toFixed(0)}${fmt.tempUnit(u)}${eta}.`, color: C.accent });
-  if (oilState === 'hot') alerts.push({ text: 'Oil temperature high. Back off and let it cool.', color: C.hot });
-  if (cool != null && cool > set.coolantHotC) alerts.push({ text: 'Coolant temperature high.', color: C.hot });
-  if (catHot) alerts.push({ text: `Heat Soak - High Charge Temp (${fmt.temp(cat!, u).toFixed(0)}${fmt.tempUnit(u)}). Cruise to cool the intercooler.`, color: C.accent });
-  if (st.knock.retard >= 2) alerts.push({ text: `Timing Retard Detected: -${st.knock.retard.toFixed(1)}° (Fuel/Heat Limit)`, color: C.violet });
-  if (st.soak && st.soak.delta > 10) alerts.push({ text: st.soak.pullsLeft > 0 ? `About ${st.soak.pullsLeft} pull${st.soak.pullsLeft > 1 ? 's' : ''} left before heat soak pulls timing. ~${st.soak.cruiseSecPerPull}s of cruising earns one back.` : `No pulls left: charge air is at the timing-pull line. Cruise ~${st.soak.cruiseSecPerPull}s to cool.`, color: st.soak.pullsLeft > 1 ? C.accent2 : C.accent });
-  if (st.opc && Date.now() - st.opc.t < 15000) alerts.push({ text: st.opc.kind === 'low' ? `Oil pressure low for the rpm (${fmt.boost(st.opc.kPa, u).toFixed(u === 'imperial' ? 0 : 1)} ${fmt.boostUnit(u)} at ${Math.round(st.opc.rpm)} rpm). Ease off.` : st.opc.kind === 'lag' ? `Oil pump high-pressure stage was slow (${st.opc.ms} ms).` : 'Oil pump did not step up to high pressure at the switch point.', color: st.opc.kind === 'low' ? C.hot : C.accent });
-  if (s && s.rpm > 400 && s.rpm < 1100 && s.speed < 2 && st.cooldownSec > 0) alerts.push({ text: `Turbo cool-down: idle about ${st.cooldownSec}s before switching off.`, color: C.accent2 });
-  if (st.reconnecting) alerts.push({ text: 'Adapter dropped out. Reconnecting; the trip keeps recording.', color: C.accent });
+  const catHot = isHeatSoak(v, set);
+  const LEVEL_COLOR = { crit: C.hot, knock: C.violet, warn: C.accent, info: C.accent2 } as const;
+  const alerts = liveAlerts({ v, rpm: s?.rpm ?? null, speed: s?.speed ?? null, warmupSec: st.warmupSec, cooldownSec: st.cooldownSec, knockRetard: st.knock.retard, soak: st.soak, opc: st.opc, reconnecting: st.reconnecting, now: Date.now() }, set, u)
+    .map((a) => ({ text: a.text, color: LEVEL_COLOR[a.level] }));
   if (set.stealth) return <Stealth alerts={alerts} />;
   // one banner: the most serious alert (red > violet > amber > cyan); tap to see the next
-  const rank = (c: string) => (c === C.hot ? 0 : c === C.violet ? 1 : c === C.accent ? 2 : 3);
-  const ranked = [...alerts].sort((a, b) => rank(a.color) - rank(b.color));
+  const ranked = alerts; // already sorted most serious first
   const top = ranked.length ? ranked[alertIdx % ranked.length] : null;
   const mode = (m: DriveMode) => { setSettings({ driveMode: m }); engine.setSimDrag(m === 'drag'); };
 
