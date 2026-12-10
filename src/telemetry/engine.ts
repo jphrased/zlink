@@ -11,8 +11,13 @@ import { Sample, intensityOf } from './types';
 import { gearFrom, settings } from './settings';
 import { RunResult, RunTracker } from './runs';
 import { customChannels, evalFormula } from './custom';
-import { BoostWatch, icEfficiency, KnockGuard, ShiftEvent, ShiftHud, ShiftTracker, wheelSlip } from './derived';
-import { appendSamples, createTrip, finishTrip, recoverOpenTrips } from '../db/trips';
+import { BoostWatch, HeatSoakPredictor, icEfficiency, isWheelSlot, KnockGuard, ShiftEvent, ShiftHud, ShiftTracker, turboCooldownSec, warmupEta, wheelSlip } from './derived';
+import { appendSamples, createTrip, finishTrip, listTrips, recoverOpenTrips } from '../db/trips';
+import { filterDtcs, OpcEvent, OpcWatchdog } from './virtualDyno';
+import { CueEdges } from './cues';
+import { currentHr, initWatch, pushTile, setHrTrip, startHeartRate } from '../wear/watchBridge';
+import { buildDebriefInput, debriefTrip, spokenRecap } from '../ai/raceEngineer';
+import * as Speech from 'expo-speech';
 
 export type Status = 'idle' | 'connecting' | 'live' | 'error';
 export type Peaks = Record<string, number>;
@@ -42,6 +47,12 @@ export type EngineState = {
   knock: { retard: number; estimated: boolean };
   ic: { eff: number; estimated: boolean } | null;
   taper: number; // kPa of boost lost from the pull's peak
+  // v0.5
+  soak: { delta: number; pullsLeft: number; cruiseSecPerPull: number; limit: number } | null; // heat-soak predictor
+  opc: OpcEvent | null; // last OPC watchdog event this session
+  warmupSec: number | null; // seconds until oil is warm (null = unknown, 0 = warm)
+  cooldownSec: number; // recommended idle before shut-off
+  hr: number | null; // driver heart rate from the watch
 };
 
 const initial: EngineState = {
@@ -49,6 +60,7 @@ const initial: EngineState = {
   history: [], dtcs: null, peaks: {}, hz: 0, runs: [], drag: { status: 'idle', elapsed: 0, distM: 0 }, imuLearned: 0, adapter: '',
   reconnecting: false, dropouts: 0, shiftHud: { upshift: false, revMatch: null, smode: null, last: null }, shifts: [],
   knock: { retard: 0, estimated: true }, ic: null, taper: 0,
+  soak: null, opc: null, warmupSec: null, cooldownSec: 0, hr: null,
 };
 
 const PEAK_KEYS = ['rpm', 'speed', 'boost', 'throttle', 'gTot', 'gLat', 'gLon', 'oil', 'coolant', 'iat'] as const;
@@ -66,6 +78,10 @@ class TelemetryEngine {
   private shiftT = new ShiftTracker();
   private knockG = new KnockGuard();
   private boostW = new BoostWatch();
+  private soakP = new HeatSoakPredictor(settings().upgradedHx);
+  private opcW = new OpcWatchdog();
+  private cues = new CueEdges();
+  private stopHr: (() => void) | null = null;
   private running = false;
   private paused = false; // scanner borrows the adapter
   private values: Record<string, number> = {};
@@ -78,6 +94,7 @@ class TelemetryEngine {
   private runs = new RunTracker();
   private lastNotify = 0;
   private hist: Sample[] = [];
+  private lastSlowTick: number | null = null;
 
   subscribe = (l: () => void) => { this.listeners.add(l); return () => this.listeners.delete(l); };
   getSnapshot = () => this.state;
@@ -120,6 +137,9 @@ class TelemetryEngine {
         adapter: `${this.elm.isStn ? 'STN' : 'ELM327'}${this.elm.batch > 1 ? `, ${this.elm.batch}-PID batching` : ''}`,
       });
       activateKeepAwakeAsync('zlink').catch(() => undefined);
+      this.soakP = new HeatSoakPredictor(settings().upgradedHx);
+      this.opcW = new OpcWatchdog();
+      if (settings().watch && (await initWatch())) { this.stopHr?.(); this.stopHr = startHeartRate(); }
       this.running = true;
       this.loop();
     } catch (e: any) {
@@ -135,6 +155,7 @@ class TelemetryEngine {
     this.simTimer = null;
     this.sim = null;
     this.imu.stop();
+    this.stopHr?.(); this.stopHr = null;
     this.gps.stop();
     await this.elm?.close().catch(() => undefined);
     this.elm = null;
@@ -162,7 +183,7 @@ class TelemetryEngine {
     // Custom Mode 22 channels: about once a second.
     const fast = this.state.supported.filter((p) => p.rate === 'fast');
     const slow = this.state.supported.filter((p) => p.rate === 'slow');
-    let slowIdx = 0, customIdx = 0, failures = 0, lastCustom = 0;
+    let slowIdx = 0, customIdx = 0, wheelIdx = 0, failures = 0, lastCustom = 0, lastWheel = 0;
     let cycles = 0, cycleT0 = Date.now();
     while (this.running && this.elm) {
       if (this.paused) { await new Promise((r) => setTimeout(r, 100)); continue; }
@@ -173,8 +194,21 @@ class TelemetryEngine {
           const v = await this.elm.read(p);
           if (v != null) this.values[p.key] = v;
         }
-        const cc = customChannels();
-        if (cc.length && Date.now() - lastCustom > 1000 / cc.length) {
+        // Polling budget: wheel-speed DIDs (ws_*) run at 10 Hz each, in Drag mode ONLY, so the other
+        // modes keep the whole bus for RPM / boost / throttle. Other Mode 22 channels share ~1 query/s.
+        const all = customChannels();
+        const drag = settings().driveMode === 'drag';
+        const wheels = drag ? all.filter((c) => isWheelSlot(c.key)) : [];
+        const cc = all.filter((c) => !isWheelSlot(c.key));
+        if (!drag) for (const c of all) if (isWheelSlot(c.key)) delete this.values[c.key]; // stale wheel speeds must not feed slip
+        if (wheels.length && Date.now() - lastWheel > 100 / wheels.length) {
+          lastWheel = Date.now();
+          const ch = wheels[wheelIdx++ % wheels.length];
+          const b = await this.elm.query22(ch.did, ch.header);
+          await this.elm.engineHeader();
+          const v = b ? evalFormula(ch.formula, b) : null;
+          if (v != null) this.values[ch.key] = v;
+        } else if (cc.length && Date.now() - lastCustom > 1000 / cc.length) {
           lastCustom = Date.now();
           const ch = cc[customIdx++ % cc.length];
           const b = await this.elm.query22(ch.did, ch.header);
@@ -249,14 +283,28 @@ class TelemetryEngine {
 
     // Derived channels (recorded with the trip so playback and summaries can use them)
     const gpsSpeed = this.sim ? this.sim.st.speed : this.fix && t - this.fix.t < 2000 ? this.fix.speed : null;
-    const slip = wheelSlip(v, speed, gpsSpeed);
+    const set = settings();
+    const slip = wheelSlip(v, speed, gpsSpeed, set.speedSource);
     if (slip != null) s.v.slip = slip;
-    const ic = icEfficiency(v, boost);
+    const hr = currentHr(t);
+    if (hr != null) s.v.hr = hr;
+    const ic = icEfficiency(v, boost, set.iatLocation);
     if (ic) s.v.icEff = ic.eff;
     const knock = this.knockG.feed(s);
     if (knock >= 0.5) s.v.knockRet = knock;
     const taper = this.boostW.feed(s);
-    const shift = this.shiftT.feed(s, settings(), settings().driveMode);
+    const shift = this.shiftT.feed(s, set, set.driveMode);
+    const soak = this.soakP.feed(s, set);
+    const opc = this.opcW.feed(s, set);
+    const hud = this.shiftT.hud;
+    this.cues.update({
+      shift: hud.upshift, revMatch: !!hud.revMatch && !hud.revMatch.inWindow, revMatchHit: !!hud.revMatch?.inWindow,
+      knock: knock >= 2, oilPressure: !!opc && opc.kind !== 'lag', heatSoak: !!soak && soak.pullsLeft === 0 && soak.delta > 15,
+      reconnect: this.state.reconnecting,
+    }, t);
+    if (set.watch) pushTile({ oilC: v.oil ?? null, push: Math.round(s.intensity * 100), gear: s.gear }, t);
+    const slowTick = Math.floor(t / 1000) !== Math.floor((this.lastSlowTick ?? 0) / 1000);
+    if (slowTick) this.lastSlowTick = t;
 
     // peaks
     const peaks = { ...this.state.peaks };
@@ -270,7 +318,9 @@ class TelemetryEngine {
     this.set({
       sample: s, history: this.hist, peaks, imuLearned: this.sim ? 1 : this.imu.learned,
       drag: { status: this.runs.status, elapsed: this.runs.elapsed, distM: this.runs.distM },
-      shiftHud: this.shiftT.hud, knock: { retard: knock, estimated: this.knockG.estimated }, ic, taper,
+      shiftHud: this.shiftT.hud, knock: { retard: knock, estimated: this.knockG.estimated }, ic, taper, soak, hr,
+      ...(opc ? { opc } : {}),
+      ...(slowTick ? { warmupSec: warmupEta(this.hist, set.oilWarmC), cooldownSec: turboCooldownSec(this.hist) } : {}),
       ...(shift ? { shifts: [...this.state.shifts.slice(-49), shift] } : {}),
       ...(newRuns.length ? { runs: [...this.state.runs, ...newRuns] } : {}),
     }, newRuns.length > 0 || shift != null);
@@ -299,7 +349,9 @@ class TelemetryEngine {
     this.manualStop = false;
     this.set({ recording: true, tripStartedAt: t });
     const id = await createTrip(t, settings().driveMode);
-    this.buffer = [];
+    // 5 s pre-roll so the summary sees the crank (cold-crank battery dip) and the launch
+    this.buffer = this.hist.filter((x) => x.t >= t - 5000 && x.t < t);
+    setHrTrip(id);
     this.lastFlush = t;
     this.zeroRpmSince = null;
     this.set({ tripId: id });
@@ -313,8 +365,14 @@ class TelemetryEngine {
     if (id == null) return;
     await appendSamples(id, this.buffer).catch(() => undefined);
     this.buffer = [];
-    await finishTrip(id, Date.now(), settings().driveMode).catch(() => undefined);
+    setHrTrip(null);
+    const summary = await finishTrip(id, Date.now(), settings().driveMode).catch(() => null);
     this.zeroRpmSince = null;
+    if (summary && !summary.short) {
+      // Debrief in the background (cloud if enabled, rules otherwise); cached for Trip Detail.
+      listTrips(false).then((recent) => debriefTrip(summary, recent)).catch(() => undefined);
+      if (settings().voiceCues) Speech.speak(spokenRecap(buildDebriefInput(summary)), { rate: 1.05 });
+    }
   }
 
   resetPeaks() { this.set({ peaks: {} }); }
@@ -323,7 +381,7 @@ class TelemetryEngine {
 
   async readDtcs() {
     if (!this.elm) return;
-    this.set({ dtcs: await this.pause((e) => e.readDtcs()).catch(() => []) });
+    this.set({ dtcs: filterDtcs(await this.pause((e) => e.readDtcs()).catch(() => []), settings()) });
   }
 }
 

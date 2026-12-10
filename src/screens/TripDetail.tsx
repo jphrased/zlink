@@ -11,6 +11,7 @@ import { BarMeter, Button, Chips, GCircle, GearBadge, Icon, PushRing, SectionTit
 import { Channel, MultiChart } from '../ui/MultiChart';
 import { C, F, heat, pushColor, pushLabel, RADIUS, themed } from '../ui/theme';
 import { fmt, useUnits } from '../ui/units';
+import { DebriefCard, DynoCard } from './TripExtras';
 
 // react-native-webview's class typings clash with React 19 types; runtime is fine.
 const Web = WebView as unknown as React.ComponentType<any>;
@@ -226,6 +227,7 @@ export function TripDetail({ trip, back }: { trip: TripSummary; back: () => void
             <Text style={{ color: C.faint, fontSize: 10, fontFamily: F.label, flex: 1, textAlign: 'right' }}>Skip buttons jump between peaks</Text>
           </View>
 
+          <DebriefCard trip={trip} />
           <SectionTitle>TRIP</SectionTitle>
           <View style={x.grid}>
             <Tile style={x.cell} icon="dist" label="Distance" value={fmt.dist(trip.distanceKm, u).toFixed(1)} unit={fmt.distUnit(u)} />
@@ -306,6 +308,7 @@ export function TripDetail({ trip, back }: { trip: TripSummary; back: () => void
               <Text style={x.fine}>Speeds in {fmt.speedUnit(u)}. Green or red next to the apex speed compares with your best at the same bend on other trips. Tap a row to jump there.</Text>
             </>
           )}
+          <DynoCard trip={trip} width={width - 32} />
           {trip.runs.length > 0 && <SectionTitle>ACCELERATION RUNS</SectionTitle>}
           {trip.runs.map((r) => (
             <Pressable key={r.kind} onPress={() => seek(Math.max(0, samples.findIndex((s) => s.t >= r.t)))} style={x.runRow}>

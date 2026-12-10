@@ -1,0 +1,151 @@
+import React, { useEffect, useState } from 'react';
+import { StyleSheet, Switch, Text, TextInput, View } from 'react-native';
+import { Button, Chips, SectionTitle } from '../ui/components';
+import { C, F, themed } from '../ui/theme';
+import { setSettings, useSettings } from '../telemetry/settings';
+import { getApiKey, setApiKey } from '../ai/claude';
+import { addMod, deleteMod, listMods, ModEntry } from '../db/trips';
+import { initWatch, watchAvailable } from '../wear/watchBridge';
+
+/** Garage → Advanced: PID verification flags, vehicle setup, cues, watch. */
+export function AdvancedSection() {
+  const set = useSettings();
+  const g = useS();
+  const [watchOk, setWatchOk] = useState(watchAvailable());
+  const imp = set.units === 'imperial';
+  const kg = (k: number) => (imp ? `${Math.round(k * 2.20462)} lb` : `${k} kg`);
+  return (
+    <>
+      <SectionTitle>ADVANCED · VERIFY ON YOUR CAR</SectionTitle>
+      <View style={g.card}>
+        <Text style={g.label}>PID 0D speed comes from</Text>
+        <Chips value={set.speedSource} options={[{ key: 'rear', label: 'Driven rear wheels' }, { key: 'abs4', label: '4-wheel ABS average' }]} onChange={(x) => setSettings({ speedSource: x })} />
+        <Text style={g.hint}>Used for wheel slip (PID 0D vs GPS) until the Mode 22 wheel-speed codes are found. Test: a gentle launch on gravel. If slip reads about half of what you feel, pick ABS average.</Text>
+        <Text style={[g.label, { marginTop: 14 }]}>PID 0F intake temp sensor sits</Text>
+        <Chips value={set.iatLocation} options={[{ key: 'postIc', label: 'After intercooler (CAT)' }, { key: 'preTurbo', label: 'Before turbos (ambient)' }]} onChange={(x) => setSettings({ iatLocation: x })} />
+        <Text style={g.hint}>Test: after a hard pull, a post-intercooler sensor jumps 10°+ above ambient; a pre-turbo one barely moves. Intercooler efficiency and the heat-soak counter use this.</Text>
+        <Row label="OPC solenoid delete / block-off fitted (hides P06DA, skips the OPC step check)">
+          <Switch value={set.opcDelete} onValueChange={(x) => setSettings({ opcDelete: x })} trackColor={{ true: C.accent }} />
+        </Row>
+        <Row label="Upgraded heat exchanger">
+          <Switch value={set.upgradedHx} onValueChange={(x) => setSettings({ upgradedHx: x })} trackColor={{ true: C.accent }} />
+        </Row>
+        <Row label={`Curb weight · ${kg(set.curbKg)}`}>
+          <Step onMinus={() => setSettings({ curbKg: set.curbKg - 5 })} onPlus={() => setSettings({ curbKg: set.curbKg + 5 })} />
+        </Row>
+        <Row label={`Driver + cargo · ${kg(set.driverKg)}`}>
+          <Step onMinus={() => setSettings({ driverKg: Math.max(40, set.driverKg - 5) })} onPlus={() => setSettings({ driverKg: set.driverKg + 5 })} />
+        </Row>
+        <Text style={g.hint}>Weights feed the virtual dyno. 1% of weight is about 1% of horsepower.</Text>
+      </View>
+
+      <SectionTitle>CUES & WATCH</SectionTitle>
+      <View style={g.card}>
+        <Row label="Phone vibration for shift, rev-match and critical alerts">
+          <Switch value={set.haptics} onValueChange={(x) => setSettings({ haptics: x })} trackColor={{ true: C.accent }} />
+        </Row>
+        <Row label="Spoken cues and end-of-drive recap (car Bluetooth audio)">
+          <Switch value={set.voiceCues} onValueChange={(x) => setSettings({ voiceCues: x })} trackColor={{ true: C.accent }} />
+        </Row>
+        <Row label={`Galaxy Watch companion${set.watch ? (watchOk ? ' · paired' : ' · watch app not found') : ''}`}>
+          <Switch value={set.watch} onValueChange={async (x) => { setSettings({ watch: x }); if (x) setWatchOk(await initWatch()); }} trackColor={{ true: C.accent }} />
+        </Row>
+        <Text style={g.hint}>The watch needs the separate ZLink Wear app installed on it. Until then this switch does nothing.</Text>
+      </View>
+    </>
+  );
+}
+
+/** Garage → AI: engine choice + the owner's API key (kept in Android's encrypted storage). */
+export function AiSection() {
+  const set = useSettings();
+  const g = useS();
+  const [hasKey, setHasKey] = useState(false);
+  const [draft, setDraft] = useState('');
+  useEffect(() => { getApiKey().then((k) => setHasKey(!!k)); }, []);
+  return (
+    <>
+      <SectionTitle>AI RACE ENGINEER</SectionTitle>
+      <View style={g.card}>
+        <Chips value={set.ai} options={[{ key: 'cloud', label: 'Claude (your key)' }, { key: 'rules', label: 'On-device only' }, { key: 'off', label: 'Off' }]} onChange={(x) => setSettings({ ai: x })} />
+        {set.ai === 'cloud' && (
+          <>
+            <Text style={[g.label, { marginTop: 12 }]}>Anthropic API key {hasKey ? '· saved' : '· not set'}</Text>
+            {!hasKey ? (
+              <View style={{ flexDirection: 'row', gap: 8, marginTop: 6 }}>
+                <TextInput value={draft} onChangeText={setDraft} placeholder="sk-ant-…" placeholderTextColor={C.faint} secureTextEntry autoCapitalize="none" autoCorrect={false} style={g.input} />
+                <Button small title="SAVE" onPress={async () => { if (draft.trim()) { await setApiKey(draft); setDraft(''); setHasKey(true); } }} />
+              </View>
+            ) : (
+              <Button small kind="ghost" title="REMOVE KEY" onPress={async () => { await setApiKey(null); setHasKey(false); }} style={{ marginTop: 6 }} />
+            )}
+            <Text style={g.hint}>Create a key at console.anthropic.com. Usage is billed to your Anthropic account: a debrief costs about 1–2 cents. ZLink sends trip statistics only, never your GPS route. Without a key or signal, the on-device debrief is used.</Text>
+          </>
+        )}
+      </View>
+    </>
+  );
+}
+
+const FUELS = ['91', '93', 'E30', 'E85'] as const;
+/** Mod & setup change log + fuel fill-ups (feeds trend charts and the octane-sensitivity check). */
+export function ModsSection() {
+  const g = useS();
+  const [mods, setMods] = useState<ModEntry[]>([]);
+  const [title, setTitle] = useState('');
+  const refresh = () => listMods().then(setMods).catch(() => undefined);
+  useEffect(() => { refresh(); }, []);
+  return (
+    <>
+      <SectionTitle>MODS, SETUP & FUEL LOG</SectionTitle>
+      <View style={g.card}>
+        <Text style={g.label}>Filled up with</Text>
+        <View style={{ flexDirection: 'row', gap: 6, marginTop: 6 }}>
+          {FUELS.map((f) => <Button key={f} small kind="ghost" title={f} onPress={async () => { await addMod({ at: Date.now(), kind: 'fuel', title: `Fill-up ${f}`, octane: f }); refresh(); }} />)}
+        </View>
+        <View style={{ flexDirection: 'row', gap: 8, marginTop: 12 }}>
+          <TextInput value={title} onChangeText={setTitle} placeholder="Mod or setup change (e.g. Heat exchanger)" placeholderTextColor={C.faint} style={g.input} />
+          <Button small title="ADD" onPress={async () => { if (title.trim()) { await addMod({ at: Date.now(), kind: 'mod', title: title.trim() }); setTitle(''); refresh(); } }} />
+        </View>
+        {mods.slice(0, 8).map((m) => (
+          <View key={m.id} style={g.mod}>
+            <Text style={g.modDate}>{new Date(m.at).toLocaleDateString()}</Text>
+            <Text style={g.modTitle} numberOfLines={1}>{m.title}</Text>
+            <Text style={g.del} onPress={async () => { await deleteMod(m.id); refresh(); }}>✕</Text>
+          </View>
+        ))}
+      </View>
+    </>
+  );
+}
+
+function Step({ onMinus, onPlus }: { onMinus: () => void; onPlus: () => void }) {
+  return (
+    <View style={{ flexDirection: 'row', gap: 8 }}>
+      <Button small kind="ghost" title="−" onPress={onMinus} />
+      <Button small kind="ghost" title="+" onPress={onPlus} />
+    </View>
+  );
+}
+
+function Row({ label, children }: { label: string; children: React.ReactNode }) {
+  const g = useS();
+  return (
+    <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingVertical: 8, gap: 10 }}>
+      <Text style={[g.row, { flex: 1 }]}>{label}</Text>
+      {children}
+    </View>
+  );
+}
+
+const useS = themed(() => StyleSheet.create({
+  card: { backgroundColor: C.panel, borderRadius: 14, borderTopColor: 'rgba(255,255,255,0.14)', padding: 14, borderWidth: 1, borderColor: C.line, marginTop: 10 },
+  label: { color: C.text, fontFamily: F.label, fontSize: 13, letterSpacing: 0.5, marginBottom: 6 },
+  hint: { color: C.faint, fontSize: 12, lineHeight: 17, marginTop: 6 },
+  row: { color: C.text, fontSize: 14 },
+  input: { flex: 1, color: C.text, fontFamily: F.mono, fontSize: 13, borderWidth: 1, borderColor: C.line, borderRadius: 10, paddingHorizontal: 10, paddingVertical: 8 },
+  mod: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 7, borderTopWidth: 1, borderTopColor: C.line, marginTop: 6 },
+  modDate: { color: C.dim, fontFamily: F.mono, fontSize: 12, width: 82 },
+  modTitle: { color: C.text, fontSize: 14, flex: 1 },
+  del: { color: C.faint, fontSize: 14, paddingHorizontal: 6 },
+}));

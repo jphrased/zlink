@@ -13,7 +13,7 @@ const arcD = (cx: number, cy: number, r: number, a0: number, a1: number) => {
 };
 
 /** Big tachometer: 0-8k, minor ticks, numbers inside the arc, glowing yellow sweep, red zone, red peak tick. */
-export function Tach({ size, rpm, peak, redline, children }: { size: number; rpm: number; peak?: number; redline: number; children?: React.ReactNode }) {
+export function Tach({ size, rpm, peak, redline, band, children }: { size: number; rpm: number; peak?: number; redline: number; band?: { lo: number; hi: number; ok: boolean } | null; children?: React.ReactNode }) {
   const A0 = -130, A1 = 130, max = 8000, V = 300, r = 120, th = 14, cx = 150, cy = 150;
   const f = Math.max(0, Math.min(1, rpm / max)), av = A0 + (A1 - A0) * f, ar = A0 + (A1 - A0) * (redline / max);
   const ap = peak ? A0 + (A1 - A0) * Math.min(1, peak / max) : null;
@@ -40,6 +40,10 @@ export function Tach({ size, rpm, peak, redline, children }: { size: number; rpm
           const [x, y] = polar(cx, cy, r - th - 10, A0 + ((A1 - A0) * i) / 8);
           return <SvgText key={i} x={x} y={y + 5} fontSize={15} fontFamily={F.label} textAnchor="middle" fill={i * 1000 >= redline ? C.hot : 'rgba(255,255,255,0.5)'}>{i}</SvgText>;
         })}
+        {band && (
+          // heel-toe window for the next lower gear: cyan while waiting, green once the blip lands in it
+          <Path d={arcD(cx, cy, r + th / 2 + 9, A0 + (A1 - A0) * Math.min(1, band.lo / max), A0 + (A1 - A0) * Math.min(1, band.hi / max))} stroke={band.ok ? C.good : C.accent2} strokeWidth={7} fill="none" strokeLinecap="round" />
+        )}
         {f > 0.003 && (
           <G>
             <Path d={arcD(cx, cy, r, A0, av)} stroke={C.accent} strokeOpacity={0.18} strokeWidth={th + 12} fill="none" strokeLinecap="round" />

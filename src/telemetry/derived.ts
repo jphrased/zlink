@@ -28,7 +28,17 @@ export const SLOTS: { key: string; name: string; unit: string; fallback: string 
   { key: 'ws_rr', name: 'Wheel speed RR', unit: 'km/h', fallback: '' },
   { key: 'ws_fl', name: 'Wheel speed FL', unit: 'km/h', fallback: '' },
   { key: 'ws_fr', name: 'Wheel speed FR', unit: 'km/h', fallback: '' },
+  // v0.5
+  { key: 'oilPress', name: 'Oil pressure', unit: 'kPa', fallback: 'None: the OPC watchdog stays off until found' },
+  { key: 'opcSol', name: 'OPC solenoid command (1 = high-pressure stage)', unit: '', fallback: 'Inferred from the pressure step' },
+  { key: 'clutchSw', name: 'Clutch pedal switch (1 = pressed)', unit: '', fallback: 'Inferred from gear lock' },
+  { key: 'brakeSw', name: 'Brake pedal switch (1 = pressed)', unit: '', fallback: 'Inferred from braking G' },
+  { key: 'fuelPressHi', name: 'High-pressure fuel rail', unit: 'MPa', fallback: '' },
+  { key: 'hxTemp', name: 'Charge-cooler coolant temp', unit: '°C', fallback: 'Estimated from CAT recovery' },
 ];
+
+/** Wheel-speed slots: polled at 10 Hz in Drag mode only, never in the other modes. */
+export const isWheelSlot = (key: string) => key.startsWith('ws_');
 
 const ratios = (s: Settings) => (s.transmission === 'MT' ? { r: MT_RATIOS, fd: MT_FINAL } : { r: AT_RATIOS, fd: AT_FINAL });
 /** Engine rpm the car would turn in `gear` at `speedKmh`. */
@@ -55,7 +65,7 @@ export type ShiftHud = {
   /** time to upshift */
   upshift: boolean;
   /** rev-match target while braking for a downshift (only when SynchroRev is off/unknown) */
-  revMatch: { gear: number; rpm: number } | null;
+  revMatch: { gear: number; rpm: number; lo: number; hi: number; inWindow: boolean } | null;
   smode: boolean | null;
   last: ShiftEvent | null;
 };
@@ -120,7 +130,9 @@ export class ShiftTracker {
     const cur = g ?? this.lastLocked?.gear ?? null;
     if (smode !== true && set.transmission === 'MT' && cur != null && cur > 1 && s.gLon < -0.15 && s.throttle < 5 && s.speed > 15) {
       const rpm = rpmInGear(cur - 1, s.speed, set);
-      if (rpm < REDLINE - 200) revMatch = { gear: cur - 1, rpm };
+      // Heel-toe window: ±4% of the target (min ±150 rpm). Goes green once the blip lands inside it.
+      const w = Math.max(150, rpm * 0.04);
+      if (rpm < REDLINE - 200) revMatch = { gear: cur - 1, rpm, lo: rpm - w, hi: rpm + w, inWindow: s.rpm >= rpm - w && s.rpm <= rpm + w };
     }
     this.hud = { upshift, revMatch, smode, last: this.hud.last };
     return out;
@@ -133,9 +145,10 @@ export class ShiftTracker {
  * Without a compressor outlet sensor, estimate it from the pressure ratio at
  * 72% compressor efficiency, which is typical for small twin turbos.
  */
-export function icEfficiency(v: Record<string, number>, boostKpa: number): { eff: number; estimated: boolean } | null {
-  const intake = v.iatSensor ?? v.ambient;
-  const charge = v.cact ?? v.iat;
+export function icEfficiency(v: Record<string, number>, boostKpa: number, iatLocation: Settings['iatLocation'] = 'postIc'): { eff: number; estimated: boolean } | null {
+  // PID 0F is either the charge air (post-intercooler) or the turbo inlet, depending on the car. Garage → Advanced says which.
+  const intake = iatLocation === 'preTurbo' ? v.iat ?? v.ambient : v.iatSensor ?? v.ambient;
+  const charge = iatLocation === 'preTurbo' ? v.cact : v.cact ?? v.iat;
   if (intake == null || charge == null || boostKpa < 40) return null;
   let out = v.compOut, estimated = false;
   if (out == null) {
@@ -188,7 +201,7 @@ export class BoostWatch {
  * ABS wheel sensors) vs GPS ground speed, which reacts slower and only works
  * with a good GPS fix.
  */
-export function wheelSlip(v: Record<string, number>, speed: number, gpsSpeed: number | null): number | null {
+export function wheelSlip(v: Record<string, number>, speed: number, gpsSpeed: number | null, source: Settings['speedSource'] = 'rear'): number | null {
   if (v.ws_rl != null && v.ws_rr != null) {
     const rear = (v.ws_rl + v.ws_rr) / 2;
     const front = v.ws_fl != null && v.ws_fr != null ? (v.ws_fl + v.ws_fr) / 2 : gpsSpeed;
@@ -196,11 +209,78 @@ export function wheelSlip(v: Record<string, number>, speed: number, gpsSpeed: nu
     return Math.max(0, ((rear - front) / front) * 100);
   }
   if (gpsSpeed == null || gpsSpeed < 5) return null;
-  return Math.max(0, ((speed - gpsSpeed) / gpsSpeed) * 100);
+  // PID 0D vs GPS. If 0D is the 4-wheel ABS average, the (non-driven) fronts dilute rear spin by half.
+  const k = source === 'abs4' ? 2 : 1;
+  return Math.max(0, ((speed - gpsSpeed) / gpsSpeed) * 100 * k);
 }
 
 /** Tire temperature band. TPMS sensors read air temp inside the tire, which runs cooler than the tread. */
 export function tireBand(tempC: number | null | undefined, s: Settings): 'cold' | 'ok' | 'hot' | 'over' | null {
   if (tempC == null) return null;
   return tempC < s.tireColdC ? 'cold' : tempC < s.tireHotC ? 'ok' : tempC < s.tireHotC + 15 ? 'hot' : 'over';
+}
+
+/**
+ * Heat-soak predictor ("pulls remaining before timing pull").
+ * Learns two things live: how much charge-air temp (CAT) rises per full-throttle pull,
+ * and how fast it recovers toward ambient while cruising (first-order, per second).
+ * Limit = CAT where timing pull started last time (learned from Knock Guard), else the heat-soak setting.
+ */
+export class HeatSoakPredictor {
+  private inPull = false;
+  private pullStartCat = 0;
+  private prevT = 0;
+  private prevCat: number | null = null;
+  risePerPull: number;
+  recoverK = 0.012; // 1/s: fraction of (CAT - ambient - floor) shed per second at cruise
+  limitC: number | null = null;
+  constructor(upgradedHx: boolean) { this.risePerPull = upgradedHx ? 6 : 9; }
+  feed(s: Sample, set: Settings): { delta: number; pullsLeft: number; cruiseSecPerPull: number; limit: number } | null {
+    const cat = set.iatLocation === 'preTurbo' ? s.v.cact : s.v.cact ?? s.v.iat;
+    const amb = s.v.ambient ?? (set.iatLocation === 'preTurbo' ? s.v.iat : undefined);
+    const dt = this.prevT ? (s.t - this.prevT) / 1000 : 0;
+    this.prevT = s.t;
+    if (cat == null || amb == null) return null;
+    if ((s.v.knockRet ?? 0) >= 2 && s.boost > 40) this.limitC = this.limitC == null ? cat : this.limitC * 0.8 + cat * 0.2;
+    const wot = s.throttle > 85 && s.boost > 40;
+    if (wot && !this.inPull) { this.inPull = true; this.pullStartCat = cat; }
+    if (!wot && this.inPull) {
+      this.inPull = false;
+      const rise = cat - this.pullStartCat;
+      if (rise > 1 && rise < 30) this.risePerPull = this.risePerPull * 0.7 + rise * 0.3;
+    }
+    if (!wot && this.prevCat != null && dt > 0 && dt < 2 && s.throttle < 40) {
+      const excess = this.prevCat - amb - 4;
+      const fall = this.prevCat - cat;
+      if (excess > 4 && fall > 0) this.recoverK = this.recoverK * 0.98 + Math.min(0.08, fall / dt / excess) * 0.02;
+    }
+    this.prevCat = cat;
+    const limit = this.limitC ?? set.catHotC;
+    const pullsLeft = Math.max(0, Math.floor((limit - cat) / Math.max(1, this.risePerPull)));
+    const excess = Math.max(1, cat - amb - 4);
+    const cruiseSecPerPull = Math.min(600, Math.round(this.risePerPull / Math.max(0.002, this.recoverK * excess)));
+    return { delta: cat - amb, pullsLeft, cruiseSecPerPull, limit };
+  }
+}
+
+/** Seconds until oil reaches the warm threshold, from the last ~60 s of oil temp (linear fit). null = not warming / unknown. */
+export function warmupEta(hist: Sample[], warmC: number): number | null {
+  const pts = hist.filter((x) => x.v.oil != null).map((x) => [x.t / 1000, x.v.oil as number]);
+  if (pts.length < 10) return null;
+  const last = pts[pts.length - 1][1];
+  if (last >= warmC) return 0;
+  const n = pts.length, mx = pts.reduce((a, p) => a + p[0], 0) / n, my = pts.reduce((a, p) => a + p[1], 0) / n;
+  const slope = pts.reduce((a, p) => a + (p[0] - mx) * (p[1] - my), 0) / Math.max(1e-6, pts.reduce((a, p) => a + (p[0] - mx) ** 2, 0));
+  if (slope < 0.005) return null;
+  return Math.round((warmC - last) / slope);
+}
+
+/** Recommended idle before shut-off after boost-heavy driving: 0–90 s from weighted boost-seconds in the recent history (about the last minute). */
+export function turboCooldownSec(hist: Sample[]): number {
+  let boostSec = 0;
+  for (let i = 1; i < hist.length; i++) {
+    const dt = (hist[i].t - hist[i - 1].t) / 1000;
+    if (dt > 0 && dt < 2 && hist[i].boost > 50) boostSec += dt * Math.min(2, hist[i].boost / 100);
+  }
+  return Math.min(90, Math.round(boostSec * 1.5));
 }

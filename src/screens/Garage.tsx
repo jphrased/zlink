@@ -8,6 +8,7 @@ import { setSettings, useSettings } from '../telemetry/settings';
 import { FoundDevice, requestBlePermissions, scan } from '../obd/ble';
 import { bondedDevices, ClassicDevice, classicPermissions } from '../obd/classic';
 import { useEngine } from './useEngine';
+import { AdvancedSection, AiSection, ModsSection } from './GarageAdvanced';
 
 const TIRES = [
   { label: 'Performance 275/35R19', circ: 2.09 },
@@ -119,6 +120,9 @@ export function Garage({ onConnected }: { onConnected: () => void }) {
         <Stepper label="Charge air heat soak above" c={set.catHotC} onChange={(c) => setSettings({ catHotC: c })} />
       </View>
       <Text style={g.small}>These are starting points, not Nissan figures. Adjust once you've seen your car's normal temperatures.</Text>
+      <AiSection />
+      <ModsSection />
+      <AdvancedSection />
     </ScrollView>
   );
 }

@@ -65,11 +65,15 @@ export function Dashboard({ goGarage }: { goGarage: () => void }) {
   const oilState = oil == null ? null : oil < set.oilWarmC ? 'cold' : oil > set.oilHotC ? 'hot' : 'ok';
   const catHot = cat != null && cat > set.catHotC;
   const alerts: { text: string; color: string }[] = [];
-  if (oilState === 'cold') alerts.push({ text: `Oil warming up: Keep under 4,000 RPM until ${fmt.temp(set.oilWarmC, u).toFixed(0)}${fmt.tempUnit(u)}.`, color: C.accent });
+  const eta = st.warmupSec != null && st.warmupSec > 0 ? ` (~${Math.floor(st.warmupSec / 60)}m ${String(st.warmupSec % 60).padStart(2, '0')}s)` : '';
+  if (oilState === 'cold') alerts.push({ text: `Oil warming up: Keep under 4,000 RPM until ${fmt.temp(set.oilWarmC, u).toFixed(0)}${fmt.tempUnit(u)}${eta}.`, color: C.accent });
   if (oilState === 'hot') alerts.push({ text: 'Oil temperature high. Back off and let it cool.', color: C.hot });
   if (cool != null && cool > set.coolantHotC) alerts.push({ text: 'Coolant temperature high.', color: C.hot });
   if (catHot) alerts.push({ text: `Heat Soak - High Charge Temp (${fmt.temp(cat!, u).toFixed(0)}${fmt.tempUnit(u)}). Cruise to cool the intercooler.`, color: C.accent });
   if (st.knock.retard >= 2) alerts.push({ text: `Timing Retard Detected: -${st.knock.retard.toFixed(1)}° (Fuel/Heat Limit)`, color: C.violet });
+  if (st.soak && st.soak.delta > 10) alerts.push({ text: st.soak.pullsLeft > 0 ? `About ${st.soak.pullsLeft} pull${st.soak.pullsLeft > 1 ? 's' : ''} left before heat soak pulls timing. ~${st.soak.cruiseSecPerPull}s of cruising earns one back.` : `No pulls left: charge air is at the timing-pull line. Cruise ~${st.soak.cruiseSecPerPull}s to cool.`, color: st.soak.pullsLeft > 1 ? C.accent2 : C.accent });
+  if (st.opc && Date.now() - st.opc.t < 15000) alerts.push({ text: st.opc.kind === 'low' ? `Oil pressure low for the rpm (${fmt.boost(st.opc.kPa, u).toFixed(u === 'imperial' ? 0 : 1)} ${fmt.boostUnit(u)} at ${Math.round(st.opc.rpm)} rpm). Ease off.` : st.opc.kind === 'lag' ? `Oil pump high-pressure stage was slow (${st.opc.ms} ms).` : 'Oil pump did not step up to high pressure at the switch point.', color: st.opc.kind === 'low' ? C.hot : C.accent });
+  if (s && s.rpm > 400 && s.rpm < 1100 && s.speed < 2 && st.cooldownSec > 0) alerts.push({ text: `Turbo cool-down: idle about ${st.cooldownSec}s before switching off.`, color: C.accent2 });
   if (st.reconnecting) alerts.push({ text: 'Adapter dropped out. Reconnecting; the trip keeps recording.', color: C.accent });
   if (set.stealth) return <Stealth alerts={alerts} />;
   const mode = (m: DriveMode) => { setSettings({ driveMode: m }); engine.setSimDrag(m === 'drag'); };
@@ -95,7 +99,7 @@ export function Dashboard({ goGarage }: { goGarage: () => void }) {
       </View>
 
       <Pressable onLongPress={() => engine.resetPeaks()} style={{ marginTop: 6 }}>
-        <Tach size={W - 28} rpm={s?.rpm ?? 0} peak={pk.rpm} redline={REDLINE}>
+        <Tach size={W - 28} rpm={s?.rpm ?? 0} peak={pk.rpm} redline={REDLINE} band={st.shiftHud.revMatch ? { lo: st.shiftHud.revMatch.lo, hi: st.shiftHud.revMatch.hi, ok: st.shiftHud.revMatch.inWindow } : null}>
           <Text style={d.speed}>{Math.round(speed)}</Text>
           <Text style={d.speedUnit}>{fmt.speedUnit(u).toUpperCase()}</Text>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, marginTop: 10 }}>

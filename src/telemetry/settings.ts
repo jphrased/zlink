@@ -18,11 +18,26 @@ export type Settings = {
   tireColdC: number; // TPMS air temp below this = cold (blue)
   tireHotC: number; // above this = hot (orange); +15 = overheated (red)
   stealth: boolean; // dim, low-power Live screen
+  // v0.5 · Garage → Advanced (verification flags + vehicle setup)
+  speedSource: 'rear' | 'abs4'; // what PID 0D speed is measured from (rear driven wheels, or the 4-wheel ABS average)
+  iatLocation: 'postIc' | 'preTurbo'; // where PID 0F intake temp sits: after the intercooler (charge air) or before the turbos (ambient)
+  opcDelete: boolean; // OPC solenoid deleted/blocked: skip the OPC step check and hide P06DA
+  upgradedHx: boolean; // upgraded heat exchanger fitted (heat-soak predictor starts with a smaller per-pull rise)
+  curbKg: number; // RZ34 Performance 6MT ≈ 1,604 kg (3,536 lb)
+  driverKg: number;
+  cdA: number; // drag area, m² (Cd × frontal area)
+  opcRpm: number; // rpm where the OPC solenoid is expected to switch to high pressure (community figure, tunable)
+  haptics: boolean; // phone vibration for shift / rev-match / critical alerts
+  voiceCues: boolean; // short spoken cues over the phone/car audio
+  watch: boolean; // Wear OS companion (needs the watch app)
+  ai: 'cloud' | 'rules' | 'off'; // race-engineer engine: cloud = Claude with your own key (falls back to rules), rules = on-device only
 };
 
 const DEFAULTS: Settings = {
   units: 'imperial', theme: 'night', transmission: 'MT', tireCircM: 2.09, autoRecord: true, flipLateral: false,
   driveMode: 'daily', oilWarmC: 80, oilHotC: 130, coolantHotC: 108, catHotC: 57, tireColdC: 25, tireHotC: 55, stealth: false,
+  speedSource: 'rear', iatLocation: 'postIc', opcDelete: false, upgradedHx: false, curbKg: 1604, driverKg: 80, cdA: 0.66, opcRpm: 3500,
+  haptics: true, voiceCues: false, watch: false, ai: 'cloud',
 };
 
 let current: Settings = DEFAULTS;

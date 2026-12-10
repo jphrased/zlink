@@ -4,8 +4,9 @@ import { bestRuns, findRuns, RunResult } from '../telemetry/runs';
 import { Corner, findCorners } from '../telemetry/corners';
 import { ShiftTracker } from '../telemetry/derived';
 import { settings } from '../telemetry/settings';
+import { boostRetention, BoostRetention, densityAltitudeFt, findPulls, Pull, spoolRamp, SpoolRamp } from '../telemetry/virtualDyno';
 
-export type ShiftLog = { idx: number; from: number; to: number; quality: 'smooth' | 'ok' | 'rough'; mismatchPct: number; slip: boolean };
+export type ShiftLog = { idx: number; from: number; to: number; quality: 'smooth' | 'ok' | 'rough'; mismatchPct: number; slip: boolean; ms?: number };
 export type Health = { knockEvents: number; maxKnock: number; minIcEff: number | null; heatSoakSec: number; maxWgdc: number | null; maxSlip: number | null };
 
 export type TripEvent = { kind: 'topSpeed' | 'peakBoost' | 'hardBrake' | 'peakLateral' | 'hardPull'; label: string; idx: number; t: number; value: number };
@@ -41,6 +42,30 @@ export type TripSummary = {
   shifts?: ShiftLog[];
   corners?: Corner[];
   health?: Health;
+  // added in v0.5
+  pulls?: Pull[]; // clean 3rd/4th-gear WOT pulls with WHP/torque curves
+  boostRetention?: BoostRetention[]; // 2→3 and 3→4 upshifts
+  spool?: SpoolRamp | null; // 1,800–2,800 rpm boost ramp (wastegate drift baseline)
+  crankMinV?: number | null; // lowest battery voltage while cranking
+  ambientC?: number | null;
+  densityAltFt?: number | null;
+  hrMax?: number | null; hrAvg?: number | null; // from the watch
+};
+
+/** Mod / fuel / setup change log. Stamped onto trend charts and used by the drift analyzer. */
+export type ModEntry = {
+  id: number; at: number;
+  kind: 'mod' | 'fuel' | 'setup' | 'service';
+  title: string; // "Heat exchanger", "Fill-up", "Tire pressures 34/36"
+  octane?: '91' | '93' | 'E30' | 'E85' | string | null; // for fuel entries
+  notes?: string | null;
+};
+
+export type DynoRun = {
+  id: number; tripId: number | null; at: number; gear: number; label: string | null;
+  peakWhp: number; peakWhpRpm: number; peakTq: number; peakTqRpm: number;
+  densityAltFt: number | null; corrected: boolean;
+  curve: { rpm: number; whp: number; tq: number }[];
 };
 
 let dbp: Promise<SQLite.SQLiteDatabase> | null = null;
@@ -63,8 +88,48 @@ function db() {
       );
       CREATE INDEX IF NOT EXISTS frames_trip_t ON telemetry_frames(trip_id, t);
     `);
+    await migrate(d);
     return d;
   })());
+}
+
+/**
+ * Schema migrations, tracked with PRAGMA user_version. Each step runs once, in order.
+ * v1 (ZLink v0.5): AI debrief cache, density altitude, mods log, watch biometrics, dyno runs.
+ */
+const MIGRATIONS: string[] = [
+  `
+  ALTER TABLE trips ADD COLUMN ai_debrief TEXT;
+  ALTER TABLE trips ADD COLUMN ai_model TEXT;
+  ALTER TABLE trips ADD COLUMN density_altitude REAL;
+  CREATE TABLE IF NOT EXISTS mods_log (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    at INTEGER NOT NULL, kind TEXT NOT NULL, title TEXT NOT NULL, octane TEXT, notes TEXT
+  );
+  CREATE INDEX IF NOT EXISTS mods_at ON mods_log(at);
+  CREATE TABLE IF NOT EXISTS biometrics (
+    trip_id INTEGER, t INTEGER NOT NULL, hr INTEGER NOT NULL, source TEXT
+  );
+  CREATE INDEX IF NOT EXISTS bio_trip_t ON biometrics(trip_id, t);
+  CREATE TABLE IF NOT EXISTS dyno_runs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    trip_id INTEGER, at INTEGER NOT NULL, gear INTEGER, label TEXT,
+    peak_whp REAL, peak_whp_rpm REAL, peak_tq REAL, peak_tq_rpm REAL,
+    density_altitude REAL, corrected INTEGER DEFAULT 1, curve TEXT
+  );
+  `,
+];
+
+async function migrate(d: SQLite.SQLiteDatabase) {
+  const row = await d.getFirstAsync<{ user_version: number }>('PRAGMA user_version');
+  let v = row?.user_version ?? 0;
+  while (v < MIGRATIONS.length) {
+    await d.withTransactionAsync(async () => {
+      await d.execAsync(MIGRATIONS[v]);
+      await d.execAsync(`PRAGMA user_version = ${v + 1}`);
+    });
+    v++;
+  }
 }
 
 export async function createTrip(startedAt: number, mode: string): Promise<number> {
@@ -102,8 +167,58 @@ export async function finishTrip(tripId: number, endedAt: number, mode: string) 
   const samples = await getSamples(tripId);
   if (samples.length < 10) { await deleteTrip(tripId); return null; }
   const summary = summarize(tripId, samples, mode);
-  await (await db()).runAsync('UPDATE trips SET ended_at = ?, short = ?, summary = ? WHERE id = ?', endedAt, summary.short ? 1 : 0, JSON.stringify(summary), tripId);
+  const d = await db();
+  const bio = await d.getAllAsync<{ hr: number }>('SELECT hr FROM biometrics WHERE trip_id = ?', tripId);
+  if (bio.length) { summary.hrMax = Math.max(...bio.map((b) => b.hr)); summary.hrAvg = Math.round(bio.reduce((a, b) => a + b.hr, 0) / bio.length); }
+  await d.runAsync('UPDATE trips SET ended_at = ?, short = ?, summary = ?, density_altitude = ? WHERE id = ?', endedAt, summary.short ? 1 : 0, JSON.stringify(summary), summary.densityAltFt ?? null, tripId);
+  for (const p of summary.pulls ?? []) {
+    await d.runAsync(
+      'INSERT INTO dyno_runs (trip_id, at, gear, peak_whp, peak_whp_rpm, peak_tq, peak_tq_rpm, density_altitude, corrected, curve) VALUES (?,?,?,?,?,?,?,?,?,?)',
+      tripId, p.t, p.gear, p.peakWhp, p.peakWhpRpm, p.peakTq, p.peakTqRpm, summary.densityAltFt ?? null, p.corrected ? 1 : 0, JSON.stringify(p.curve),
+    );
+  }
   return summary;
+}
+
+// ---- v0.5 tables ----
+export async function getDebrief(tripId: number): Promise<{ text: string; model: string } | null> {
+  const r = await (await db()).getFirstAsync<{ ai_debrief: string | null; ai_model: string | null }>('SELECT ai_debrief, ai_model FROM trips WHERE id = ?', tripId);
+  return r?.ai_debrief ? { text: r.ai_debrief, model: r.ai_model ?? '' } : null;
+}
+export async function setDebrief(tripId: number, text: string, model: string) {
+  await (await db()).runAsync('UPDATE trips SET ai_debrief = ?, ai_model = ? WHERE id = ?', text, model, tripId);
+}
+export async function addMod(m: Omit<ModEntry, 'id'>) {
+  const r = await (await db()).runAsync('INSERT INTO mods_log (at, kind, title, octane, notes) VALUES (?,?,?,?,?)', m.at, m.kind, m.title, m.octane ?? null, m.notes ?? null);
+  return Number(r.lastInsertRowId);
+}
+export async function listMods(): Promise<ModEntry[]> {
+  return (await db()).getAllAsync<ModEntry>('SELECT * FROM mods_log ORDER BY at DESC');
+}
+export async function deleteMod(id: number) { await (await db()).runAsync('DELETE FROM mods_log WHERE id = ?', id); }
+export async function appendBiometrics(tripId: number | null, rows: { t: number; hr: number }[], source = 'wear') {
+  if (!rows.length) return;
+  const d = await db();
+  await d.withTransactionAsync(async () => {
+    for (const r of rows) await d.runAsync('INSERT INTO biometrics (trip_id, t, hr, source) VALUES (?,?,?,?)', tripId, r.t, r.hr, source);
+  });
+}
+export async function getBiometrics(tripId: number) {
+  return (await db()).getAllAsync<{ t: number; hr: number }>('SELECT t, hr FROM biometrics WHERE trip_id = ? ORDER BY t', tripId);
+}
+export async function listDynoRuns(): Promise<DynoRun[]> {
+  const rows = await (await db()).getAllAsync<any>('SELECT * FROM dyno_runs ORDER BY at DESC');
+  return rows.map((r) => ({
+    id: r.id, tripId: r.trip_id, at: r.at, gear: r.gear, label: r.label, peakWhp: r.peak_whp, peakWhpRpm: r.peak_whp_rpm,
+    peakTq: r.peak_tq, peakTqRpm: r.peak_tq_rpm, densityAltFt: r.density_altitude, corrected: !!r.corrected, curve: JSON.parse(r.curve || '[]'),
+  }));
+}
+export async function labelDynoRun(id: number, label: string) { await (await db()).runAsync('UPDATE dyno_runs SET label = ? WHERE id = ?', label, id); }
+/** Read-only SQL for "Ask Your Z" tools. Only single SELECT statements are allowed. */
+export async function selectRows(sql: string, params: (string | number)[] = []) {
+  const q = sql.trim().replace(/;\s*$/, '');
+  if (!/^select\b/i.test(q) || q.includes(';')) throw new Error('Only a single SELECT is allowed');
+  return (await db()).getAllAsync<Record<string, unknown>>(q, ...params);
 }
 
 export async function listTrips(includeShort = true): Promise<TripSummary[]> {
@@ -162,6 +277,11 @@ export function summarize(id: number, s: Sample[], mode = 'daily'): TripSummary 
   }
   const start = s[0]?.t ?? Date.now(), end = s[s.length - 1]?.t ?? start;
   const hours = Math.max(1e-6, (end - start) / 3600000);
+  // v0.5 extras
+  const med = (k: string) => { const a = s.map((x) => x.v[k]).filter((x): x is number => x != null).sort((p, q) => p - q); return a.length ? a[a.length >> 1] : null; };
+  const ambientC = med('ambient'), baro = med('baro');
+  let crankMinV: number | null = null;
+  for (const x of s) { if (x.rpm > 500) break; if (x.v.battery != null) crankMinV = Math.min(crankMinV ?? 99, x.v.battery); }
   const ev = (kind: TripEvent['kind'], label: string, idx: number, value: number): TripEvent => ({ kind, label, idx, t: s[idx]?.t ?? start, value });
   const events = s.length ? [
     ev('topSpeed', 'Top speed', at.speed, best.speed),
@@ -178,6 +298,8 @@ export function summarize(id: number, s: Sample[], mode = 'daily'): TripSummary 
     hardScore: pushScore(s),
     shape: routeShape(s),
     shifts: shiftLog(s, mode), corners: findCorners(s), health: health(s),
+    pulls: findPulls(s, settings(), baro, ambientC), boostRetention: boostRetention(s), spool: spoolRamp(s), crankMinV, ambientC,
+    densityAltFt: baro != null && ambientC != null ? Math.round(densityAltitudeFt(baro, ambientC)) : null,
     short: dist < 0.8047 || end - start < 120000, samples: s.length, events, runs: bestRuns(findRuns(s)),
   };
 }
@@ -203,7 +325,7 @@ function shiftLog(s: Sample[], mode: string): ShiftLog[] {
   const tr = new ShiftTracker(), set = settings(), out: ShiftLog[] = [];
   s.forEach((x, idx) => {
     const e = tr.feed(x, set, mode);
-    if (e) out.push({ idx, from: e.from, to: e.to, quality: e.quality, mismatchPct: Math.round(e.mismatchPct * 10) / 10, slip: e.slip });
+    if (e) out.push({ idx, from: e.from, to: e.to, quality: e.quality, mismatchPct: Math.round(e.mismatchPct * 10) / 10, slip: e.slip, ms: e.durationMs });
   });
   return out;
 }

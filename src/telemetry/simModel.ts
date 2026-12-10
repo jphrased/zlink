@@ -166,12 +166,24 @@ export class SimModel {
     this.tireT = this.tireT.map((t, i) => t + ((22 + work * (i < 2 ? 70 : 55)) - t) * dt * 0.01);
   }
 
+  private opcHighSince: number | null = null;
+  /** Two-stage oil pump: low stage at light load, high stage above ~3,500 rpm under load (~250 ms to build). */
+  private oilPress() {
+    const st = this.st, now = Date.now();
+    const wantHigh = st.rpm > 3500 && st.load > 50;
+    if (wantHigh) this.opcHighSince ??= now; else if (st.rpm < 3200) this.opcHighSince = null;
+    const built = this.opcHighSince ? Math.min(1, (now - this.opcHighSince) / 250) : 0;
+    const visc = Math.max(0.8, Math.min(1.4, 1.4 - (st.oil - 60) / 100));
+    return Math.round((120 + st.rpm * 0.045 + built * 160) * visc);
+  }
+
   extras(): Record<string, number> {
     const st = this.st, v = st.speed;
     const launch = this.dragDemo && this.dragPhase === 'run' && this.v < 14 ? Math.max(0, 0.14 - this.v * 0.01) : 0;
     const cold = 230; // kPa cold (33 psi)
     const out: Record<string, number> = {
       smode: 0,
+      oilPress: this.oilPress(),
       wgdc: Math.max(0, Math.min(100, (st.map - 100) * 0.55 + (st.rpm > 5500 ? 8 : 0))),
       ws_fl: v, ws_fr: v, ws_rl: v * (1 + launch), ws_rr: v * (1 + launch * 1.05),
     };

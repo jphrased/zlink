@@ -36,7 +36,7 @@ export function ShiftHud({ width }: { width: number }) {
     );
   } else main = <Text style={[x.hudMain, { color: C.faint, textShadowColor: 'transparent', fontSize: 12 }]}>SHIFT GUIDE READY</Text>;
   return (
-    <View style={[x.hud, { width }, h.upshift && { borderColor: C.good }, !!h.revMatch && { borderColor: C.accent2 }]}>
+    <View style={[x.hud, { width }, h.upshift && { borderColor: C.good }, !!h.revMatch && { borderColor: h.revMatch.inWindow ? C.good : C.accent2 }]}>
       <View style={{ flex: 1 }}>{main}</View>
       <Text style={[x.hudTag, h.smode && { color: C.good, borderColor: C.good }]}>{smode}</Text>
     </View>
