@@ -75,6 +75,40 @@ Lower your wrist and the watch switches to a dim, low-power view. Buzzes keep wo
 
 **Galaxy Watch Ultra tip:** set the orange **Quick button** to open ZLink (Settings → Advanced features → Customise buttons → Quick button), so one press brings up the cockpit.
 
+## What's new in watch 0.4 / phone Passes 1–3
+
+### How the pieces connect (six setups)
+ZLink picks the setup by itself in **AUTO** (Garage → Advanced on the phone, Settings on the watch). **MANUAL** waits for you.
+
+| Setup | What you get |
+|---|---|
+| Phone + watch + OBD-II | Everything: engine data, wrist cues, heart rate, wrist shift timing |
+| Phone + OBD-II | Full engine data, no wrist |
+| Phone + watch (no adapter) | GPS speed, estimated gear, G-force shift detection, wrist cues and shift timing |
+| Phone only | Same as above, voice callouts instead of buzzes |
+| Watch only (**SOLO**) | Watch GPS + heart rate + wrist shift timing, saved on the watch and sent to the phone later |
+| Watch + BLE adapter (**DIRECT OBD**, experimental) | Solo plus rpm/speed and shift buzzes straight from the car |
+
+If the phone doesn't answer within 5 seconds, the watch goes **SOLO** by itself (AUTO) and starts recording once you're above about 10 mph. When the phone is back, the trip is sent to it and shows up in Trips as a watch trip.
+
+### Phone without an adapter
+- **PHONE ONLY (NO ADAPTER)** on the Live tab, or let it start by itself: Garage → Advanced → **Car auto-start**, pick your car's Bluetooth (anything with NISSAN or MY-CAR in the name is found automatically). Allow **Display over other apps** so ZLink can open itself; otherwise you get a notification to tap.
+- Shifts are found from the G-force dip when you clutch in, the gear from speed and the FS6R31A ratios. 0–60, 1/8 and 1/4 mile, 60–0 braking, road grade from the barometer, and an optional cabin noise level (the microphone level is measured in memory only; no sound is ever recorded or saved).
+- When an adapter is connected later, the trip carries on with engine data.
+
+### Wrist shift timing (right wrist)
+While a drive is running the watch keeps measuring your shifting hand in the background, screen off: how long each throw takes and how smooth it was (a ✋ line on the cockpit). If you rest your hand on the shifter for more than 10 seconds above 25 mph, you get a gentle double nudge.
+For better accuracy, run **Settings → GATE CALIBRATION** once while parked: hand on the wheel, then on 1 to 6 and R, tap CAPTURE and hold still for 1.5 s at each.
+
+### Launch timer
+Pick **Track** mode and stop the car: a **LAUNCH TIMER** card appears. Tap **ARM LAUNCH**, feel buzz, buzz, GO, and launch. It shows reaction time, peak G, 1→2 shift time and 0–60. With the phone, the phone measures it (G from the phone, so reaction time includes a little Bluetooth delay); watch-only uses GPS, so reaction time is rough (about 1 second steps).
+
+### Direct OBD on the watch (experimental)
+Settings → **DIRECT OBD**. Only for Bluetooth LE adapters (Vgate iCar Pro BLE, Veepeak BLE, vLinker in BLE mode). The **OBDLink MX+ can't connect to a watch** (it's Classic Bluetooth). Only one device can use the adapter at a time, so leave the phone disconnected from it.
+
+### Debrief
+Every trip now gets one combined debrief: engine numbers (if any), your shift timing, launches, heart rate at the hardest moments, and your bookmarks.
+
 ## 6. Clean up
 Turn **Wireless debugging** and **ADB debugging** off again on the watch (they drain the battery). Updating later is the same steps 2–4 with `adb install -r ZLink-Wear.apk`. You don't need to turn on developer mode again.
 
