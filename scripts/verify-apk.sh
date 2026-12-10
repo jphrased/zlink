@@ -37,9 +37,9 @@ missing=0
 check_class() {
   if grep -qxF "$1" "$WORK/classes.txt"; then echo "  ok    $1"; else echo "  MISSING class $1"; missing=$((missing+1)); fi
 }
-check_method() { # Class#method → the method must be defined on that class
+check_method() { # Class#method → the method must be defined on that class (constructors are listed without a return type)
   local cls="${1%%#*}" m="${1#*#}"
-  if grep -E "^$(printf '%s' "$cls" | sed 's/[.$]/\\&/g') .*[ .]$(printf '%s' "$m" | sed 's/[.$]/\\&/g')\(" "$WORK/methods.txt" >/dev/null; then echo "  ok    $cls#$m"; else echo "  MISSING method $cls#$m"; missing=$((missing+1)); fi
+  if grep -E "^$(printf '%s' "$cls" | sed 's/[.$]/\\&/g') (.* )?$(printf '%s' "$m" | sed 's/[.$]/\\&/g')\(" "$WORK/methods.txt" >/dev/null; then echo "  ok    $cls#$m"; else echo "  MISSING method $cls#$m"; missing=$((missing+1)); fi
 }
 
 echo "Manifest components (application, activity, service, receiver, provider):"
