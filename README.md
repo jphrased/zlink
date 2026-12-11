@@ -10,6 +10,9 @@ A personal telemetry and trip logger for a 2025 Nissan Z (RZ34). Android first, 
 - **Synced playback**: map with rotating car marker and fading 15 s trail, G-G circle with RPM/gear/speed/boost/throttle readouts, and a stacked RPM/boost/speed/throttle graph with zoom, scrubbing, 0.5-4× speed and jump-to-next-peak.
 - **All data**: every standard PID the car reports, phone sensors, custom channels, trouble codes, and a **Mode 22 scanner** to find Nissan-only data (oil pressure, knock, wastegate duty, transmission temp) and save it as a custom channel with a formula.
 - **Export**: CSV (every channel) and GPX, via the Android share sheet.
+- **Landscape cockpit** (v0.9, the screen icon at the top of Live): shift strip (green fill → amber "300 RPM TO SHIFT" → red/white "↑ 4TH"), oil / coolant / charge-air, one alert banner, adapter name + measured Hz, a big Bookmark button. The watch shows the same shift light as a ring with haptics.
+- **Google Drive trip inbox** (v0.9): each trip uploads as a `.zlink-trip` file to My Drive → ZLink → trips (Wi-Fi only by default). Setup: [docs/google-drive-setup.md](docs/google-drive-setup.md).
+- **ZLink Studio** (v0.9, Windows): desktop workbench for those trips. See [docs/zlink-studio.md](docs/zlink-studio.md).
 - **Demo drive**: a simulator that speaks the ELM327/STN protocol (multi-PID requests and fake Mode 22 included); Drag mode in the demo does repeated launches.
 
 ## How it reads the car
@@ -24,6 +27,9 @@ A personal telemetry and trip logger for a 2025 Nissan Z (RZ34). Android first, 
 - Thermal warning thresholds are starting guesses, adjustable in Garage.
 
 ## Layout
+- `packages/telemetry-core/` maths shared by phone, watch tests and Studio: `.zlink-trip` bundle schema, FS6R31A gears, virtual dyno + SAE J1349, A/B pulls, shift light, Mode 22 decoding, deterministic demo fixtures
+- `desktop/` ZLink Studio (Tauri + React + Vite)
+- `wear/` Galaxy Watch app; `modules/` local Expo native modules (watch bridge, Google Drive uploader)
 - `src/obd/` ELM327 protocol, PID table, BLE transport, simulator transport
 - `src/telemetry/` polling engine, phone sensors, simulator physics, trip auto start/stop
 - `src/db/` trip storage and stats
@@ -33,5 +39,7 @@ A personal telemetry and trip logger for a 2025 Nissan Z (RZ34). Android first, 
 
 ## Build
 No local Android SDK is needed: the GitHub Actions workflow in `.github/workflows/android-apk.yml` builds `ZLink.apk` on every push to `main` and publishes it as the `latest` release. Download it on the phone and allow "install unknown apps" for your browser.
+
+ZLink Studio: `.github/workflows/studio-windows.yml` builds `ZLink-Studio-Setup.exe` / `ZLink-Studio.msi` and publishes them to the `studio-latest` release. Locally: `cd desktop && npm install && npm run dev` (browser preview with demo trips) or `npx tauri dev`.
 
 Locally (with Android Studio installed): `npm install && npx expo run:android`.

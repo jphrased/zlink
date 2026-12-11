@@ -138,7 +138,7 @@ class ShiftLightCore {
             if (f.t - armedAt <= c.LOCK_WAIT_MS) return out(if (stage == ShiftStage.OVER_REV) ShiftStage.OVER_REV else ShiftStage.SHIFT, 1.0, null, null)
             reset(); go(ShiftStage.OFF); return out(ShiftStage.OFF, 0.0, null, null)
         }
-        if (gear == null || gear >= top || f.kph < c.MIN_KPH || (f.throttle < c.MIN_THROTTLE && stage != ShiftStage.SHIFT)) {
+        if (gear == null || gear >= top || f.kph < c.MIN_KPH || (f.throttle < c.MIN_THROTTLE && stage != ShiftStage.SHIFT && stage != ShiftStage.OVER_REV)) {
             if (stage == ShiftStage.SHIFT && f.t - stageAt < c.SHIFT_HOLD_MS) return out(ShiftStage.SHIFT, 1.0, null, null)
             if (!(gear == null && f.t - armedAt <= c.LOCK_WAIT_MS)) reset()
             go(ShiftStage.OFF); return out(ShiftStage.OFF, 0.0, null, null)
@@ -147,8 +147,8 @@ class ShiftLightCore {
         val ahead = f.rpm + max(0.0, rate) * (leadMs(gear) / 1000.0)
         val toGo = target - ahead
         val rpmToShift = max(0L, jsRound((target - f.rpm) / 50.0) * 50)
-        if (toGo <= 0 || (stage == ShiftStage.SHIFT && (f.t - stageAt < c.SHIFT_HOLD_MS || f.rpm >= target - c.READY_RPM - c.READY_EXIT_RPM))) {
-            if (stage != ShiftStage.SHIFT) cueAt = f.t
+        if (toGo <= 0 || ((stage == ShiftStage.SHIFT || stage == ShiftStage.OVER_REV) && (f.t - stageAt < c.SHIFT_HOLD_MS || f.rpm >= target - c.READY_RPM - c.READY_EXIT_RPM))) {
+            if (cueAt == null) cueAt = f.t
             go(ShiftStage.SHIFT); return out(ShiftStage.SHIFT, 1.0, rpmToShift, null)
         }
         if (toGo <= c.READY_RPM || (stage == ShiftStage.READY && f.rpm >= target - c.READY_RPM - c.READY_EXIT_RPM)) {

@@ -224,3 +224,39 @@ export function parseHexReply(line: string, did?: number): number[] {
   if (did != null && b[0] === 0x62 && b[1] === (did >> 8) && b[2] === (did & 0xff)) return b.slice(3);
   return b;
 }
+
+// ---------------------------------------------------------------- Studio → phone channel hand-off
+
+/** Same shape as the phone's custom channel (src/telemetry/custom.ts). */
+export type ChannelDef = { key: string; name: string; header: string; did: number; formula: string; unit: string };
+export type ChannelExport = {
+  format: 'zlink-channel'; schema: 1;
+  channels: ChannelDef[];
+  /** how the formula was checked in ZLink Studio's Mode 22 Lab (informational) */
+  validated: { reference: string | null; n: number; rmse: number | null; r: number | null } | null;
+};
+
+export const channelKey = (name: string) => 'c_' + (name.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '') || 'channel');
+
+export function channelExport(ch: ChannelDef, check: FormulaCheck | null): string {
+  return JSON.stringify({
+    format: 'zlink-channel', schema: 1, channels: [ch],
+    validated: check ? { reference: check.reference, n: check.n, rmse: check.rmse, r: check.r } : null,
+  } satisfies ChannelExport);
+}
+
+/** Parse what Studio exported (pasted on the phone). Every formula must compile with the shared parser. */
+export function parseChannelExport(text: string): { ok: true; channels: ChannelDef[]; validated: ChannelExport['validated'] } | { ok: false; error: string } {
+  let x: ChannelExport;
+  try { x = JSON.parse(text.trim()); } catch { return { ok: false, error: 'Not ZLink Studio channel text (JSON did not parse).' }; }
+  if (x?.format !== 'zlink-channel') return { ok: false, error: 'Not a ZLink Studio channel export.' };
+  if (!(x.schema >= 1) || x.schema > 1) return { ok: false, error: `Channel export schema ${x.schema} is newer than this app. Update ZLink.` };
+  if (!Array.isArray(x.channels) || !x.channels.length) return { ok: false, error: 'No channels in the export.' };
+  for (const c of x.channels) {
+    if (typeof c.name !== 'string' || !c.name.trim()) return { ok: false, error: 'A channel has no name.' };
+    if (!/^[0-9A-F]{3,8}$/i.test(String(c.header))) return { ok: false, error: `${c.name}: header "${c.header}" is not hex.` };
+    if (!Number.isInteger(c.did) || c.did < 0 || c.did > 0xffff) return { ok: false, error: `${c.name}: DID is not 0000–FFFF.` };
+    if (!compileFormula(c.formula)) return { ok: false, error: `${c.name}: formula "${c.formula}" is not valid.` };
+  }
+  return { ok: true, channels: x.channels.map((c) => ({ key: c.key || channelKey(c.name), name: c.name.trim(), header: String(c.header).toUpperCase(), did: c.did, formula: c.formula, unit: c.unit ?? '' })), validated: x.validated ?? null };
+}

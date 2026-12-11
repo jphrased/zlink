@@ -102,12 +102,13 @@ export class ShiftLight {
     const overLimit = target >= T.overRevMinTarget && f.rpm >= target + T.overRevRpm;
     if (overLimit) { if (this.cueAt == null) this.cueAt = f.t; go('overRev'); return out('overRev', 1, Math.round(target - f.rpm), null); }
 
+    // (an over-rev is a cue too: lifting to shift from it keeps the light armed, so a late shift is still graded)
     // 3) clutch in mid-shift: hold the flash until the new gear locks (or give up)
     if (gear == null && (this.stage === 'shift' || this.stage === 'overRev')) {
       if (f.t - this.armedAt <= T.lockWaitMs) return out(this.stage === 'overRev' ? 'overRev' : 'shift', 1, null, null);
       this.reset(); go('off'); return out('off', 0, null, null);
     }
-    if (gear == null || gear >= top || f.kph < T.minKph || (f.throttle < T.minThrottle && this.stage !== 'shift')) {
+    if (gear == null || gear >= top || f.kph < T.minKph || (f.throttle < T.minThrottle && this.stage !== 'shift' && this.stage !== 'overRev')) {
       if (this.stage === 'shift' && f.t - this.stageAt < T.shiftHoldMs) return out('shift', 1, null, null);
       if (!(gear == null && f.t - this.armedAt <= T.lockWaitMs)) this.reset();
       go('off'); return out('off', 0, null, null);
@@ -116,8 +117,8 @@ export class ShiftLight {
     const ahead = predictRpm(f.rpm, this.rate, shiftLeadMs(gear));
     const toGo = target - ahead;
     const rpmToShift = Math.max(0, Math.round((target - f.rpm) / 50) * 50);
-    if (toGo <= 0 || (this.stage === 'shift' && (f.t - this.stageAt < T.shiftHoldMs || f.rpm >= target - T.readyRpm - T.readyExitRpm))) {
-      if (this.stage !== 'shift') this.cueAt = f.t;
+    if (toGo <= 0 || ((this.stage === 'shift' || this.stage === 'overRev') && (f.t - this.stageAt < T.shiftHoldMs || f.rpm >= target - T.readyRpm - T.readyExitRpm))) {
+      if (this.cueAt == null) this.cueAt = f.t; // an over-rev before the flash keeps its earlier cue time
       go('shift');
       return out('shift', 1, rpmToShift, null);
     }

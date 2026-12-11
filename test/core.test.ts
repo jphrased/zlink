@@ -10,6 +10,7 @@ import * as path from 'path';
 import {
   buildTripBundle, bundleSamples, compareRevisions, correlateHex, demoMode22, demoTrip, evalFormula, findPulls, parseTripBundle, pullPair,
   ScriptedDrive, sha256, ShiftLight, shiftLightVectors, SHIFT_LIGHT, validateFormula, bitsetDecode, bitsetEncode, canonicalJson, shiftPrompt, litSegments,
+  channelExport, channelKey, parseChannelExport,
 } from '../packages/telemetry-core/src';
 
 const ROOT = path.join(__dirname, '..');
@@ -113,6 +114,17 @@ describe('Mode 22 decoding', () => {
     expect(evalFormula('-A+1', b)).toBe(-122);
     for (const bad of ['2A', 'A+', 'eval(1)', 'A;B', 'constructor', '']) expect(evalFormula(bad, b)).toBeNull();
   });
+  test('Studio → phone channel hand-off round-trips and rejects bad input', () => {
+    const chk = validateFormula(cap, 'A-40', 'coolant');
+    const txt = channelExport({ key: channelKey('Coolant (DID)'), name: 'Coolant (DID)', header: '7E0', did: 0x1101, formula: 'A-40', unit: '°C' }, chk);
+    const r = parseChannelExport(txt);
+    expect(r.ok && r.channels[0]).toEqual({ key: 'c_coolant_did', name: 'Coolant (DID)', header: '7E0', did: 0x1101, formula: 'A-40', unit: '°C' });
+    expect(r.ok && r.validated?.reference).toBe('coolant');
+    expect(parseChannelExport('hello').ok).toBe(false);
+    expect(parseChannelExport(txt.replace('A-40', 'eval(1)')).ok).toBe(false);
+    expect(parseChannelExport(txt.replace('"7E0"', '"7E0;rm"')).ok).toBe(false);
+    expect(parseChannelExport(txt.replace('"schema":1', '"schema":2')).ok).toBe(false);
+  });
 });
 
 describe('shift light (phone strip + watch ring)', () => {
@@ -136,7 +148,10 @@ describe('shift light (phone strip + watch ring)', () => {
     const d = new ScriptedDrive({ dtMs: 50, oilStartC: 90 }); d.idle(2).launch(125, 3800, 6790);
     const o = run(d, 6600);
     expect(o.some((x) => x.event === 'overRev')).toBe(true);
-    expect(o.map((x) => x.log).filter(Boolean).every((l) => l!.quality === 'late' && l!.overRev)).toBe(true);
+    const logs = o.map((x) => x.log).filter(Boolean);
+    expect(logs.length).toBeGreaterThanOrEqual(2); // 1→2 and 2→3 are both graded (an over-rev keeps the light armed through the lift)
+    expect(logs.every((l) => l!.quality === 'late' && l!.overRev)).toBe(true);
+    expect(logs.every((l) => (l!.cueToLockMs ?? 0) > 300)).toBe(true); // timed from the first cue, not from the end of the over-rev
   });
   test('street targets never flash over-rev; stale signal hides seconds-to-shift', () => {
     const d = new ScriptedDrive({ dtMs: 50, oilStartC: 90 }); d.idle(2).upshifts(4, 4600, 70);

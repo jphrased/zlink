@@ -1,0 +1,70 @@
+/**
+ * Per-trip derived data, computed once per bundle with the SAME telemetry-core functions the phone uses,
+ * so Studio's numbers match the phone's (pulls, A/B metrics, boost recovery, shift-light grades).
+ */
+import { bitsetDecode, bundleSamples, distanceKm, type TripBundle } from '@core/bundle';
+import { boostRetention, findPulls, saeCorrection, type BoostRetention, type Pull } from '@core/dyno';
+import { pullMetrics, type PullAB } from '@core/abtest';
+import type { Sample } from '@core/types';
+
+export type Trip = {
+  b: TripBundle;
+  s: Sample[];
+  t0: number;
+  sec: number[]; // seconds from start
+  km: number[];
+  fresh: Record<string, boolean[]>;
+  gaps: { i: number; fromT: number; toT: number; explained: boolean }[]; // recording gaps (no samples for > 1 s)
+  atmos: { baroKpa: number | null; ambientC: number | null; dewC: number | null; from: string };
+  pullsRaw: Pull[];
+  pullsAdj: Pull[];
+  pullAB: PullAB[];
+  boost: BoostRetention[];
+  sae: number | null;
+};
+
+const median = (xs: number[]) => { const v = xs.filter(Number.isFinite).sort((a, b) => a - b); return v.length ? v[v.length >> 1] : null; };
+const cache = new WeakMap<TripBundle, Trip>();
+
+export function analyze(b: TripBundle): Trip {
+  const hit = cache.get(b);
+  if (hit) return hit;
+  const s = bundleSamples(b);
+  const t = s.map((x) => x.t);
+  const t0 = t[0] ?? b.trip.startedAt;
+  const fresh: Record<string, boolean[]> = {};
+  for (const [k, v] of Object.entries(b.readings)) fresh[k] = bitsetDecode(v, b.n);
+  const drops = b.events.filter((e) => e.kind === 'obdDrop').map((e) => e.t);
+  const gaps: Trip['gaps'] = [];
+  for (let i = 1; i < t.length; i++) if (t[i] - t[i - 1] > 1000) gaps.push({ i, fromT: t[i - 1], toT: t[i], explained: drops.some((d) => d >= t[i - 1] - 500 && d <= t[i]) });
+  // weather for SAE: the car's own baro/ambient PIDs first, else the phone's weather snapshot
+  const w = (b.weather ?? {}) as Record<string, number | undefined>;
+  const baroPid = median(s.map((x) => x.v.baro ?? NaN));
+  const ambPid = median(s.map((x) => x.v.ambient ?? NaN));
+  const baroKpa = baroPid ?? (w.pressureHpa != null ? w.pressureHpa / 10 : null);
+  const ambientC = ambPid ?? w.tempC ?? null;
+  const dewC = w.dewC ?? null;
+  const from = baroPid != null ? 'car baro + ambient PIDs' : w.pressureHpa != null ? 'weather at trip start' : 'none (raw only)';
+  const car = b.car;
+  const pullsRaw = findPulls(s, car, null, null, null);
+  const pullsAdj = baroKpa != null && ambientC != null ? findPulls(s, car, baroKpa, ambientC, dewC) : [];
+  const pullAB = pullsRaw.map((p) => pullMetrics(0, s, p, ambientC));
+  const out: Trip = {
+    b, s, t0, sec: t.map((x) => (x - t0) / 1000), km: distanceKm(t, s.map((x) => x.speed)), fresh, gaps,
+    atmos: { baroKpa, ambientC, dewC, from }, pullsRaw, pullsAdj, pullAB, boost: boostRetention(s),
+    sae: baroKpa != null && ambientC != null ? saeCorrection(baroKpa, ambientC, dewC) : null,
+  };
+  cache.set(b, out);
+  return out;
+}
+
+/** Index of the sample at or just before time t (binary search). */
+export function idxAt(tr: Trip, t: number): number {
+  const ts = tr.s;
+  let lo = 0, hi = ts.length - 1;
+  if (hi < 0) return 0;
+  if (t <= ts[0].t) return 0;
+  if (t >= ts[hi].t) return hi;
+  while (hi - lo > 1) { const m = (lo + hi) >> 1; if (ts[m].t <= t) lo = m; else hi = m; }
+  return lo;
+}

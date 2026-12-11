@@ -147,7 +147,7 @@ export function buildTripBundle(x: BuildInput): TripBundle {
     columns[key] = vals;
     readings[key] = bitsetEncode(fresh);
     const cnt = fresh.filter(Boolean).length;
-    const cat = CHANNEL_CATALOG[key] ?? { label: key, unit: '' };
+    const cat = CHANNEL_CATALOG[key.replace(/^v\./, '')] ?? { label: key.replace(/^v\./, ''), unit: '' };
     channels.push({ key, label: cat.label, unit: cat.unit, hz: secs > 0 ? Math.round((cnt / secs) * 10) / 10 : null, readings: mode });
   };
   const freshOf = (keys: string[], vals: (number | null)[]): { f: boolean[]; mode: ChannelInfo['readings'] } => {
