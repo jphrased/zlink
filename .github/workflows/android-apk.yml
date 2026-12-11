@@ -76,7 +76,6 @@ jobs:
           com.jay.zlinkwear.CarBluetoothReceiver#onReceive
           com.jay.zlinkdrive.ZLinkDriveModule#definition
           'com.jay.zlinkdrive.DriveSyncWorker#<init>'
-          com.jay.zlinkdrive.DriveSyncWorker#doWork
           com.google.android.gms.wearable.WearableListenerService
           expo.modules.sqlite.SQLiteModule
           com.bleplx.BlePlxModule
