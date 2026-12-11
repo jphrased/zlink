@@ -99,16 +99,26 @@ jobs:
         with: { name: signing-key, path: android/app/debug.keystore, retention-days: 1 }
 
   smoke:
-    # Install the release APK on an Android emulator and open it: a build that crashes on launch is never published.
-    # (The APK is arm64-only; the x86_64 Android 14 image runs it through its built-in ARM translation.)
+    # Build the same release (same code, R8 rules and signing) for x86_64, install it on an Android 14 emulator
+    # and open it: a build that crashes on launch is never published. (The published APK is arm64-only, and
+    # React Native can't load arm64 libraries through the emulator's ARM translation, hence the x86_64 twin.)
     name: Phone app opens (emulator smoke test)
-    needs: apk
+    needs: test
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v5
-      - uses: actions/download-artifact@v4
-        with: { name: ZLink-apk }
+      - uses: actions/setup-node@v5
+        with: { node-version: 22, cache: npm }
+      - uses: actions/setup-java@v5
+        with: { distribution: temurin, java-version: 17 }
+      - run: npm ci
+      - name: Stamp build number into versionCode
+        run: node -e "const fs=require('fs');const j=JSON.parse(fs.readFileSync('app.json','utf8'));j.expo.android.versionCode=Number(process.env.ZLINK_BUILD);fs.writeFileSync('app.json',JSON.stringify(j,null,2)+'\\n')"
+      - run: npx expo prebuild --platform android --no-install
+      - name: Assemble release APK for the emulator (x86_64)
+        run: cd android && ./gradlew assembleRelease --no-daemon -PreactNativeArchitectures=x86_64
+      - run: cp android/app/build/outputs/apk/release/app-release.apk ZLink-x86_64.apk
       - name: Enable KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -122,7 +132,7 @@ jobs:
           target: google_apis
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot
-          script: bash scripts/smoke-launch.sh ZLink.apk com.jay.zlink 60
+          script: bash scripts/smoke-launch.sh ZLink-x86_64.apk com.jay.zlink 60
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: smoke-logcat, path: logcat.txt, if-no-files-found: ignore }
