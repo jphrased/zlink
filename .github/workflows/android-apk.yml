@@ -86,6 +86,8 @@ jobs:
           com.jay.zlinkupdate.InstallResultReceiver#onReceive
           com.jay.zlinkupdate.UpdatedReceiver#onReceive
           'com.jay.zlinkdrive.DriveSyncWorker#<init>'
+          'androidx.work.impl.WorkDatabase_Impl#<init>'
+          androidx.work.WorkManagerInitializer
           com.google.android.gms.wearable.WearableListenerService
           expo.modules.sqlite.SQLiteModule
           com.bleplx.BlePlxModule
