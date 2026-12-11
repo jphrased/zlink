@@ -381,95 +381,10 @@ export async function askYourZ(question: string, getTrips: () => Promise<TripSum
 
 // =================================================================== 4. Mode 22 hex decoder
 
-/** A raw capture: one DID polled for ~15 s, alongside reference PIDs sampled at the same times. */
-export type HexCapture = {
-  header: string; did: number;
-  frames: { t: number; bytes: number[] }[];
-  refs: Record<'rpm' | 'coolant' | 'speed' | 'throttle' | string, { t: number; v: number }[]>;
-};
-
-export type HexCandidate = {
-  bytes: string; // 'A' | 'A,B' (big-endian pair) | 'B' …
-  formula: string; // ZLink custom-channel formula, e.g. '(A*256+B)/4'
-  matches: string | null; // reference PID it tracks
-  r: number | null; // Pearson correlation with that reference
-  scale: number | null; offset: number | null;
-  changing: boolean; min: number; max: number;
-  nice?: boolean; // scale snapped to a standard OBD scaling
-};
-
-const L = 'ABCDEFGH';
-function interp(series: { t: number; v: number }[], t: number): number | null {
-  if (!series.length) return null;
-  let i = 0;
-  while (i + 1 < series.length && series[i + 1].t <= t) i++;
-  const a = series[i], b = series[i + 1];
-  if (!b || b.t === a.t) return Math.abs(a.t - t) < 1000 ? a.v : null;
-  return a.v + ((b.v - a.v) * (t - a.t)) / (b.t - a.t);
-}
-function pearson(x: number[], y: number[]) {
-  const mx = avg(x), my = avg(y);
-  let sxy = 0, sxx = 0, syy = 0;
-  for (let i = 0; i < x.length; i++) { sxy += (x[i] - mx) * (y[i] - my); sxx += (x[i] - mx) ** 2; syy += (y[i] - my) ** 2; }
-  return sxx && syy ? sxy / Math.sqrt(sxx * syy) : 0;
-}
-/** Snap a fitted scale to the nearest common OBD scaling (within 6%), else keep 4 significant digits. */
-const SCALES = [1, 2, 4, 5, 10, 100, 0.5, 0.25, 0.125, 0.1, 0.05, 0.01, 1 / 256, 1 / 1024, 100 / 255, 1 / 3, 0.75];
-function snap(v: number): number { const c = SCALES.find((k) => Math.abs(Math.abs(v) / k - 1) < 0.06); return c ? Math.sign(v) * c : v; }
-const showScale = (v: number) => { const a = Math.abs(v); const inv = 1 / a; const s = Number.isInteger(a) ? `*${a}` : Number.isInteger(Math.round(inv * 1000) / 1000) ? `/${Math.round(inv)}` : a === 100 / 255 ? '*100/255' : `*${+a.toPrecision(4)}`; return (v < 0 ? '*-1' : '') + (s === '*1' ? '' : s); };
-
-/**
- * On-device decoder: tries every single byte and big-endian byte pair (first 8 data bytes)
- * against each reference PID, fits value = raw × scale + offset, and keeps fits with |r| ≥ 0.95.
- * Bytes that change but match nothing are listed too, as unknown signals.
- */
-export function correlateHex(c: HexCapture): HexCandidate[] {
-  const n = Math.min(8, Math.max(0, ...c.frames.map((f) => f.bytes.length)));
-  const out: HexCandidate[] = [];
-  const fields: { bytes: string; raw: (b: number[]) => number; expr: string }[] = [];
-  for (let i = 0; i < n; i++) fields.push({ bytes: L[i], raw: (b) => b[i] ?? 0, expr: L[i] });
-  for (let i = 0; i + 1 < n; i++) fields.push({ bytes: `${L[i]},${L[i + 1]}`, raw: (b) => (b[i] ?? 0) * 256 + (b[i + 1] ?? 0), expr: `(${L[i]}*256+${L[i + 1]})` });
-  const constant = (i: number) => new Set(c.frames.map((fr) => fr.bytes[i] ?? 0)).size === 1;
-  for (const f of fields) {
-    if (f.bytes.length > 1 && (constant(L.indexOf(f.bytes[0])) || constant(L.indexOf(f.bytes[2])))) continue; // a pair with a fixed byte = the single byte
-    const raw = c.frames.map((fr) => f.raw(fr.bytes));
-    const min = Math.min(...raw), max = Math.max(...raw);
-    const changing = max > min;
-    let best: HexCandidate | null = null;
-    if (changing) {
-      for (const [name, series] of Object.entries(c.refs)) {
-        const xs: number[] = [], ys: number[] = [];
-        c.frames.forEach((fr, k) => { const y = interp(series, fr.t); if (y != null) { xs.push(raw[k]); ys.push(y); } });
-        if (xs.length < 8) continue;
-        const r = pearson(xs, ys);
-        if (Math.abs(r) < 0.95 || (best && Math.abs(best.r ?? 0) >= Math.abs(r))) continue;
-        const mx = avg(xs), my = avg(ys);
-        const fit = xs.reduce((a, x, i) => a + (x - mx) * (ys[i] - my), 0) / xs.reduce((a, x) => a + (x - mx) ** 2, 0);
-        const scale = snap(fit);
-        const offset = my - scale * mx;
-        const span = Math.abs(scale) * (Math.max(...xs) - Math.min(...xs));
-        // an offset under 1 % of the signal's span is timing noise between the two reads, not part of the scaling
-        const off = Math.abs(offset) < 0.01 * span ? 0 : Math.abs(offset - Math.round(offset)) < 0.6 ? Math.round(offset) : Math.round(offset * 10) / 10;
-        const formula = `${f.expr}${showScale(scale)}${Math.abs(off) >= 0.5 ? (off > 0 ? `+${off}` : `${off}`) : ''}`;
-        best = { bytes: f.bytes, formula, matches: name, r: Math.round(r * 1000) / 1000, scale, offset, changing, min, max, nice: scale !== fit };
-      }
-    }
-    if (best) out.push(best);
-    else if (changing && f.bytes.length === 1) out.push({ bytes: f.bytes, formula: f.expr, matches: null, r: null, scale: null, offset: null, changing, min, max });
-  }
-  // A single byte and a pair containing it can both track the same signal (a 16-bit value's high byte,
-  // or an 8-bit value plus a noisy neighbour). Keep the one with a standard scaling, then the better fit.
-  const drop = new Set<HexCandidate>();
-  for (const x of out.filter((c) => c.bytes.length === 1 && c.matches)) {
-    for (const p of out.filter((c) => c.bytes.length > 1 && c.matches === x.matches && c.bytes.includes(x.bytes))) {
-      const pairWins = p.nice !== x.nice ? !!p.nice : Math.abs(p.r ?? 0) >= Math.abs(x.r ?? 0) - 0.005;
-      drop.add(pairWins ? x : p);
-    }
-  }
-  const kept = out.filter((c) => !drop.has(c));
-  const covered = kept.filter((c) => c.bytes.length > 1 && c.matches).flatMap((c) => c.bytes.split(','));
-  return kept.filter((c) => c.matches || !covered.includes(c.bytes)).sort((a, b) => Math.abs(b.r ?? 0) - Math.abs(a.r ?? 0));
-}
+// Capture types and the on-device correlator live in telemetry-core (ZLink Studio's Mode 22 Lab uses the same code).
+import { correlateHex, HexCandidate, HexCapture } from '../../packages/telemetry-core/src/mode22';
+export { correlateHex };
+export type { HexCandidate, HexCapture };
 
 export type HexSuggestion = { bytes: string; formula: string; name: string; unit: string; slot: string | null; confidence: 'high' | 'medium' | 'low'; why: string };
 

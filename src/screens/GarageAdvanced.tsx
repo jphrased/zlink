@@ -9,6 +9,7 @@ import { BaselineProfile, buildProfile } from '../telemetry/baseline';
 import { SetupAB } from './SetupAB';
 import { beyondStockFuel, FUEL_CHOICES, fuelLabel } from '../telemetry/service';
 import { exportBackup, restoreBackup } from '../db/backup';
+import { connectDrive, disconnectDrive, setDriveOption, syncNow, syncStatus, SyncBadge } from '../sync/driveSync';
 import { engine } from '../telemetry/engine';
 import { TOPOLOGY_LABEL } from '../telemetry/topology';
 import { bondedDevices, canAutoOpen, carDevice, openAutoOpenSettings, setCarDevice, startSoundMeter, stopSoundMeter } from '../telemetry/phoneNative';
@@ -337,7 +338,8 @@ export function DataSection() {
   ]);
   return (
     <>
-      <SectionTitle>DATA MANAGEMENT</SectionTitle>
+      <SectionTitle>{'CLOUD & BACKUP'}</SectionTitle>
+      <DriveSyncCard />
       <View style={g.card}>
         <Text style={g.hint}>One .zlink file with every trip (raw frames included), bookmarks, watch data, dyno runs, mods and fuel log, code history, Garage settings and your saved Mode 22 channels. Your Claude API key is not included; paste it again after restoring.</Text>
         <View style={{ flexDirection: 'row', gap: 8, marginTop: 10 }}>
@@ -347,5 +349,59 @@ export function DataSection() {
         {msg && <Text style={[g.hint, { color: C.accent }]}>{msg}</Text>}
       </View>
     </>
+  );
+}
+
+/**
+ * Garage → Cloud & Backup → Google Drive: one-way trip inbox for ZLink Studio on the PC.
+ * Wi-Fi only by default (clearly labeled), cellular toggle, Sync Now, status badge, privacy opt-ins.
+ */
+function DriveSyncCard() {
+  const g = useS();
+  const set = useSettings();
+  const d = set.drive;
+  const [badge, setBadge] = useState<SyncBadge | null>(null);
+  const [msg, setMsg] = useState<string | null>(null);
+  const refresh = () => { syncStatus().then(setBadge).catch(() => undefined); };
+  useEffect(() => { refresh(); const t = setInterval(refresh, 4000); return () => clearInterval(t); }, []);
+  const tone = badge?.tone ?? 'off';
+  const color = tone === 'ok' ? C.good : tone === 'pending' ? C.accent2 : tone === 'error' || tone === 'consent' ? C.hot : C.faint;
+  const connect = async () => {
+    setMsg('Opening Google…');
+    const r = await connectDrive();
+    setMsg(r.ok ? 'Connected. Trips upload to My Drive / ZLink / trips.' : r.error ?? 'Not connected.');
+    refresh();
+  };
+  const now = async () => { setMsg('Queuing…'); const r = await syncNow(); setMsg(`${r.queued} file${r.queued === 1 ? '' : 's'} queued, ${r.unchanged} already up to date.`); refresh(); };
+  const opt = (k: keyof typeof d) => (v: boolean) => setDriveOption({ [k]: v });
+  return (
+    <View style={g.card}>
+      <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+        <Text style={g.label}>GOOGLE DRIVE → ZLINK STUDIO</Text>
+        <View style={{ borderWidth: 1, borderColor: color, borderRadius: 999, paddingHorizontal: 10, paddingVertical: 3 }}>
+          <Text style={{ color, fontFamily: F.mono, fontSize: 11 }}>{badge?.label ?? '…'}</Text>
+        </View>
+      </View>
+      <Text style={g.hint}>{badge?.detail ?? ''}</Text>
+      <Text style={g.hint}>Each finished trip goes to My Drive / ZLink / trips as a .zlink-trip file, plus your baseline and service log. ZLink only sees files it created (Drive "drive.file" access). The phone stays the master copy: edits go up as a new revision of the same file.</Text>
+      {!d.enabled || tone === 'consent' ? (
+        <Button small title={tone === 'consent' ? 'RECONNECT GOOGLE DRIVE' : 'CONNECT GOOGLE DRIVE'} onPress={connect} style={{ marginTop: 10 }} />
+      ) : (
+        <>
+          <Row label="Upload each trip when it ends"><Switch value={d.auto} onValueChange={opt('auto')} /></Row>
+          <Row label={d.unmeteredOnly ? 'Wi-Fi only (no mobile data used)' : 'Wi-Fi or mobile data'}><Switch value={!d.unmeteredOnly} onValueChange={(v) => setDriveOption({ unmeteredOnly: !v })} /></Row>
+          <Text style={g.hint}>Include in uploads (off = left on the phone):</Text>
+          <Row label="Precise GPS route (map + heat map in Studio)"><Switch value={d.gps} onValueChange={opt('gps')} /></Row>
+          <Row label="Heart rate from the watch"><Switch value={d.heartRate} onValueChange={opt('heartRate')} /></Row>
+          <Row label="Raw Mode 22 captures (Studio's Mode 22 Lab)"><Switch value={d.mode22Raw} onValueChange={opt('mode22Raw')} /></Row>
+          <Row label="CSV copy next to each trip"><Switch value={d.csv} onValueChange={opt('csv')} /></Row>
+          <View style={{ flexDirection: 'row', gap: 8, marginTop: 8 }}>
+            <Button small title="SYNC NOW" onPress={now} />
+            <Button small kind="ghost" title="DISCONNECT" onPress={() => Alert.alert('Disconnect Google Drive?', 'Uploads stop. Files already in Drive stay there.', [{ text: 'Cancel', style: 'cancel' }, { text: 'Disconnect', style: 'destructive', onPress: () => { disconnectDrive().then(refresh); } }])} />
+          </View>
+        </>
+      )}
+      {msg && <Text style={[g.hint, { color: C.accent }]}>{msg}</Text>}
+    </View>
   );
 }

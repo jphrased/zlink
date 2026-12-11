@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from 'react';
 import { Storage } from 'expo-sqlite/kv-store';
-import { AT_FINAL, AT_RATIOS, MT_FINAL, MT_RATIOS } from './simModel';
+import { ratioGear } from '../../packages/telemetry-core/src/gearRatio';
 import { DEFAULT_TIRES, TireSetup } from './tires';
 
 export type DriveMode = 'daily' | 'backroad' | 'circuit' | 'drag';
@@ -66,7 +66,19 @@ export type Settings = {
   parkedCheck: boolean;
   /** Data → Verify Sensors: channels whose latest gauge check matched (alerts for unverified slot channels stay off). */
   verifiedSensors: string[];
+  /** v0.9 Google Drive trip inbox (Garage → Cloud & Backup). Phone = source of truth; one-way to Drive → ZLink Studio. */
+  drive: DriveSyncSettings;
 };
+export type DriveSyncSettings = {
+  enabled: boolean; // connected and syncing
+  auto: boolean; // upload each trip when it finishes
+  unmeteredOnly: boolean; // Wi-Fi / unmetered only (default); off = cellular allowed
+  gps: boolean; // include the precise GPS route (opt-in)
+  heartRate: boolean; // include watch heart rate (opt-in)
+  mode22Raw: boolean; // include raw Mode 22 captures (opt-in)
+  csv: boolean; // also upload a CSV export next to each trip
+};
+export const DRIVE_DEFAULTS: DriveSyncSettings = { enabled: false, auto: true, unmeteredOnly: true, gps: false, heartRate: false, mode22Raw: false, csv: false };
 
 const DEFAULTS: Settings = {
   linkMode: 'auto', lastAdapter: null, voiceCallouts: 'noWatch', cabinDb: false, carAutoStart: true, units: 'imperial', theme: 'night', transmission: 'MT', tireCircM: 2.12, autoRecord: true, flipLateral: false,
@@ -75,6 +87,7 @@ const DEFAULTS: Settings = {
   haptics: true, voiceCues: false, watch: false, shiftLeadMs: 250, weather: true, ai: 'cloud',
   tires: DEFAULT_TIRES, shiftTarget: 'dash', dashShiftRpm: 6600, perGearShiftRpm: [6600, 6600, 6600, 6600, 6600, 6600], smodeOverride: 'auto', blipMinKmh: 24.1,
   liveTiles: ['oil', 'coolant', 'cat', 'timing', 'battery', 'push'], serviceSchedule: 'normal', lastFuel: { aki: 93, ethanolPct: 0 }, obdCautionSeen: false, parkedCheck: true, verifiedSensors: [],
+  drive: DRIVE_DEFAULTS,
 };
 
 let current: Settings = DEFAULTS;
@@ -92,16 +105,7 @@ export function setSettings(p: Partial<Settings>) {
 }
 export const useSettings = () => useSyncExternalStore((l) => { ls.add(l); return () => ls.delete(l); }, () => current);
 
-/** Gear from engine vs wheel speed. null = clutch in / neutral / coasting between gears. */
+/** Gear from engine vs wheel speed. null = clutch in / neutral / coasting between gears. (Shared: telemetry-core ratioGear.) */
 export function gearFrom(rpm: number, speedKmh: number, s: Settings = current): number | null {
-  if (speedKmh < 4 || rpm < 600) return null;
-  const wheelRpm = (speedKmh / 3.6 / s.tireCircM) * 60;
-  const overall = rpm / wheelRpm;
-  const [ratios, fd] = s.transmission === 'MT' ? [MT_RATIOS, MT_FINAL] : [AT_RATIOS, AT_FINAL];
-  let best: number | null = null, err = 0.08; // ±8 % (FS6R31A spec)
-  ratios.forEach((r, i) => {
-    const e = Math.abs(overall / (r * fd) - 1);
-    if (e < err) { err = e; best = i + 1; }
-  });
-  return best;
+  return ratioGear(rpm, speedKmh, s);
 }

@@ -75,6 +75,16 @@ Lower your wrist and the watch switches to a dim, low-power view. Buzzes keep wo
 
 **Galaxy Watch Ultra tip:** set the orange **Quick button** to open ZLink (Settings → Advanced features → Customise buttons → Quick button), so one press brings up the cockpit.
 
+## What's new in watch 0.7 (shift-light ring)
+
+- A ring around the watch face mirrors the phone's shift light: green arc fills as you approach the shift point,
+  amber + one tap about 300 rpm before it, red/white flash + big "↑ 4TH" + double tap at the shift point, fast red
+  pulse + urgent buzz if you over-rev, then a 1 s tint for the shift grade (teal = on the light, amber = late).
+- Always-On shows a thin outline only. Settings → ring brightness: Auto (night from 7 pm to 7 am), Full, Night (dimmer, red instead of white flash).
+- Settings → **SHIFT LIGHT PREVIEW** runs a 14 s demo pull on the watch alone. On the phone, Garage → Demo Drive
+  drives every stage with the watch linked.
+- Stealth mode: no ring, no buzz. Street mode: no "get ready" tap.
+
 ## What's new in watch 0.4 / phone Passes 1–3
 
 ### How the pieces connect (six setups)

@@ -132,6 +132,7 @@ class PhoneLink(private val context: Context) {
             LiveState.heard()
             TelemetryFrame.parse(String(data, Charsets.UTF_8))?.let {
                 LiveState.frame.value = it
+                LiveState.onFrameShiftLight(it)
                 if (it.mode != LiveState.shiftMode.value) LiveState.shiftMode.value = it.mode
             }
         }

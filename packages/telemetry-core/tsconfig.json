@@ -1,0 +1,16 @@
+{
+  "//": "Standalone on purpose: Studio's Vite build reads the nearest tsconfig, and the repo root one extends expo/tsconfig.base, which isn't installed when only desktop/ deps are.",
+  "compilerOptions": {
+    "target": "ES2022",
+    "lib": ["ES2023"],
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "strict": true,
+    "noEmit": true,
+    "resolveJsonModule": true,
+    "esModuleInterop": true,
+    "skipLibCheck": true,
+    "isolatedModules": true
+  },
+  "include": ["src", "shared"]
+}

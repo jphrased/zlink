@@ -192,6 +192,7 @@ class DirectObd(private val context: Context, private val onData: (rpm: Double?,
                 if (p.length >= 2) kph = p.substring(0, 2).toInt(16).toDouble()
                 LiveState.obdAt.value = System.currentTimeMillis()
                 LiveState.obdFrame.value = rpm to kph
+                DirectShiftLight.feed(context, rpm, kph)
                 onData(rpm, kph)
             }
             raw.contains("UNABLE") || raw.contains("NO DATA") && queue.isEmpty() -> status("Adapter connected, car not answering (ignition on?)")

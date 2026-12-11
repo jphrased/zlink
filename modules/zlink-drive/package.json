@@ -1,0 +1,6 @@
+{
+  "name": "zlink-drive",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Local Expo module: Google Drive (drive.file) trip inbox upload via WorkManager, resumable, with pre-generated file ids"
+}

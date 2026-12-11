@@ -4,12 +4,13 @@
  * tried with no car. Gear ratios/final drive are approximations, not factory data.
  */
 const G = 9.81;
-// 6-speed manual, from Nissan's published US spec sheet
-export const MT_RATIOS = [3.794, 2.324, 1.624, 1.271, 1.0, 0.794]; // FS6R31A
-export const MT_FINAL = 3.538;
-export const AT_RATIOS = [5.425, 3.263, 2.249, 1.649, 1.221, 1.0, 0.862, 0.713, 0.597];
-export const AT_FINAL = 3.133;
-export const REDLINE = 6800; // published max engine speed
+// 6-speed manual (FS6R31A) and 9AT ratios live in telemetry-core so phone and ZLink Studio share them
+import { AT9, FS6R31A, REDLINE as CORE_REDLINE } from '../../packages/telemetry-core/src/gearRatio';
+export const MT_RATIOS: number[] = [...FS6R31A.ratios];
+export const MT_FINAL: number = FS6R31A.final;
+export const AT_RATIOS: number[] = [...AT9.ratios];
+export const AT_FINAL: number = AT9.final;
+export const REDLINE = CORE_REDLINE;
 const RATIOS = MT_RATIOS;
 const FINAL = MT_FINAL;
 const TIRE_CIRC = 2.09; // m, rolling circumference of 275/35R19 or 245/45R18 (both ~2.12 m unloaded)
@@ -33,6 +34,14 @@ export class SimModel {
   private lastA = 0;
   /** Demo drag runs: stop, launch flat out to ~115 mph, brake, repeat. */
   dragDemo = false;
+  /**
+   * Demo shift point: follows the live shift-light target (the engine sets it), and every third full-throttle
+   * upshift goes ~190 rpm late, so Garage → Demo Drive shows every shift-light stage (approach, ready, shift,
+   * over-rev, post-shift) on the phone strip and the watch ring.
+   */
+  shiftRpm = 6600;
+  private wotShifts = 0;
+  private upshiftAt(throttle: number) { return throttle > 80 && this.wotShifts % 3 === 2 ? Math.min(6790, this.shiftRpm + 190) : this.shiftRpm; }
   private dragPhase: 'stop' | 'run' | 'brake' = 'stop';
   private dragT = 0;
   private dragS = 0;
@@ -118,7 +127,7 @@ export class SimModel {
     const top = RATIOS.length;
     let rpm = wheelRpm * RATIOS[this.gear - 1] * FINAL;
     const was = this.gear;
-    if (rpm > 6600 && this.gear < top) this.gear++;
+    if (rpm > this.upshiftAt(throttle) && this.gear < top) { this.gear++; if (throttle > 80) this.wotShifts++; }
     else if (throttle < 30 && rpm > 2800 && this.gear < top) this.gear++;
     else if (rpm < (throttle > 60 ? 3800 : 1500) && this.gear > 1) this.gear--;
     if (this.gear !== was && this.v > 3) {

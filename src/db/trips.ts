@@ -2,6 +2,7 @@ import { mergeDebrief, UnifiedDebrief, WatchEvent } from '../ai/debriefMerger';
 import * as SQLite from 'expo-sqlite';
 import type { FreezeFrame } from '../obd/elm327';
 import { Sample } from '../telemetry/types';
+import { pushScore } from '../../packages/telemetry-core/src/summary';
 import { bestRuns, findRuns, RunResult } from '../telemetry/runs';
 import { Corner, findCorners } from '../telemetry/corners';
 import { ShiftTracker } from '../telemetry/derived';
@@ -228,6 +229,18 @@ const MIGRATIONS: string[] = [
     id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL, trip_id INTEGER, mil INTEGER, dtc_count INTEGER, monitors TEXT, note TEXT
   );
   `,
+  // v7 (v0.9): Google Drive trip inbox. Every trip gets a stable UUID; the manifest remembers which revision of which
+  // trip went to Drive (and its SHA-256), so nothing is uploaded twice and edits go up as a new revision of the same file.
+  // Mode 22 captures are kept (raw bytes + reference PIDs) for ZLink Studio's Mode 22 Lab (synced only when opted in).
+  `
+  ALTER TABLE trips ADD COLUMN uuid TEXT;
+  CREATE TABLE IF NOT EXISTS sync_manifest (
+    trip_id INTEGER PRIMARY KEY, uuid TEXT NOT NULL, revision INTEGER NOT NULL DEFAULT 1, sha256 TEXT,
+    uploaded_rev INTEGER, uploaded_sha TEXT, drive_file_id TEXT, status TEXT, error TEXT, queued_at INTEGER, uploaded_at INTEGER
+  );
+  CREATE TABLE IF NOT EXISTS sync_docs (name TEXT PRIMARY KEY, sha256 TEXT, uploaded_sha TEXT, drive_file_id TEXT, queued_at INTEGER, uploaded_at INTEGER);
+  CREATE TABLE IF NOT EXISTS hex_captures (id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL, trip_id INTEGER, header TEXT, did INTEGER, json TEXT NOT NULL);
+  `,
 ];
 
 export type TripStartReason = 'manual_rec' | 'engine_start' | 'speed_threshold' | 'car_bt_connect' | 'watch_solo';
@@ -291,7 +304,7 @@ export async function appendSamples(tripId: number, samples: Sample[]) {
   try {
     await d.withTransactionAsync(async () => {
       for (const s of samples) {
-        await st.executeAsync(tripId, s.t, s.lat, s.lon, s.alt, s.heading, s.speed, s.rpm, s.throttle, s.boost, s.gear, s.gLat, s.gLon, s.intensity, JSON.stringify(s.v));
+        await st.executeAsync(tripId, s.t, s.lat, s.lon, s.alt, s.heading, s.speed, s.rpm, s.throttle, s.boost, s.gear, s.gLat, s.gLon, s.intensity, JSON.stringify(s.fresh ? { ...s.v, _f: s.fresh.join(',') } : s.v));
       }
     });
   } finally {
@@ -302,10 +315,17 @@ export async function appendSamples(tripId: number, samples: Sample[]) {
 type Row = { t: number; lat: number | null; lon: number | null; alt: number | null; heading: number | null; speed: number; rpm: number; throttle: number; boost: number; gear: number | null; glat: number; glon: number; intensity: number; extra: string };
 export async function getSamples(tripId: number): Promise<Sample[]> {
   const rows = await (await db()).getAllAsync<Row>('SELECT * FROM telemetry_frames WHERE trip_id = ? ORDER BY t', tripId);
-  return rows.map((r) => ({
-    t: r.t, lat: r.lat, lon: r.lon, alt: r.alt, heading: r.heading, speed: r.speed, rpm: r.rpm, throttle: r.throttle, boost: r.boost,
-    gear: r.gear, gLat: r.glat, gLon: r.glon, gTot: Math.hypot(r.glat, r.glon), intensity: r.intensity, v: JSON.parse(r.extra || '{}'),
-  }));
+  return rows.map((r) => {
+    const v = JSON.parse(r.extra || '{}');
+    // v0.9: which PIDs had a NEW reading at this sample (slow PIDs repeat between polls); older trips don't have it
+    const f = v._f;
+    if (f !== undefined) delete v._f;
+    return {
+      t: r.t, lat: r.lat, lon: r.lon, alt: r.alt, heading: r.heading, speed: r.speed, rpm: r.rpm, throttle: r.throttle, boost: r.boost,
+      gear: r.gear, gLat: r.glat, gLon: r.glon, gTot: Math.hypot(r.glat, r.glon), intensity: r.intensity, v,
+      ...(typeof f === 'string' ? { fresh: f ? f.split(',') : [] } : {}),
+    };
+  });
 }
 
 /**
@@ -593,14 +613,6 @@ function longestRun(s: Sample[], pred: (x: Sample) => boolean): { a: number; b: 
 }
 
 /** Push score 0..100: blends average intensity with the 90th percentile so short bursts still count. */
-function pushScore(s: Sample[]) {
-  if (!s.length) return 0;
-  const v = s.map((x) => x.intensity || 0);
-  const mean = v.reduce((a, b) => a + b, 0) / v.length;
-  const p90 = [...v].sort((a, b) => a - b)[Math.floor(v.length * 0.9)] ?? 0;
-  return Math.round(Math.min(1, 0.45 * mean + 0.75 * p90) * 100);
-}
-
 function routeShape(s: Sample[], n = 48): [number, number][] {
   const pts = s.filter((x) => x.lat != null && x.lon != null && (x.lat !== 0 || x.lon !== 0));
   if (pts.length < 2) return [];
@@ -693,4 +705,13 @@ export async function reviewShift(tripId: number, t: number, kind: 'wristOnly' |
   const d = await db();
   await d.runAsync('DELETE FROM watch_events WHERE trip_id = ? AND t = ? AND kind = ?', tripId, t, 'review:' + kind);
   await d.runAsync('INSERT INTO watch_events (trip_id, t, kind, ms, review) VALUES (?, ?, ?, ?, ?)', tripId, t, 'review:' + kind, review === 'confirmed' ? 1 : 0, review);
+}
+
+/** Raw Mode 22 capture (bytes + reference PIDs), kept for ZLink Studio's Mode 22 Lab. */
+export async function saveHexCapture(cap: { header: string; did: number }, tripId: number | null = null) {
+  await (await db()).runAsync('INSERT INTO hex_captures (at, trip_id, header, did, json) VALUES (?, ?, ?, ?, ?)', Date.now(), tripId, cap.header, cap.did, JSON.stringify(cap));
+}
+export async function listHexCaptures(since = 0): Promise<import('../../packages/telemetry-core/src/mode22').HexCapture[]> {
+  const rows = await (await db()).getAllAsync<{ json: string }>('SELECT json FROM hex_captures WHERE at >= ? ORDER BY at', since).catch(() => []);
+  return rows.map((r) => JSON.parse(r.json));
 }

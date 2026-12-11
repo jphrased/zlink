@@ -52,7 +52,7 @@ function RecButton() {
   );
 }
 
-export function Dashboard({ goGarage }: { goGarage: () => void }) {
+export function Dashboard({ goGarage, openCockpit }: { goGarage: () => void; openCockpit?: () => void }) {
   const st = useEngine();
   const u = useUnits();
   const set = useSettings();
@@ -96,6 +96,11 @@ export function Dashboard({ goGarage }: { goGarage: () => void }) {
           </View>
           <View style={{ flexDirection: 'row', gap: 8, alignItems: 'center', flexShrink: 1 }}>
             <RecButton />
+            {openCockpit && (
+              <Pressable onPress={openCockpit} hitSlop={8} style={d.stealthBtn} accessibilityLabel="Landscape cockpit">
+                <Svg width={16} height={14} viewBox="0 0 24 20"><Path d="M2 4h20v12H2zM6 8h4M14 8h4M6 12h12" stroke={C.accent} strokeWidth={2} fill="none" strokeLinejoin="round" /></Svg>
+              </Pressable>
+            )}
             <Pressable onPress={() => setSettings({ stealth: true })} hitSlop={8} style={d.stealthBtn}>
               <Svg width={14} height={14} viewBox="0 0 24 24"><Path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z" stroke={C.dim} strokeWidth={2} fill="none" strokeLinejoin="round" /></Svg>
             </Pressable>

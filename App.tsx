@@ -14,6 +14,7 @@ import { AllData } from './src/screens/AllData';
 import { Trips } from './src/screens/Trips';
 import { TripDetail } from './src/screens/TripDetail';
 import { Garage } from './src/screens/Garage';
+import { Cockpit } from './src/screens/Cockpit';
 import { TripSummary } from './src/db/trips';
 import { applyTheme, C, F, themed } from './src/ui/theme';
 import { useSettings } from './src/telemetry/settings';
@@ -41,6 +42,8 @@ function Shell({ theme }: { theme: 'night' | 'day' }) {
   const setTab = (t: Tab) => { lastTab = t; setTabState(t); };
   const st = useS();
   const [trip, setTrip] = useState<TripSummary | null>(null);
+  const [cockpit, setCockpit] = useState(false);
+  if (cockpit) return <Cockpit exit={() => setCockpit(false)} />;
   return (
     <SafeAreaProvider>
       <StatusBar style={theme === 'day' ? 'dark' : 'light'} />
@@ -49,7 +52,7 @@ function Shell({ theme }: { theme: 'night' | 'day' }) {
           {trip ? (
             <TripDetail trip={trip} back={() => setTrip(null)} />
           ) : tab === 'live' ? (
-            <Dashboard goGarage={() => setTab('garage')} />
+            <Dashboard goGarage={() => setTab('garage')} openCockpit={() => setCockpit(true)} />
           ) : tab === 'data' ? (
             <AllData />
           ) : tab === 'trips' ? (

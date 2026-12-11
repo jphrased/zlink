@@ -13,6 +13,8 @@ import { C, F, themed } from '../ui/theme';
 import { display, useUnits } from '../ui/units';
 import { engine } from '../telemetry/engine';
 import { customChannels, CustomChannel, evalFormula, saveCustomChannels } from '../telemetry/custom';
+import { parseChannelExport } from '../../packages/telemetry-core/src/mode22';
+import { saveHexCapture } from '../db/trips';
 import { SLOTS } from '../telemetry/derived';
 import { useEngine } from './useEngine';
 
@@ -82,6 +84,8 @@ export function AllData() {
           <Scanner onAdd={(c) => { const next = [...channels.filter((x) => x.key !== c.key), c]; saveCustomChannels(next); setChannels(next); }} />
         </>
       )}
+      <SectionTitle>FROM ZLINK STUDIO</SectionTitle>
+      <StudioImport onAdd={(cs) => { const keys = new Set(cs.map((c) => c.key)); const next = [...channels.filter((x) => !keys.has(x.key)), ...cs]; saveCustomChannels(next); setChannels(next); }} />
       <SectionTitle>EMISSIONS READINESS</SectionTitle>
       <ReadinessTimeline />
     </ScrollView>
@@ -133,6 +137,7 @@ function Scanner({ onAdd }: { onAdd: (c: CustomChannel) => void }) {
     setDec({ did: h.did, progress: 0 });
     try {
       const cap = await engine.pause((elm) => captureHex(elm, mod, h.did, 15000, (f) => setDec((d) => (d && d.did === h.did ? { ...d, progress: f } : d))));
+      saveHexCapture(cap, engine.state.tripId).catch(() => undefined); // kept for ZLink Studio's Mode 22 Lab
       if (cap.frames.length < 8) { setDec({ did: h.did, progress: 1, candidates: [], suggestions: null, error: 'The module stopped answering during the capture.' }); return; }
       const r = await decodeHex(cap, (f) => evalFormula(f.toUpperCase(), cap.frames[cap.frames.length - 1].bytes) != null);
       setDec({ did: h.did, progress: 1, ...r });
@@ -229,6 +234,31 @@ function Scanner({ onAdd }: { onAdd: (c: CustomChannel) => void }) {
         </View>
       )}
     </>
+  );
+}
+
+/** Paste a channel that ZLink Studio's Mode 22 Lab validated on the PC ("Copy for phone"). */
+function StudioImport({ onAdd }: { onAdd: (c: CustomChannel[]) => void }) {
+  const a = useS();
+  const [text, setText] = useState('');
+  const [msg, setMsg] = useState<string | null>(null);
+  return (
+    <View style={a.card}>
+      <Text style={a.cardTitle}>Import from ZLink Studio</Text>
+      <Text style={a.small}>In Studio's Mode 22 Lab press COPY FOR PHONE, then paste here (Link to Windows can share the clipboard).</Text>
+      <TextInput value={text} onChangeText={(t) => { setText(t); setMsg(null); }} placeholder='{"format":"zlink-channel",…}' placeholderTextColor={C.faint} style={[a.input, a.wide]} multiline autoCapitalize="none" autoCorrect={false} />
+      {msg && <Text style={a.small}>{msg}</Text>}
+      <View style={{ flexDirection: 'row', gap: 8, marginTop: 10 }}>
+        <Button small title="ADD CHANNEL" onPress={() => {
+          const r = parseChannelExport(text);
+          if (!r.ok) { setMsg(r.error); return; }
+          onAdd(r.channels);
+          const v = r.validated;
+          setMsg(`Added ${r.channels.map((c) => c.name).join(', ')}${v?.rmse != null ? ` (checked in Studio against ${v.reference}: RMSE ${v.rmse}, ${v.n} frames)` : ''}. Verify it against a gauge before trusting alerts.`);
+          setText('');
+        }} />
+      </View>
+    </View>
   );
 }
 

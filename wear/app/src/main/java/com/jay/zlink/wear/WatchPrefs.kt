@@ -20,4 +20,8 @@ object WatchPrefs {
 
     fun directObd(): Boolean = prefs?.getBoolean("directObd", false) ?: false
     fun setDirectObd(v: Boolean) = prefs?.edit()?.putBoolean("directObd", v)?.apply()
+
+    /** Shift-light ring brightness: auto (night-dim 7 pm–7 am), full, night (dimmed, red instead of white flash). */
+    fun ringBrightness(): String = prefs?.getString("ringBrightness", "auto") ?: "auto"
+    fun setRingBrightness(v: String) = prefs?.edit()?.putString("ringBrightness", v)?.apply()
 }

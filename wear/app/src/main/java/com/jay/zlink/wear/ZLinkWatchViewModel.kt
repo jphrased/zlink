@@ -48,6 +48,8 @@ data class WatchUi(
     val obdStatus: String? = null,
     val obdRpm: Double? = null,
     val obdKph: Double? = null,
+    /** v0.9 shift-light ring brightness: auto | full | night */
+    val ringBrightness: String = "auto",
 )
 
 val SHIFT_MODES = listOf(
@@ -109,6 +111,10 @@ class ZLinkWatchViewModel(app: Application) : AndroidViewModel(app) {
     fun ping() { probeStartedAt = System.currentTimeMillis(); link.handshake() }
 
     fun setLinkMode(m: String) { WatchPrefs.setLinkMode(m); refresh() }
+
+    /** Indoor check of every ring colour and buzz, no phone or car needed. */
+    fun toggleShiftPreview() { if (ShiftLightPreview.running) ShiftLightPreview.stop() else ShiftLightPreview.start(getApplication(), viewModelScope); refresh() }
+    fun setRingBrightness(v: String) { WatchPrefs.setRingBrightness(v); refresh() }
     fun setIntensity(v: String) { WatchPrefs.setIntensity(v); HapticEngine.play(getApplication(), "spiritedShift"); refresh() }
 
     /** Manual mode: start solo on demand. */
@@ -256,6 +262,7 @@ class ZLinkWatchViewModel(app: Application) : AndroidViewModel(app) {
             obdStatus = LiveState.obdStatus.value,
             obdRpm = if (obdLive) LiveState.obdFrame.value?.first else null,
             obdKph = if (obdLive) LiveState.obdFrame.value?.second else null,
+            ringBrightness = WatchPrefs.ringBrightness(),
         )
     }
 

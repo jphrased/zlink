@@ -9,7 +9,7 @@ class HapticWavesTest {
     @Test fun everyWaveformIsValid() {
         val bad = HapticWaves.WAVES.mapValues { HapticPolicy.problems(it.value) }.filterValues { it.isNotEmpty() }
         assertTrue("invalid waveforms: $bad", bad.isEmpty())
-        assertEquals(17, HapticWaves.WAVES.size)
+        assertEquals(20, HapticWaves.WAVES.size)
     }
 
     @Test fun safetyCuesOutrankShiftCues() {
