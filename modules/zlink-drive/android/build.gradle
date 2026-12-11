@@ -1,0 +1,22 @@
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+group = 'com.jay'
+version = '0.1.0'
+
+android {
+  namespace "com.jay.zlinkdrive"
+  defaultConfig {
+    versionCode 1
+    versionName '0.1.0'
+  }
+}
+
+dependencies {
+  // Google Identity Services AuthorizationClient (drive.file access tokens, no client id in code:
+  // Google matches the Android OAuth client by package name + signing-certificate SHA-1)
+  implementation 'com.google.android.gms:play-services-auth:22.0.0'
+  implementation 'androidx.work:work-runtime:2.10.0'
+}

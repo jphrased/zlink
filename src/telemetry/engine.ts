@@ -25,8 +25,10 @@ import { CoachOut, curveFromDyno, ShiftCoach } from './shiftCoach';
 import { fetchWeather } from './weather';
 import { filterDtcs, OpcEvent, OpcWatchdog } from './virtualDyno';
 import { CueEdges } from './cues';
-import { cooldownPrompt, currentHr, getWatchShiftMode, initWatch, initWatchHub, onWatchBookmark, onWatchMessage, sendFrame, setHrTrip, setWatchSession, startHeartRate, watchBuzz } from '../wear/watchBridge';
+import { cooldownPrompt, currentHr, shiftLightCue, getWatchShiftMode, initWatch, initWatchHub, onWatchBookmark, onWatchMessage, sendFrame, setHrTrip, setWatchSession, startHeartRate, watchBuzz } from '../wear/watchBridge';
 import { toCoachFrame, WatchAlerts, WatchShiftCues } from '../wear/watchCoach';
+import { onTripFinished } from '../sync/driveSync';
+import { SHIFT_LIGHT, ShiftLight, ShiftLightLog, ShiftLightOut } from '../../packages/telemetry-core/src/shiftLight';
 import { GearTracker } from './gearRatio';
 import { selectGear } from './gearSelect';
 import { BaroGrade, StandaloneShiftDetector } from './standalone';
@@ -89,6 +91,11 @@ export type EngineState = {
   // v0.6
   coach: CoachOut; // shift coach target / state
   weather: Weather | null; // conditions at this trip's start
+  // v0.9
+  shiftLight: ShiftLightOut & { target: number | null }; // landscape cockpit strip + watch ring (telemetry-core ShiftLight)
+  lastShiftLight: ShiftLightLog | null; // last logged shift (quality + cue → lock time)
+  /** the trip that just finished: Push Score, best drag result, AI debrief (landscape cockpit's parked summary) */
+  lastTrip: { id: number; pushScore: number; best: { kind: string; seconds: number } | null; debrief: string | null; model: string | null } | null;
 };
 
 const initial: EngineState = {
@@ -98,9 +105,26 @@ const initial: EngineState = {
   knock: { retard: 0, estimated: true }, ic: null, taper: 0,
   soak: null, opc: null, warmupSec: null, cooldownSec: 0, cooldownTotal: 0, parked: null, mil: null, readiness: null, hr: null, phone: null, neutral: false,
   coach: { cue: null, target: null, active: false, learned: false }, weather: null,
+  shiftLight: { stage: 'off', fill: 0, rpmToShift: null, secToShift: null, nextGear: null, event: null, quality: null, log: null, target: null }, lastShiftLight: null, lastTrip: null,
 };
 
 const PEAK_KEYS = ['rpm', 'speed', 'boost', 'throttle', 'gTot', 'gLat', 'gLon', 'oil', 'coolant', 'iat'] as const;
+
+/** "STN1155 v4.3.2, 6-PID batching" / "ELM327 v1.5": the chip's own answer, not a guess from the Bluetooth name. */
+function adapterLabel(e: { isStn: boolean; chip: string; batch: number }) {
+  const chip = e.chip && !/^\?$/.test(e.chip) ? e.chip : e.isStn ? 'STN' : 'ELM327';
+  return `${chip}${e.batch > 1 ? `, ${e.batch}-PID batching` : ''}`;
+}
+
+/** Compact connection/rate pill for the landscape cockpit: real adapter name + measured fast-channel rate. */
+export function connectionPill(st: Pick<EngineState, 'status' | 'source' | 'hz' | 'reconnecting'>, kind: ConnectKind | null): { label: string; tone: 'good' | 'warn' | 'off' } {
+  if (st.status !== 'live') return { label: st.status === 'connecting' ? 'CONNECTING' : 'OFFLINE', tone: 'off' };
+  if (st.reconnecting) return { label: 'RECONNECTING', tone: 'warn' };
+  if (kind === 'phone') return { label: 'PHONE-ONLY', tone: 'warn' };
+  const name = kind === 'sim' ? 'DEMO' : (st.source || 'OBD').replace(/\s*\(.*\)$/, '').slice(0, 18);
+  const hz = st.hz > 0 ? `${st.hz < 10 ? st.hz.toFixed(1) : Math.round(st.hz)}Hz` : '…Hz';
+  return { label: `${name} ${hz}`, tone: st.hz >= 5 || kind === 'sim' ? 'good' : 'warn' };
+}
 
 class TelemetryEngine {
   state: EngineState = initial;
@@ -126,6 +150,7 @@ class TelemetryEngine {
   private cues = new CueEdges();
   private coach = new ShiftCoach();
   private wShift = new WatchShiftCues();
+  private sl = new ShiftLight();
   private wAlerts = new WatchAlerts();
   private peakBoost = 0;
   private gearT = new GearTracker();
@@ -142,6 +167,8 @@ class TelemetryEngine {
   private values: Record<string, number> = {};
   /** Per-channel last-update time and update rate (EMA of the interval), for source/confidence badges. */
   private seenAt: Record<string, number> = {};
+  /** PID keys with a new reading since the last sample (recorded with the trip: honest capture rates in ZLink Studio) */
+  private freshKeys = new Set<string>();
   private interval: Record<string, number> = {};
   private mark(obj: Record<string, number | null | undefined>, t = Date.now()) {
     for (const k in obj) {
@@ -149,6 +176,7 @@ class TelemetryEngine {
       const prev = this.seenAt[k];
       if (prev != null && t > prev) this.interval[k] = this.interval[k] == null ? t - prev : this.interval[k] * 0.8 + (t - prev) * 0.2;
       this.seenAt[k] = t;
+      if (!k.startsWith('_')) this.freshKeys.add(k);
     }
   }
   /** Source, confidence, origin and rate for one live channel (Live-screen bottom sheet). */
@@ -231,7 +259,7 @@ class TelemetryEngine {
       await this.readReadiness(this.elm).catch(() => null);
       this.set({
         status: 'live', source: transport.name, supported, message: `Protocol ${this.elm.protocol}`,
-        adapter: `${this.elm.isStn ? 'STN' : 'ELM327'}${this.elm.batch > 1 ? `, ${this.elm.batch}-PID batching` : ''}`,
+        adapter: adapterLabel(this.elm),
       });
       activateKeepAwakeAsync('zlink').catch(() => undefined);
       this.imu.onLon = (g, t) => this.onImu(g, t);
@@ -241,7 +269,7 @@ class TelemetryEngine {
       // your own torque shape (best recent 3rd/4th pull) if the virtual dyno has one
       listDynoRuns().then((runs) => { const r = runs.find((x) => x.curve.length >= 6); if (r) this.coach.setTorqueCurve(curveFromDyno(r.curve)); }).catch(() => undefined);
       this.opcW = new OpcWatchdog();
-      this.wShift = new WatchShiftCues(); this.wAlerts = new WatchAlerts(); this.peakBoost = 0; this.cool = new CooldownTracker();
+      this.wShift = new WatchShiftCues(); this.wAlerts = new WatchAlerts(); this.peakBoost = 0; this.cool = new CooldownTracker(); this.sl = new ShiftLight();
       if (settings().smodeOverride !== 'auto') setSettings({ smodeOverride: 'auto' }); // the manual S-Mode override is per drive
       if (await initWatch()) { this.stopHr?.(); this.stopHr = startHeartRate(); }
       setWatchSession(true);
@@ -412,7 +440,8 @@ class TelemetryEngine {
     const pick = selectGear(this.gearT, phoneOnly ? 'phone' : this.sim ? 'sim' : 'obd', rpm, speed, t, settings());
     const gear = pick.gear;
     if (pick.neutral !== this.state.neutral) this.set({ neutral: pick.neutral }, false);
-    const s: Sample = { t, lat, lon, alt, heading, speed, rpm, throttle, boost, gear, gLat, gLon, gTot, intensity: 0, v: { ...v } };
+    const s: Sample = { t, lat, lon, alt, heading, speed, rpm, throttle, boost, gear, gLat, gLon, gTot, intensity: 0, v: { ...v }, fresh: [...this.freshKeys] };
+    this.freshKeys.clear();
     s.intensity = intensityOf(s);
 
     // Derived channels (recorded with the trip so playback and summaries can use them)
@@ -544,8 +573,15 @@ class TelemetryEngine {
     const summary = await finishTrip(id, Date.now(), settings().driveMode, this.tripKind, { restingV }).catch(() => null);
     this.zeroRpmSince = null;
     if (summary && !summary.short) {
+      const order = ['0-60 mph', '0-100 km/h', '1/4 mile', '1/8 mile', '60 ft', '30-70 mph', '40-80 mph'];
+      const runs = [...(summary.runs ?? [])].filter((r) => order.includes(r.kind)).sort((a, b) => order.indexOf(a.kind) - order.indexOf(b.kind) || a.seconds - b.seconds);
+      this.set({ lastTrip: { id, pushScore: summary.hardScore, best: runs[0] ? { kind: runs[0].kind, seconds: runs[0].seconds } : null, debrief: null, model: null } });
       // Debrief in the background (cloud if enabled, rules otherwise); cached for Trip Detail.
-      listTrips(false).then((recent) => debriefTrip(summary, recent)).catch(() => undefined);
+      listTrips(false).then((recent) => debriefTrip(summary, recent)).then((d) => {
+        const lt = this.state.lastTrip;
+        if (d && lt?.id === id) this.set({ lastTrip: { ...lt, debrief: d.text, model: d.model } });
+      }).catch(() => undefined);
+      onTripFinished(id); // Google Drive inbox: queue the .zlink-trip upload (no-op unless Drive sync is on)
       if (settings().voiceCues) Speech.speak(spokenRecap(buildDebriefInput(summary)), { rate: 1.05 });
     }
   }
@@ -556,19 +592,31 @@ class TelemetryEngine {
     this.peakBoost = Math.max(this.peakBoost, s.boost);
     const f = toCoachFrame(s, knock, slip);
     this.wShift.dashRpm = set.shiftTarget === 'limiter' ? null : (g) => raceShiftTarget(g ?? 3, set);
-    const sh = this.wShift.feed(f, mode);
+    const sh = this.wShift.feed(f, mode); // resolves the shift rpm (mode, Match my dash, Custom by gear); its own buzzes are replaced by the shift light's
     const al = this.wAlerts.feed(f);
     if (al.cues.includes('warmup')) this.callout('Oil temp ready');
+    // Shift light (shared state machine): phone cockpit strip, watch ring and the shift haptics, all from one place.
+    // Off without real rpm (phone-only) and in Stealth.
+    const target = this.kind === 'phone' || mode === 'stealth' ? null : sh.target ?? coachTarget;
+    const rpmAge = this.seenAt.rpm != null ? s.t - this.seenAt.rpm : undefined;
+    const sl = this.sl.feed({ t: s.t, rpm: s.rpm, gear: s.gear, throttle: s.throttle, kph: s.speed, target, ageMs: rpmAge });
+    if (this.sim) this.sim.shiftRpm = target != null && target >= 5000 ? target : 6600; // demo drives shift on the light (one in three late)
+    this.set({ shiftLight: { ...sl, target }, ...(sl.log ? { lastShiftLight: sl.log } : {}) }, sl.event != null);
+    if (sl.log && this.state.tripId != null) {
+      // logged into the trip: quality + cue→lock time (boost recovery for the same shift comes from the samples at trip end)
+      addWatchEvent(this.state.tripId, sl.log.t, `sl:${sl.log.quality}:${sl.log.from}${sl.log.to}`, sl.log.cueToLockMs, sl.log.overRev ? 1 : 0).catch(() => undefined);
+    }
     if (!set.watch) return;
     // safety first: knock/heat beat a shift cue in the same frame
-    const kinds = [...al.cues, ...sh.cues];
-    if (kinds.length) watchBuzz(kinds[0]);
+    if (al.cues.length) watchBuzz(al.cues[0]);
+    else if (sl.event) shiftLightCue(sl.event, sh.eff, sl.nextGear, sl.quality);
     if (al.cooldownSec) cooldownPrompt(al.cooldownSec);
     sendFrame({
       rpm: v.rpm ?? null, gear: s.gear, kph: v.speed ?? null, oilC: v.oil ?? null, coolC: v.coolant ?? null, iatC: v.iat ?? null,
       boostKpa: v.map != null ? s.boost : null, peakBoostKpa: v.map != null ? this.peakBoost : null,
-      target: sh.target ?? coachTarget, pre: sh.pre, eff: sh.eff, mode, drive: set.driveMode, push: Math.round(s.intensity * 100), imp: set.units === 'imperial', topo: this.topology(s.t),
-    }, s.t);
+      target, pre: target != null ? target - SHIFT_LIGHT.readyRpm : null, eff: sh.eff, mode, drive: set.driveMode, push: Math.round(s.intensity * 100), imp: set.units === 'imperial', topo: this.topology(s.t),
+      sl: sl.stage, slFill: Math.round(sl.fill * 100) / 100, slNext: sl.nextGear, slQ: sl.quality,
+    }, s.t, sl.stage !== 'off');
   }
 
   get connectKind() { return this.kind; }
@@ -618,7 +666,7 @@ class TelemetryEngine {
     if (settings().cabinDb) await startSoundMeter().catch(() => false);
     this.set({ status: 'live', source: 'Phone sensors', supported: [], message: 'Phone only (no OBD-II)', adapter: '', phone: { gear: null, shifts: 0, lastShiftMs: null, avgShiftMs: null, gradePct: null, gainM: 0, db: null, dbPeak: null, best060: null, last060: null, best600: null } });
     activateKeepAwakeAsync('zlink').catch(() => undefined);
-    this.wShift = new WatchShiftCues(); this.wAlerts = new WatchAlerts(); this.peakBoost = 0; this.cool = new CooldownTracker();
+    this.wShift = new WatchShiftCues(); this.wAlerts = new WatchAlerts(); this.peakBoost = 0; this.cool = new CooldownTracker(); this.sl = new ShiftLight();
       if (settings().smodeOverride !== 'auto') setSettings({ smodeOverride: 'auto' }); // the manual S-Mode override is per drive
     if (await initWatch()) { this.stopHr?.(); this.stopHr = startHeartRate(); }
     setWatchSession(true);
@@ -729,7 +777,7 @@ class TelemetryEngine {
     const supported = elm.supportedDefs();
     this.linkEvent(Date.now(), 'obdConnect');
     this.tripKind = 'obd';
-    this.set({ status: 'live', source: transport.name, supported, phone: null, message: `Protocol ${elm.protocol}`, adapter: `${elm.isStn ? 'STN' : 'ELM327'}${elm.batch > 1 ? `, ${elm.batch}-PID batching` : ''}` });
+    this.set({ status: 'live', source: transport.name, supported, phone: null, message: `Protocol ${elm.protocol}`, adapter: adapterLabel(elm) });
     this.loop();
     return true;
   }

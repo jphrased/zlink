@@ -80,6 +80,8 @@ fun ZLinkWatchApp(vm: ZLinkWatchViewModel, enableDirectObd: () -> Unit = {}) {
             }
         }
         if (s.cooldownLeftSec > 0 && !s.ambient) CooldownOverlay(s) { vm.dismissCooldown() }
+        // v0.9 shift-light ring on top of whatever screen is showing (phone session, direct OBD or the preview)
+        if (s.unlocked || s.directObd || ShiftLightPreview.running) ShiftLightOverlay(s.ambient)
     }
 }
 
@@ -227,6 +229,10 @@ private fun SettingsScreen(s: WatchUi, vm: ZLinkWatchViewModel, openCalib: () ->
             item { ModeCard(if (s.directObd) "DIRECT OBD: ON" else "DIRECT OBD: OFF", s.directObd) { if (s.directObd) vm.setDirectObd(false) else enableDirectObd() } }
             item { Text("Solo drives only. BLE adapters (Vgate, Veepeak BLE, vLinker BLE mode). Not the OBDLink MX+ (Classic Bluetooth). The phone must not be connected to the adapter at the same time.", color = Dim, fontSize = 9.sp, textAlign = TextAlign.Center) }
             s.obdStatus?.let { st -> item { StatusLine(st, Dim) } }
+            item { StatusLine("Shift light ring", Dim) }
+            item { BigButton(if (ShiftLightPreview.running) "STOP PREVIEW" else "SHIFT LIGHT PREVIEW", "green · amber · red/white · over-rev · tint", Amber) { vm.toggleShiftPreview() } }
+            items(3) { i -> val v = listOf("auto", "full", "night")[i]; ModeCard(if (v == "auto") "AUTO NIGHT-DIM" else v.uppercase(), s.ringBrightness == v) { vm.setRingBrightness(v) } }
+            item { Text("Night dims the ring and swaps the white flash for red. Auto = night from 7 pm to 7 am. Wrist down shows a thin outline only.", color = Dim, fontSize = 9.sp, textAlign = TextAlign.Center) }
         }
     }
 }
@@ -285,8 +291,8 @@ private fun RpmRing(f: TelemetryFrame, cue: Pair<String, Long>?, now: Long) {
     val flash = cue != null && now - cue.second < 350
     val k = cue?.first
     val flashColor = if (k == "knock" || k == "heat" || k == "critical") Red else Amber
-    Canvas(Modifier.fillMaxSize().padding(3.dp)) {
-        val stroke = 10.dp.toPx()
+    Canvas(Modifier.fillMaxSize().padding(11.dp)) {
+        val stroke = 9.dp.toPx()
         val inset = stroke / 2
         val arcSize = Size(size.width - stroke, size.height - stroke)
         val tl = Offset(inset, inset)

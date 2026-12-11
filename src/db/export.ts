@@ -2,12 +2,12 @@ import { File, Paths } from 'expo-file-system';
 import * as Sharing from 'expo-sharing';
 import { getSamples, TripSummary } from './trips';
 import { PIDS } from '../obd/pids';
+import type { Sample } from '../telemetry/types';
 
 const stamp = (t: number) => new Date(t).toISOString().replace(/[:.]/g, '-').slice(0, 19);
 
-/** CSV with every channel, one row per frame (works in Excel, RaceRender, etc.). */
-export async function exportCsv(trip: TripSummary) {
-  const s = await getSamples(trip.id);
+/** CSV text with every channel, one row per frame (works in Excel, RaceRender, etc.). */
+export function csvText(s: Sample[]): string {
   const extraKeys = PIDS.map((p) => p.key).filter((k) => s.some((x) => x.v[k] != null) && !['speed', 'rpm', 'throttle'].includes(k));
   const head = ['time_iso', 'elapsed_s', 'lat', 'lon', 'alt_m', 'heading_deg', 'speed_kmh', 'rpm', 'throttle_pct', 'boost_kpa', 'gear', 'g_lat', 'g_lon', 'push', ...extraKeys];
   const t0 = s[0]?.t ?? 0;
@@ -16,7 +16,12 @@ export async function exportCsv(trip: TripSummary) {
     x.speed.toFixed(1), Math.round(x.rpm), x.throttle.toFixed(1), x.boost.toFixed(1), x.gear ?? '', x.gLat.toFixed(3), x.gLon.toFixed(3), x.intensity.toFixed(3),
     ...extraKeys.map((k) => (x.v[k] != null ? +x.v[k].toFixed(2) : '')),
   ].join(','));
-  return share(`zlink-${stamp(trip.startedAt)}.csv`, [head.join(','), ...rows].join('\n'), 'text/csv');
+  return [head.join(','), ...rows].join('\n');
+}
+
+/** CSV with every channel, shared from the phone. */
+export async function exportCsv(trip: TripSummary) {
+  return share(`zlink-${stamp(trip.startedAt)}.csv`, csvText(await getSamples(trip.id)), 'text/csv');
 }
 
 /** GPX track with speed in extensions (for maps and video overlay tools). */

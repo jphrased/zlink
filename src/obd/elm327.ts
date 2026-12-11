@@ -12,6 +12,8 @@ export class Elm327 {
   supported = new Set<number>();
   protocol = '';
   isStn = false;
+  /** what the chip calls itself: STI on STN chips (OBDLink LX/MX+/CX: "STN1155 v4.x"), ATI on ELM327 clones ("ELM327 v1.5") */
+  chip = '';
   /** How many PIDs to ask for in one request (CAN allows up to 6). 1 = no batching. */
   batch = 1;
   isCan = false;
@@ -60,6 +62,7 @@ export class Elm327 {
     // STN chips (OBDLink MX+/CX/LX/EX) answer STI; plain ELM clones answer '?'
     const sti = await this.send('STI').catch(() => '?');
     this.isStn = /STN/i.test(sti);
+    this.chip = this.isStn ? sti.split('\n')[0].trim() : (await this.send('ATI').catch(() => '')).split('\n')[0].trim();
     for (const c of ['ATE0', 'ATL0', 'ATS0', 'ATH0', 'ATAT1', 'ATSP0']) await this.send(c);
     // First real request triggers protocol auto-detect, which can take a few seconds.
     await this.send('0100', 10000);
@@ -81,7 +84,7 @@ export class Elm327 {
     for (const c of ['ATE0', 'ATL0', 'ATS0', 'ATH0', 'ATAT1']) await this.send(c, 800);
     const proto = prev.protocol.replace(/^A/, '');
     if (proto) await this.send(`ATSP${proto}`, 800);
-    this.protocol = prev.protocol; this.isStn = prev.isStn; this.isCan = prev.isCan; this.batch = prev.batch;
+    this.protocol = prev.protocol; this.isStn = prev.isStn; this.chip = prev.chip; this.isCan = prev.isCan; this.batch = prev.batch;
     this.supported = new Set(prev.supported);
     if (this.isCan) await this.send('ATSH7E0', 800);
   }

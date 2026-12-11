@@ -40,8 +40,8 @@ export const PATHS = {
 export type WatchShiftMode = 'street' | 'spirited' | 'track' | 'auto' | 'stealth';
 export const WATCH_MODES: { id: WatchShiftMode; label: string; detail: string }[] = [
   { id: 'street', label: 'STREET / CRUISE', detail: 'one soft tick near 3,200 rpm (later under load)' },
-  { id: 'spirited', label: 'SPIRITED / CANYON', detail: 'double-tap warning at 5,800, firm pulse at 6,400' },
-  { id: 'track', label: 'TRACK / REDLINE', detail: 'urgent triple pulse at 6,750, before fuel cut' },
+  { id: 'spirited', label: 'SPIRITED / CANYON', detail: 'tap 300 rpm before 6,400 (or your dash rpm), double tap to shift' },
+  { id: 'track', label: 'TRACK / REDLINE', detail: 'tap 300 rpm early, double tap at 6,750 (or your dash rpm), urgent buzz past it' },
   { id: 'auto', label: 'AUTO-SMART', detail: 'Street until oil is warm, Spirited when you push; silent when stopped' },
   { id: 'stealth', label: 'STEALTH / MUTE', detail: 'no shift buzzes; safety and heat alerts stay on' },
 ];
@@ -73,6 +73,10 @@ export const PATTERNS = {
   cooldownDone: { timings: [0, 80, 100, 80], amplitudes: [0, 160, 0, 160] },
   revMatch: { timings: [0, 40], amplitudes: [0, 160] },
   soft: { timings: [0, 30], amplitudes: [0, 90] },
+  // v0.9 shift light (ring + phone strip): Get Ready single tap, Shift double tap, Over-rev urgent buzz
+  slReady: { timings: [0, 40], amplitudes: [0, 170] },
+  slShift: { timings: [0, 60, 50, 60], amplitudes: [0, 255, 0, 255] },
+  slOver: { timings: [0, 30, 25, 30, 25, 30, 25, 30], amplitudes: [0, 255, 0, 255, 0, 255, 0, 255] },
 } satisfies Record<string, Pattern>;
 export type WatchCueKind = keyof typeof PATTERNS;
 
@@ -131,6 +135,18 @@ export function pingWatch(timeoutMs = 3000): Promise<number | null> {
 export function watchBuzz(kind: WatchCueKind) {
   send(PATHS.cue, { kind, ...PATTERNS[kind] });
 }
+/**
+ * Shift-light stage change, sent the moment it happens so the ring changes colour with the buzz:
+ * ready = single tap (not in Street, where the target is advice), shift = double tap (Street keeps its soft tick),
+ * overRev = urgent buzz, post = colour only (quality tint), no buzz.
+ */
+export function shiftLightCue(ev: 'ready' | 'shift' | 'overRev' | 'post', eff: string | null, next: number | null, q: string | null) {
+  const extra = { sl: ev, next, q };
+  if (ev === 'post') return send(PATHS.cue, { kind: 'slPost', ...extra });
+  const street = eff === 'street';
+  const kind: WatchCueKind | null = ev === 'ready' ? (street ? null : 'slReady') : ev === 'shift' ? (street ? 'street' : 'slShift') : 'slOver';
+  send(PATHS.cue, kind ? { kind, ...PATTERNS[kind], ...extra } : { kind: 'slStage', ...extra });
+}
 /** Bridge from the phone's cue dispatcher (cues.ts) for the cues the watch engine doesn't own. */
 export function watchCue(kind: CueKind) {
   const w = LEGACY_TO_WATCH[kind];
@@ -157,11 +173,16 @@ export type WatchFrame = {
   boostKpa: number | null; peakBoostKpa: number | null;
   target: number | null; pre: number | null; eff: string | null; // effective shift mode (auto resolves to street/spirited)
   mode: WatchShiftMode; drive: string; push: number; imp: boolean; topo?: string;
+  /** v0.9 shift light: stage, approach fill 0..1, gear to shift into, post-shift quality */
+  sl?: string; slFill?: number; slNext?: number | null; slQ?: string | null;
 };
 let lastFrame = 0;
-/** ~4 Hz frame for the watch cockpit (small JSON over Bluetooth; buzzes go separately and instantly). */
-export function sendFrame(f: WatchFrame, now = Date.now()) {
-  if (now - lastFrame < 250) return;
+/**
+ * Frames for the watch cockpit (small JSON over Bluetooth; buzzes go separately and instantly): ~4 Hz,
+ * ~10 Hz while the shift light is lit so the ring fills smoothly.
+ */
+export function sendFrame(f: WatchFrame, now = Date.now(), fast = false) {
+  if (now - lastFrame < (fast ? 100 : 250)) return;
   lastFrame = now;
   send(PATHS.frame, { ...f, active: true, t: now });
 }

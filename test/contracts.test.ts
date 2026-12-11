@@ -98,3 +98,14 @@ describe('wrist waveforms', () => {
     for (const k of ['street', 'spiritedPre', 'spiritedShift', 'track']) expect(waves[k].priority).toBe('SHIFT');
   });
 });
+
+describe('shift light: phone (TypeScript) and watch (Kotlin) share thresholds', () => {
+  const kt = read('wear/app/src/main/java/com/jay/zlink/wear/ShiftLightCore.kt');
+  const json = JSON.parse(read('packages/telemetry-core/shared/shift-light.json'));
+  const snake = (k: string) => k.replace(/([A-Z])/g, '_$1').toUpperCase();
+  test.each(Object.keys(json).filter((k) => !k.startsWith('_')))('%s matches ShiftLightConfig', (k) => {
+    const m = new RegExp(`const val ${snake(k)} = ([0-9.]+)L?`).exec(kt);
+    expect(m).not.toBeNull();
+    expect(Number(m![1])).toBe(json[k]);
+  });
+});

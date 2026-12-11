@@ -1,0 +1,151 @@
+/**
+ * Shift light: one state machine for the phone's landscape cockpit strip and the Galaxy Watch ring
+ * (the watch's Kotlin ShiftLightCore mirrors it; shared thresholds in shared/shift-light.json and
+ * shared test vectors in fixtures/shift-light-vectors.txt keep the two identical).
+ *
+ *   off → approach (green segments fill over the last 1,500 rpm)
+ *       → ready    (≤ 300 rpm to the target, predicted with the gear's lead; single tap)
+ *       → shift    (predicted rpm reaches the target: red/white flash + "↑ 4TH"; double tap)
+ *       → overRev  (rpm past the target by 150; only for performance targets ≥ 5,500; urgent buzz)
+ *       → post     (new, higher gear locked: 1 s confirmation tinted by shift quality)
+ *
+ * The rpm target comes from the shift coach (watch mode / Match my dash / Custom by gear), so the
+ * light, the buzz and the cluster's own shift indicator agree.
+ */
+import T from '../shared/shift-light.json';
+import { predictRpm, shiftLeadMs } from './gearRatio';
+
+export const SHIFT_LIGHT = T;
+
+export type ShiftStage = 'off' | 'approach' | 'ready' | 'shift' | 'overRev' | 'post';
+export type ShiftQuality = 'good' | 'ok' | 'late' | 'early';
+export type ShiftLightIn = {
+  t: number; rpm: number; gear: number | null; throttle: number; kph: number;
+  /** shift rpm for this gear; null = shift light off (stealth, no rpm, phone-only) */
+  target: number | null;
+  /** how old the newest rpm reading is (adapter lag); seconds-to-shift is only shown when fresh */
+  ageMs?: number;
+  /** highest gear (6 on the FS6R31A) */
+  topGear?: number;
+};
+export type ShiftLightOut = {
+  stage: ShiftStage;
+  /** 0..1 approach progress (1 from Get Ready up) */
+  fill: number;
+  /** lit segments for a strip/ring of `n` segments */
+  rpmToShift: number | null;
+  /** only when the climb is steady and the signal fresh */
+  secToShift: number | null;
+  nextGear: number | null;
+  event: Exclude<ShiftStage, 'off' | 'approach'> | null;
+  quality: ShiftQuality | null;
+  /** set once, on the sample the new gear locks */
+  log: ShiftLightLog | null;
+};
+export type ShiftLightLog = { t: number; from: number; to: number; cueAt: number | null; cueToLockMs: number | null; overRev: boolean; peakRpm: number; target: number; quality: ShiftQuality };
+
+export const litSegments = (fill: number, n: number) => Math.max(0, Math.min(n, Math.round(fill * n)));
+
+export class ShiftLight {
+  private stage: ShiftStage = 'off';
+  private stageAt = 0;
+  private rate = 0;
+  private rates: number[] = [];
+  private prev: { t: number; rpm: number } | null = null;
+  private lastGear: number | null = null;
+  private lockGear: number | null = null; // last gear seen while armed (ready/shift/overRev)
+  private armedAt = -Infinity;
+  private cueAt: number | null = null;
+  private sawOver = false;
+  private peak = 0;
+  private lastTarget = 0;
+  private quality: ShiftQuality | null = null;
+
+  feed(f: ShiftLightIn): ShiftLightOut {
+    const top = f.topGear ?? 6;
+    if (this.prev && f.t > this.prev.t) {
+      const inst = ((f.rpm - this.prev.rpm) * 1000) / (f.t - this.prev.t);
+      this.rate += (inst - this.rate) * 0.4;
+      this.rates.push(inst); if (this.rates.length > 5) this.rates.shift();
+    }
+    this.prev = { t: f.t, rpm: f.rpm };
+    const gear = f.gear;
+    let event: ShiftLightOut['event'] = null;
+    let log: ShiftLightLog | null = null;
+    const go = (s: ShiftStage) => { if (s !== this.stage) { this.stage = s; this.stageAt = f.t; if (s === 'ready' || s === 'shift' || s === 'overRev' || s === 'post') event = s; } };
+
+    // 1) a higher gear locked after we were armed: post-shift confirmation + log
+    const armed = this.stage === 'ready' || this.stage === 'shift' || this.stage === 'overRev';
+    if (this.stage === 'overRev') this.sawOver = true;
+    if (gear != null && this.lockGear != null && gear > this.lockGear && (armed || f.t - this.armedAt <= T.lockWaitMs)) {
+      const ms = this.cueAt != null ? f.t - this.cueAt : null;
+      const q: ShiftQuality = this.cueAt == null ? 'early' : this.sawOver || (ms as number) > T.lateMs ? 'late' : (ms as number) <= T.goodMs ? 'good' : 'ok';
+      log = { t: f.t, from: this.lockGear, to: gear, cueAt: this.cueAt, cueToLockMs: ms, overRev: this.sawOver, peakRpm: Math.round(this.peak), target: this.lastTarget, quality: q };
+      this.quality = q;
+      this.reset();
+      go('post');
+    } else if (armed) { this.armedAt = f.t; if (gear != null) this.lockGear = gear; this.peak = Math.max(this.peak, f.rpm); }
+    this.lastGear = gear;
+
+    const target = f.target;
+    const out = (stage: ShiftStage, fill: number, rpmToShift: number | null, sec: number | null): ShiftLightOut =>
+      ({ stage, fill, rpmToShift, secToShift: sec, nextGear: gear != null && gear < top ? gear + 1 : this.lockGear != null && this.lockGear < top && (stage === 'shift' || stage === 'overRev') ? this.lockGear + 1 : null, event, quality: stage === 'post' ? this.quality : null, log });
+
+    if (this.stage === 'post') {
+      if (f.t - this.stageAt < T.postShiftMs) return out('post', 0, null, null);
+      go('off');
+    }
+    if (target == null) { this.reset(); go('off'); return out('off', 0, null, null); }
+    this.lastTarget = target;
+
+    // 2) over-rev: performance targets only (a street target of 3,200 is advice, not a ceiling)
+    const overLimit = target >= T.overRevMinTarget && f.rpm >= target + T.overRevRpm;
+    if (overLimit) { if (this.cueAt == null) this.cueAt = f.t; go('overRev'); return out('overRev', 1, Math.round(target - f.rpm), null); }
+
+    // 3) clutch in mid-shift: hold the flash until the new gear locks (or give up)
+    if (gear == null && (this.stage === 'shift' || this.stage === 'overRev')) {
+      if (f.t - this.armedAt <= T.lockWaitMs) return out(this.stage === 'overRev' ? 'overRev' : 'shift', 1, null, null);
+      this.reset(); go('off'); return out('off', 0, null, null);
+    }
+    if (gear == null || gear >= top || f.kph < T.minKph || (f.throttle < T.minThrottle && this.stage !== 'shift')) {
+      if (this.stage === 'shift' && f.t - this.stageAt < T.shiftHoldMs) return out('shift', 1, null, null);
+      if (!(gear == null && f.t - this.armedAt <= T.lockWaitMs)) this.reset();
+      go('off'); return out('off', 0, null, null);
+    }
+
+    const ahead = predictRpm(f.rpm, this.rate, shiftLeadMs(gear));
+    const toGo = target - ahead;
+    const rpmToShift = Math.max(0, Math.round((target - f.rpm) / 50) * 50);
+    if (toGo <= 0 || (this.stage === 'shift' && (f.t - this.stageAt < T.shiftHoldMs || f.rpm >= target - T.readyRpm - T.readyExitRpm))) {
+      if (this.stage !== 'shift') this.cueAt = f.t;
+      go('shift');
+      return out('shift', 1, rpmToShift, null);
+    }
+    if (toGo <= T.readyRpm || (this.stage === 'ready' && f.rpm >= target - T.readyRpm - T.readyExitRpm)) {
+      go('ready');
+      return out('ready', 1, rpmToShift, this.steadySec(toGo, f.ageMs));
+    }
+    const from = target - T.approachRpm;
+    if (f.rpm >= from) {
+      go('approach');
+      return out('approach', Math.min(1, (f.rpm - from) / (T.approachRpm - T.readyRpm)), rpmToShift, null);
+    }
+    this.reset(); go('off');
+    return out('off', 0, null, null);
+  }
+
+  private steadySec(toGo: number, ageMs?: number): number | null {
+    if (ageMs != null && ageMs > T.freshMs) return null;
+    if (this.rates.length < 5 || this.rates.some((r) => r < T.steadyRateMin)) return null;
+    const m = this.rates.reduce((a, b) => a + b, 0) / this.rates.length;
+    const sd = Math.sqrt(this.rates.reduce((a, b) => a + (b - m) ** 2, 0) / this.rates.length);
+    if (sd / m > T.steadyCvMax) return null;
+    return Math.round((Math.max(0, toGo) / m) * 10) / 10;
+  }
+
+  private reset() { this.cueAt = null; this.sawOver = false; this.peak = 0; this.lockGear = null; }
+}
+
+/** "↑ 4TH" */
+export const ordinal = (g: number) => `${g}${g === 1 ? 'ST' : g === 2 ? 'ND' : g === 3 ? 'RD' : 'TH'}`;
+export const shiftPrompt = (g: number | null) => (g == null ? '' : `↑ ${ordinal(g)}`);

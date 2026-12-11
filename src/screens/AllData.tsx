@@ -13,6 +13,7 @@ import { C, F, themed } from '../ui/theme';
 import { display, useUnits } from '../ui/units';
 import { engine } from '../telemetry/engine';
 import { customChannels, CustomChannel, evalFormula, saveCustomChannels } from '../telemetry/custom';
+import { saveHexCapture } from '../db/trips';
 import { SLOTS } from '../telemetry/derived';
 import { useEngine } from './useEngine';
 
@@ -133,6 +134,7 @@ function Scanner({ onAdd }: { onAdd: (c: CustomChannel) => void }) {
     setDec({ did: h.did, progress: 0 });
     try {
       const cap = await engine.pause((elm) => captureHex(elm, mod, h.did, 15000, (f) => setDec((d) => (d && d.did === h.did ? { ...d, progress: f } : d))));
+      saveHexCapture(cap, engine.state.tripId).catch(() => undefined); // kept for ZLink Studio's Mode 22 Lab
       if (cap.frames.length < 8) { setDec({ did: h.did, progress: 1, candidates: [], suggestions: null, error: 'The module stopped answering during the capture.' }); return; }
       const r = await decodeHex(cap, (f) => evalFormula(f.toUpperCase(), cap.frames[cap.frames.length - 1].bytes) != null);
       setDec({ did: h.did, progress: 1, ...r });

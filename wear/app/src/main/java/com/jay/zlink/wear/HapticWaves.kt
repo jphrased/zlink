@@ -36,6 +36,10 @@ object HapticWaves {
         // misc
         "revMatch" to w(Priority.SHIFT, longArrayOf(0, 40), intArrayOf(0, 160)),
         "soft" to w(Priority.HABIT, longArrayOf(0, 30), intArrayOf(0, 90)),
+        // v0.9 shift light (paired with the ring colours): Get Ready single tap, Shift double tap, Over-rev urgent buzz
+        "slReady" to w(Priority.SHIFT, longArrayOf(0, 40), intArrayOf(0, 170)),
+        "slShift" to w(Priority.SHIFT, longArrayOf(0, 60, 50, 60), intArrayOf(0, 255, 0, 255)),
+        "slOver" to w(Priority.SHIFT, longArrayOf(0, 30, 25, 30, 25, 30, 25, 30), intArrayOf(0, 255, 0, 255, 0, 255, 0, 255)),
     )
 }
 

@@ -1,0 +1,20 @@
+{
+  "_doc": "Shift-light thresholds shared by the phone cockpit strip (TypeScript) and the Galaxy Watch ring (Kotlin ShiftLightCore). A Jest contract test fails if the Kotlin constants drift from this file.",
+  "approachRpm": 1500,
+  "readyRpm": 300,
+  "readyExitRpm": 200,
+  "overRevRpm": 150,
+  "overRevMinTarget": 5500,
+  "shiftHoldMs": 600,
+  "lockWaitMs": 1500,
+  "postShiftMs": 1000,
+  "minThrottle": 10,
+  "minKph": 3,
+  "steadyRateMin": 400,
+  "steadyCvMax": 0.35,
+  "freshMs": 300,
+  "goodMs": 700,
+  "lateMs": 1200,
+  "segmentsPhone": 12,
+  "segmentsWatch": 24
+}

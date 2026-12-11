@@ -21,6 +21,11 @@ data class TelemetryFrame(
     val push: Int,
     val imperial: Boolean,
     val receivedAt: Long,
+    /** v0.9 shift light from the phone: stage, approach fill 0..1, gear to shift into, post-shift quality */
+    val sl: String? = null,
+    val slFill: Double = 0.0,
+    val slNext: Int? = null,
+    val slQ: String? = null,
 ) {
     companion object {
         private fun JSONObject.num(k: String): Double? = if (isNull(k)) null else optDouble(k).takeUnless { it.isNaN() }
@@ -35,10 +40,16 @@ data class TelemetryFrame(
                 eff = if (o.isNull("eff")) null else o.optString("eff"),
                 mode = o.optString("mode", "auto"), drive = o.optString("drive", ""),
                 push = o.optInt("push", 0), imperial = o.optBoolean("imp", true), receivedAt = now,
+                sl = if (o.isNull("sl")) null else o.optString("sl", "").ifEmpty { null },
+                slFill = o.num("slFill") ?: 0.0, slNext = o.num("slNext")?.toInt(),
+                slQ = if (o.isNull("slQ")) null else o.optString("slQ", "").ifEmpty { null },
             )
         } catch (_: Exception) { null }
     }
 }
+
+/** What the ring shows right now (phone frames, instant phone cues, or the watch's own ShiftLightCore). */
+data class ShiftLightView(val stage: ShiftStage = ShiftStage.OFF, val fill: Double = 0.0, val next: Int? = null, val quality: String? = null, val at: Long = 0L, val source: String = "phone")
 
 /** What the phone said in reply to our handshake (sent natively by the phone, even in the background). */
 data class Ack(val session: Boolean, val js: Boolean, val shiftMode: String, val topology: String, val at: Long)
@@ -114,6 +125,32 @@ object LiveState {
     val obdStatus = MutableStateFlow<String?>(null)
     val obdFrame = MutableStateFlow<Pair<Double?, Double?>?>(null) // rpm, km/h
     val obdAt = MutableStateFlow(0L)
+    /** v0.9 shift light ring (green approach → amber ready → red/white shift → red over-rev → quality tint). */
+    val shiftLight = MutableStateFlow(ShiftLightView())
+
+    /** Phone frame: steady-state stage (~10 Hz while lit). An instant cue from the last 120 ms wins over an older frame. */
+    fun onFrameShiftLight(f: TelemetryFrame) {
+        if (f.sl == null) return
+        val cur = shiftLight.value
+        val st = ShiftStage.of(f.sl)
+        if (cur.source == "cue" && f.receivedAt - cur.at < 120 && st != cur.stage) return
+        shiftLight.value = ShiftLightView(st, f.slFill, f.slNext, f.slQ, f.receivedAt, "phone")
+    }
+
+    /** Instant stage change from a phone cue (/zlink/cue kinds slReady, slShift, slOver, slPost, slStage). */
+    fun onShiftCue(json: String) {
+        val o = try { JSONObject(json) } catch (_: Exception) { return }
+        if (!o.has("sl")) return
+        val st = ShiftStage.of(o.optString("sl"))
+        val next = if (o.isNull("next")) null else o.optInt("next")
+        val q = if (o.isNull("q")) null else o.optString("q")
+        shiftLight.value = ShiftLightView(st, if (st == ShiftStage.POST) 0.0 else 1.0, next, q, System.currentTimeMillis(), "cue")
+    }
+
+    /** Watch-computed stage (direct OBD, preview): same ShiftLightCore as the phone's TypeScript. */
+    fun onLocalShiftLight(o: ShiftLightOut, now: Long) {
+        shiftLight.value = ShiftLightView(o.stage, o.fill, o.nextGear, o.quality, now, "watch")
+    }
 
     fun recordThrow(t: Long, ms: Long, smooth: Int) {
         val w = wrist.value
