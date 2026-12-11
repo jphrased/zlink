@@ -10,6 +10,7 @@ import { Inspector } from './components/Inspector';
 import { Mode22Lab, type CaptureRef } from './components/Mode22Lab';
 import { RouteMap } from './components/RouteMap';
 import { Workbench, type RpmRange, type View } from './components/Workbench';
+import { Updates } from './components/Updates';
 
 type Tab = 'workbench' | 'ab' | 'lab';
 
@@ -117,6 +118,7 @@ export function App() {
             <div className="seg"><span className="muted">X</span>{(['time', 'distance', 'rpm'] as XMode[]).map((k) => <button key={k} className={xMode === k ? 'on' : ''} onClick={() => setX(k)}>{k === 'time' ? 'Time' : k === 'distance' ? 'Distance' : 'RPM'}</button>)}</div>
           </div>
         )}
+        <Updates />
         <div className="status muted">{isTauri() ? (lib.inboxDir ? 'Drive folder connected' : 'No inbox folder') : 'Browser preview'}</div>
       </header>
       <main>

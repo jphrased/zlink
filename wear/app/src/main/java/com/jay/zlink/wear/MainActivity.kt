@@ -54,6 +54,7 @@ class MainActivity : ComponentActivity() {
             if (android.os.Build.VERSION.SDK_INT >= 33 && !has(Manifest.permission.POST_NOTIFICATIONS)) add(Manifest.permission.POST_NOTIFICATIONS)
         }
         if (want.isNotEmpty()) askPerms.launch(want.toTypedArray())
+        else WatchUpdate.maybePrompt(this) // a newer watch app pushed by the phone: Android asks before installing
     }
 
     private fun has(p: String) = ContextCompat.checkSelfPermission(this, p) == PackageManager.PERMISSION_GRANTED

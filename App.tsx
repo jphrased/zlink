@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import React, { useEffect, useState } from 'react';
+import { AppState, Pressable, StyleSheet, Text, View } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { useFonts } from 'expo-font';
 import { ChakraPetch_600SemiBold } from '@expo-google-fonts/chakra-petch/600SemiBold';
@@ -18,6 +18,8 @@ import { Cockpit } from './src/screens/Cockpit';
 import { TripSummary } from './src/db/trips';
 import { applyTheme, C, F, themed } from './src/ui/theme';
 import { useSettings } from './src/telemetry/settings';
+import { UpdateBanner } from './src/screens/Updates';
+import { startUpdater } from './src/update/updater';
 
 type Tab = 'live' | 'data' | 'trips' | 'garage';
 const TABS: { key: Tab; label: string; icon: string }[] = [
@@ -43,11 +45,13 @@ function Shell({ theme }: { theme: 'night' | 'day' }) {
   const st = useS();
   const [trip, setTrip] = useState<TripSummary | null>(null);
   const [cockpit, setCockpit] = useState(false);
+  useEffect(() => { startUpdater(AppState); }, []); // checks GitHub now and whenever ZLink comes back to the front
   if (cockpit) return <Cockpit exit={() => setCockpit(false)} />;
   return (
     <SafeAreaProvider>
       <StatusBar style={theme === 'day' ? 'dark' : 'light'} />
       <SafeAreaView style={{ flex: 1, backgroundColor: C.bg }} edges={['top', 'bottom']}>
+        <UpdateBanner />
         <View style={{ flex: 1 }}>
           {trip ? (
             <TripDetail trip={trip} back={() => setTrip(null)} />

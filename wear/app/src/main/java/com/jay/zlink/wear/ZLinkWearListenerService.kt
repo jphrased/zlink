@@ -1,5 +1,6 @@
 package com.jay.zlink.wear
 
+import com.google.android.gms.wearable.ChannelClient
 import com.google.android.gms.wearable.MessageEvent
 import com.google.android.gms.wearable.WearableListenerService
 import org.json.JSONObject
@@ -33,5 +34,10 @@ class ZLinkWearListenerService : WearableListenerService() {
                 CooldownAlarm.schedule(this, sec)
             }
         }
+    }
+
+    /** A newer watch app streamed from the phone (see WatchUpdate). */
+    override fun onChannelOpened(channel: ChannelClient.Channel) {
+        if (channel.path.startsWith(WatchUpdate.PREFIX)) WatchUpdate.receive(this, channel)
     }
 }

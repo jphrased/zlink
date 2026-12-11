@@ -57,7 +57,7 @@ class PhoneLink(private val context: Context) {
     }
 
     /** Find the phone, then ping it. The phone answers natively with /zlink/handshake_ack. */
-    fun handshake() = discover { send("/zlink/handshake", JSONObject().put("v", VERSION)) }
+    fun handshake() = discover { send("/zlink/handshake", JSONObject().put("v", VERSION).put("build", WatchUpdate.ownBuild(context))) }
 
     fun setShiftMode(mode: String) {
         LiveState.shiftMode.value = mode
@@ -127,7 +127,7 @@ class PhoneLink(private val context: Context) {
     }
 
     companion object {
-        const val VERSION = "0.4.0"
+        const val VERSION = "0.8.0"
         fun onFrame(data: ByteArray) {
             LiveState.heard()
             TelemetryFrame.parse(String(data, Charsets.UTF_8))?.let {

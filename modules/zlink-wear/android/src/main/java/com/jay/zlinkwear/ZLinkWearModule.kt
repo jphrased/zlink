@@ -109,6 +109,29 @@ class ZLinkWearModule : Module() {
     /** Messages that arrived while the app was closed (e.g. bookmarks), oldest first. */
     Function("drainPending") { ZLinkBridge.drain().map { mapOf("path" to it.first, "json" to it.second) } }
 
+    // ---- in-app updates: push ZLink-Wear.apk to the watch (it asks on the watch before installing) ----
+    Function("watchBuild") { ZLinkBridge.watchBuild(context).toDouble() }
+    /** Streams the APK to every reachable watch that runs ZLink. Resolves with how many watches got it. */
+    AsyncFunction("sendWatchUpdate") { path: String, build: Double, promise: Promise ->
+      val f = java.io.File(path)
+      if (!f.exists()) { promise.reject("E_NO_FILE", "watch update file missing", null); return@AsyncFunction }
+      Wearable.getCapabilityClient(context).getCapability("zlink_wear", CapabilityClient.FILTER_REACHABLE)
+        .addOnSuccessListener { cap ->
+          val nodes = cap.nodes.toList()
+          if (nodes.isEmpty()) { promise.reject("E_NO_WATCH", "Watch not reachable, or the ZLink watch app isn't installed", null); return@addOnSuccessListener }
+          val channels = Wearable.getChannelClient(context)
+          var left = nodes.size; var ok = 0; val lock = Any()
+          fun done(success: Boolean) { synchronized(lock) { if (success) ok++; if (--left == 0) { if (ok > 0) promise.resolve(ok) else promise.reject("E_SEND", "Couldn't send the update to the watch", null) } } }
+          nodes.forEach { n ->
+            channels.openChannel(n.id, "/zlink/update_apk/${build.toLong()}")
+              .continueWithTask { t -> channels.getOutputStream(t.result) }
+              .addOnSuccessListener { out -> Thread { val r = runCatching { out.use { o -> f.inputStream().use { it.copyTo(o) } } }.isSuccess; done(r) }.start() }
+              .addOnFailureListener { done(false) }
+          }
+        }
+        .addOnFailureListener { promise.reject("E_WEAR", it.message ?: "Wearable API unavailable", it) }
+    }
+
     /** Diagnostics: watches linked over Bluetooth, and which of them Google's Data Layer says have the ZLink watch app. */
     AsyncFunction("status") { promise: Promise ->
       Wearable.getNodeClient(context).connectedNodes

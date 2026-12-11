@@ -5,13 +5,17 @@ name: Build ZLink Studio (Windows)
 on:
   push:
     branches: [main]
-    paths: ['desktop/**', 'packages/telemetry-core/**', '.github/workflows/studio-windows.yml']
+    paths: ['desktop/**', 'packages/telemetry-core/**', 'scripts/release-manifest.mjs', '.github/workflows/studio-windows.yml']
   pull_request:
-    paths: ['desktop/**', 'packages/telemetry-core/**', '.github/workflows/studio-windows.yml']
+    paths: ['desktop/**', 'packages/telemetry-core/**', 'scripts/release-manifest.mjs', '.github/workflows/studio-windows.yml']
   workflow_dispatch:
 concurrency:
   group: studio-windows-${{ github.ref }}
   cancel-in-progress: true
+env:
+  # Studio build number = this workflow's run number: compiled into the app (updater.rs reads ZLINK_BUILD)
+  # and written to studio-version.json. Don't rename this file: the count would restart.
+  ZLINK_BUILD: ${{ github.run_number }}
 jobs:
   build:
     name: Windows installer (NSIS + MSI)
@@ -40,6 +44,14 @@ jobs:
           Get-ChildItem src-tauri/target/release/bundle/nsis/*.exe | Select-Object -First 1 | Copy-Item -Destination out/ZLink-Studio-Setup.exe
           Get-ChildItem src-tauri/target/release/bundle/msi/*.msi | Select-Object -First 1 | Copy-Item -Destination out/ZLink-Studio.msi
           Get-ChildItem out | Format-Table Name, Length
+      - name: Write the update manifest (studio-version.json, read by Studio's updater)
+        shell: bash
+        run: |
+          SUBJECT=$(git log -1 --format=%s)
+          case "$SUBJECT" in "Merge pull request"*) BODY=$(git log -1 --format=%b | sed '/^$/d' | head -1); [ -n "$BODY" ] && SUBJECT="$BODY";; esac
+          VER=$(node -p "require('./src-tauri/tauri.conf.json').version")
+          node ../scripts/release-manifest.mjs --out out/studio-version.json --channel studio-latest --build "$ZLINK_BUILD" \
+            --commit "$GITHUB_SHA" --message "$SUBJECT" "studio=out/ZLink-Studio-Setup.exe@$VER"
       - uses: actions/upload-artifact@v4
         with: { name: ZLink-Studio-windows, path: desktop/out/ }
       - name: Publish to "studio-latest"
@@ -52,6 +64,7 @@ jobs:
           files: |
             desktop/out/ZLink-Studio-Setup.exe
             desktop/out/ZLink-Studio.msi
+            desktop/out/studio-version.json
       - name: Summary
         shell: bash
-        run: echo "### ✅ ZLink Studio built (ZLink-Studio-Setup.exe, ZLink-Studio.msi)" >> "$GITHUB_STEP_SUMMARY"
+        run: echo "### ✅ ZLink Studio build $ZLINK_BUILD (ZLink-Studio-Setup.exe, ZLink-Studio.msi, studio-version.json)" >> "$GITHUB_STEP_SUMMARY"

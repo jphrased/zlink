@@ -12,7 +12,11 @@ class ZLinkPhoneWearableService : WearableListenerService() {
   override fun onMessageReceived(e: MessageEvent) {
     val json = String(e.data, Charsets.UTF_8)
     when (e.path) {
-      "/zlink/handshake", "/zlink/hello" -> ZLinkBridge.ack(this, e.sourceNodeId)
+      "/zlink/handshake", "/zlink/hello" -> {
+        // watch 0.8+ sends its build (versionCode) so the phone knows when to push a watch update
+        (try { JSONObject(json).optLong("build", -1L) } catch (_: Exception) { -1L }).takeIf { it > 0 }?.let { ZLinkBridge.setWatchBuild(this, it) }
+        ZLinkBridge.ack(this, e.sourceNodeId)
+      }
       "/zlink/set_shift_mode" -> {
         val mode = try { JSONObject(json).optString("mode") } catch (_: Exception) { "" }
         ZLinkBridge.setShiftMode(this, mode)

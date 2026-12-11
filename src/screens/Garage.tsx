@@ -9,6 +9,7 @@ import { FoundDevice, requestBlePermissions, scan } from '../obd/ble';
 import { bondedDevices, ClassicDevice, classicPermissions } from '../obd/classic';
 import { useEngine } from './useEngine';
 import { AdvancedSection, AiSection, BaselineSection, DataSection, ModsSection } from './GarageAdvanced';
+import { UpdatesSection } from './Updates';
 import { ObdCautionCard, ReliabilitySection, ServicePlanner, TireSection } from './GarageReady';
 
 export function Garage({ onConnected }: { onConnected: () => void }) {
@@ -118,6 +119,7 @@ export function Garage({ onConnected }: { onConnected: () => void }) {
       <ModsSection />
       <BaselineSection />
       <DataSection />
+      <UpdatesSection />
       <AdvancedSection />
     </ScrollView>
   );

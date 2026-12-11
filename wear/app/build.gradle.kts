@@ -17,8 +17,10 @@ android {
         applicationId = "com.jay.zlink"
         minSdk = 30 // Wear OS 3+ (Galaxy Watch4 and newer)
         targetSdk = 34
-        versionCode = 10
-        versionName = "0.7.0"
+        // CI passes -PzlinkBuild=<build number>: the in-app updater compares it with the release manifest.
+        // Must only ever go up (Android refuses downgrades). Local builds stay at 10.
+        versionCode = ((findProperty("zlinkBuild") as String?)?.toIntOrNull() ?: 10)
+        versionName = "0.8.0"
     }
 
     signingConfigs {

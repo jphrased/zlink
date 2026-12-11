@@ -20,6 +20,9 @@ import org.json.JSONObject
  *                  DataItem /zlink/shift_state {mode,t}
  *   watch → phone  channel /zlink/solo_trip/<id>  (a watch-only trip, JSON lines) → saved to
  *                  files/solo_inbox/<id>.jsonl, imported by JS, acked with /zlink/solo_trip_ack {id}
+ *   phone → watch  channel /zlink/update_apk/<build>  (ZLink-Wear.apk from the GitHub release; the watch
+ *                  saves it, checks it, and asks on the watch before installing)
+ *   watch → phone  /zlink/update_status {state,build,message}  received | installed | failed | needs_permission
  */
 object ZLinkBridge {
   private const val PREFS = "zlink_wear"
@@ -55,6 +58,12 @@ object ZLinkBridge {
   }
 
   @Synchronized fun drain(): List<Pair<String, String>> = pending.toList().also { pending.clear() }
+
+  /** The watch app's versionCode from its last handshake (-1 = unknown: a watch app older than 0.8). */
+  fun watchBuild(ctx: Context): Long = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getLong("watchBuild", -1L)
+  fun setWatchBuild(ctx: Context, build: Long) {
+    ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putLong("watchBuild", build).apply()
+  }
 
   fun ack(ctx: Context, nodeId: String) {
     val body = JSONObject()

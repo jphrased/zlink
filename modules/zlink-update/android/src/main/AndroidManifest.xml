@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <uses-permission android:name="android.permission.INTERNET" />
+    <!-- In-app updates: Android asks once per app ("Install unknown apps" → Allow from this source),
+         then shows its own "Update ZLink?" sheet for every update. ZLink never installs silently. -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <application>
+        <!-- PackageInstaller session results (explicit PendingIntent, never from other apps) -->
+        <receiver android:name="com.jay.zlinkupdate.InstallResultReceiver" android:exported="false" />
+        <!-- After an update the new version gets this once: post "ZLink updated, tap to open" -->
+        <receiver android:name="com.jay.zlinkupdate.UpdatedReceiver" android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
+    </application>
+</manifest>

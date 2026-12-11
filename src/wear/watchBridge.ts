@@ -34,6 +34,7 @@ export const PATHS = {
   hr: '/zlink/hr', // legacy heart rate
   ping: '/zlink/ping', // phone → watch: { id } (Garage health check; the watch echoes it)
   pong: '/zlink/pong', // watch → phone: { id }
+  updateStatus: '/zlink/update_status', // watch → phone: { state, build, message } (watch app updates, see src/update)
 } as const;
 
 /** The watch's shift-cue modes (chosen on the watch or in Garage). */
@@ -96,6 +97,8 @@ type NativeWear = {
   listSoloTrips?(): string[];
   readSoloTrip?(id: string): string | null;
   deleteSoloTrip?(id: string): boolean;
+  watchBuild?(): number;
+  sendWatchUpdate?(path: string, build: number): Promise<number>;
 };
 export type WatchStatus = { linked: string[]; withApp: string[]; listening: boolean; error?: string };
 const native = requireOptionalNativeModule<NativeWear>('ZLinkWear');
@@ -271,6 +274,9 @@ function handle(path: string, json: string, replay: boolean) {
     case '/zlink/solo_trip':
       soloHandler?.();
       break;
+    case PATHS.updateStatus:
+      if (!replay || m.state === 'installed' || m.state === 'failed') updateStatusHandler?.({ state: String(m.state ?? ''), build: Number(m.build ?? -1), message: m.message ? String(m.message) : null });
+      return;
     case PATHS.bookmark:
       bookmarkHandler?.(typeof m.t === 'number' ? m.t : Date.now());
       break;
@@ -311,4 +317,17 @@ export function startHeartRate() {
   initWatchHub();
   flushTimer ??= setInterval(flush, 5000);
   return () => { if (flushTimer) clearInterval(flushTimer); flushTimer = null; flush(); };
+}
+
+// ---- watch app updates (phone pushes ZLink-Wear.apk; the watch asks before installing) ----
+export type WatchUpdateStatus = { state: string; build: number; message: string | null };
+let updateStatusHandler: ((s: WatchUpdateStatus) => void) | null = null;
+export function onWatchUpdateStatus(fn: ((s: WatchUpdateStatus) => void) | null) { updateStatusHandler = fn; }
+/** The watch app's build from its last handshake; -1 = not seen yet, or a watch app older than 0.8 (no updater). */
+export const watchAppBuild = (): number => { try { return native?.watchBuild?.() ?? -1; } catch { return -1; } };
+export const canPushWatchUpdate = () => !!native?.sendWatchUpdate;
+/** Streams the APK to the watch over the Data Layer. Resolves with the number of watches that got it. */
+export async function pushWatchUpdate(path: string, build: number): Promise<number> {
+  if (!native?.sendWatchUpdate) throw new Error('Watch link not available in this build');
+  return native.sendWatchUpdate(path, build);
 }

@@ -11,6 +11,11 @@ on:
 concurrency:
   group: android-apk-${{ github.ref }}
   cancel-in-progress: true
+env:
+  # Build number = this workflow's run number. It becomes the versionCode of BOTH APKs and goes into
+  # zlink-version.json, which the in-app updaters compare against. It only ever goes up (Android refuses
+  # downgrades), so don't rename this workflow file: that would restart the count.
+  ZLINK_BUILD: ${{ github.run_number }}
 jobs:
   test:
     name: Pre-release tests
@@ -52,6 +57,8 @@ jobs:
         with: { distribution: temurin, java-version: 17 }
       # GitHub's Ubuntu runners already include the Android SDK (ANDROID_HOME), apkanalyzer included
       - run: npm ci
+      - name: Stamp build number into versionCode
+        run: node -e "const fs=require('fs');const j=JSON.parse(fs.readFileSync('app.json','utf8'));j.expo.android.versionCode=Number(process.env.ZLINK_BUILD);fs.writeFileSync('app.json',JSON.stringify(j,null,2)+'\\n');console.log('versionCode',j.expo.android.versionCode)"
       - run: npx expo prebuild --platform android --no-install
       - name: Assemble release APK (debug-key signed, fine for sideloading; arm64 only = every modern Android phone, smaller and faster)
         run: cd android && ./gradlew assembleRelease --no-daemon -PreactNativeArchitectures=arm64-v8a
@@ -75,6 +82,9 @@ jobs:
           com.jay.zlinkwear.ZLinkTripService#onStartCommand
           com.jay.zlinkwear.CarBluetoothReceiver#onReceive
           com.jay.zlinkdrive.ZLinkDriveModule#definition
+          com.jay.zlinkupdate.ZLinkUpdateModule#definition
+          com.jay.zlinkupdate.InstallResultReceiver#onReceive
+          com.jay.zlinkupdate.UpdatedReceiver#onReceive
           'com.jay.zlinkdrive.DriveSyncWorker#<init>'
           com.google.android.gms.wearable.WearableListenerService
           expo.modules.sqlite.SQLiteModule
@@ -101,7 +111,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with: { name: signing-key, path: keystore }
       - name: Assemble watch APK
-        run: gradle -p wear assembleRelease --no-daemon -PzlinkKeystore=$GITHUB_WORKSPACE/keystore/debug.keystore
+        run: gradle -p wear assembleRelease --no-daemon -PzlinkKeystore=$GITHUB_WORKSPACE/keystore/debug.keystore -PzlinkBuild=$ZLINK_BUILD
       - run: cp wear/app/build/outputs/apk/release/app-release.apk ZLink-Wear.apk
       - name: Verify R8 kept every component and reflective entry point
         run: >
@@ -110,6 +120,8 @@ jobs:
           com.jay.zlink.wear.ZLinkWearListenerService#onMessageReceived
           com.jay.zlink.wear.WearBackgroundSessionService#onStartCommand
           com.jay.zlink.wear.CooldownReceiver#onReceive
+          com.jay.zlink.wear.UpdateInstallReceiver#onReceive
+          com.jay.zlink.wear.ZLinkWearListenerService#onChannelOpened
           com.google.android.gms.wearable.WearableListenerService
       - uses: actions/upload-artifact@v4
         with: { name: ZLink-Wear-apk, path: ZLink-Wear.apk }
@@ -122,10 +134,20 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v5
       - uses: actions/download-artifact@v4
         with: { name: ZLink-apk }
       - uses: actions/download-artifact@v4
         with: { name: ZLink-Wear-apk }
+      - name: Write the update manifest (zlink-version.json, read by the in-app updater)
+        run: |
+          SUBJECT=$(git log -1 --format=%s)
+          # a merge commit's subject is "Merge pull request #N ..."; the PR title is the first body line
+          case "$SUBJECT" in "Merge pull request"*) BODY=$(git log -1 --format=%b | sed '/^$/d' | head -1); [ -n "$BODY" ] && SUBJECT="$BODY";; esac
+          PHONE_VER=$(node -p "require('./app.json').expo.version")
+          WEAR_VER=$(sed -n 's/.*versionName = "\(.*\)".*/\1/p' wear/app/build.gradle.kts)
+          node scripts/release-manifest.mjs --out zlink-version.json --channel latest --build "$ZLINK_BUILD" \
+            --commit "$GITHUB_SHA" --message "$SUBJECT" "phone=ZLink.apk@$PHONE_VER" "wear=ZLink-Wear.apk@$WEAR_VER"
       - name: Publish both APKs as the "latest" release
         uses: softprops/action-gh-release@v2
         with:
@@ -135,4 +157,5 @@ jobs:
           files: |
             ZLink.apk
             ZLink-Wear.apk
-      - run: echo "### ✅ Tests, release builds and R8 checks passed; ZLink.apk and ZLink-Wear.apk published to latest" >> "$GITHUB_STEP_SUMMARY"
+            zlink-version.json
+      - run: echo "### ✅ Tests, release builds and R8 checks passed; build $ZLINK_BUILD (ZLink.apk, ZLink-Wear.apk, zlink-version.json) published to latest" >> "$GITHUB_STEP_SUMMARY"
