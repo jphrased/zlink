@@ -37,7 +37,8 @@ Either:
 
 - **From GitHub**: open the latest run of *Build Android APK* in the repo's Actions tab. The run summary shows
   `Signing certificate SHA-1 for the Google Drive OAuth client: XX:XX:…`.
-- **From a PC with Java**: download `ZLink.apk` and run `keytool -printcert -jarfile ZLink.apk`; copy the `SHA1:` line.
+- **From a PC with the Android SDK build-tools**: `apksigner verify --print-certs ZLink.apk` and copy the
+  `SHA-1 digest` (add a colon between each pair of characters). `keytool -printcert -jarfile` does not work on this APK.
 
 The CI build always signs with the same key, so this only has to be done once.
 
