@@ -86,6 +86,8 @@ jobs:
           com.jay.zlinkupdate.InstallResultReceiver#onReceive
           com.jay.zlinkupdate.UpdatedReceiver#onReceive
           'com.jay.zlinkdrive.DriveSyncWorker#<init>'
+          'androidx.work.impl.WorkDatabase_Impl#<init>'
+          androidx.work.WorkManagerInitializer
           com.google.android.gms.wearable.WearableListenerService
           expo.modules.sqlite.SQLiteModule
           com.bleplx.BlePlxModule
@@ -95,6 +97,50 @@ jobs:
       - name: Share the signing key with the watch build (Expo's public debug key; the watch app must match it)
         uses: actions/upload-artifact@v4
         with: { name: signing-key, path: android/app/debug.keystore, retention-days: 1 }
+
+  smoke:
+    # Build the same release (same code, R8 rules and signing) for x86_64, install it on an Android 14 emulator
+    # and open it: a build that crashes on launch is never published. (The published APK is arm64-only, and
+    # React Native can't load arm64 libraries through the emulator's ARM translation, hence the x86_64 twin.)
+    name: Phone app opens (emulator smoke test)
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with: { node-version: 22, cache: npm }
+      - uses: actions/setup-java@v5
+        with: { distribution: temurin, java-version: 17 }
+      - run: npm ci
+      - name: Stamp build number into versionCode
+        run: node -e "const fs=require('fs');const j=JSON.parse(fs.readFileSync('app.json','utf8'));j.expo.android.versionCode=Number(process.env.ZLINK_BUILD);fs.writeFileSync('app.json',JSON.stringify(j,null,2)+'\\n')"
+      - run: npx expo prebuild --platform android --no-install
+      - name: Assemble release APK for the emulator (x86_64)
+        run: cd android && ./gradlew assembleRelease --no-daemon -PreactNativeArchitectures=x86_64
+      - run: cp android/app/build/outputs/apk/release/app-release.apk ZLink-x86_64.apk
+      - name: Free disk for the emulator (the release build fills the runner)
+        run: |
+          rm -rf android node_modules ~/.gradle/caches ~/.npm
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /usr/local/lib/node_modules /opt/hostedtoolcache/CodeQL
+          df -h / | tail -1
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Launch ZLink on the emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          arch: x86_64
+          target: google_apis
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot
+          script: bash scripts/smoke-launch.sh ZLink-x86_64.apk com.jay.zlink 60
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: smoke-logcat, path: logcat.txt, if-no-files-found: ignore }
 
   wear:
     # ZLink for Wear OS (Galaxy Watch). Separate Gradle project in wear/, signed with the
@@ -128,7 +174,7 @@ jobs:
 
   publish:
     name: Publish to "latest"
-    needs: [apk, wear]
+    needs: [apk, smoke, wear]
     if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     permissions:

@@ -88,7 +88,7 @@ describe('release manifest: CI script ↔ app parser', () => {
     expect(yml).toMatch(/-PzlinkBuild=\$ZLINK_BUILD/);
     expect(yml).toMatch(/files: \|[\s\S]*zlink-version\.json/);
     // the gate is unchanged: publish still needs both release builds, which need the tests
-    expect(yml).toMatch(/publish:[\s\S]*needs: \[apk, wear\]/);
+    expect(yml).toMatch(/publish:[\s\S]*needs: \[apk, smoke, wear\]/);
     expect(yml).toMatch(/apk:[\s\S]*needs: test/);
     expect(fs.readFileSync(path.join(ROOT, 'wear/app/build.gradle.kts'), 'utf8')).toMatch(/versionCode = \(\(findProperty\("zlinkBuild"\)/);
   });
