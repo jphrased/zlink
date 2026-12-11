@@ -68,7 +68,15 @@ export type Settings = {
   verifiedSensors: string[];
   /** v0.9 Google Drive trip inbox (Garage → Cloud & Backup). Phone = source of truth; one-way to Drive → ZLink Studio. */
   drive: DriveSyncSettings;
+  /** In-app updates from the GitHub release (Garage → App updates). */
+  updates: UpdateSettings;
 };
+export type UpdateSettings = {
+  auto: boolean; // check every time ZLink opens
+  autoWatch: boolean; // send a newer watch app to the watch automatically (it still asks on the watch)
+  lastWatchPush: { build: number; at: number } | null;
+};
+export const UPDATE_DEFAULTS: UpdateSettings = { auto: true, autoWatch: true, lastWatchPush: null };
 export type DriveSyncSettings = {
   enabled: boolean; // connected and syncing
   auto: boolean; // upload each trip when it finishes
@@ -88,6 +96,7 @@ const DEFAULTS: Settings = {
   tires: DEFAULT_TIRES, shiftTarget: 'dash', dashShiftRpm: 6600, perGearShiftRpm: [6600, 6600, 6600, 6600, 6600, 6600], smodeOverride: 'auto', blipMinKmh: 24.1,
   liveTiles: ['oil', 'coolant', 'cat', 'timing', 'battery', 'push'], serviceSchedule: 'normal', lastFuel: { aki: 93, ethanolPct: 0 }, obdCautionSeen: false, parkedCheck: true, verifiedSensors: [],
   drive: DRIVE_DEFAULTS,
+  updates: UPDATE_DEFAULTS,
 };
 
 let current: Settings = DEFAULTS;

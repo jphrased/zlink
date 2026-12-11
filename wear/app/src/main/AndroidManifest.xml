@@ -26,6 +26,9 @@
     <uses-permission android:name="android.permission.USE_EXACT_ALARM" />
     <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" android:maxSdkVersion="32" />
 
+    <!-- in-app updates pushed from the phone: Android asks on the watch before installing -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+
     <queries>
         <!-- Wear Health Services (heart rate) -->
         <package android:name="com.google.android.wearable.healthservices" />
@@ -69,7 +72,14 @@
                 <data android:scheme="wear" android:host="*" android:path="/zlink/wake_session" />
                 <data android:scheme="wear" android:host="*" android:path="/zlink/launch_result" />
             </intent-filter>
+            <!-- watch app update streamed from the phone: /zlink/update_apk/<build> -->
+            <intent-filter>
+                <action android:name="com.google.android.gms.wearable.CHANNEL_EVENT" />
+                <data android:scheme="wear" android:host="*" android:pathPrefix="/zlink/update_apk/" />
+            </intent-filter>
         </service>
+
+        <receiver android:name=".UpdateInstallReceiver" android:exported="false" />
 
         <receiver android:name=".CooldownReceiver" android:exported="false" />
 

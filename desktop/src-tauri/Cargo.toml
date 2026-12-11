@@ -16,6 +16,16 @@ tauri-build = { version = "2", features = [] }
 tauri = { version = "2", features = [] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+# in-app updater (src/updater.rs): blocking HTTPS with manual redirects, SHA-256 check.
+# native-tls = Windows' own TLS stack (SChannel) and certificate store.
+ureq = { version = "2", default-features = false, features = ["native-tls"] }
+native-tls = "0.2"
+url = "2"
+sha2 = "0.10"
+
+# the GitHub update token lives in Windows Credential Manager
+[target.'cfg(windows)'.dependencies]
+keyring = { version = "3", features = ["windows-native"] }
 
 [profile.release]
 codegen-units = 1

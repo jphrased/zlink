@@ -38,7 +38,7 @@ describe('identity', () => {
 });
 
 // [path, direction, wakes the receiver from the background?]
-const WATCH_TO_PHONE = ['/zlink/handshake', '/zlink/set_shift_mode', '/zlink/bookmark_event', '/zlink/driver_biometrics', '/zlink/launch_arm', '/zlink/wrist_shift', '/zlink/habit'];
+const WATCH_TO_PHONE = ['/zlink/handshake', '/zlink/set_shift_mode', '/zlink/bookmark_event', '/zlink/driver_biometrics', '/zlink/launch_arm', '/zlink/wrist_shift', '/zlink/habit', '/zlink/update_status'];
 const PHONE_TO_WATCH_BG = ['/zlink/cue', '/zlink/cooldown_prompt', '/zlink/session', '/zlink/handshake_ack', '/zlink/solo_trip_ack', '/zlink/wake_session', '/zlink/launch_result', '/zlink/ping'];
 const PHONE_TO_WATCH_FG = ['/zlink/telemetry_frame']; // 4 Hz, only to the open watch screen (never wakes it)
 
@@ -76,6 +76,18 @@ describe('message paths', () => {
     expect(PHONE_MANIFEST).toMatch(/CHANNEL_EVENT[\s\S]*?pathPrefix="\/zlink\/solo_trip\/"/);
     expect(PHONE_KT).toContain('startsWith("/zlink/solo_trip/")');
     expect(PHONE_TS).toContain("'/zlink/solo_trip_ack'");
+  });
+  test('watch app updates: phone streams /zlink/update_apk/<build>; the watch filters and accepts exactly that prefix', () => {
+    expect(PHONE_KT).toContain('"/zlink/update_apk/${');
+    expect(WEAR_MANIFEST).toMatch(/CHANNEL_EVENT[\s\S]*?pathPrefix="\/zlink\/update_apk\/"/);
+    expect(WEAR).toContain('const val PREFIX = "/zlink/update_apk/"');
+    expect(WEAR).toMatch(/override fun onChannelOpened[\s\S]*WatchUpdate\.PREFIX/);
+    expect(WEAR_MANIFEST).toContain('android.permission.REQUEST_INSTALL_PACKAGES');
+    expect(read('modules/zlink-update/android/src/main/AndroidManifest.xml')).toContain('android.permission.REQUEST_INSTALL_PACKAGES');
+  });
+  test('watch handshake carries its build so the phone knows when to push', () => {
+    expect(WEAR).toMatch(/"\/zlink\/handshake", JSONObject\(\)[^\n]*put\("build"/);
+    expect(PHONE_KT).toMatch(/optLong\("build"/);
   });
   test('shift-mode state is mirrored as a DataItem at /zlink/shift_state on both sides', () => {
     expect(PHONE_KT).toContain('PutDataMapRequest.create("/zlink/shift_state")');

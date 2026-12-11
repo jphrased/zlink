@@ -21,6 +21,15 @@ export const native = {
   cachePut: (name: string, text: string) => (isTauri() ? invoke<void>('cache_put', { name, text }) : Promise.resolve()),
   cacheRemove: (name: string) => (isTauri() ? invoke<void>('cache_remove', { name }) : Promise.resolve()),
   cachePath: () => (isTauri() ? invoke<string>('cache_path') : Promise.resolve('(browser: memory only)')),
+  updateInfo: () => invoke<{ build: number; version: string; has_token: boolean }>('update_info'),
+  updateSetToken: (token: string | null) => invoke<void>('update_set_token', { token }),
+  updateCheck: () => invoke<{ current: number; latest: number; available: boolean; commit: string; message: string; size: number }>('update_check'),
+  /** Downloads + verifies the installer, starts it and quits Studio (the installer reopens it). */
+  updateInstall: () => invoke<void>('update_install'),
+  async onUpdateProgress(cb: (bytes: number, total: number) => void): Promise<() => void> {
+    const { listen } = await import('@tauri-apps/api/event');
+    return listen<[number, number]>('update-progress', (e) => cb(e.payload[0], e.payload[1]));
+  },
   /** Saves to Downloads in the app; triggers a browser download otherwise. Returns where it went. */
   async exportFile(name: string, text: string): Promise<string> {
     if (isTauri()) return invoke<string>('export_file', { name, text });
