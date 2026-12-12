@@ -1,0 +1,69 @@
+#!/usr/bin/env node
+// Release gate: proves the cross-platform contract suites actually ran and passed, so a renamed,
+// deleted or silently skipped test file can't let a build through.
+//
+//   node scripts/check-test-gate.mjs --jest jest-results.json --junit wear/app/build/test-results/testReleaseUnitTest
+//
+// Jest side: each required file must be in the run with >0 passed tests and no failures.
+// Watch side: each required JUnit class must have an XML report with >0 tests and no failures/errors.
+// Exits 1 with a GitHub ::error line for each problem.
+import fs from 'node:fs';
+import path from 'node:path';
+
+const REQUIRED_JEST = [
+  'test/contracts.test.ts', // phone↔watch bridge contract, shift-light.json ↔ Kotlin ShiftLightConfig
+  'test/core.test.ts', // shift-light-vectors.txt up to date with TypeScript shiftLight.ts
+  'test/updater.test.ts',
+  'test/freeai.test.ts',
+  'test/drivesync.test.ts',
+];
+const REQUIRED_JUNIT = [
+  'com.jay.zlink.wear.BridgeContractTest',
+  'com.jay.zlink.wear.ShiftLightCoreTest', // replays shift-light-vectors.txt through ShiftLightCore.kt
+  'com.jay.zlink.wear.WristKinematicsTest',
+  'com.jay.zlink.wear.WatchUpdateTest',
+];
+
+const arg = (name) => {
+  const i = process.argv.indexOf(name);
+  return i > 0 ? process.argv[i + 1] : undefined;
+};
+const problems = [];
+const ok = (msg) => console.log(`  ok    ${msg}`);
+
+const jestFile = arg('--jest');
+if (jestFile) {
+  console.log('Jest contract suites:');
+  const res = JSON.parse(fs.readFileSync(jestFile, 'utf8'));
+  const root = process.cwd();
+  for (const want of REQUIRED_JEST) {
+    const r = res.testResults.find((t) => path.relative(root, t.name).split(path.sep).join('/') === want);
+    if (!r) { problems.push(`${want} did not run (missing or renamed?)`); continue; }
+    const passed = r.assertionResults.filter((a) => a.status === 'passed').length;
+    const failed = r.assertionResults.filter((a) => a.status === 'failed').length;
+    if (r.status !== 'passed' || failed > 0) problems.push(`${want}: ${failed} failed`);
+    else if (passed === 0) problems.push(`${want}: no tests passed (all skipped?)`);
+    else ok(`${want} (${passed} passed)`);
+  }
+}
+
+const junitDir = arg('--junit');
+if (junitDir) {
+  console.log('Watch JUnit contract suites:');
+  for (const cls of REQUIRED_JUNIT) {
+    const f = path.join(junitDir, `TEST-${cls}.xml`);
+    if (!fs.existsSync(f)) { problems.push(`${cls} has no JUnit report in ${junitDir} (missing or renamed?)`); continue; }
+    const head = fs.readFileSync(f, 'utf8').match(/<testsuite\b[^>]*>/)?.[0] ?? '';
+    const n = (k) => Number(head.match(new RegExp(`\\b${k}="(\\d+)"`))?.[1] ?? NaN);
+    const [tests, failures, errors, skipped] = ['tests', 'failures', 'errors', 'skipped'].map(n);
+    if (!(tests > 0)) problems.push(`${cls}: no tests ran`);
+    else if (failures > 0 || errors > 0) problems.push(`${cls}: ${failures} failures, ${errors} errors`);
+    else if (skipped >= tests) problems.push(`${cls}: every test skipped`);
+    else ok(`${cls} (${tests - (skipped || 0)} passed)`);
+  }
+}
+
+if (!jestFile && !junitDir) problems.push('nothing to check: pass --jest and/or --junit');
+for (const p of problems) console.log(`::error title=Contract test gate::${p}`);
+if (problems.length) process.exit(1);
+console.log('Contract test gate passed');
