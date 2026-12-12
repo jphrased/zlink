@@ -1,12 +1,16 @@
 name: Build Android APK
-# Every push: tests first, then the phone and watch release builds, then an R8 check on each APK.
-# Only when all of that passes are the APKs published to the "latest" release. A failure anywhere
-# stops the run and the previous good APKs stay on "latest".
-# Pull requests run the same tests and builds (artifacts attached to the run) but never publish.
+# Pull requests: fast checks only (tsc, Jest, watch unit tests, contract gate), about 2-3 minutes.
+# When they pass, auto-merge.yml squash-merges the PR and then starts this workflow on main.
+# main (push or workflow_dispatch): the same tests, then the phone and watch release builds, an R8 check
+# on each APK and the emulator smoke test. Only when all of that passes are the APKs published to the
+# "latest" release. A failure anywhere stops the run and the previous good APKs stay on "latest".
+# Don't rename this workflow: auto-merge.yml listens for it by name ("Build Android APK").
 on:
   push:
     branches: [main]
   pull_request:
+    # ready_for_review: a draft PR marked ready re-runs the checks, which is what lets auto-merge pick it up
+    types: [opened, synchronize, reopened, ready_for_review]
   workflow_dispatch:
 concurrency:
   group: android-apk-${{ github.ref }}
@@ -60,6 +64,8 @@ jobs:
   apk:
     name: Phone APK (release + R8 check)
     needs: test
+    # Full ~20-minute builds only run on main; PRs stop after the fast tests. (wear and publish need this job.)
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
@@ -128,6 +134,7 @@ jobs:
     # React Native can't load arm64 libraries through the emulator's ARM translation, hence the x86_64 twin.)
     name: Phone app opens (emulator smoke test)
     needs: test
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
