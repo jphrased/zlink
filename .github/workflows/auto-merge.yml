@@ -1,0 +1,90 @@
+name: Auto-merge PRs
+# When the fast PR checks in "Build Android APK" pass, squash-merge the PR into main and delete its branch,
+# with no repository setting needed (this does NOT use GitHub's "Allow auto-merge" / gh pr merge --auto).
+#
+# Then it starts the full release build itself. A merge made with GITHUB_TOKEN does not fire other
+# workflows' push triggers (GitHub blocks that to prevent loops), so without the dispatch below nothing
+# would build or publish the merged code. workflow_dispatch is the one trigger GITHUB_TOKEN may fire.
+#
+# Merged only when ALL of these hold:
+#   - the checks ran for a pull_request and succeeded
+#   - the PR's branch is in this repository (never a fork) and the PR was opened by the repo owner
+#   - the PR is open, targets main, is not a draft, and has no "hold" or "no-auto-merge" label
+#   - the PR's head is still the exact commit that passed (a newer push waits for its own checks)
+# Gemini review is advisory and is not waited on.
+#
+# workflow_run always runs this file as it is on main, so changes here only take effect once merged.
+on:
+  workflow_run:
+    workflows: ["Build Android APK"]
+    types: [completed]
+permissions:
+  contents: write
+  pull-requests: write
+  actions: write
+concurrency:
+  group: auto-merge-${{ github.event.workflow_run.head_branch }}
+  cancel-in-progress: false
+jobs:
+  merge:
+    name: Merge the PR and start the release build
+    if: >-
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      GH_REPO: ${{ github.repository }}
+      HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+      HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
+      OWNER: ${{ github.repository_owner }}
+      RUN_URL: ${{ github.event.workflow_run.html_url }}
+    steps:
+      - name: Find the PR that passed
+        id: pr
+        run: |
+          # Open PR whose head is this branch in this repo. (workflow_run.pull_requests can be empty, so look it up.)
+          PR=$(gh api "repos/$GH_REPO/pulls?state=open&head=$OWNER:$HEAD_BRANCH&per_page=10" \
+                 --jq "[.[] | select(.head.sha == \"$HEAD_SHA\")][0].number // empty")
+          if [ -z "$PR" ]; then
+            echo "No open PR has head $HEAD_SHA on $HEAD_BRANCH (closed, merged, or pushed again since). Nothing to do."
+            exit 0
+          fi
+          gh api "repos/$GH_REPO/pulls/$PR" > pr.json
+          AUTHOR=$(jq -r .user.login pr.json); DRAFT=$(jq -r .draft pr.json); BASE=$(jq -r .base.ref pr.json)
+          HEADREPO=$(jq -r .head.repo.full_name pr.json); TITLE=$(jq -r .title pr.json)
+          HOLD=$(jq -r '[.labels[].name | ascii_downcase | select(. == "hold" or . == "no-auto-merge")] | length' pr.json)
+          skip() { echo "Not merging PR #$PR: $1"; echo "### ⏸ PR #$PR not auto-merged: $1" >> "$GITHUB_STEP_SUMMARY"; exit 0; }
+          [ "$HEADREPO" = "$GH_REPO" ] || skip "branch is from a fork ($HEADREPO)"
+          [ "$AUTHOR" = "$OWNER" ]     || skip "opened by $AUTHOR, not $OWNER"
+          [ "$BASE" = "main" ]         || skip "targets $BASE, not main"
+          [ "$DRAFT" = "false" ]       || skip "still a draft (mark it ready for review and the checks re-run, then it merges)"
+          [ "$HOLD" = "0" ]            || skip "has a hold / no-auto-merge label"
+          echo "number=$PR" >> "$GITHUB_OUTPUT"
+          { echo "title<<__EOF__"; echo "$TITLE"; echo "__EOF__"; } >> "$GITHUB_OUTPUT"
+
+      - name: Squash-merge into main and delete the branch
+        if: steps.pr.outputs.number
+        env:
+          PR: ${{ steps.pr.outputs.number }}
+        run: |
+          # --match-head-commit: refuse if anything was pushed after the commit whose checks passed.
+          # -R with no local checkout: --delete-branch removes only the remote branch.
+          gh pr merge "$PR" -R "$GH_REPO" --squash --delete-branch --match-head-commit "$HEAD_SHA"
+          echo "### ✅ PR #$PR squash-merged into main after [its checks]($RUN_URL) passed" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Start the release build on main (a GITHUB_TOKEN merge doesn't trigger it by itself)
+        if: steps.pr.outputs.number
+        env:
+          PR: ${{ steps.pr.outputs.number }}
+        run: |
+          gh workflow run android-apk.yml -R "$GH_REPO" --ref main
+          echo "Started Build Android APK on main (tests, APKs, R8 + smoke checks, publish to latest)" >> "$GITHUB_STEP_SUMMARY"
+          # ZLink Studio only builds when the desktop app or shared core changed (same paths as its push trigger)
+          if gh api "repos/$GH_REPO/pulls/$PR/files?per_page=100" --paginate --jq '.[].filename' \
+               | grep -qE '^(desktop/|packages/telemetry-core/|scripts/release-manifest\.mjs$|\.github/workflows/studio-windows\.yml$)'; then
+            gh workflow run studio-windows.yml -R "$GH_REPO" --ref main
+            echo "Started Build ZLink Studio (Windows) on main" >> "$GITHUB_STEP_SUMMARY"
+          fi
