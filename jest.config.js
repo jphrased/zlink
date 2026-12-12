@@ -18,6 +18,7 @@ module.exports = {
     '^(expo-haptics|expo-speech|expo-keep-awake|expo-sensors|expo-location)$': m('stub.js'),
     '^react-native$': m('stub.js'),
     '^@anthropic-ai/sdk$': m('anthropic.js'),
+    '^@core/(.*)$': '<rootDir>/packages/telemetry-core/src/$1',
   },
   setupFiles: ['<rootDir>/test/mocks/setup.js'],
   testTimeout: 60000,

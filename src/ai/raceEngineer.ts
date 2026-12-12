@@ -11,11 +11,14 @@
  * Every feature works on-device first (rules / statistics). The cloud model (Gemini with a free
  * AI Studio key, or Claude with an Anthropic key, see llm.ts) is used only when Settings.ai === 'cloud'
  * and the chosen provider has a key, and only trip statistics are sent: no GPS route, no coordinates.
- * "Ask Your Z" (tool calling) needs Claude for now.
+ * "Ask Your Z" works with any provider: the trip, its debrief, moments and trends go in the context;
+ * Claude additionally gets read-only database tools.
  */
-import type Anthropic from '@anthropic-ai/sdk';
-import { askWithTools, hasApiKey, ToolImpl } from './claude';
-import { cloudReady, llmComplete, llmCompleteJson, provider } from './llm';
+import { ToolImpl } from './claude';
+import { cloudReady, llmChat, llmComplete, llmCompleteJson, PROVIDER_LABEL, provider } from './llm';
+import { computeTrends, Trends } from '../../packages/telemetry-core/src/trends';
+import { askSystem, clock, contextBlock, promptForChatApp } from '../../packages/telemetry-core/src/askZ';
+import type { ChatTurn } from '../../packages/telemetry-core/src/llm';
 import { EngineerInsight, getDebrief, getInsights, listDynoRuns, listMods, ModEntry, Moment, selectRows, setDebrief, setInsights, TripSummary } from '../db/trips';
 import { settings } from '../telemetry/settings';
 import { SLOTS } from '../telemetry/derived';
@@ -44,6 +47,8 @@ export type DebriefInput = {
   weather: { tempC: number; humidityPct: number; surface: string; windKmh: number; densityAltFt: number } | null;
   grip: { lowGrip: boolean; reason: string | null } | null;
   vsRecent?: { avgPushScore: number; avgRoughShifts: number; trips: number };
+  /** v0.10: this drive vs the median of up to 10 recent comparable drives (telemetry-core/trends) */
+  trends?: { trips: number; changes: string[]; metrics: { key: string; current: number | null; typical: number | null; verdict: string }[] };
 };
 
 export function buildDebriefInput(t: TripSummary, recent: TripSummary[] = []): DebriefInput {
@@ -80,13 +85,21 @@ export function buildDebriefInput(t: TripSummary, recent: TripSummary[] = []): D
       avgPushScore: Math.round(peer.reduce((a, x) => a + x.hardScore, 0) / peer.length),
       avgRoughShifts: r1(peer.reduce((a, x) => a + (x.shifts?.filter((s) => s.quality === 'rough').length ?? 0), 0) / peer.length)!,
     } : undefined,
+    trends: trendsFor(t, recent),
   };
 }
 
+function trendsFor(t: TripSummary, recent: TripSummary[]): DebriefInput['trends'] {
+  const tr = computeTrends(t, recent);
+  if (!tr.trips) return undefined;
+  return { trips: tr.trips, changes: tr.lines, metrics: tr.metrics.filter((m) => m.current != null).map((m) => ({ key: m.key, current: m.current, typical: m.baseline, verdict: m.verdict })) };
+}
+
 export const DEBRIEF_SYSTEM = `You are the race engineer for a 2025 Nissan Z Performance (RZ34, 6-speed manual, VR30DDTT 3.0 twin-turbo V6). After each drive you get a JSON summary from the car's telemetry app.
-Write a debrief of 3 to 4 sentences, plain text, no lists, no headings. Cover, in order of what matters most on this drive: shift accuracy (rev-match and clutch), cornering (apex speed, exit), and thermal management (oil, charge-air heat soak, knock). Give one concrete thing to do differently next time.
+Write a debrief of 3 to 5 sentences, plain text, no lists, no headings. Cover, in order of what matters most on this drive: shift accuracy (rev-match and clutch), cornering (apex speed, exit), and thermal management (oil, charge-air heat soak, knock). Give one concrete thing to do differently next time.
 Use the driver's units: ${'{UNITS}'}. Speak to the driver as "you". Don't invent numbers that are not in the JSON. If a section has no data, skip it. Treat knock events and heat soak as safety items and mention them first when present. "unified" merges every source: if sessionType is STANDALONE_SENSOR or WATCH_SOLO there is no engine data, so talk about G, shifts (estimated), launches and heart rate instead; mention wrist shift smoothness, shifter-rest warnings, right-hand time on the shifter vs the wheel (handTime) and heart-rate peaks against peak G or boost when present.
-Use the weather: on a hot or humid day charge-air temperature climbs faster, so judge heat soak against ambient; if grip.lowGrip is true (wet, damp or cold pavement), lower cornering G is the road, not timid driving, so do not criticise it.`;
+Use the weather: on a hot or humid day charge-air temperature climbs faster, so judge heat soak against ambient; if grip.lowGrip is true (wet, damp or cold pavement), lower cornering G is the road, not timid driving, so do not criticise it.
+"trends" compares this drive with the median of the owner's recent drives (post-shift boost recovery, charge-air rise per pull, heat soak, boost taper, knock, rough shifts, Push Score). Spend one sentence on it: name the clearest improvement and any regression (a knock or heat-soak regression first). If trends is missing, this is one of the first drives: skip it.`;
 
 export function buildDebriefPrompt(input: DebriefInput) {
   const units = settings().units === 'imperial' ? 'mph, °F, lb-ft, psi (convert from the metric JSON)' : 'km/h, °C, Nm, kPa';
@@ -114,6 +127,9 @@ export function rulesDebrief(i: DebriefInput): string {
     const p = i.pulls.reduce((a, b) => (b.peakWhp > a.peakWhp ? b : a));
     out.push(`Best clean pull was in ${p.gear}rd/${p.gear}th gear at about ${p.peakWhp} whp.`.replace(`${p.gear}rd/${p.gear}th`, p.gear === 3 ? '3rd' : '4th'));
   }
+  const ch = i.trends?.changes ?? [];
+  const trendLine = ch.find((c) => /worse/.test(c)) ?? ch.find((c) => /improved/.test(c));
+  if (trendLine) out.push(`Compared with your recent drives: ${trendLine.charAt(0).toLowerCase()}${trendLine.slice(1)}`);
   if (i.grip?.lowGrip && out.length < 4) out.push(`Grip was limited (${i.grip.reason}), so lower cornering G on this drive is expected.`);
   if (out.length < 4) {
     const tip = s.rough > 1 ? 'Next time, blip a little earlier on downshifts so the revs are up before the clutch bites.'
@@ -122,7 +138,7 @@ export function rulesDebrief(i: DebriefInput): string {
       : 'Nice, steady drive.';
     out.push(tip);
   }
-  return out.slice(0, 4).join(' ');
+  return out.slice(0, 5).join(' ');
 }
 
 // ------------------------------------------------------------------- insights ("Show me this moment")
@@ -373,12 +389,38 @@ export function zTools(getTrips: () => Promise<TripSummary[]>): ToolImpl[] {
   ];
 }
 
-const ASK_SYSTEM = `You answer questions about the owner's 2025 Nissan Z (RZ34, 6MT, VR30DDTT) using their recorded drives. Use the tools to look things up; never guess numbers. Stored data is metric (km/h, °C, kPa, kW-derived whp). Answer in the owner's units: {UNITS}. Keep answers short: a direct answer first, then up to three supporting facts with dates. If the data can't answer the question, say what is missing.`;
+const unitsLabel = () => (settings().units === 'imperial' ? 'mph, °F, psi, lb-ft' : 'km/h, °C, kPa, Nm');
 
-export async function askYourZ(question: string, getTrips: () => Promise<TripSummary[]>, history: Anthropic.Beta.BetaMessageParam[] = []) {
-  if (settings().ai !== 'cloud' || provider() !== 'claude' || !(await hasApiKey())) throw new Error('Ask Your Z needs the cloud race engineer set to Claude with an API key (Garage → AI Race Engineer). With Gemini, use Send to AI App on a trip instead.');
-  const units = settings().units === 'imperial' ? 'mph, °F, psi, lb-ft' : 'km/h, °C, kPa, Nm';
-  return askWithTools(ASK_SYSTEM.replace('{UNITS}', units), [...history, { role: 'user', content: question }], zTools(getTrips));
+/** Everything the chat knows about one trip: stats, debrief, moments with [m:ss] times, trends, mods. No GPS. */
+export async function askContext(t: TripSummary, recent: TripSummary[], debrief: string | null, mods: ModEntry[] = []): Promise<string> {
+  const input = buildDebriefInput(t, recent);
+  const tr: Trends = computeTrends(t, recent);
+  return contextBlock({
+    'This drive (metric JSON)': { date: new Date(t.startedAt).toISOString().slice(0, 16), source: t.source ?? null, ...input, unified: undefined },
+    'Post-drive debrief': debrief,
+    'Moments (time from trip start)': (t.moments ?? []).map((m) => ({ at: clock((m.startTimeMs - t.startedAt) / 1000), category: m.category, label: m.label })),
+    'Shifts in order': (t.shifts ?? []).slice(0, 60).map((x) => ({ from: x.from, to: x.to, quality: x.quality, mismatchPct: Math.round(x.mismatchPct), slip: !!x.slip, ms: x.ms ?? null })),
+    'Trend vs recent drives': tr.trips ? { comparedWith: tr.trips, changes: tr.lines, metrics: tr.metrics.map((m) => ({ metric: m.label, unit: m.unit, now: m.current, typical: m.baseline, verdict: m.verdict })) } : 'No earlier comparable drives yet.',
+    'Recent drives (oldest first)': tr.rows,
+    'Mods and fuel log (newest first)': mods.slice(0, 15).map((m) => ({ date: new Date(m.at).toISOString().slice(0, 10), kind: m.kind, title: m.title })),
+  });
+}
+
+/**
+ * Ask Your Z: multi-turn questions about one trip with whichever provider is set (free Gemini by default).
+ * `turns` is the whole conversation so far, ending with the new question.
+ */
+export async function askYourZ(t: TripSummary, turns: ChatTurn[], ctx: { recent: TripSummary[]; debrief: string | null; mods?: ModEntry[] }): Promise<{ text: string; model: string }> {
+  if (settings().ai !== 'cloud' || !(await cloudReady())) throw new Error(`Ask Your Z needs Cloud AI with a ${PROVIDER_LABEL[provider()]} key (Garage → AI Race Engineer). The free Gemini key works.`);
+  const system = `${askSystem(unitsLabel(), 'phone')}
+
+${await askContext(t, ctx.recent, ctx.debrief, ctx.mods ?? [])}`;
+  return llmChat(system, turns, provider() === 'claude' ? zTools(async () => ctx.recent) : undefined);
+}
+
+/** Same context as Ask Your Z, as one message for the ChatGPT / Gemini / Claude app (Send to AI App). */
+export async function chatAppPrompt(t: TripSummary, recent: TripSummary[], debrief: string | null, mods: ModEntry[] = []): Promise<string> {
+  return promptForChatApp(askSystem(unitsLabel(), 'phone'), await askContext(t, recent, debrief, mods));
 }
 
 // =================================================================== 4. Mode 22 hex decoder

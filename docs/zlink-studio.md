@@ -29,6 +29,17 @@ code-signed, so Windows SmartScreen asks once: **More info → Run anyway**. It 
   cursor is. Nothing is interpolated. Gaps in the recording are hatched; OBD link drops say so.
 - Above the traces: the route (coloured by push, only if the phone included precise GPS), the **shift list**
   (shift-light grade and cue→lock time, boost recovery, watch bookmarks; click to jump) and the **AI findings**.
+![Ask about this trip](img/studio-ask.png)
+- **Ask about this trip** (next to AI findings): chat with a race engineer about the trip on screen. Uses your free
+  Google AI Studio key (Gemini) or, optionally, a paid OpenAI key; set it under *settings* in the panel. The key is
+  kept in Studio's settings on this PC only, never in trip files or exports. The model sees the phone's summary and
+  debrief, time-stamped moments, 1-second sample windows around graded shifts and boost recovery, every full-throttle
+  pull (IAT rise, boost taper, spool), the SAE dyno, setup A/B against trip B if one is picked, Mode 22 byte
+  candidates and trends against the other trips in the library. **Never GPS.** Times in answers like `[9:32]` are
+  buttons: click one and the cursor jumps there. **Copy prompt for ChatGPT** puts the same instructions and context on
+  the clipboard for the ChatGPT, Gemini or Claude apps.
+  Models: `gemini-flash-latest`, falling back to `gemini-flash-lite-latest` (Google retired `gemini-2.5-flash` on
+  2026-10-16); OpenAI `gpt-5-mini` then `gpt-4.1-mini`.
 - Inspector (right, collapsible): trip facts, privacy flags, checksum, SAE factor, every channel with its Hz and value at the cursor.
 
 ## Setup A/B · Dyno

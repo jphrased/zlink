@@ -3,7 +3,10 @@ import { ActivityIndicator, Alert, Pressable, Share, StyleSheet, Text, TextInput
 import * as Clipboard from 'expo-clipboard';
 import Svg, { Path, Line, Text as SvgText } from 'react-native-svg';
 import { EngineerInsight, getPastedDebrief, listMods, listTrips, setPastedDebrief, TripSummary } from '../db/trips';
-import { debriefTrip } from '../ai/raceEngineer';
+import { askYourZ, debriefTrip } from '../ai/raceEngineer';
+import { cloudReady } from '../ai/llm';
+import { parseCitations } from '../../packages/telemetry-core/src/askZ';
+import type { ChatTurn } from '../../packages/telemetry-core/src/llm';
 import { modelBadge, PROVIDER_LABEL } from '../ai/llm';
 import { buildSharePrompt } from '../ai/sharePrompt';
 import { settings, useSettings } from '../telemetry/settings';
@@ -35,6 +38,7 @@ export function DebriefCard({ trip, onShowMoment, max = 3 }: { trip: TripSummary
         </View>
         {d?.error ? <Text style={x.hint}>{d.error}</Text> : null}
       </View>
+      <AskZCard trip={trip} debrief={d?.text ?? null} onShowMoment={onShowMoment} />
       <AiAppCard trip={trip} debrief={d?.text ?? null} />
       {(d?.insights ?? []).slice(0, max).map((ins) => (
         <View key={ins.id} style={[x.ins, { borderLeftColor: CAT_COLOR[ins.category] }]}>
@@ -48,6 +52,81 @@ export function DebriefCard({ trip, onShowMoment, max = 3 }: { trip: TripSummary
         </View>
       ))}
     </>
+  );
+}
+
+const SUGGEST = ['Why was my roughest shift rough?', 'Am I getting better than my recent drives?', 'Is heat soak costing me power?'];
+
+/**
+ * Ask Your Z: follow-up questions about this drive with the chosen provider (free Gemini key by default).
+ * The model sees the trip stats, the debrief, time-stamped moments and trends; never GPS. Times it cites
+ * ([12:34]) are tappable and jump the replay to that moment.
+ */
+function AskZCard({ trip, debrief, onShowMoment }: { trip: TripSummary; debrief: string | null; onShowMoment?: (i: EngineerInsight) => void }) {
+  const x = useS();
+  const set = useSettings();
+  const [turns, setTurns] = useState<(ChatTurn & { model?: string })[]>([]);
+  const [q, setQ] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const [ready, setReady] = useState<boolean | null>(null);
+  useEffect(() => { cloudReady().then(setReady).catch(() => setReady(false)); }, [set.ai, set.aiProvider]);
+  useEffect(() => { setTurns([]); setErr(null); }, [trip.id]);
+
+  const ask = async (question: string) => {
+    const text = question.trim();
+    if (!text || busy) return;
+    const next: ChatTurn[] = [...turns.map(({ role, text: t }) => ({ role, text: t })), { role: 'user', text }];
+    setTurns(next); setQ(''); setBusy(true); setErr(null);
+    try {
+      const [recent, mods] = await Promise.all([listTrips(false), listMods()]);
+      const r = await askYourZ(trip, next, { recent, debrief, mods });
+      setTurns([...next, { role: 'assistant', text: r.text, model: r.model }]);
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : String(e));
+    } finally { setBusy(false); }
+  };
+  const jump = (sec: number) => {
+    if (!onShowMoment) return;
+    const t = trip.startedAt + sec * 1000;
+    const m = (trip.moments ?? []).reduce<NonNullable<TripSummary['moments']>[number] | null>((a, b) => (Math.abs(b.startTimeMs - t) < Math.abs((a?.startTimeMs ?? Infinity) - t) ? b : a), null);
+    const near = m && Math.abs(m.startTimeMs - t) <= 5000 ? m : null;
+    onShowMoment({ id: `ask-${sec}`, category: near?.category ?? 'bookmark', summary: near?.label ?? `Moment at ${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`,
+      startTimeMs: near?.startTimeMs ?? t - 4000, endTimeMs: near?.endTimeMs ?? t + 4000, focusChannels: near?.focusChannels ?? ['rpm', 'boost', 'speed'], momentId: near?.id });
+  };
+
+  return (
+    <View style={[x.card, { marginTop: 8 }]}>
+      <Text style={x.label}>ASK YOUR Z</Text>
+      {ready === false && <Text style={x.hint}>Turn on Cloud AI and add your free Gemini key in Garage → AI Race Engineer to ask questions about this drive.</Text>}
+      {turns.map((t, i) => (
+        <View key={i} style={{ marginTop: 10 }}>
+          {t.role === 'user' ? <Text style={[x.body, { color: C.accent }]}>{t.text}</Text> : (
+            <Text style={x.body}>
+              {parseCitations(t.text).map((p, k) => ('cite' in p
+                ? <Text key={k} style={{ color: C.accent, textDecorationLine: onShowMoment ? 'underline' : 'none' }} onPress={() => jump(p.cite)}>{p.label}</Text>
+                : <Text key={k}>{p.text}</Text>))}
+            </Text>
+          )}
+          {t.role === 'assistant' && t.model ? <Text style={x.meta}>{modelBadge(t.model)}</Text> : null}
+        </View>
+      ))}
+      {busy && <ActivityIndicator color={C.accent} style={{ marginTop: 10 }} />}
+      {err && <Text style={x.hint}>{err}</Text>}
+      {ready && !turns.length && (
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 8 }}>
+          {SUGGEST.map((s) => <Pressable key={s} onPress={() => ask(s)} style={[x.pill, { marginTop: 0, backgroundColor: 'transparent', borderColor: C.line }]} hitSlop={4}><Text style={[x.pillT, { color: C.text }]}>{s}</Text></Pressable>)}
+        </View>
+      )}
+      {ready && (
+        <View style={{ flexDirection: 'row', gap: 8, marginTop: 10, alignItems: 'flex-end' }}>
+          <TextInput value={q} onChangeText={setQ} placeholder="Ask about this drive…" placeholderTextColor={C.faint} style={[x.input, { flex: 1, marginTop: 0 }]} multiline onSubmitEditing={() => ask(q)} />
+          <Pressable onPress={() => ask(q)} style={[x.pill, { marginTop: 0 }]} hitSlop={6}><Text style={x.pillT}>{busy ? '…' : 'ASK'}</Text></Pressable>
+        </View>
+      )}
+      {turns.length > 0 && <Text style={[x.link, { marginTop: 8, color: C.dim }]} onPress={() => { setTurns([]); setErr(null); }}>CLEAR CHAT</Text>}
+      <Text style={x.hint}>Sends this drive's stats, debrief, moments and trends to {PROVIDER_LABEL[set.aiProvider ?? 'gemini']}. Never GPS.</Text>
+    </View>
   );
 }
 
@@ -68,7 +147,7 @@ function AiAppCard({ trip, debrief }: { trip: TripSummary; debrief: string | nul
       const [recent, mods] = await Promise.all([listTrips(false), listMods()]);
       const prompt = buildSharePrompt(trip, settings(), { recent, mods, debrief });
       await Clipboard.setStringAsync(prompt);
-      setNote('Prompt copied. Pick Claude or Gemini in the share sheet (or paste it there).');
+      setNote('Prompt copied. Pick ChatGPT, Gemini or Claude in the share sheet (or paste it there).');
       await Share.share({ message: prompt, title: 'ZLink drive debrief' }, { dialogTitle: 'Send to AI app' });
     } catch (e) {
       setNote(`Could not share: ${e instanceof Error ? e.message : String(e)}`);
@@ -96,7 +175,7 @@ function AiAppCard({ trip, debrief }: { trip: TripSummary; debrief: string | nul
         <Pressable onPress={send} style={[x.pill, { marginTop: 0 }]} hitSlop={6}><Text style={x.pillT}>Send to AI App ↗</Text></Pressable>
         <Pressable onPress={paste} style={[x.pill, { marginTop: 0, backgroundColor: 'transparent', borderColor: C.line }]} hitSlop={6}><Text style={[x.pillT, { color: C.text }]}>Paste Debrief</Text></Pressable>
       </View>
-      <Text style={x.hint}>Opens your Claude or Gemini app with this drive's shift quality, boost recovery, IAT rise, Push Score and car setup. No GPS.</Text>
+      <Text style={x.hint}>Opens ChatGPT, Gemini or Claude with this drive's shift quality, boost recovery, IAT rise, trends vs your recent drives, key moments, Push Score and car setup. No GPS.</Text>
       {note ? <Text style={x.hint}>{note}</Text> : null}
       {edit != null && (
         <>

@@ -54,8 +54,8 @@ button.mini { padding: 0 7px; font-size: 11px; border-radius: 6px; }
 .inbox .foot { padding: 10px 12px; border-top: 1px solid var(--line); display: flex; flex-direction: column; gap: 6px; }
 
 .center { flex: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
-.toprow { display: flex; height: 230px; border-bottom: 1px solid var(--line); }
-.map { position: relative; width: 38%; min-width: 260px; background: radial-gradient(circle at 50% 40%, #0e141b, #07090C); border-right: 1px solid var(--line); cursor: crosshair; }
+.toprow { display: flex; height: 290px; border-bottom: 1px solid var(--line); }
+.map { position: relative; width: 28%; min-width: 220px; background: radial-gradient(circle at 50% 40%, #0e141b, #07090C); border-right: 1px solid var(--line); cursor: crosshair; }
 .map.empty { padding: 16px; cursor: default; }
 .mapkey { position: absolute; left: 10px; bottom: 8px; display: flex; gap: 6px; align-items: center; font-size: 10px; color: var(--ink2); }
 .mapkey .ramp { width: 60px; height: 4px; border-radius: 2px; background: linear-gradient(90deg, rgb(28,52,64), rgb(95,211,255)); }
@@ -133,3 +133,26 @@ table.abtable td { padding: 4px 6px; border-bottom: 1px solid rgba(255,255,255,0
 .updates + .status { margin-left: 0; }
 .updates-pop { position: absolute; right: 0; top: 34px; z-index: 20; width: 380px; padding: 12px; border-radius: 12px; border: 1px solid var(--line); background: var(--panel); display: flex; flex-direction: column; gap: 6px; box-shadow: 0 12px 40px rgba(0,0,0,.5); }
 .updates-pop .btns { display: flex; gap: 6px; }
+
+/* Ask about this trip */
+.ask { width: 32%; min-width: 300px; display: flex; flex-direction: column; padding: 8px 12px; border-left: 1px solid var(--line); min-height: 0; }
+.ask h4 { display: flex; align-items: center; gap: 6px; }
+.ask h4 .link { margin-left: auto; }
+button.link { background: transparent; border: 0; padding: 0 2px; color: var(--ink2); text-decoration: underline; font-size: 11px; }
+button.primary { background: var(--z); color: #07090C; border-color: var(--z); font-weight: 700; }
+button:disabled { opacity: .45; cursor: default; }
+.ask .chat { flex: 1; overflow: auto; display: flex; flex-direction: column; gap: 6px; min-height: 0; }
+.ask .chat p { margin: 0; white-space: pre-wrap; }
+.ask .chat .me { align-self: flex-end; max-width: 85%; background: var(--glass); border: 1px solid var(--line); border-radius: 10px; padding: 4px 9px; }
+.ask .chat .eng { padding-left: 9px; border-left: 2px solid var(--z); }
+.ask .chips { display: flex; flex-wrap: wrap; gap: 4px; }
+.ask .chips button { font-size: 12px; padding: 2px 8px; border-radius: 999px; }
+button.cite { font-family: 'JetBrains Mono', monospace; font-size: 11px; padding: 0 5px; margin: 0 1px; border-radius: 5px; color: var(--z); border-color: rgba(245,184,0,.35); background: rgba(245,184,0,.08); }
+button.cite:hover { background: rgba(245,184,0,.2); }
+.ask .askbar { display: flex; flex-wrap: wrap; gap: 4px; padding-top: 6px; }
+.ask .askbar input { flex: 1 1 60%; min-width: 0; }
+.findings .pill { white-space: nowrap; }
+.ask .askbar button { white-space: nowrap; font-size: 12px; padding: 4px 8px; }
+.asksetup { flex: 1; overflow: auto; display: flex; flex-direction: column; gap: 6px; }
+.asksetup .row2 { display: flex; gap: 4px; } .asksetup .row2 input { flex: 1; min-width: 0; }
+.ask h4 { white-space: nowrap; } .ask h4 > .muted { overflow: hidden; text-overflow: ellipsis; min-width: 0; }

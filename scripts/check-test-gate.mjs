@@ -16,6 +16,8 @@ const REQUIRED_JEST = [
   'test/updater.test.ts',
   'test/freeai.test.ts',
   'test/drivesync.test.ts',
+  'test/askz.test.ts', // no GPS reaches Gemini/OpenAI/share prompt; trends; multi-turn roles
+  'test/studioask.test.ts', // Studio chat context has no GPS; citations land on the trace
 ];
 const REQUIRED_JUNIT = [
   'com.jay.zlink.wear.BridgeContractTest',
