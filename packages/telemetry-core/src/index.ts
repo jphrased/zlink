@@ -19,3 +19,4 @@ export * from './fixtures';
 export * from './llm';
 export * from './trends';
 export * from './askZ';
+export * from './diagnostics';

@@ -30,6 +30,8 @@ export const PATHS = {
   hello: '/zlink/hello', // legacy handshake
   setShiftMode: '/zlink/set_shift_mode', // watch → phone: { mode }
   bookmark: '/zlink/bookmark_event', // watch → phone: { t }
+  markIssue: '/zlink/mark_issue', // watch → phone: { t } "something felt off": drive black box mark with rpm/gear/boost
+  diag: '/zlink/_diag', // phone native → JS only: { kind, error, stack } (Data Layer send failures); not a watch message
   bio: '/zlink/driver_biometrics', // watch → phone: { t, bpm }
   hr: '/zlink/hr', // legacy heart rate
   ping: '/zlink/ping', // phone → watch: { id } (Garage health check; the watch echoes it)
@@ -116,9 +118,16 @@ export async function initWatch(): Promise<boolean> {
 }
 export const watchAvailable = () => paired;
 
+let diagHandler: ((kind: 'watchSendFail', detail: string, stack: string | null) => void) | null = null;
+/** Drive black box: watch link failures (a send rejected, the native Data Layer reporting an error). */
+export function onWatchDiag(fn: typeof diagHandler) { diagHandler = fn; }
+
 function send(path: string, body: object) {
   if (!native || !paired) return;
-  native.sendMessage(path, JSON.stringify(body)).catch(() => { paired = false; });
+  native.sendMessage(path, JSON.stringify(body)).catch((e) => {
+    paired = false;
+    diagHandler?.('watchSendFail', `${path}: ${e?.message ?? e}`, e?.stack ? String(e.stack) : null);
+  });
 }
 
 const pings = new Map<string, (t: number) => void>();
@@ -235,6 +244,9 @@ export function finishSoloTrip(id: string) {
 export function setPhoneTopology(t: string) { native?.setTopology?.(t); }
 /** The engine registers this so watch bookmarks land in the active trip. */
 export function onWatchBookmark(fn: (t: number) => void) { bookmarkHandler = fn; }
+let markHandler: ((t: number) => void) | null = null;
+/** The engine registers this: the watch's MARK ISSUE button (or triple-press Back) drops a black-box mark. */
+export function onWatchMarkIssue(fn: (t: number) => void) { markHandler = fn; }
 export function onWatchMessage(fn: (t: number) => void): () => void { heardListeners.add(fn); return () => { heardListeners.delete(fn); }; }
 export const watchLastHeard = () => lastHeard;
 
@@ -249,6 +261,7 @@ export function initWatchHub() {
 function handle(path: string, json: string, replay: boolean) {
   let m: any = {};
   try { m = JSON.parse(json); } catch {}
+  if (path === PATHS.diag) { if (!replay) diagHandler?.('watchSendFail', String(m.error ?? 'Data Layer error'), m.stack ? String(m.stack) : null); return; }
   if (!replay) {
     lastHeard = Date.now();
     paired = true;
@@ -279,6 +292,9 @@ function handle(path: string, json: string, replay: boolean) {
       return;
     case PATHS.bookmark:
       bookmarkHandler?.(typeof m.t === 'number' ? m.t : Date.now());
+      break;
+    case PATHS.markIssue:
+      markHandler?.(typeof m.t === 'number' ? m.t : Date.now());
       break;
     case PATHS.bio:
     case PATHS.hr:

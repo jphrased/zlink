@@ -18,6 +18,7 @@ const REQUIRED_JEST = [
   'test/drivesync.test.ts',
   'test/askz.test.ts', // no GPS reaches Gemini/OpenAI/share prompt; trends; multi-turn roles
   'test/studioask.test.ts', // Studio chat context has no GPS; citations land on the trace
+  'test/diagnostics.test.ts', // drive black box: report + bundle have no GPS; Drive gets <trip>-report.md
 ];
 const REQUIRED_JUNIT = [
   'com.jay.zlink.wear.BridgeContractTest',

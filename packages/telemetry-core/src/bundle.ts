@@ -15,6 +15,7 @@
 import { sha256 } from './sha256';
 import type { HexCapture } from './mode22';
 import type { Sample } from './types';
+import type { DiagnosticsLog } from './diagnostics';
 
 export const BUNDLE_FORMAT = 'zlink-trip';
 export const BUNDLE_SCHEMA = 1;
@@ -52,6 +53,9 @@ export type TripBundle = {
   ai: { debrief: unknown; insights: unknown[]; model: string | null } | null;
   weather: Record<string, unknown> | null;
   mode22: HexCapture[];
+  /** drive black box (diagnostics.json): OBD failures, raw adapter snapshots, link events, driver marks, data gaps.
+   *  Absent on trips recorded before it existed (so their checksum doesn't change). Never holds GPS. */
+  diagnostics?: DiagnosticsLog;
   checksum: { alg: 'sha256'; value: string };
 };
 
@@ -122,6 +126,7 @@ export type BuildInput = {
   ai?: TripBundle['ai'];
   weather?: TripBundle['weather'];
   mode22?: HexCapture[];
+  diagnostics?: DiagnosticsLog | null;
   /** sync opt-ins; all default off */
   include?: { gps?: boolean; heartRate?: boolean; mode22Raw?: boolean };
 };
@@ -177,6 +182,7 @@ export function buildTripBundle(x: BuildInput): TripBundle {
     app: { name: 'ZLink', version: x.app?.version ?? '0', platform: x.app?.platform ?? 'android' },
     car: x.car, trip: x.trip, privacy: inc, channels, columns, readings, n,
     summary, events: x.events ?? [], ai: x.ai ?? null, weather: x.weather ?? null, mode22: inc.mode22Raw ? x.mode22 ?? [] : [],
+    ...(x.diagnostics ? { diagnostics: x.diagnostics } : {}),
   };
   return { ...body, checksum: { alg: 'sha256', value: bundleChecksum(body) } };
 }

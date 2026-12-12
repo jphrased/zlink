@@ -160,7 +160,7 @@ class ZLinkWearModule : Module() {
       val mc = Wearable.getMessageClient(context)
       val cached = nodeIds
       if (cached.isNotEmpty()) {
-        cached.forEach { id -> mc.sendMessage(id, path, bytes).addOnFailureListener { nodeIds = emptyList() } }
+        cached.forEach { id -> mc.sendMessage(id, path, bytes).addOnFailureListener { e -> nodeIds = emptyList(); reportSendFailure(path, e) } }
         promise.resolve(null)
       } else Wearable.getNodeClient(context).connectedNodes
         .addOnSuccessListener { nodes ->
@@ -171,4 +171,13 @@ class ZLinkWearModule : Module() {
         .addOnFailureListener { promise.reject("E_WEAR", it.message ?: "Wearable API unavailable", it) }
     }
   }
+
+  /** Drive black box: a Data Layer send that failed after the promise resolved (JS only hears about it here). Live only, never queued. */
+  private fun reportSendFailure(path: String, e: Exception) {
+    if (path == "/zlink/telemetry_frame" && System.currentTimeMillis() - lastFailReport < 10_000) return
+    lastFailReport = System.currentTimeMillis()
+    val body = org.json.JSONObject().put("error", "$path: ${e.message ?: e.javaClass.simpleName}").put("stack", e.stackTraceToString().take(1500)).toString()
+    if (ZLinkBridge.sink != null) ZLinkBridge.dispatch("/zlink/_diag", body)
+  }
+  private var lastFailReport = 0L
 }
