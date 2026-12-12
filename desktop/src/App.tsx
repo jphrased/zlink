@@ -5,6 +5,7 @@ import { ingest, scanInbox, startLibrary, useLibrary } from './library';
 import { isTauri, onDropFiles, prefs } from './platform';
 import { ABDyno } from './components/ABDyno';
 import { Findings } from './components/Findings';
+import { AskTrip } from './components/AskTrip';
 import { Inbox } from './components/Inbox';
 import { Inspector } from './components/Inspector';
 import { Mode22Lab, type CaptureRef } from './components/Mode22Lab';
@@ -103,6 +104,7 @@ export function App() {
     setCursor(i);
   };
 
+  const library = useMemo(() => lib.entries.filter((e) => !e.conflict).map((e) => e.bundle), [lib.entries]);
   const captures: CaptureRef[] = lib.entries.flatMap((e) => e.bundle.mode22.map((cap) => ({ cap, from: e.bundle.trip.title ?? 'trip' })));
 
   return (
@@ -129,6 +131,7 @@ export function App() {
               <div className="toprow">
                 <RouteMap tr={A} range={visible} cursor={cursor} onPick={(i) => jump(A.s[i].t, Math.max(10, view.x1 - view.x0))} />
                 <Findings tr={A} onJump={jump} />
+                <AskTrip A={A} B={Bt} library={library} onJump={jump} />
               </div>
               <div className="wbhead">
                 <span className="muted">{PRESETS[preset].hint}</span>

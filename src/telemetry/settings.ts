@@ -45,8 +45,8 @@ export type Settings = {
   shiftLeadMs: number; // circuit/drag shift cue fires this early (reaction time)
   weather: boolean; // fetch Open-Meteo conditions at trip start (sends the rounded start location to open-meteo.com)
   ai: 'cloud' | 'rules' | 'off'; // race-engineer engine: cloud = your own Gemini or Claude key (falls back to rules), rules = on-device only
-  /** Cloud provider for the race engineer: Gemini (free AI Studio key) or Claude (paid Anthropic key). */
-  aiProvider: 'gemini' | 'claude';
+  /** Cloud provider for the race engineer: Gemini (free AI Studio key), OpenAI or Claude (paid keys). */
+  aiProvider: 'gemini' | 'openai' | 'claude';
   // v0.8 · shift cues and S-Mode
   /** Circuit/Drag shift point source: the rpm you set in the Z's cluster shift indicator, one rpm per gear, or the old limiter rule. */
   shiftTarget: 'dash' | 'perGear' | 'limiter';

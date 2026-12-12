@@ -46,7 +46,7 @@ export function Findings({ tr, onJump }: { tr: Trip; onJump: (t: number, spanS?:
             {ins.map((x, i) => <button key={`i${i}`} className="row" onClick={() => x.t != null && onJump(x.t, 20)}><b>{x.title}</b><span className="muted">{x.text}</span></button>)}
             {ai.note && <p className="muted">{ai.note}</p>}
           </div>
-        ) : <p className="muted">No debrief in this trip. The phone adds it after the trip (Garage → AI, your own Claude key, or the on-device rules debrief).</p>}
+        ) : <p className="muted">No debrief in this trip. The phone adds it after the trip (Garage → AI Race Engineer: free Gemini key, OpenAI or Claude, or the on-device rules debrief).</p>}
       </section>
     </div>
   );

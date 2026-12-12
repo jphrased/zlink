@@ -1,6 +1,6 @@
 [package]
 name = "zlink-studio"
-version = "0.9.0"
+version = "0.10.0"
 description = "ZLink Studio: trip inbox and analysis workbench for ZLink"
 edition = "2021"
 rust-version = "1.80"
