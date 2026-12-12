@@ -96,6 +96,7 @@ export function Cockpit({ exit }: { exit: () => void }) {
   const u = useUnits();
   const { width } = useWindowDimensions();
   const [flashBm, setFlashBm] = useState(0);
+  const [flashMark, setFlashMark] = useState(0);
   const smp = st.sample;
   const v = smp?.v ?? {};
   const parked = !smp || smp.speed < 1;
@@ -116,6 +117,7 @@ export function Cockpit({ exit }: { exit: () => void }) {
   const q = st.lastShiftLight && Date.now() - st.lastShiftLight.t < 2500 ? QUALITY[st.lastShiftLight.quality] : null;
 
   const bookmark = () => { engine.bookmark(Date.now()); setFlashBm(Date.now()); };
+  const markIssue = () => { engine.markIssue('cockpit', Date.now()); setFlashMark(Date.now()); };
   const tileW = Math.max(150, (width - 48 - 230) / 3);
   const lt = st.lastTrip;
 
@@ -165,10 +167,17 @@ export function Cockpit({ exit }: { exit: () => void }) {
             </View>
           </View>
         </View>
-        <Pressable onPress={bookmark} style={({ pressed }) => [s.bookmark, (pressed || Date.now() - flashBm < 600) && { backgroundColor: C.accent }]}>
-          <Text style={[s.bmText, Date.now() - flashBm < 600 && { color: '#000' }]}>BOOKMARK</Text>
-          <Text style={[s.small, Date.now() - flashBm < 600 && { color: '#000' }]}>{st.recording ? 'mark this moment' : 'not recording'}</Text>
-        </Pressable>
+        <View style={{ width: 230, gap: 8 }}>
+          {/* drive black box: one big, eyes-free target; rpm / gear / boost + the raw adapter log are kept with it */}
+          <Pressable onPress={markIssue} accessibilityLabel="Mark issue" style={({ pressed }) => [s.mark, (pressed || Date.now() - flashMark < 800) && { backgroundColor: '#FF2A3C' }]}>
+            <Text style={[s.markText, Date.now() - flashMark < 800 && { color: '#000' }]}>MARK ISSUE</Text>
+            <Text style={[s.small, Date.now() - flashMark < 800 && { color: '#000' }]}>{Date.now() - flashMark < 800 ? 'logged' : 'something felt off'}</Text>
+          </Pressable>
+          <Pressable onPress={bookmark} style={({ pressed }) => [s.bookmark, (pressed || Date.now() - flashBm < 600) && { backgroundColor: C.accent }]}>
+            <Text style={[s.bmText, Date.now() - flashBm < 600 && { color: '#000' }]}>BOOKMARK</Text>
+            <Text style={[s.small, Date.now() - flashBm < 600 && { color: '#000' }]}>{st.recording ? 'mark this moment' : 'not recording'}</Text>
+          </Pressable>
+        </View>
       </View>
 
       {parked && (
@@ -213,8 +222,10 @@ const s = StyleSheet.create({
   chip: { paddingHorizontal: 16, paddingVertical: 10, borderRadius: 999, borderWidth: 1, borderColor: 'rgba(255,255,255,0.08)', backgroundColor: 'rgba(255,255,255,0.06)' },
   pill: { flexDirection: 'row', alignItems: 'center', gap: 6, borderWidth: 1, borderRadius: 999, paddingHorizontal: 12, paddingVertical: 8, marginLeft: 'auto' },
   dot: { width: 8, height: 8, borderRadius: 4 },
-  bookmark: { width: 230, borderRadius: 18, borderWidth: 2, borderColor: '#F5B800', alignItems: 'center', justifyContent: 'center', paddingVertical: 14 },
-  bmText: { color: '#F5B800', fontFamily: F.head, fontSize: 26, letterSpacing: 2 },
+  bookmark: { width: 230, borderRadius: 18, borderWidth: 2, borderColor: '#F5B800', alignItems: 'center', justifyContent: 'center', paddingVertical: 8 },
+  bmText: { color: '#F5B800', fontFamily: F.head, fontSize: 20, letterSpacing: 2 },
+  mark: { width: 230, flex: 1, minHeight: 64, borderRadius: 18, borderWidth: 2, borderColor: '#FF2A3C', alignItems: 'center', justifyContent: 'center', paddingVertical: 10 },
+  markText: { color: '#FF2A3C', fontFamily: F.head, fontSize: 26, letterSpacing: 2 },
   parkCard: { flex: 1, backgroundColor: 'rgba(17,22,30,0.85)', borderRadius: 14, borderWidth: 1, borderColor: 'rgba(255,255,255,0.08)', padding: 10, gap: 3 },
   exit: { position: 'absolute', right: 16, bottom: 6 },
 });

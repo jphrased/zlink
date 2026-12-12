@@ -18,6 +18,9 @@ export class Elm327 {
   batch = 1;
   isCan = false;
 
+  /** Drive black box: every command with its raw reply (null + timedOut on a timeout). Set by the engine. */
+  static tap: ((cmd: string, reply: string | null, timedOut: boolean) => void) | null = null;
+
   constructor(private t: Transport) {
     t.onData((chunk) => {
       this.buf += chunk;
@@ -40,10 +43,14 @@ export class Elm327 {
         this.buf = '';
         const timer = setTimeout(() => {
           this.pending = null;
+          try { Elm327.tap?.(cmd, null, true); } catch {}
           reject(new Error(`Timeout on ${cmd}`));
         }, timeoutMs);
         this.pending = { resolve, reject, timer };
-        this.t.write(cmd + '\r').catch(reject);
+        this.t.write(cmd + '\r').catch((e) => { clearTimeout(timer); this.pending = null; try { Elm327.tap?.(cmd, `WRITE ERROR ${e?.message ?? e}`, false); } catch {} reject(e); });
+      }).then((r) => {
+        try { Elm327.tap?.(cmd, r, false); } catch {}
+        return r;
       }).then((r) =>
         r
           .replace(/\r/g, '\n')

@@ -17,12 +17,14 @@ import { requireOptionalNativeModule } from 'expo';
 import { Directory, File, Paths } from 'expo-file-system';
 import { buildTripBundle, BundleEvent, BUNDLE_EXT, canonicalJson, TripBundle, uuidV4 } from '../../packages/telemetry-core/src/bundle';
 import { sha256 } from '../../packages/telemetry-core/src/sha256';
-import { getDebrief, getInsights, getSamples, getTripEvents, listHexCaptures, listMods, listTrips, rawDb, TripSummary } from '../db/trips';
+import { getDebrief, getInsights, getSamples, getTripDiagnosticsJson, getTripEvents, listHexCaptures, listMods, listTrips, rawDb, TripSummary } from '../db/trips';
 import { listService } from '../db/garage';
 import { buildProfile } from '../telemetry/baseline';
 import { customChannels } from '../telemetry/custom';
 import { DRIVE_DEFAULTS, DriveSyncSettings, setSettings, settings } from '../telemetry/settings';
 import { csvText } from '../db/export';
+import { blackBox, tripDiagnostics } from '../telemetry/blackBox';
+import { tripReportMarkdown } from '../../packages/telemetry-core/src/diagnostics';
 
 export type DriveNativeStatus = {
   connected: boolean; needsConsent: boolean; pending: number; state: string; attempts: number; unmeteredOnly: boolean;
@@ -96,6 +98,8 @@ export async function exportTripBundle(tripId: number, revision: number, include
   for (const b of summary.boostRetention ?? []) events.push({ t: b.t, kind: 'boostRecovery', label: `${b.from}→${b.to} boost back in ${b.ms} ms`, value: b.ms, to: b.to });
   events.sort((a, b) => a.t - b.t);
   const [deb, ins] = await Promise.all([getDebrief(tripId), getInsights(tripId)]);
+  // drive black box: only on trips that recorded one (older trips keep their checksum; Studio derives gaps itself)
+  const diagnostics = (await getTripDiagnosticsJson(tripId)) ? await tripDiagnostics(tripId, samples) : null;
   const mode22 = include.mode22Raw ? (await listHexCaptures(0)).filter((c) => c.frames.length && c.frames[0].t >= row.started_at - 6 * 3600_000 && c.frames[0].t <= (row.ended_at ?? row.started_at) + 600_000) : [];
   return buildTripBundle({
     tripUuid: await tripUuid(tripId), revision, exportedAt, app: { version: APP_VERSION, platform: 'android' },
@@ -103,7 +107,7 @@ export async function exportTripBundle(tripId: number, revision: number, include
     trip: { startedAt: row.started_at, endedAt: row.ended_at, mode: row.mode ?? summary.mode, source: summary.source ?? null, title: null, setupTags, notes: null },
     samples, summary: summary as unknown as Record<string, unknown>, events,
     ai: deb || ins ? { debrief: deb?.text ?? null, insights: ins?.insights ?? [], model: deb?.model ?? ins?.model ?? null } : null,
-    weather: row.weather_json ? JSON.parse(row.weather_json) : null, mode22, include,
+    weather: row.weather_json ? JSON.parse(row.weather_json) : null, mode22, include, diagnostics,
   });
 }
 
@@ -129,6 +133,14 @@ export async function queueTrip(tripId: number): Promise<'queued' | 'unchanged' 
     key: `trip:${b.tripUuid}`, localPath: pathOf(f.uri), name, folder: 'trips', mime: 'application/json', revision: rev, sha256: b.checksum.value,
     description: `ZLink trip ${b.tripUuid} revision ${rev}`, appProperties: { zlinkTrip: b.tripUuid, revision: String(rev), sha256: b.checksum.value, schema: String(b.schema) },
   }), c.unmeteredOnly);
+  // <trip>-report.md next to the bundle: trip header + "Diagnostics & Data Gaps", ready to paste into Claude / Gemini
+  const diag = b.diagnostics ?? (await tripDiagnostics(tripId));
+  if (diag) {
+    const s = b.summary as Partial<TripSummary>;
+    const md = tripReportMarkdown({ id: b.tripUuid.slice(0, 8), startedAt: b.trip.startedAt, endedAt: b.trip.endedAt, mode: b.trip.mode, source: b.trip.source, distanceKm: s.distanceKm ?? null, maxRpm: s.maxRpm ?? null, maxBoostKpa: s.maxBoost ?? null, maxOilC: s.maxOil ?? null, maxCoolantC: s.maxCoolant ?? null, pushScore: s.hardScore ?? null, appVersion: APP_VERSION }, diag);
+    const rf = writeFile(`${b.tripUuid}-report.md`, md);
+    native.enqueue(JSON.stringify({ key: `report:${b.tripUuid}`, localPath: pathOf(rf.uri), name: name.replace(BUNDLE_EXT, '-report.md'), folder: 'trips', mime: 'text/markdown', revision: rev, sha256: `report-${b.checksum.value}`, appProperties: { zlinkTrip: b.tripUuid, zlinkReport: '1' } }), c.unmeteredOnly);
+  }
   if (c.csv) {
     const csv = writeFile(`${b.tripUuid}.csv`, csvText(await getSamples(tripId)));
     native.enqueue(JSON.stringify({ key: `csv:${b.tripUuid}`, localPath: pathOf(csv.uri), name: name.replace(BUNDLE_EXT, '.csv'), folder: 'trips', mime: 'text/csv', revision: rev, sha256: `csv-${b.checksum.value}`, appProperties: { zlinkTrip: b.tripUuid } }), c.unmeteredOnly);
@@ -168,10 +180,17 @@ export async function queueDocs(): Promise<string[]> {
 /** Apply what the uploader finished since last time (marks trips/docs as up, with their Drive file ids). */
 export async function applyResults(): Promise<number> {
   if (!native) return 0;
-  let arr: { key: string; revision?: number; sha256?: string; fileId?: string; status: string; error?: string; at: number }[] = [];
+  let arr: { key: string; revision?: number; sha256?: string; fileId?: string; status: string; error?: string; stack?: string; attempt?: number; at: number }[] = [];
   try { arr = JSON.parse(native.drainResults() || '[]'); } catch {}
   const d = await rawDb();
   for (const r of arr) {
+    // drive black box: DriveSyncWorker retries and failures (they land in the trip being recorded, or the next one)
+    if (r.status !== 'uploaded') {
+      const what = r.key === '*' ? 'Drive sync' : `Drive upload ${r.key.replace(/:(.{8}).*/, ':$1')}`;
+      blackBox.event(r.status === 'retry' ? 'syncRetry' : 'syncError', `${what}: ${r.status}${r.attempt != null ? ` (attempt ${r.attempt})` : ''}${r.error ? `: ${r.error}` : ''}`, r.at || Date.now());
+      if (r.stack) blackBox.exception('DriveSyncWorker (Kotlin)', { name: 'DriveSyncWorker', message: r.error ?? r.status, stack: r.stack }, r.at || Date.now());
+      if (r.key === '*') continue;
+    }
     if (r.key.startsWith('trip:')) {
       const uuid = r.key.slice(5);
       if (r.status === 'uploaded') await d.runAsync(`UPDATE sync_manifest SET uploaded_rev = ?, uploaded_sha = ?, drive_file_id = ?, status = CASE WHEN sha256 = ? THEN 'synced' ELSE status END, error = NULL, uploaded_at = ? WHERE uuid = ?`, r.revision ?? 1, r.sha256 ?? null, r.fileId ?? null, r.sha256 ?? '', r.at, uuid);

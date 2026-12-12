@@ -247,6 +247,11 @@ const MIGRATIONS: string[] = [
   ALTER TABLE trips ADD COLUMN ai_chat TEXT;
   ALTER TABLE trips ADD COLUMN ai_chat_at INTEGER;
   `,
+  // v9: drive black box (OBD failures, raw adapter snapshots, link events, driver "mark issue" presses), as JSON.
+  // Channel health (rates, gaps, stalls, spikes) is not stored: it's recomputed from the samples when read.
+  `
+  ALTER TABLE trips ADD COLUMN diagnostics TEXT;
+  `,
 ];
 
 export type TripStartReason = 'manual_rec' | 'engine_start' | 'speed_threshold' | 'car_bt_connect' | 'watch_solo';
@@ -729,4 +734,13 @@ export async function saveHexCapture(cap: { header: string; did: number }, tripI
 export async function listHexCaptures(since = 0): Promise<import('../../packages/telemetry-core/src/mode22').HexCapture[]> {
   const rows = await (await db()).getAllAsync<{ json: string }>('SELECT json FROM hex_captures WHERE at >= ? ORDER BY at', since).catch(() => []);
   return rows.map((r) => JSON.parse(r.json));
+}
+
+/** Drive black box for one trip (the recorder part; see src/telemetry/blackBox.ts). */
+export async function setTripDiagnostics(tripId: number, json: string) {
+  await (await db()).runAsync('UPDATE trips SET diagnostics = ? WHERE id = ?', json, tripId);
+}
+export async function getTripDiagnosticsJson(tripId: number): Promise<string | null> {
+  const r = await (await db()).getFirstAsync<{ diagnostics: string | null }>('SELECT diagnostics FROM trips WHERE id = ?', tripId).catch(() => null);
+  return r?.diagnostics ?? null;
 }

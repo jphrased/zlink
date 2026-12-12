@@ -1,4 +1,4 @@
-import { Diagnostics, ReadinessTimeline } from './Diagnostics';
+import { Diagnostics, DriveBlackBox, ReadinessTimeline } from './Diagnostics';
 import { VerifySensors } from './VerifySensors';
 import { decodeHex, HexCandidate, HexSuggestion } from '../ai/raceEngineer';
 import { captureHex } from '../obd/hexCapture';
@@ -86,6 +86,8 @@ export function AllData() {
       )}
       <SectionTitle>FROM ZLINK STUDIO</SectionTitle>
       <StudioImport onAdd={(cs) => { const keys = new Set(cs.map((c) => c.key)); const next = [...channels.filter((x) => !keys.has(x.key)), ...cs]; saveCustomChannels(next); setChannels(next); }} />
+      <SectionTitle>DRIVE BLACK BOX</SectionTitle>
+      <DriveBlackBox />
       <SectionTitle>EMISSIONS READINESS</SectionTitle>
       <ReadinessTimeline />
     </ScrollView>

@@ -69,6 +69,11 @@ class PhoneLink(private val context: Context) {
         send("/zlink/bookmark_event", JSONObject().put("t", System.currentTimeMillis()))
     }
 
+    /** Drive black box: "something felt off". The phone stamps rpm / gear / boost and keeps the raw adapter log around it. */
+    fun markIssue() {
+        send("/zlink/mark_issue", JSONObject().put("t", System.currentTimeMillis()))
+    }
+
     fun sendHeartRate(bpm: Int) {
         send("/zlink/driver_biometrics", JSONObject().put("t", System.currentTimeMillis()).put("bpm", bpm))
     }

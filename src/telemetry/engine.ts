@@ -41,6 +41,9 @@ import { onCarBt, onSoloTrip, onWatchEvent, sendToWatch, sendWake, setPhoneTopol
 import * as Haptics from 'expo-haptics';
 import { buildDebriefInput, debriefTrip, spokenRecap } from '../ai/raceEngineer';
 import { dwellEvents } from '../ai/debriefMerger';
+import { blackBox, finishTripDiagnostics, flushTripDiagnostics } from './blackBox';
+import { onWatchDiag, onWatchMarkIssue } from '../wear/watchBridge';
+import { PIDS } from '../obd/pids';
 import * as Speech from 'expo-speech';
 
 export type Status = 'idle' | 'connecting' | 'live' | 'error';
@@ -114,6 +117,12 @@ const PEAK_KEYS = ['rpm', 'speed', 'boost', 'throttle', 'gTot', 'gLat', 'gLon', 
 function adapterLabel(e: { isStn: boolean; chip: string; batch: number }) {
   const chip = e.chip && !/^\?$/.test(e.chip) ? e.chip : e.isStn ? 'STN' : 'ELM327';
   return `${chip}${e.batch > 1 ? `, ${e.batch}-PID batching` : ''}`;
+}
+
+/** Drive black box: what this adapter + car can and can't do (standard PIDs ZLink knows that the car doesn't advertise). */
+function adapterDiag(e: Elm327, source: string) {
+  blackBox.setAdapter({ source, chip: e.chip, protocol: e.protocol, batch: e.batch, supported: e.supported.size,
+    notSupported: PIDS.filter((p) => !e.supported.has(p.pid)).map((p) => `01${p.pid.toString(16).toUpperCase().padStart(2, '0')} ${p.key}`) });
 }
 
 /** Compact connection/rate pill for the landscape cockpit: real adapter name + measured fast-channel rate. */
@@ -257,6 +266,8 @@ class TelemetryEngine {
         if (!pc.engineOn && volts != null) this.restingV = volts;
       }
       await this.readReadiness(this.elm).catch(() => null);
+      adapterDiag(this.elm, transport.name);
+      blackBox.event('obdConnect', `Connected: ${adapterLabel(this.elm)}, protocol ${this.elm.protocol}, ${supported.length} PIDs`);
       this.set({
         status: 'live', source: transport.name, supported, message: `Protocol ${this.elm.protocol}`,
         adapter: adapterLabel(this.elm),
@@ -276,6 +287,7 @@ class TelemetryEngine {
       this.running = true;
       this.loop();
     } catch (e: any) {
+      if (kind !== 'sim') { blackBox.event('obdError', `Connect failed: ${e?.message ?? e}`); blackBox.snapshot('connect failed', Date.now(), true); }
       await this.disconnect(false);
       this.set({ status: 'error', message: e?.message ?? String(e) });
     }
@@ -361,7 +373,9 @@ class TelemetryEngine {
           if (v != null) { this.values[ch.key] = v; this.mark({ [ch.key]: v }); }
         }
         failures = 0;
-      } catch {
+      } catch (e) {
+        // timeouts and adapter errors are already in the black box via the wire tap; anything else is a bug
+        if (!/^Timeout on /.test((e as Error)?.message ?? '')) blackBox.exception('OBD poll loop', e);
         // Two misses in a row usually means the Bluetooth link dropped (bumps, interference).
         // Reconnect in the background; the trip stays open and simply has a short gap.
         if (++failures >= 2 && this.kind !== 'sim') {
@@ -373,7 +387,7 @@ class TelemetryEngine {
       }
       cycles++;
       const now = Date.now();
-      if (now - cycleT0 > 2000) { this.set({ hz: (cycles * 1000) / (now - cycleT0) }, false); cycles = 0; cycleT0 = now; }
+      if (now - cycleT0 > 2000) { const hz = (cycles * 1000) / (now - cycleT0); blackBox.pollHz = Math.round(hz * 10) / 10; this.set({ hz }, false); cycles = 0; cycleT0 = now; }
       this.emit(now);
       if (this.sim) await new Promise((r) => setTimeout(r, 15));
     }
@@ -385,6 +399,7 @@ class TelemetryEngine {
     if (!kind || kind === 'sim' || kind === 'phone' || !prev) return false;
     this.set({ reconnecting: true, message: 'Reconnecting…' });
     const t0 = Date.now();
+    blackBox.snapshot('adapter dropout (two failed polls in a row)', t0, true);
     this.linkEvent(t0, 'obdDrop');
     await prev.close().catch(() => undefined);
     for (let i = 0; i < 25 && this.running; i++) {
@@ -396,7 +411,8 @@ class TelemetryEngine {
         this.set({ reconnecting: false, dropouts: this.state.dropouts + 1, message: `Protocol ${elm.protocol}` });
         this.linkEvent(Date.now(), 'obdBack', Date.now() - t0);
         return true;
-      } catch {
+      } catch (e) {
+        if (i === 0 || i % 5 === 4) blackBox.event('obdError', `Reconnect attempt ${i + 1} failed: ${(e as Error)?.message ?? e}`);
         await new Promise((r) => setTimeout(r, Math.min(3000, 150 * 2 ** i)));
       }
     }
@@ -406,12 +422,18 @@ class TelemetryEngine {
   }
 
   /** Adapter link changes, stored with the trip so replay can mark them (obdDrop / obdBack / obdLost / obdConnect). */
-  private linkEvent(t: number, kind: string, ms: number | null = null) {
+  private linkEvent(t: number, kind: 'obdDrop' | 'obdBack' | 'obdLost' | 'obdConnect', ms: number | null = null) {
+    const text = { obdDrop: 'Adapter stopped answering: reconnecting', obdBack: 'Adapter back (fast resume)', obdLost: 'Adapter lost: gave up reconnecting', obdConnect: 'Adapter connected mid-trip (phone-only → OBD-II)' }[kind];
+    blackBox.event(kind, text, t, ms);
     const id = this.state.tripId;
     if (id != null) addWatchEvent(id, t, kind, ms).catch(() => undefined);
   }
 
+  /** One live sample. A bug here must not freeze the gauges: it's logged to the black box and the loop goes on. */
   private emit(t: number) {
+    try { this.emitSample(t); } catch (e) { blackBox.exception('telemetry engine (sample)', e); }
+  }
+  private emitSample(t: number) {
     const v = this.sim ? Object.assign(this.values, this.sim.extras()) : this.values;
     const speed = v.speed ?? 0, rpm = v.rpm ?? 0;
     const throttle = v.pedal ?? v.throttle ?? 0;
@@ -471,7 +493,7 @@ class TelemetryEngine {
     }, t);
     this.feedWatch(s, v, coach.target, knock, slip, set);
     const slowTick = Math.floor(t / 1000) !== Math.floor((this.lastSlowTick ?? 0) / 1000);
-    if (slowTick) this.lastSlowTick = t;
+    if (slowTick) { this.lastSlowTick = t; this.watchHealth(t, set.watch); }
     const cd = this.cool.feed({ t, kph: speed, rpm, boostKpa: boost, oilC: v.oil ?? null });
     if (cd.started) this.callout(`Turbo cool-down. Idle about ${cd.totalSec} seconds before switching off.`);
 
@@ -525,6 +547,7 @@ class TelemetryEngine {
       const batch = this.buffer;
       this.buffer = [];
       appendSamples(this.state.tripId, batch).catch(() => undefined);
+      if (s.t - this.lastDiagFlush > 30000 && this.state.tripStartedAt != null) { this.lastDiagFlush = s.t; flushTripDiagnostics(this.state.tripId, this.state.tripStartedAt); }
     }
     if (phoneOnly) {
       // no engine data: parked 5 minutes ends the trip (car Bluetooth disconnect ends it sooner)
@@ -537,9 +560,11 @@ class TelemetryEngine {
     if (this.zeroRpmSince && s.t - this.zeroRpmSince > 15000) await this.stopTrip(false, 'engine_off');
   }
 
+  private lastDiagFlush = 0;
   async startTrip(reason: TripStartReason = 'manual_rec') {
     if (this.state.recording) return;
     const t = Date.now();
+    this.lastDiagFlush = t;
     this.manualStop = false;
     this.set({ recording: true, tripStartedAt: t });
     this.tripKind = this.kind === 'sim' ? 'sim' : this.kind === 'phone' ? 'phone' : 'obd';
@@ -558,6 +583,7 @@ class TelemetryEngine {
   /** manual = user pressed stop: no auto-restart until reconnect */
   async stopTrip(manual = false, reason?: TripEndReason) {
     const id = this.state.tripId;
+    const startedAt = this.state.tripStartedAt;
     this.set({ recording: false, tripId: null, tripStartedAt: null });
     if (manual) this.manualStop = true;
     if (id == null) return;
@@ -570,7 +596,9 @@ class TelemetryEngine {
     saveHabits([...this.coach.habits.cells.values()], this.coach.habits.trips).catch(() => undefined);
     const restingV = this.restingV;
     this.restingV = null; // one resting reading per connect: it belongs to the first trip
-    const summary = await finishTrip(id, Date.now(), settings().driveMode, this.tripKind, { restingV }).catch(() => null);
+    const endedAt = Date.now();
+    const summary = await finishTrip(id, endedAt, settings().driveMode, this.tripKind, { restingV }).catch(() => null);
+    await finishTripDiagnostics(id, startedAt ?? endedAt, endedAt); // before the Drive upload below picks it up
     this.zeroRpmSince = null;
     if (summary && !summary.short) {
       const order = ['0-60 mph', '0-100 km/h', '1/4 mile', '1/8 mile', '60 ft', '30-70 mph', '40-80 mph'];
@@ -602,6 +630,14 @@ class TelemetryEngine {
     const sl = this.sl.feed({ t: s.t, rpm: s.rpm, gear: s.gear, throttle: s.throttle, kph: s.speed, target, ageMs: rpmAge });
     if (this.sim) this.sim.shiftRpm = target != null && target >= 5000 ? target : 6600; // demo drives shift on the light (one in three late)
     this.set({ shiftLight: { ...sl, target }, ...(sl.log ? { lastShiftLight: sl.log } : {}) }, sl.event != null);
+    // Drive black box: a shift the light should have called but didn't (car reached the target rpm, no cue),
+    // or a cue fired while the watch was enabled but unreachable
+    if (sl.log && target != null && sl.log.cueAt == null && sl.log.peakRpm >= sl.log.target - 150 && this.kind !== 'sim') {
+      blackBox.event('shiftCueMissed', `${sl.log.from}→${sl.log.to} at ${sl.log.peakRpm} rpm: no SHIFT cue (target ${sl.log.target}; rpm reading ${rpmAge != null ? `${Math.round(rpmAge)} ms old` : 'age unknown'}, loop ${this.state.hz.toFixed(1)} Hz)`, s.t);
+    }
+    if (sl.event === 'shift' && set.watch && this.watchUp === false && mode !== 'stealth') {
+      blackBox.event('shiftCueMissed', `SHIFT cue at ${Math.round(s.rpm)} rpm not delivered: watch link down`, s.t);
+    }
     if (sl.log && this.state.tripId != null) {
       // logged into the trip: quality + cue→lock time (boost recovery for the same shift comes from the samples at trip end)
       addWatchEvent(this.state.tripId, sl.log.t, `sl:${sl.log.quality}:${sl.log.from}${sl.log.to}`, sl.log.cueToLockMs, sl.log.overRev ? 1 : 0).catch(() => undefined);
@@ -636,6 +672,40 @@ class TelemetryEngine {
     addBookmark(id, t).catch(() => undefined);
     if (settings().haptics) Haptics.selectionAsync().catch(() => undefined);
     this.callout('Bookmark saved');
+  }
+
+  /**
+   * "Mark issue" (cockpit button, watch button / triple-press Back): drops a timestamped black-box mark with
+   * rpm, gear, boost, speed and throttle at that moment plus a copy of the raw adapter log. Works without a trip
+   * too (it lands in the next trip's log).
+   */
+  markIssue(source: 'cockpit' | 'watch' | 'phone', t = Date.now()) {
+    const s = this.state.sample;
+    const fresh = s && Math.abs(t - s.t) < 3000;
+    blackBox.mark({
+      t, source, rpm: fresh && this.kind !== 'phone' ? s!.rpm : null, gear: fresh ? s!.gear : null,
+      boostKpa: fresh && s!.v.map != null ? Math.round(s!.boost * 10) / 10 : null, speedKmh: fresh ? Math.round(s!.speed) : null,
+      throttle: fresh && this.kind !== 'phone' ? Math.round(s!.throttle) : null, hz: this.state.status === 'live' && this.kind !== 'phone' ? Math.round(this.state.hz * 10) / 10 : null,
+    });
+    const id = this.state.tripId;
+    if (id != null) {
+      addWatchEvent(id, t, 'diagMark').catch(() => undefined); // shows on the replay timeline
+      if (this.state.tripStartedAt != null) flushTripDiagnostics(id, this.state.tripStartedAt);
+    }
+    if (settings().haptics) Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning).catch(() => undefined);
+    this.callout('Issue marked');
+  }
+
+  /** Watch link watchdog (once a second): the watch app handshakes every 10 s, so 25 s of silence is a drop. */
+  watchUp: boolean | null = null;
+  private watchDownAt = 0;
+  private watchHealth(now: number, enabled: boolean) {
+    if (!enabled || this.kind === 'sim') { this.watchUp = null; return; }
+    const h = watchLastHeard();
+    const up = h != null && now - h < 25_000;
+    if (this.watchUp === true && !up) { this.watchDownAt = h ?? now; blackBox.event('watchDrop', `Galaxy Watch went quiet (no handshake for ${Math.round((now - (h ?? now)) / 1000)} s: ZLinkWearModule / PhoneLink)`, now); }
+    if (this.watchUp === false && up && this.watchDownAt) blackBox.event('watchBack', 'Galaxy Watch link back', now, now - this.watchDownAt);
+    this.watchUp = up;
   }
 
   /** Spoken callouts over car Bluetooth / speaker: always, or only while no watch is linked. */
@@ -765,6 +835,7 @@ class TelemetryEngine {
       await elm.init();
       if (!elm.supportedDefs().length) throw new Error('no PIDs');
     } catch (e: any) {
+      blackBox.event('obdError', `Adapter not reachable from a phone-only session: ${e?.message ?? e}`);
       this.set({ message: `Adapter not reachable, staying phone-only (${e?.message ?? e})` });
       return false;
     }
@@ -775,6 +846,7 @@ class TelemetryEngine {
     this.elm = elm;
     setSettings({ lastAdapter: kind });
     const supported = elm.supportedDefs();
+    adapterDiag(elm, transport.name);
     this.linkEvent(Date.now(), 'obdConnect');
     this.tripKind = 'obd';
     this.set({ status: 'live', source: transport.name, supported, phone: null, message: `Protocol ${elm.protocol}`, adapter: adapterLabel(elm) });
@@ -847,6 +919,27 @@ export const engine = new TelemetryEngine();
 // Watch hub: always listening; opening the watch app turns the watch link on by itself.
 initWatchHub();
 onWatchBookmark((t) => engine.bookmark(t));
+// Drive black box: watch MARK ISSUE, watch link failures, adapter wire tap, uncaught JS errors
+onWatchMarkIssue((t) => engine.markIssue('watch', t));
+onWatchDiag((kind, detail, stack) => {
+  blackBox.event(kind, detail);
+  if (stack) blackBox.exception('Galaxy Watch link (ZLinkWearModule)', { name: 'WearableException', message: detail, stack });
+});
+Elm327.tap = (cmd, reply, timedOut) => blackBox.command(cmd, reply, timedOut);
+{
+  const EU = (globalThis as any).ErrorUtils as { getGlobalHandler?: () => (e: unknown, fatal?: boolean) => void; setGlobalHandler?: (f: (e: unknown, fatal?: boolean) => void) => void } | undefined;
+  if (EU?.getGlobalHandler && EU.setGlobalHandler) {
+    const prev = EU.getGlobalHandler();
+    EU.setGlobalHandler((e, fatal) => {
+      try {
+        blackBox.exception(fatal ? 'uncaught JS error (app crash)' : 'uncaught JS error', e, Date.now(), !!fatal);
+        const id = engine.state.tripId, st = engine.state.tripStartedAt;
+        if (id != null && st != null) flushTripDiagnostics(id, st);
+      } catch {}
+      prev?.(e, fatal);
+    });
+  }
+}
 onWatchMessage(() => { if (!settings().watch && settings().linkMode === 'auto') setSettings({ watch: true }); });
 // wrist kinematics and launch timer from the watch
 onWatchEvent((path, m) => {

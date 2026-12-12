@@ -17,6 +17,7 @@ class MainActivity : ComponentActivity() {
     private val vm: ZLinkWatchViewModel by viewModels()
     private val main = Handler(Looper.getMainLooper())
     private var pendingBack: Runnable? = null
+    private var backPresses = 0
 
     private val askPerms = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { res ->
         if (res[Manifest.permission.BODY_SENSORS] == true) vm.startHeartRate()
@@ -67,6 +68,7 @@ class MainActivity : ComponentActivity() {
     /**
      * Hands-free bookmark while driving:
      *  - double-press Back (single press still goes back, ~0.4 s later)
+     *  - triple-press Back: MARK ISSUE (drive black box mark with rpm / gear / boost on the phone)
      *  - any programmable stem button, on watches that hand them to apps
      */
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
@@ -78,15 +80,20 @@ class MainActivity : ComponentActivity() {
         val st = vm.ui.value
         if (code == KeyEvent.KEYCODE_BACK && (st.unlocked || st.topology == Topology.WATCH_STANDALONE || st.topology == Topology.WATCH_DIRECT_OBD)) {
             if (event.action == KeyEvent.ACTION_UP) {
-                val p = pendingBack
-                if (p != null) {
-                    main.removeCallbacks(p); pendingBack = null
-                    vm.bookmark()
-                } else {
-                    val r = Runnable { pendingBack = null; onBackPressedDispatcher.onBackPressed() }
-                    pendingBack = r
-                    main.postDelayed(r, 400)
+                // presses less than 0.4 s apart are counted: 1 = back, 2 = bookmark, 3 = mark issue (drive black box)
+                backPresses++
+                pendingBack?.let { main.removeCallbacks(it) }
+                val n = backPresses
+                val r = Runnable {
+                    pendingBack = null; backPresses = 0
+                    when {
+                        n >= 3 -> vm.markIssue()
+                        n == 2 -> vm.bookmark()
+                        else -> onBackPressedDispatcher.onBackPressed()
+                    }
                 }
+                pendingBack = r
+                main.postDelayed(r, 400)
             }
             return true
         }

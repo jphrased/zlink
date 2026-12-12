@@ -1,6 +1,11 @@
 import React, { useEffect, useState } from 'react';
 import { StyleSheet, Text, TextInput, View } from 'react-native';
-import { DtcCase, listDtcCases, setDtcNote } from '../db/trips';
+import * as Clipboard from 'expo-clipboard';
+import { DtcCase, listDtcCases, listTrips, setDtcNote, TripSummary } from '../db/trips';
+import { DiagnosticsLog, diagCounts, diagTimeline } from '../../packages/telemetry-core/src/diagnostics';
+import { blackBox, tripDiagnostics, tripReport } from '../telemetry/blackBox';
+import { APP_VERSION } from '../sync/driveSync';
+import { Chips } from '../ui/components';
 import { listReadiness, noteReadiness, ReadinessRow } from '../db/garage';
 import { MONITOR_LABEL, readinessChanges, readyForInspection } from '../obd/readiness';
 import { engine } from '../telemetry/engine';
@@ -62,6 +67,68 @@ function NoteBox({ code, initial }: { code: string; initial: string }) {
   return (
     <TextInput value={v} onChangeText={setV} onEndEditing={() => setDtcNote(code, v).catch(() => undefined)} multiline
       placeholder="What I checked / replaced…" placeholderTextColor={C.faint} style={a.note} />
+  );
+}
+
+const SEV_COLOR = { info: '#6B7280', warn: '#F5B800', bad: '#FF2A3C' } as const;
+
+/**
+ * Drive black box (Data tab): for each recent trip, the diagnostic timeline (OBD failures, adapter / watch drops,
+ * missed shift cues, sync retries, app errors, driver marks) and data gaps, plus one tap to copy the whole
+ * report (trip header + "Diagnostics & Data Gaps", no GPS) for Claude or Gemini.
+ */
+export function DriveBlackBox() {
+  const a = useS();
+  const st = useEngine();
+  const [trips, setTrips] = useState<TripSummary[]>([]);
+  const [sel, setSel] = useState<string>('');
+  const [d, setD] = useState<DiagnosticsLog | null>(null);
+  const [msg, setMsg] = useState<string | null>(null);
+  const [all, setAll] = useState(false);
+  useEffect(() => { listTrips(true).then((t) => { const r = t.slice(0, 6); setTrips(r); if (r[0] && !sel) setSel(String(r[0].id)); }).catch(() => undefined); }, [st.tripId]);
+  useEffect(() => { setD(null); setMsg(null); setAll(false); if (sel) tripDiagnostics(Number(sel)).then(setD).catch(() => setD(null)); }, [sel]);
+  const copy = async () => {
+    const md = await tripReport(Number(sel), APP_VERSION).catch(() => null);
+    if (!md) { setMsg('Nothing to copy for this trip.'); return; }
+    await Clipboard.setStringAsync(md);
+    setMsg(`Copied (${Math.round(md.length / 1024)} KB). Paste it into Claude or Gemini. No location data is included.`);
+  };
+  const c = d ? diagCounts(d) : null;
+  const rows = d ? diagTimeline(d) : [];
+  const shown = all ? rows : rows.slice(0, 25);
+  const live = st.recording ? blackBox.slice(st.tripStartedAt ?? Date.now(), null) : null;
+  return (
+    <View style={a.card}>
+      {live && <Text style={a.now}><Text style={a.nowK}>RECORDING  </Text>{live.events.length} event{live.events.length === 1 ? '' : 's'} · {live.marks.length} mark{live.marks.length === 1 ? '' : 's'} so far this trip</Text>}
+      {!trips.length ? <Text style={a.hint}>Every trip gets a silent black box: OBD command failures, adapter and watch dropouts, missed shift cues, Drive sync retries, app errors and your MARK ISSUE presses. It shows up here after your first trip.</Text> : (
+        <Chips value={sel} onChange={setSel} options={trips.map((t) => ({ key: String(t.id), label: `${new Date(t.startedAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })} ${new Date(t.startedAt).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}` }))} />
+      )}
+      {c && (
+        <>
+          <Text style={[a.now, { marginTop: 10 }]}>
+            <Text style={a.nowK}>THIS TRIP  </Text>{c.marks} mark{c.marks === 1 ? '' : 's'} · {c.cmdFails} OBD failure{c.cmdFails === 1 ? '' : 's'} · {c.drops} dropout{c.drops === 1 ? '' : 's'} · {c.gaps} gap{c.gaps === 1 ? '' : 's'} · {c.stalls} stall{c.stalls === 1 ? '' : 's'} · {c.spikes} spike{c.spikes === 1 ? '' : 's'}{c.watchDrops ? ` · ${c.watchDrops} watch drop${c.watchDrops === 1 ? '' : 's'}` : ''}{c.cueMissed ? ` · ${c.cueMissed} missed cue${c.cueMissed === 1 ? '' : 's'}` : ''}{c.exceptions ? ` · ${c.exceptions} app error${c.exceptions === 1 ? '' : 's'}` : ''}
+          </Text>
+          {!d!.adapter && !d!.events.length && <Text style={a.hint}>This trip was recorded before the black box existed (or without an adapter): only data gaps, stalls and spikes from the samples are shown.</Text>}
+          {c.frozen.length > 0 && <Text style={[a.meta, { color: SEV_COLOR.bad }]}>Frozen all trip: {c.frozen.join(', ')}</Text>}
+          <Text style={a.section}>TIMELINE</Text>
+          {!rows.length && <Text style={a.hint}>Clean drive: nothing went wrong that ZLink could see.</Text>}
+          {shown.map((r, i) => (
+            <Text key={i} style={a.meta}><Text style={{ fontFamily: F.mono, color: C.text }}>{r.at}  </Text><Text style={{ color: SEV_COLOR[r.severity] }}>{r.kind === 'mark' ? 'MARK' : r.kind}</Text>  {r.kind === 'mark' ? r.text.replace(/^MARK \(\w+\): /, '') : r.text}</Text>
+          ))}
+          {rows.length > shown.length && <Button small kind="ghost" title={`SHOW ALL ${rows.length}`} onPress={() => setAll(true)} style={{ marginTop: 6, alignSelf: 'flex-start' }} />}
+          {d!.channels.some((x) => x.readings > 0) && (
+            <>
+              <Text style={a.section}>POLLING RATE PER CHANNEL</Text>
+              <Text style={a.meta}>{[...d!.channels].filter((x) => x.readings > 0).sort((p, q) => (q.hz ?? 0) - (p.hz ?? 0)).slice(0, 12).map((x) => `${x.label} ${x.hz ?? '--'} Hz${x.longestGapS ? ` (gap ${x.longestGapS} s)` : ''}`).join('  ·  ')}</Text>
+            </>
+          )}
+          {d!.unsupported.length > 0 && <Text style={a.meta}>Unsupported / never answered: {d!.unsupported.slice(0, 12).join(', ')}{d!.unsupported.length > 12 ? ` +${d!.unsupported.length - 12}` : ''}</Text>}
+          <Button small title="COPY DIAGNOSTIC REPORT" onPress={copy} style={{ marginTop: 12, alignSelf: 'flex-start' }} />
+          {msg && <Text style={a.hint}>{msg}</Text>}
+        </>
+      )}
+      <Text style={a.hint}>While driving: tap MARK ISSUE in the cockpit, or on the watch (button or triple-press Back). It saves the time, RPM, gear and boost plus the raw adapter log around that moment.</Text>
+    </View>
   );
 }
 

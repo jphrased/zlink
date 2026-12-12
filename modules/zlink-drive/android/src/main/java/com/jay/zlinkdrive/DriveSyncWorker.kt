@@ -60,7 +60,7 @@ class DriveSyncWorker(ctx: Context, params: WorkerParameters) : Worker(ctx, para
         if (e.code in 400..499 && e.code != 403 && e.code != 408 && e.code != 429) {
           // permanent for this job (bad metadata, deleted parent…): report it, drop the session, keep the job for the next revision
           job.remove("session"); DriveStore.update(c, job)
-          DriveStore.addResult(c, JSONObject().put("key", job.getString("key")).put("revision", job.optInt("revision")).put("status", "error").put("error", e.message))
+          DriveStore.addResult(c, JSONObject().put("key", job.getString("key")).put("revision", job.optInt("revision")).put("status", "error").put("error", e.message).put("stack", e.stackTraceToString().take(1500)))
           continue
         }
         return retryOrFail(e)
@@ -71,7 +71,11 @@ class DriveSyncWorker(ctx: Context, params: WorkerParameters) : Worker(ctx, para
 
   private fun retryOrFail(e: Exception): Result {
     DriveStore.prefs(applicationContext).edit().putString("lastError", e.message ?: e.toString()).apply()
-    return if (runAttemptCount < 12) Result.retry() else Result.failure()
+    val retry = runAttemptCount < 12
+    // drive black box (src/sync/driveSync.ts applyResults): every retry / give-up, with the Kotlin stack
+    DriveStore.addResult(applicationContext, JSONObject().put("key", "*").put("status", if (retry) "retry" else "failed")
+      .put("attempt", runAttemptCount + 1).put("error", e.message ?: e.toString()).put("stack", e.stackTraceToString().take(1500)))
+    return if (retry) Result.retry() else Result.failure()
   }
 
   private fun uploadOne(c: Context, api: DriveApi, job: JSONObject, folders: HashMap<String, String>) {

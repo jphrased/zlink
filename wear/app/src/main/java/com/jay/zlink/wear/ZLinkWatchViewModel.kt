@@ -136,6 +136,17 @@ class ZLinkWatchViewModel(app: Application) : AndroidViewModel(app) {
         HapticEngine.play(getApplication(), "bookmark")
     }
 
+    /**
+     * MARK ISSUE (button or triple-press Back). Linked: the phone logs it into the drive black box with rpm /
+     * gear / boost. Solo (no phone to read the car): it becomes a bookmark in the watch trip instead.
+     */
+    fun markIssue() {
+        if (WearBackgroundSessionService.solo && !_ui.value.unlocked) WearBackgroundSessionService.bookmark(getApplication())
+        else link.markIssue()
+        HapticEngine.play(getApplication(), "bookmark")
+        viewModelScope.launch { delay(250); HapticEngine.play(getApplication(), "bookmark") } // double tick: tells it apart from a bookmark
+    }
+
     /** Launch timer (Track mode, stopped). Linked: the phone runs it. Solo: the watch does. */
     fun armLaunch() {
         if (WearBackgroundSessionService.solo && !_ui.value.unlocked) WearBackgroundSessionService.launch(getApplication())

@@ -160,6 +160,7 @@ private fun ShiftScreen(s: WatchUi, vm: ZLinkWatchViewModel, openThermal: () -> 
                         Text("${speedText(f)}   ♥ ${s.heartRate ?: "--"}", color = Dim, fontSize = 10.sp, fontFamily = Mono)
                     }
                 }
+                item { BigButton("MARK ISSUE", "logs rpm · gear · boost · or triple-press Back", Red) { vm.markIssue() } }
                 if (showLaunch(s, f.kph)) item { LaunchCard(s, vm) }
                 items(SHIFT_MODES.size) { i -> val (id, label) = SHIFT_MODES[i]; ModeCard(label, id == s.shiftMode) { vm.selectMode(id) } }
                 item { BigButton("THERMAL & BOOST", "oil · coolant · IAT · boost", Cyan, openThermal) }
