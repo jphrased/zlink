@@ -179,7 +179,9 @@ def ask_gemini(key, prompt):
     body = {
         "systemInstruction": {"parts": [{"text": SYSTEM_PROMPT}]},
         "contents": [{"role": "user", "parts": [{"text": prompt}]}],
-        "generationConfig": {"temperature": 0.2, "maxOutputTokens": 8192},
+        # Flash models think before answering and that thinking counts toward maxOutputTokens,
+        # so the cap is generous; 8192 cut reviews off mid-sentence.
+        "generationConfig": {"temperature": 0.2, "maxOutputTokens": 32768},
     }
     errors = []
     for model in models:
@@ -203,6 +205,8 @@ def ask_gemini(key, prompt):
             parts = ((cands[0].get("content") or {}).get("parts") or []) if cands else []
             text = "".join(p.get("text", "") for p in parts if not p.get("thought")).strip()
             if text:
+                if cands[0].get("finishReason") == "MAX_TOKENS":
+                    text += "\n\n_(Review cut off: Gemini hit its output limit.)_"
                 return text, model
             reason = cands[0].get("finishReason") if cands else (res or {}).get("promptFeedback")
             errors.append(f"{model}: empty reply ({reason})")
