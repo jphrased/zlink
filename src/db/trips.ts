@@ -241,6 +241,12 @@ const MIGRATIONS: string[] = [
   CREATE TABLE IF NOT EXISTS sync_docs (name TEXT PRIMARY KEY, sha256 TEXT, uploaded_sha TEXT, drive_file_id TEXT, queued_at INTEGER, uploaded_at INTEGER);
   CREATE TABLE IF NOT EXISTS hex_captures (id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL, trip_id INTEGER, header TEXT, did INTEGER, json TEXT NOT NULL);
   `,
+  // v8: a reply pasted back from the owner's own Claude / Gemini app ("Paste Debrief"). Kept apart from the
+  // in-app debrief so regenerating one never overwrites the other.
+  `
+  ALTER TABLE trips ADD COLUMN ai_chat TEXT;
+  ALTER TABLE trips ADD COLUMN ai_chat_at INTEGER;
+  `,
 ];
 
 export type TripStartReason = 'manual_rec' | 'engine_start' | 'speed_threshold' | 'car_bt_connect' | 'watch_solo';
@@ -444,6 +450,15 @@ export async function getDebrief(tripId: number): Promise<{ text: string; model:
 }
 export async function setDebrief(tripId: number, text: string, model: string) {
   await (await db()).runAsync('UPDATE trips SET ai_debrief = ?, ai_model = ? WHERE id = ?', text, model, tripId);
+}
+/** Reply pasted back from the owner's AI app. null clears it. */
+export async function getPastedDebrief(tripId: number): Promise<{ text: string; at: number } | null> {
+  const r = await (await db()).getFirstAsync<{ ai_chat: string | null; ai_chat_at: number | null }>('SELECT ai_chat, ai_chat_at FROM trips WHERE id = ?', tripId);
+  return r?.ai_chat ? { text: r.ai_chat, at: r.ai_chat_at ?? 0 } : null;
+}
+export async function setPastedDebrief(tripId: number, text: string | null, at = Date.now()) {
+  const t = text?.trim() || null;
+  await (await db()).runAsync('UPDATE trips SET ai_chat = ?, ai_chat_at = ? WHERE id = ?', t, t ? at : null, tripId);
 }
 export async function addMod(m: Omit<ModEntry, 'id'>) {
   const r = await (await db()).runAsync('INSERT INTO mods_log (at, kind, title, octane, notes, aki, ethanol_pct) VALUES (?,?,?,?,?,?,?)', m.at, m.kind, m.title, m.octane ?? null, m.notes ?? null, m.aki ?? null, m.ethanol_pct ?? null);

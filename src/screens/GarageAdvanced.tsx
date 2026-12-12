@@ -4,6 +4,7 @@ import { Button, Chips, SectionTitle } from '../ui/components';
 import { C, F, themed } from '../ui/theme';
 import { setSettings, useSettings } from '../telemetry/settings';
 import { getApiKey, setApiKey } from '../ai/claude';
+import { getGeminiKey, looksLikeGeminiKey, setGeminiKey } from '../ai/gemini';
 import { addMod, deleteMod, listMods, listTrips, loadHabits, ModEntry } from '../db/trips';
 import { BaselineProfile, buildProfile } from '../telemetry/baseline';
 import { SetupAB } from './SetupAB';
@@ -181,30 +182,57 @@ function CarSection() {
   );
 }
 
-/** Garage → AI: engine choice + the owner's API key (kept in Android's encrypted storage). */
+/** Garage → AI Race Engineer: engine, cloud provider (free Gemini key or paid Claude key), keys in Android's encrypted storage. */
 export function AiSection() {
   const set = useSettings();
   const g = useS();
-  const [hasKey, setHasKey] = useState(false);
+  const prov = set.aiProvider ?? 'gemini';
+  const [hasKey, setHasKey] = useState({ gemini: false, claude: false });
   const [draft, setDraft] = useState('');
-  useEffect(() => { getApiKey().then((k) => setHasKey(!!k)); }, []);
+  useEffect(() => {
+    Promise.all([getGeminiKey(), getApiKey()]).then(([gk, ck]) => setHasKey({ gemini: !!gk, claude: !!ck }));
+  }, []);
+  useEffect(() => setDraft(''), [prov]);
+  const save = async () => {
+    const k = draft.trim();
+    if (!k) return;
+    const store = async () => {
+      if (prov === 'gemini') await setGeminiKey(k); else await setApiKey(k);
+      setDraft(''); setHasKey((h) => ({ ...h, [prov]: true }));
+    };
+    if (prov === 'gemini' && !looksLikeGeminiKey(k)) {
+      Alert.alert('That does not look like an AI Studio key', 'Gemini keys from aistudio.google.com start with "AIza". Save it anyway?', [
+        { text: 'Cancel', style: 'cancel' }, { text: 'Save', onPress: store },
+      ]);
+    } else await store();
+  };
+  const remove = async () => {
+    if (prov === 'gemini') await setGeminiKey(null); else await setApiKey(null);
+    setHasKey((h) => ({ ...h, [prov]: false }));
+  };
   return (
     <>
       <SectionTitle>AI RACE ENGINEER</SectionTitle>
       <View style={g.card}>
-        <Chips value={set.ai} options={[{ key: 'cloud', label: 'Claude (your key)' }, { key: 'rules', label: 'On-device only' }, { key: 'off', label: 'Off' }]} onChange={(x) => setSettings({ ai: x })} />
+        <Chips value={set.ai} options={[{ key: 'cloud', label: 'Cloud AI (your key)' }, { key: 'rules', label: 'On-device only' }, { key: 'off', label: 'Off' }]} onChange={(x) => setSettings({ ai: x })} />
         {set.ai === 'cloud' && (
           <>
-            <Text style={[g.label, { marginTop: 12 }]}>Anthropic API key {hasKey ? '· saved' : '· not set'}</Text>
-            {!hasKey ? (
+            <Text style={[g.label, { marginTop: 12 }]}>PROVIDER</Text>
+            <Chips value={prov} options={[{ key: 'gemini', label: 'Google Gemini (Free AI Studio Key)' }, { key: 'claude', label: 'Anthropic Claude' }]} onChange={(x) => setSettings({ aiProvider: x })} />
+            <Text style={[g.label, { marginTop: 12 }]}>{prov === 'gemini' ? 'Gemini API key' : 'Anthropic API key'} {hasKey[prov] ? '· saved' : '· not set'}</Text>
+            {!hasKey[prov] ? (
               <View style={{ flexDirection: 'row', gap: 8, marginTop: 6 }}>
-                <TextInput value={draft} onChangeText={setDraft} placeholder="sk-ant-…" placeholderTextColor={C.faint} secureTextEntry autoCapitalize="none" autoCorrect={false} style={g.input} />
-                <Button small title="SAVE" onPress={async () => { if (draft.trim()) { await setApiKey(draft); setDraft(''); setHasKey(true); } }} />
+                <TextInput value={draft} onChangeText={setDraft} placeholder={prov === 'gemini' ? 'AIza…' : 'sk-ant-…'} placeholderTextColor={C.faint} secureTextEntry autoCapitalize="none" autoCorrect={false} style={g.input} />
+                <Button small title="SAVE" onPress={save} />
               </View>
             ) : (
-              <Button small kind="ghost" title="REMOVE KEY" onPress={async () => { await setApiKey(null); setHasKey(false); }} style={{ marginTop: 6 }} />
+              <Button small kind="ghost" title="REMOVE KEY" onPress={remove} style={{ marginTop: 6 }} />
             )}
-            <Text style={g.hint}>Create a key at console.anthropic.com. Usage is billed to your Anthropic account: a debrief costs about 1–2 cents. ZLink sends trip statistics only, never your GPS route. Without a key or signal, the on-device debrief is used.</Text>
+            <Text style={g.hint}>{prov === 'gemini'
+              ? 'Free: sign in at aistudio.google.com, tap "Get API key", create a key and paste it here. The free tier has daily limits (plenty for post-drive debriefs) and costs $0 without billing turned on. Google may use free-tier requests to improve its products, which is why ZLink only ever sends trip statistics.'
+              : 'Create a key at console.anthropic.com. Usage is billed to your Anthropic account: a debrief costs about 1–2 cents. A Claude.ai subscription cannot be used here; for that, use Send to AI App on a trip.'}
+              {' '}ZLink never sends your GPS route. Without a key or signal, the on-device debrief is used.</Text>
+            {prov === 'gemini' && <Text style={g.hint}>Ask Your Z (questions over all your drives) still needs Claude.</Text>}
           </>
         )}
       </View>

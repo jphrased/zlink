@@ -8,12 +8,14 @@
  *     ask the model to name the signals and pick feature slots.
  *  5. Short spoken recap text for the voice engineer.
  *
- * Every feature works on-device first (rules / statistics). The cloud model (Claude, with the
- * owner's own key) is used only when Settings.ai === 'cloud' and a key is present, and only
- * trip statistics are sent: no GPS route, no coordinates.
+ * Every feature works on-device first (rules / statistics). The cloud model (Gemini with a free
+ * AI Studio key, or Claude with an Anthropic key, see llm.ts) is used only when Settings.ai === 'cloud'
+ * and the chosen provider has a key, and only trip statistics are sent: no GPS route, no coordinates.
+ * "Ask Your Z" (tool calling) needs Claude for now.
  */
 import type Anthropic from '@anthropic-ai/sdk';
-import { askWithTools, complete, completeJson, hasApiKey, MODEL, ToolImpl } from './claude';
+import { askWithTools, hasApiKey, ToolImpl } from './claude';
+import { cloudReady, llmComplete, llmCompleteJson, provider } from './llm';
 import { EngineerInsight, getDebrief, getInsights, listDynoRuns, listMods, ModEntry, Moment, selectRows, setDebrief, setInsights, TripSummary } from '../db/trips';
 import { settings } from '../telemetry/settings';
 import { SLOTS } from '../telemetry/derived';
@@ -189,16 +191,16 @@ export async function debriefTrip(t: TripSummary, recent: TripSummary[] = [], fo
   }
   const input = buildDebriefInput(t, recent);
   let text: string, insights: EngineerInsight[], model = 'rules', error: string | undefined;
-  if (settings().ai === 'cloud' && (await hasApiKey())) {
+  if (await cloudReady()) {
     try {
       const p = buildDebriefPrompt(input);
       const moments = (t.moments ?? []).map((m) => ({ id: m.id, category: m.category, label: m.label, distKm: m.distKm }));
-      const r = await completeJson<{ debrief: string; insights: { momentId: string; summary: string }[] }>(
+      const { value: r, model: used } = await llmCompleteJson<{ debrief: string; insights: { momentId: string; summary: string }[] }>(
         p.system + INSIGHT_SYSTEM_EXTRA, `${p.user}\nMoments:\n${JSON.stringify(moments)}`, INSIGHT_SCHEMA, 'low');
       const byId = new Map((t.moments ?? []).map((m) => [m.id, m]));
       text = r.debrief.trim();
       insights = r.insights.filter((x) => byId.has(x.momentId)).slice(0, 5).map((x) => toInsight(byId.get(x.momentId)!, x.summary.trim()));
-      model = MODEL;
+      model = used;
     } catch (e) {
       error = e instanceof Error ? e.message : String(e);
       text = rulesDebrief(input); insights = rulesInsights(t);
@@ -311,11 +313,11 @@ export function analyzeDrift(trips: TripSummary[], mods: ModEntry[], now = Date.
 
 /** Optional cloud wording for drift flags (the numbers come from analyzeDrift, never from the model). */
 export async function explainDrift(flags: DriftFlag[]): Promise<string | null> {
-  if (!flags.length || settings().ai !== 'cloud' || !(await hasApiKey())) return null;
-  return complete(
+  if (!flags.length || !(await cloudReady())) return null;
+  return llmComplete(
     'You are the race engineer for a 2025 Nissan Z (VR30DDTT, 6MT). Explain these telemetry trend flags to the owner in 2 to 4 plain sentences, most urgent first, with one practical next step each. Do not add numbers that are not given.',
     JSON.stringify(flags), { effort: 'low', maxTokens: 1200 },
-  ).catch(() => null);
+  ).then((r) => r.text).catch(() => null);
 }
 
 // =================================================================== 3. Ask Your Z
@@ -374,7 +376,7 @@ export function zTools(getTrips: () => Promise<TripSummary[]>): ToolImpl[] {
 const ASK_SYSTEM = `You answer questions about the owner's 2025 Nissan Z (RZ34, 6MT, VR30DDTT) using their recorded drives. Use the tools to look things up; never guess numbers. Stored data is metric (km/h, °C, kPa, kW-derived whp). Answer in the owner's units: {UNITS}. Keep answers short: a direct answer first, then up to three supporting facts with dates. If the data can't answer the question, say what is missing.`;
 
 export async function askYourZ(question: string, getTrips: () => Promise<TripSummary[]>, history: Anthropic.Beta.BetaMessageParam[] = []) {
-  if (settings().ai !== 'cloud' || !(await hasApiKey())) throw new Error('Ask Your Z needs the cloud race engineer and an API key (Garage → AI).');
+  if (settings().ai !== 'cloud' || provider() !== 'claude' || !(await hasApiKey())) throw new Error('Ask Your Z needs the cloud race engineer set to Claude with an API key (Garage → AI Race Engineer). With Gemini, use Send to AI App on a trip instead.');
   const units = settings().units === 'imperial' ? 'mph, °F, psi, lb-ft' : 'km/h, °C, kPa, Nm';
   return askWithTools(ASK_SYSTEM.replace('{UNITS}', units), [...history, { role: 'user', content: question }], zTools(getTrips));
 }
@@ -408,9 +410,9 @@ export function buildHexPrompt(c: HexCapture, cands: HexCandidate[]) {
 /** On-device correlation, plus cloud naming when enabled. Formulas are re-validated before being offered. */
 export async function decodeHex(c: HexCapture, validate: (formula: string) => boolean): Promise<{ candidates: HexCandidate[]; suggestions: HexSuggestion[] | null; error?: string }> {
   const candidates = correlateHex(c);
-  if (settings().ai !== 'cloud' || !(await hasApiKey())) return { candidates, suggestions: null };
+  if (!(await cloudReady())) return { candidates, suggestions: null };
   try {
-    const r = await completeJson<{ suggestions: HexSuggestion[] }>(HEX_SYSTEM, buildHexPrompt(c, candidates), HEX_SCHEMA, 'high');
+    const { value: r } = await llmCompleteJson<{ suggestions: HexSuggestion[] }>(HEX_SYSTEM, buildHexPrompt(c, candidates), HEX_SCHEMA, 'high');
     const known = new Set(SLOTS.map((s) => s.key));
     return { candidates, suggestions: r.suggestions.filter((s) => validate(s.formula)).map((s) => ({ ...s, slot: s.slot && known.has(s.slot) ? s.slot : null })) };
   } catch (e) {
