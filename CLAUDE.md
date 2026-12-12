@@ -1,0 +1,16 @@
+@AGENTS.md
+
+## Watch Deployment
+
+Whenever you modify code in the watch module (`wear/`, Gradle module `:app` of the separate `wear/` project), deploy it to Jay's Galaxy Watch before reporting the change as done:
+
+```bash
+bash scripts/deploy-watch.sh
+```
+
+The script builds the debug APK (`cd wear && ./gradlew :app:assembleDebug`), finds the watch with `adb mdns services`, connects, installs with `adb -s <ip:port> install -r -d`, and launches `com.jay.zlink` (activity `com.jay.zlink.wear.MainActivity`). Phone and watch share the app id `com.jay.zlink` and the phone's signing key.
+
+- **Only on Jay's PC.** Skip this step when `CLAUDE_CODE_REMOTE=true` (cloud session) or when `adb` is not on PATH; the script exits 2 in that case. Say in your report that the watch was not deployed.
+- Exit 3 means no watch was found: tell Jay to turn on Wireless debugging on the watch (same Wi-Fi as the PC) and run it again. Exit 4 means one-time setup is missing: point to `docs/watch-dev-deploy.md`.
+- If the build or install fails, fix the cause and run the script again. Never `adb uninstall com.jay.zlink` without asking Jay: it wipes watch-only (SOLO) trips that haven't synced to the phone yet.
+- Run the watch unit tests too (`cd wear && ./gradlew :app:testDebugUnitTest`). CI runs them too.
