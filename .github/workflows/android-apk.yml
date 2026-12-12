@@ -31,10 +31,22 @@ jobs:
       - run: npm ci
       - name: Typecheck (tsc)
         run: npx tsc --noEmit
-      - name: Jest (simulated drive, gear, alerts, gap markers, dyno/push/histograms, A/B, baseline, backup, phone↔watch contract)
-        run: npm test
-      - name: Watch unit tests (waveforms, safety preemption, gate/solo topology, wrist throws, shifter rest, calibration, bridge contract)
+      - name: Jest (simulated drive, gear, alerts, gap markers, dyno/push/histograms, A/B, baseline, backup, updater, free AI, Drive sync, phone↔watch contract)
+        run: npm test -- --json --outputFile=jest-results.json
+      # testReleaseUnitTest (not testDebugUnitTest): same Kotlin, but compiled against the release build type that ships
+      - name: Watch unit tests (waveforms, safety preemption, gate/solo topology, wrist throws, shifter rest, calibration, bridge contract, shift-light vectors, watch updater)
         run: gradle -p wear testReleaseUnitTest --no-daemon
+      # Blocking: the cross-platform contract suites must exist, have run and passed. Catches a renamed or deleted test
+      # file, or a suite that silently skipped, which the runners above would treat as success.
+      # Shift light: contracts.test.ts compares shared/shift-light.json with Kotlin ShiftLightConfig, core.test.ts
+      # fails if fixtures/shift-light-vectors.txt no longer matches TypeScript shiftLight.ts, and ShiftLightCoreTest
+      # replays the same vectors through Kotlin ShiftLightCore.
+      - name: Contract test gate (phone↔watch bridge, shift light TS↔Kotlin, updater, free AI, Drive sync)
+        run: node scripts/check-test-gate.mjs --jest jest-results.json --junit wear/app/build/test-results/testReleaseUnitTest
+      - name: Shift-light fixtures unchanged by the test run
+        run: |
+          git diff --exit-code -- packages/telemetry-core/shared/shift-light.json packages/telemetry-core/fixtures/shift-light-vectors.txt \
+            || { echo "::error title=Shift-light fixtures out of date::Regenerate with UPDATE_VECTORS=1 npx jest test/core.test.ts and commit"; exit 1; }
       - name: Watch test report
         if: failure()
         uses: actions/upload-artifact@v4
@@ -63,6 +75,14 @@ jobs:
       - name: Assemble release APK (debug-key signed, fine for sideloading; arm64 only = every modern Android phone, smaller and faster)
         run: cd android && ./gradlew assembleRelease --no-daemon -PreactNativeArchitectures=arm64-v8a
       - run: cp android/app/build/outputs/apk/release/app-release.apk ZLink.apk
+      - name: R8 used every native module's consumer-rules.pro
+        run: |
+          CFG=android/app/build/outputs/mapping/release/configuration.txt
+          [ -f "$CFG" ] || { echo "::error::R8 merged configuration not found at $CFG"; exit 1; }
+          for rule in 'com.jay.zlinkdrive.DriveSyncWorker' 'com.jay.zlinkupdate.GithubHttp' 'com.jay.zlinkwear.CarLink'; do
+            grep -q -- "-keep class $rule" "$CFG" || { echo "::error title=consumer-rules.pro not applied::no keep rule for $rule in the merged R8 configuration"; exit 1; }
+            echo "  ok    consumer rule for $rule"
+          done
       - name: Signing certificate SHA-1 (paste into the Google Cloud Android OAuth client, see docs/google-drive-setup.md)
         run: |
           # The APK is v2/v3-signed only, so keytool -printcert -jarfile finds nothing; apksigner reads it.
@@ -85,6 +105,10 @@ jobs:
           com.jay.zlinkupdate.ZLinkUpdateModule#definition
           com.jay.zlinkupdate.InstallResultReceiver#onReceive
           com.jay.zlinkupdate.UpdatedReceiver#onReceive
+          com.jay.zlinkupdate.GithubHttp
+          com.jay.zlinkupdate.Installer
+          com.jay.zlinkwear.CarLink
+          com.jay.zlinkwear.ZLinkBridge
           'com.jay.zlinkdrive.DriveSyncWorker#<init>'
           'androidx.work.impl.WorkDatabase_Impl#<init>'
           androidx.work.WorkManagerInitializer

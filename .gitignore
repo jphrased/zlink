@@ -4,6 +4,11 @@ node_modules/
 /ios/
 dist/
 *.apk
+*.aab
+# build/cache artifacts (Python guide builder, Jest JSON report written by CI)
+__pycache__/
+*.pyc
+jest-results.json
 preview/node_modules/
 preview/bundle.js
 wear/.gradle/
