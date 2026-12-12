@@ -24,3 +24,7 @@ local.properties
 .env
 .env.*
 keystore.properties
+
+# Python bytecode
+__pycache__/
+*.pyc

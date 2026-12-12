@@ -1,0 +1,49 @@
+name: Gemini PR review
+# Reads each pull request into main and posts one AI code review as a PR comment.
+# Repeat pushes to the same PR edit that same comment instead of adding new ones.
+# Advisory only: nothing else waits on this workflow, so it never blocks the APK build or publishing.
+# Needs the repository secret GEMINI_API_KEY (a free Google AI Studio key). Without it, the review
+# step is skipped and the run still passes.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+    branches: [main]
+permissions:
+  contents: read
+  pull-requests: write
+concurrency:
+  group: gemini-pr-review-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+jobs:
+  review:
+    name: Gemini code review
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+      # Optional repository variable to pin a model. Leave unset to use the rolling Flash alias.
+      GEMINI_MODEL: ${{ vars.GEMINI_REVIEW_MODEL }}
+    steps:
+      - name: Check for the Gemini key
+        id: gate
+        run: |
+          if [ -z "$GEMINI_API_KEY" ]; then
+            echo "run=false" >> "$GITHUB_OUTPUT"
+            echo "GEMINI_API_KEY is not set (or this PR comes from a fork), so the review is skipped." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/checkout@v5
+        if: steps.gate.outputs.run == 'true'
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+      - name: Fetch main
+        if: steps.gate.outputs.run == 'true'
+        run: git fetch --no-tags origin main
+      - name: Review with Gemini and post the comment
+        if: steps.gate.outputs.run == 'true'
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          BASE_REF: origin/main
+        run: python3 -I .github/scripts/gemini_pr_review.py
