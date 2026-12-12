@@ -11,10 +11,14 @@ sleep "$WAIT"
 adb logcat -d > logcat.txt
 PID=$(adb shell pidof "$PKG" | tr -d '\r')
 CRASH=0
-grep -q "FATAL EXCEPTION" logcat.txt && CRASH=1
+# Only this app's crashes count: the emulator's own Google apps (Gmail, GMS) sometimes crash on boot.
+# AndroidRuntime prints "Process: <pkg>, PID: <n>" on the line after "FATAL EXCEPTION".
+grep -A1 "FATAL EXCEPTION" logcat.txt | grep -q "Process: $PKG," && CRASH=1
 [ -z "$PID" ] && CRASH=1
 echo "---- crash / JS errors ----"
 grep -A60 "FATAL EXCEPTION" logcat.txt | head -120
+grep -A1 "FATAL EXCEPTION" logcat.txt | grep "Process: " | grep -v "Process: $PKG," | sed 's/^/(ignored, not this app) /'
+
 grep -E "ReactNativeJS|E ReactNative|unknown:React" logcat.txt | grep -iE "error|exception|invariant" | head -40
 if [ "$CRASH" = 1 ]; then
   echo "::error title=App crashed on launch::$PKG crashed or was not running ${WAIT}s after launch (see log above / logcat artifact)"
