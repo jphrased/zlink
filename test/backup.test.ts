@@ -12,6 +12,7 @@ import { exportBackup, restoreBackup } from '../src/db/backup';
 import { customChannels, saveCustomChannels } from '../src/telemetry/custom';
 import { setSettings, settings } from '../src/telemetry/settings';
 import { setApiKey } from '../src/ai/claude';
+import { setGeminiKey } from '../src/ai/gemini';
 import { linkMarkers } from '../src/telemetry/linkMarkers';
 const sqlite = require('expo-sqlite');
 const fsMock = require('expo-file-system');
@@ -21,6 +22,7 @@ const kv = require('expo-sqlite/kv-store');
 const { DatabaseSync } = (process as any).getBuiltinModule('node:sqlite');
 
 const SECRET = 'sk-ant-api03-TEST-ONLY-do-not-ship-7f3c9a';
+const GEMINI_SECRET = 'AIzaSyTEST-ONLY-do-not-ship-0123456789ab';
 const CHANNEL = { key: 'm22_oilp', name: 'Oil pressure', header: '7E0', did: 0x1104, formula: '(A*256+B)/10', unit: 'kPa' };
 
 async function dump() {
@@ -57,6 +59,7 @@ describe('backup and restore', () => {
     setSettings({ units: 'metric', catHotC: 55, tireCircM: 2.14 });
     kv.Storage.setItemSync('lastLap', '{"best":92.4}');
     await setApiKey(SECRET);
+    await setGeminiKey(GEMINI_SECRET);
     expect(await secure.getItemAsync('anthropic_api_key')).toBe(SECRET);
     // gap markers survive a database round trip with exact timestamps
     const ev = await getTripEvents(id);
@@ -79,6 +82,7 @@ describe('backup and restore', () => {
     expect(file.endsWith('.zlink')).toBe(true);
     const bytes = fs.readFileSync(file);
     expect(bytes.includes(Buffer.from(SECRET))).toBe(false);
+    expect(bytes.includes(Buffer.from(GEMINI_SECRET))).toBe(false);
     expect(bytes.includes(Buffer.from('sk-ant-'))).toBe(false);
     const b = new DatabaseSync(file, { readOnly: true });
     const meta = Object.fromEntries(b.prepare('SELECT key, value FROM backup_meta').all().map((x: any) => [x.key, x.value]));

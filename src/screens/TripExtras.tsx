@@ -1,9 +1,12 @@
 import React, { useEffect, useState } from 'react';
-import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Alert, Pressable, Share, StyleSheet, Text, TextInput, View } from 'react-native';
+import * as Clipboard from 'expo-clipboard';
 import Svg, { Path, Line, Text as SvgText } from 'react-native-svg';
-import { EngineerInsight, listTrips, TripSummary } from '../db/trips';
+import { EngineerInsight, getPastedDebrief, listMods, listTrips, setPastedDebrief, TripSummary } from '../db/trips';
 import { debriefTrip } from '../ai/raceEngineer';
-import { useSettings } from '../telemetry/settings';
+import { modelBadge, PROVIDER_LABEL } from '../ai/llm';
+import { buildSharePrompt } from '../ai/sharePrompt';
+import { settings, useSettings } from '../telemetry/settings';
 import { SectionTitle } from '../ui/components';
 import { C, F, RADIUS, themed } from '../ui/theme';
 
@@ -27,10 +30,12 @@ export function DebriefCard({ trip, onShowMoment, max = 3 }: { trip: TripSummary
       <View style={x.card}>
         {busy && !d ? <ActivityIndicator color={C.accent} /> : <Text style={x.body}>{d?.text ?? ''}</Text>}
         <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginTop: 8 }}>
-          <Text style={x.meta}>{d ? (d.model === 'rules' ? 'ON-DEVICE' : 'CLAUDE') : ''}{d?.error ? ' · cloud failed, used on-device' : ''}</Text>
+          <Text style={x.meta}>{d ? modelBadge(d.model) : ''}{d?.error ? ` · ${PROVIDER_LABEL[set.aiProvider ?? 'gemini']} failed, used on-device` : ''}</Text>
           {set.ai === 'cloud' && <Text style={x.link} onPress={() => run(true)}>{busy ? '…' : 'REGENERATE'}</Text>}
         </View>
+        {d?.error ? <Text style={x.hint}>{d.error}</Text> : null}
       </View>
+      <AiAppCard trip={trip} debrief={d?.text ?? null} />
       {(d?.insights ?? []).slice(0, max).map((ins) => (
         <View key={ins.id} style={[x.ins, { borderLeftColor: CAT_COLOR[ins.category] }]}>
           <Text style={[x.insCat, { color: CAT_COLOR[ins.category] }]}>{ins.category.toUpperCase()}</Text>
@@ -43,6 +48,76 @@ export function DebriefCard({ trip, onShowMoment, max = 3 }: { trip: TripSummary
         </View>
       ))}
     </>
+  );
+}
+
+/**
+ * "Send to AI App": copies a structured prompt (trip stats + car setup, never GPS) and opens the Android
+ * share sheet so it can go straight into the owner's Claude or Gemini app. "Paste Debrief" saves the reply
+ * from that conversation back onto the trip.
+ */
+function AiAppCard({ trip, debrief }: { trip: TripSummary; debrief: string | null }) {
+  const x = useS();
+  const [pasted, setPasted] = useState<{ text: string; at: number } | null>(null);
+  const [edit, setEdit] = useState<string | null>(null);
+  const [note, setNote] = useState<string | null>(null);
+  useEffect(() => { getPastedDebrief(trip.id).then(setPasted).catch(() => undefined); }, [trip.id]);
+
+  const send = async () => {
+    try {
+      const [recent, mods] = await Promise.all([listTrips(false), listMods()]);
+      const prompt = buildSharePrompt(trip, settings(), { recent, mods, debrief });
+      await Clipboard.setStringAsync(prompt);
+      setNote('Prompt copied. Pick Claude or Gemini in the share sheet (or paste it there).');
+      await Share.share({ message: prompt, title: 'ZLink drive debrief' }, { dialogTitle: 'Send to AI app' });
+    } catch (e) {
+      setNote(`Could not share: ${e instanceof Error ? e.message : String(e)}`);
+    }
+  };
+  const paste = async () => {
+    const clip = (await Clipboard.getStringAsync().catch(() => '')).trim();
+    setEdit(clip || pasted?.text || '');
+    setNote(clip ? 'Check the pasted reply, then save.' : 'Clipboard is empty. Copy the reply in your AI app, or type it here.');
+  };
+  const save = async () => {
+    if (edit == null) return;
+    await setPastedDebrief(trip.id, edit);
+    setPasted(edit.trim() ? { text: edit.trim(), at: Date.now() } : null);
+    setEdit(null); setNote(null);
+  };
+  const clear = () => Alert.alert('Remove the pasted debrief?', 'The in-app debrief is not affected.', [
+    { text: 'Cancel', style: 'cancel' },
+    { text: 'Remove', style: 'destructive', onPress: async () => { await setPastedDebrief(trip.id, null); setPasted(null); } },
+  ]);
+
+  return (
+    <View style={[x.card, { marginTop: 8 }]}>
+      <View style={{ flexDirection: 'row', gap: 8 }}>
+        <Pressable onPress={send} style={[x.pill, { marginTop: 0 }]} hitSlop={6}><Text style={x.pillT}>Send to AI App ↗</Text></Pressable>
+        <Pressable onPress={paste} style={[x.pill, { marginTop: 0, backgroundColor: 'transparent', borderColor: C.line }]} hitSlop={6}><Text style={[x.pillT, { color: C.text }]}>Paste Debrief</Text></Pressable>
+      </View>
+      <Text style={x.hint}>Opens your Claude or Gemini app with this drive's shift quality, boost recovery, IAT rise, Push Score and car setup. No GPS.</Text>
+      {note ? <Text style={x.hint}>{note}</Text> : null}
+      {edit != null && (
+        <>
+          <TextInput value={edit} onChangeText={setEdit} multiline placeholder="Paste the reply from your AI app" placeholderTextColor={C.faint} style={x.input} />
+          <View style={{ flexDirection: 'row', justifyContent: 'flex-end', gap: 18, marginTop: 8 }}>
+            <Text style={[x.link, { color: C.dim }]} onPress={() => { setEdit(null); setNote(null); }}>CANCEL</Text>
+            <Text style={x.link} onPress={save}>SAVE TO TRIP</Text>
+          </View>
+        </>
+      )}
+      {pasted && edit == null && (
+        <>
+          <Text style={[x.label, { marginTop: 12 }]}>FROM YOUR AI APP · {new Date(pasted.at).toLocaleDateString()}</Text>
+          <Text style={x.body}>{pasted.text}</Text>
+          <View style={{ flexDirection: 'row', justifyContent: 'flex-end', gap: 18, marginTop: 8 }}>
+            <Text style={[x.link, { color: C.dim }]} onPress={clear}>REMOVE</Text>
+            <Text style={x.link} onPress={() => setEdit(pasted.text)}>EDIT</Text>
+          </View>
+        </>
+      )}
+    </View>
   );
 }
 
@@ -105,6 +180,7 @@ const useS = themed(() => StyleSheet.create({
   hint: { color: C.faint, fontSize: 12, lineHeight: 17, marginTop: 6 },
   label: { color: C.dim, fontFamily: F.label, fontSize: 11, letterSpacing: 1, marginBottom: 4 },
   row: { color: C.text, fontFamily: F.mono, fontSize: 13, paddingVertical: 2 },
+  input: { color: C.text, fontSize: 14, lineHeight: 20, minHeight: 120, maxHeight: 320, textAlignVertical: 'top', marginTop: 10, padding: 10, borderRadius: RADIUS, borderWidth: 1, borderColor: C.line, backgroundColor: 'rgba(0,0,0,0.25)' },
   ins: { backgroundColor: C.panel, borderRadius: RADIUS, borderWidth: 1, borderColor: C.line, borderLeftWidth: 3, padding: 12, marginTop: 8 },
   insCat: { fontFamily: F.label, fontSize: 10, letterSpacing: 1.5 },
   insT: { color: C.text, fontSize: 14, lineHeight: 20, marginTop: 4 },
