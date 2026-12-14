@@ -18,7 +18,7 @@ internal fun shiftLightHaptic(context: Context, ev: ShiftStage?) {
         ShiftStage.OVER_REV -> "slOver"
         else -> null
     } ?: return
-    HapticEngine.play(context, kind)
+    HapticEngine.playShift(context, kind)
 }
 
 /** Shift rpm the watch uses on its own (direct OBD): the Watch mode's built-in points. */

@@ -5,11 +5,11 @@ import { Chips, PushRing, RouteSilhouette } from '../ui/components';
 import { filterTrips, TRIP_FILTERS, TripFilter } from '../telemetry/tripFilter';
 import { fmt, useUnits } from '../ui/units';
 import { listMods, listTrips, ModEntry, TripSummary } from '../db/trips';
-import { useEngine } from './useEngine';
+import { useEngineSel } from './useEngine';
 
 export function Trips({ open }: { open: (t: TripSummary) => void }) {
   const u = useUnits();
-  const st = useEngine();
+  const st = useEngineSel((e) => ({ recording: e.recording }));
   const t = useS();
   const [all, setAll] = useState<TripSummary[]>([]);
   const [hideShort, setHideShort] = useState(true);

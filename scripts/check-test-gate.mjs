@@ -20,12 +20,15 @@ const REQUIRED_JEST = [
   'test/studioask.test.ts', // Studio chat context has no GPS; citations land on the trace
   'test/diagnostics.test.ts', // drive black box: report + bundle have no GPS; Drive gets <trip>-report.md
   'test/firstdrive.test.ts', // first real RZ34 drive: pedal scaling, PID 68, knock guess, engine-off NO DATA
+  'test/replay.test.ts', // Trip Replay Play regression (real 5.2 Hz timing), shared cursor, route checks
+  'test/coach.test.ts', // Coach view, stale rpm, one cue per transition, CueGate TS == Kotlin, wrist gear cross-check
 ];
 const REQUIRED_JUNIT = [
   'com.jay.zlink.wear.BridgeContractTest',
   'com.jay.zlink.wear.ShiftLightCoreTest', // replays shift-light-vectors.txt through ShiftLightCore.kt
   'com.jay.zlink.wear.WristKinematicsTest',
   'com.jay.zlink.wear.WatchUpdateTest',
+  'com.jay.zlink.wear.InCarTest', // cue de-dupe, haptic presets, session log, shifter calibration
 ];
 
 const arg = (name) => {

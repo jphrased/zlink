@@ -24,7 +24,7 @@ const MAX_EXCEPTIONS = 20;
 
 export type DiagEventKind =
   | 'obdError' | 'obdTimeout' | 'obdConnect' | 'obdDrop' | 'obdBack' | 'obdLost'
-  | 'watchDrop' | 'watchBack' | 'watchSendFail' | 'shiftCueMissed'
+  | 'watchDrop' | 'watchBack' | 'watchSendFail' | 'shiftCueMissed' | 'watchLife' | 'gearCheck'
   | 'syncRetry' | 'syncError' | 'exception' | 'mark' | 'note';
 export type DiagEvent = { t: number; kind: DiagEventKind; detail: string; ms?: number | null };
 export type DiagMark = { t: number; source: 'cockpit' | 'watch' | 'phone'; rpm: number | null; gear: number | null; boostKpa: number | null; speedKmh: number | null; throttle: number | null; hz: number | null; note?: string | null };

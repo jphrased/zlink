@@ -9,6 +9,7 @@ import { getOpenAiKey, looksLikeOpenAiKey, setOpenAiKey } from '../ai/openai';
 import { addMod, deleteMod, listMods, listTrips, loadHabits, ModEntry } from '../db/trips';
 import { BaselineProfile, buildProfile } from '../telemetry/baseline';
 import { SetupAB } from './SetupAB';
+import { MapsSection, WatchHapticsCard } from './GarageWatch';
 import { beyondStockFuel, FUEL_CHOICES, fuelLabel } from '../telemetry/service';
 import { exportBackup, restoreBackup } from '../db/backup';
 import { connectDrive, disconnectDrive, setDriveOption, syncNow, syncStatus, SyncBadge } from '../sync/driveSync';
@@ -145,6 +146,8 @@ export function AdvancedSection() {
         {set.watch && watchMsg && <Text style={[g.hint, { color: watchOk ? C.text : C.hot }]}>{watchMsg}</Text>}
         <Text style={g.hint}>Needs the ZLink watch app (ZLink-Wear.apk) installed on the watch. Opening ZLink on the watch turns this on by itself. The test plays the selected mode's shift buzz on your wrist.</Text>
       </View>
+      <WatchHapticsCard />
+      <MapsSection />
     </>
   );
 }

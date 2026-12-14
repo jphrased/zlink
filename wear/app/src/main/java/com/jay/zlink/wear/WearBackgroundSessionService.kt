@@ -22,7 +22,11 @@ import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.SystemClock
+import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
+import androidx.wear.ongoing.OngoingActivity
+import androidx.wear.ongoing.Status
 import org.json.JSONObject
 import java.io.File
 
@@ -36,6 +40,12 @@ import java.io.File
  *  - LINKED: phone session running. Heart rate (sent every 5 s) + right-wrist kinematics
  *    (/zlink/wrist_shift, /zlink/habit), and the phone's frames for road speed. Ends when the
  *    phone ends the session or frames go stale for 2 minutes.
+ *
+ * v1.0 (first in-car test: "the watch app closes when I lower my wrist"): the foreground notification is now a
+ * Wear OS Ongoing Activity. Without one, Wear OS goes back to the watch face after the screen-off timeout;
+ * with one, the app stays the current app, a tap on the watch-face icon or Recents returns to the same drive,
+ * and the activity can sit in ambient instead of being closed. Every start/stop and its reason goes to
+ * SessionLog (and on to the phone's drive black box).
  */
 class WearBackgroundSessionService : Service(), LocationListener, SensorEventListener {
     private val main = Handler(Looper.getMainLooper())
@@ -80,8 +90,9 @@ class WearBackgroundSessionService : Service(), LocationListener, SensorEventLis
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent == null) SessionLog.add("service", "restarted by the system (sticky) after the process was killed")
         when (intent?.action) {
-            ACTION_STOP -> { endTrip(); stopSelf(); return START_NOT_STICKY }
+            ACTION_STOP -> { SessionLog.add("service", "stop requested (${stopReason ?: "manual"})"); endTrip(); stopSelf(); return START_NOT_STICKY }
             ACTION_BOOKMARK -> file?.let {
                 SoloTripStore.append(it, JSONObject().put("t", System.currentTimeMillis()).put("bm", 1))
                 LiveState.solo.value = LiveState.solo.value.copy(bookmarks = LiveState.solo.value.bookmarks + 1)
@@ -118,6 +129,8 @@ class WearBackgroundSessionService : Service(), LocationListener, SensorEventLis
     }
 
     override fun onDestroy() {
+        SessionLog.add("service", "ended (${mode ?: "?"} mode)")
+        link.sendLog(SessionLog.takeUnsent())
         main.removeCallbacksAndMessages(null)
         flushDwell(System.currentTimeMillis())
         endTrip()
@@ -139,8 +152,11 @@ class WearBackgroundSessionService : Service(), LocationListener, SensorEventLis
             val now = System.currentTimeMillis()
             if (mode == MODE_LINKED) {
                 val lastFrame = LiveState.frame.value?.receivedAt ?: startedAt
-                if (LiveState.sessionEndedAt.value > startedAt || now - lastFrame > 120_000) { stopSelf(); return }
+                if (LiveState.sessionEndedAt.value > startedAt) { SessionLog.add("service", "drive over: phone ended the session"); stopSelf(); return }
+                if (now - lastFrame > 120_000) { SessionLog.add("service", "drive over: no phone frames for 2 min"); stopSelf(); return }
             }
+            // session log to the phone every 30 s while linked (lands in the drive black box)
+            if (mode == MODE_LINKED && now - lastLogSent >= 30_000) { lastLogSent = now; link.sendLog(SessionLog.takeUnsent()) }
             if (now - lastDwellAt >= 30_000) { lastDwellAt = now; flushDwell(now) }
             // solo launch timeout: no 60 mph within 20 s of GO
             goAt?.let { g -> if (now - g > 20_000) { goAt = null; LiveState.launch.value = LiveState.launch.value.copy(phase = "result", reactionMs = reactionMs, at = now) } }
@@ -157,7 +173,7 @@ class WearBackgroundSessionService : Service(), LocationListener, SensorEventLis
     private fun onThrow(t: Long, ms: Long, smooth: Int) {
         if (speedNow() < 3 && mode == MODE_SOLO) return // parked: hand movement, not a shift
         LiveState.recordThrow(t, ms, smooth)
-        if (mode == MODE_LINKED) link.wristShift(t, ms, smooth)
+        if (mode == MODE_LINKED) link.wristShift(t, ms, smooth, wrist?.let { w -> GateCalibration.gates().takeIf { it.isNotEmpty() }?.let { WristKinematicsCore.nearestGate(it, w.quat) } })
         else file?.let { SoloTripStore.append(it, JSONObject().put("t", t).put("ws", ms).put("sm", smooth)) }
     }
 
@@ -272,27 +288,47 @@ class WearBackgroundSessionService : Service(), LocationListener, SensorEventLis
 
     private fun has(p: String) = ContextCompat.checkSelfPermission(this, p) == PackageManager.PERMISSION_GRANTED
 
+    private var lastLogSent = 0L
+
+    /** Foreground notification + Wear OS Ongoing Activity (keeps ZLink the current app instead of the watch face). */
     private fun startInForeground(solo: Boolean): Boolean {
         val nm = getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(NotificationChannel(CHANNEL, "ZLink drive session", NotificationManager.IMPORTANCE_LOW))
-        val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
-        val n: Notification = Notification.Builder(this, CHANNEL)
+        // SINGLE_TOP: returns to the running cockpit (same drive) instead of starting a new screen
+        val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        val b = NotificationCompat.Builder(this, CHANNEL)
             .setContentTitle(if (solo) "ZLink solo mode" else "ZLink drive")
-            .setContentText(if (solo) "Recording GPS, heart rate and shifts on the watch" else "Heart rate and shift kinematics to the phone")
+            .setContentText(if (solo) "Recording GPS, heart rate and shifts on the watch" else "Shift cues, heart rate and shift kinematics")
             .setSmallIcon(R.drawable.ic_launcher)
             .setContentIntent(open)
+            .setCategory(NotificationCompat.CATEGORY_WORKOUT)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setOngoing(true)
-            .build()
+        try {
+            val status = Status.Builder().addTemplate("#type# #time#").addPart("type", Status.TextPart(if (solo) "Solo" else "Drive"))
+                .addPart("time", Status.StopwatchPart(SystemClock.elapsedRealtime())).build()
+            OngoingActivity.Builder(applicationContext, NOTIF_ID, b)
+                .setStaticIcon(R.drawable.ic_launcher)
+                .setTouchIntent(open)
+                .setStatus(status)
+                .build()
+                .apply(applicationContext)
+        } catch (e: Exception) { SessionLog.add("service", "ongoing activity failed: ${e.message}") }
+        val n: Notification = b.build()
         if (Build.VERSION.SDK_INT >= 34) {
             var type = 0
             if (solo && has(Manifest.permission.ACCESS_FINE_LOCATION)) type = type or ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION
             if (has(Manifest.permission.BODY_SENSORS)) type = type or ServiceInfo.FOREGROUND_SERVICE_TYPE_HEALTH
             if (solo && WatchPrefs.directObd() && DirectObd.allowed(this)) type = type or ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE
-            if (type == 0) { stopSelf(); return false } // no permission that allows a background session
-            try { startForeground(NOTIF_ID, n, type) } catch (_: Exception) { stopSelf(); return false }
+            // linked drive without heart-rate permission: the phone link is the connected device (CHANGE_NETWORK_STATE
+            // is a normal permission that satisfies the connectedDevice type), so the session no longer quits here
+            if (type == 0 && !solo) type = ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE
+            if (type == 0) { SessionLog.add("service", "not started: no permission allows a background session (location / body sensors)"); stopSelf(); return false }
+            try { startForeground(NOTIF_ID, n, type) } catch (e: Exception) { SessionLog.add("service", "startForeground refused: ${e.message}"); stopSelf(); return false }
         } else {
             startForeground(NOTIF_ID, n)
         }
+        SessionLog.add("service", "running in the foreground (${if (solo) "solo" else "linked"}, ongoing activity)")
         return true
     }
 
@@ -307,6 +343,7 @@ class WearBackgroundSessionService : Service(), LocationListener, SensorEventLis
         const val MODE_SOLO = "solo"
         const val MODE_LINKED = "linked"
         @Volatile var mode: String? = null
+        @Volatile var stopReason: String? = null
         val running get() = mode != null
         val solo get() = mode == MODE_SOLO
         val linked get() = mode == MODE_LINKED
@@ -314,7 +351,7 @@ class WearBackgroundSessionService : Service(), LocationListener, SensorEventLis
         private fun intent(c: Context, a: String) = Intent(c, WearBackgroundSessionService::class.java).setAction(a)
         fun start(c: Context) { mode = MODE_SOLO; ContextCompat.startForegroundService(c, intent(c, ACTION_SOLO)) }
         fun startLinked(c: Context) { mode = MODE_LINKED; ContextCompat.startForegroundService(c, intent(c, ACTION_LINKED)) }
-        fun stop(c: Context) { if (running) c.startService(intent(c, ACTION_STOP)) }
+        fun stop(c: Context, reason: String = "manual") { if (running) { stopReason = reason; c.startService(intent(c, ACTION_STOP)) } }
         fun bookmark(c: Context) { if (solo) c.startService(intent(c, ACTION_BOOKMARK)) }
         fun launch(c: Context) { if (solo) c.startService(intent(c, ACTION_LAUNCH)) }
     }

@@ -66,6 +66,8 @@ dependencies {
     implementation("androidx.wear.compose:compose-foundation:1.4.0")
     implementation("androidx.wear.compose:compose-navigation:1.4.0")
     implementation("androidx.wear:wear:1.3.0") // AmbientLifecycleObserver
+    implementation("androidx.wear:wear-ongoing:1.0.0") // Ongoing Activity: keeps the drive the current app (not the watch face)
+    implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7") // lifecycleScope in MainActivity
     implementation("androidx.health:health-services-client:1.1.0-alpha05")
     implementation("com.google.guava:guava:33.3.1-android") // ListenableFuture used by Health Services
     implementation("androidx.activity:activity-compose:1.9.3")

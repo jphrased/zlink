@@ -26,12 +26,13 @@ export function intensityOf(s: Pick<Sample, 'gTot' | 'throttle' | 'rpm'>): numbe
 }
 
 /** Heatmap channels for the trip map. */
-export type HeatMode = 'aggression' | 'grip' | 'speed' | 'gear';
+export type HeatMode = 'aggression' | 'grip' | 'speed' | 'boost' | 'gear';
 export function heatValue(s: Sample, mode: HeatMode): number {
   switch (mode) {
     case 'aggression': return Math.min(1, 0.6 * (s.throttle / 100) + 0.4 * Math.max(0, s.boost) / 100);
     case 'grip': return Math.min(1, s.gTot / 1.0);
     case 'speed': return Math.min(1, s.speed / 200);
+    case 'boost': return Math.min(1, Math.max(0, s.boost) / 120); // 120 kPa ≈ 17.4 psi, the RZ34's stock peak
     case 'gear': return s.gear ? (s.gear - 1) / 5 : 0;
   }
 }

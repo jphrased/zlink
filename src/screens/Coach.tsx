@@ -1,0 +1,157 @@
+/**
+ * Coach: full-screen glance view beside Live. Big gear, one big next action, small rpm (and boost).
+ *
+ * Colour comes from the same ShiftLight state machine (and the same timestamped event) that drives the
+ * watch ring and the shift buzzes, so screen, phone buzz and watch buzz agree:
+ *   Cruise  deep navy          Get Ready  full amber, "300 RPM TO SHIFT"
+ *   Shift   steady bright green, "↑ 4TH", held ≥ 600 ms, cleared on the shift (post) or after 2 s
+ *   Over-rev red (red is only used here)        RPM lost  dark, "RPM SIGNAL LOST", no cues
+ * No strobe: each colour fades in once (90 ms, native driver) and stays steady.
+ * Layout is fixed (tabular digits, fixed boxes) so nothing jumps while the numbers move.
+ * Keep-awake is held only while this tab is on screen; the phone buzz (Phone / Both) only fires while it is.
+ */
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Animated, Pressable, StyleSheet, Text, View } from 'react-native';
+import { activateKeepAwakeAsync, deactivateKeepAwake } from 'expo-keep-awake';
+import { coachView, CoachState, CoachView } from '../../packages/telemetry-core/src/coach';
+import { engine } from '../telemetry/engine';
+import { setSettings, useSettings } from '../telemetry/settings';
+import { fmt } from '../ui/units';
+import { F } from '../ui/theme';
+
+type Pal = { cruise: string; ready: string; shift: string; overRev: string; lost: string; ink: string; inkOn: string; dim: string };
+const DAY: Pal = { cruise: '#0B1B3F', ready: '#FFB000', shift: '#00E676', overRev: '#E0001B', lost: '#050608', ink: '#E8EEF8', inkOn: '#000000', dim: '#7C8AA5' };
+const NIGHT: Pal = { cruise: '#060D20', ready: '#9A6400', shift: '#00843F', overRev: '#8A0010', lost: '#020203', ink: '#B9C3D6', inkOn: '#000000', dim: '#4E5A70' };
+
+const SHIFT_MIN_HOLD = 600;
+const SHIFT_TIMEOUT = 2000;
+
+function snapshot(): CoachView & { rpm: number; boost: number | null } {
+  const st = engine.getSnapshot();
+  const s = st.sample;
+  const kind = engine.connectKind;
+  const v = coachView({
+    live: st.status === 'live',
+    noRpm: kind === 'phone',
+    rpmAgeMs: engine.rpmAgeMs(),
+    rpm: s?.rpm ?? 0,
+    gear: s?.gear ?? null,
+    sl: st.shiftLight,
+  });
+  return { ...v, rpm: Math.round((s?.rpm ?? 0) / 50) * 50, boost: s && s.v.map != null ? s.boost : null };
+}
+
+const same = (a: ReturnType<typeof snapshot>, b: ReturnType<typeof snapshot>) =>
+  a.state === b.state && a.gear === b.gear && a.action === b.action && a.detail === b.detail && a.rpm === b.rpm && a.boost === b.boost;
+
+export function Coach() {
+  const set = useSettings();
+  const [view, setView] = useState(snapshot);
+  const shiftAt = useRef<number | null>(null);
+  const [held, setHeld] = useState<CoachState | null>(null);
+  const shiftView = useRef<CoachView | null>(null);
+
+  // Subscribe directly (not useEngine): the shift colour is evaluated on every fresh sample, but the
+  // component only re-renders when what it shows changes. A 4 Hz tick catches rpm going stale (no samples).
+  useEffect(() => {
+    let cur = snapshot();
+    const on = () => { const n = snapshot(); if (!same(cur, n)) { cur = n; setView(n); } };
+    const off = engine.subscribe(on);
+    const tick = setInterval(on, 250);
+    engine.coachOpen = true;
+    activateKeepAwakeAsync('coach').catch(() => undefined);
+    return () => { off(); clearInterval(tick); engine.coachOpen = false; deactivateKeepAwake('coach'); };
+  }, []);
+
+  // Shift Now hold: at least 600 ms, cleared by the shift itself (post) or after 2 s
+  useEffect(() => {
+    const now = Date.now();
+    if (view.state === 'shift') { if (shiftAt.current == null) shiftAt.current = now; shiftView.current = view; setHeld(null); return; }
+    if (shiftAt.current == null) { setHeld(null); return; }
+    const since = now - shiftAt.current;
+    if (view.state === 'post' || view.state === 'lost' || view.state === 'overRev' || since >= SHIFT_MIN_HOLD) { shiftAt.current = null; setHeld(null); return; }
+    setHeld('shift');
+    const t = setTimeout(() => { shiftAt.current = null; setHeld(null); }, SHIFT_MIN_HOLD - since);
+    return () => clearTimeout(t);
+  }, [view.state]);
+  const [timedOut, setTimedOut] = useState(false);
+  useEffect(() => {
+    setTimedOut(false);
+    if (view.state !== 'shift') return;
+    const t = setTimeout(() => setTimedOut(true), SHIFT_TIMEOUT);
+    return () => clearTimeout(t);
+  }, [view.state]);
+
+  const night = set.coachBright === 'night' || (set.coachBright === 'auto' && isNight());
+  const pal = night ? NIGHT : DAY;
+  const state: CoachState = held ?? (view.state === 'shift' && timedOut ? 'cruise' : view.state);
+  const lit = state === 'ready' || state === 'shift' || state === 'overRev';
+
+  // one native-driver opacity per colour layer: steady fades, no JS-thread animation
+  const layers = useMemo(() => ({ ready: new Animated.Value(0), shift: new Animated.Value(0), overRev: new Animated.Value(0) }), []);
+  useEffect(() => {
+    (Object.keys(layers) as (keyof typeof layers)[]).forEach((k) =>
+      Animated.timing(layers[k], { toValue: state === k ? 1 : 0, duration: state === k ? 90 : 160, useNativeDriver: true }).start());
+  }, [state, layers]);
+
+  const base = state === 'lost' ? pal.lost : state === 'idle' ? pal.lost : pal.cruise;
+  const ink = lit ? pal.inkOn : pal.ink;
+  const sub = lit ? 'rgba(0,0,0,0.65)' : pal.dim;
+  const u = set.units;
+  return (
+    <View style={[st.root, { backgroundColor: base }]}>
+      <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: pal.ready, opacity: layers.ready }]} />
+      <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: pal.shift, opacity: layers.shift }]} />
+      <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: pal.overRev, opacity: layers.overRev }]} />
+
+      <View style={st.top}>
+        <Text style={[st.small, { color: sub }]}>{view.state === 'lost' || view.state === 'idle' ? '' : `${view.rpm.toLocaleString('en-US')} RPM`}</Text>
+        {set.coachBoost && view.boost != null && view.state !== 'lost' && (
+          <Text style={[st.small, { color: sub }]}>{`${fmt.boost(view.boost, u).toFixed(u === 'imperial' ? 1 : 2)} ${fmt.boostUnit(u)}`}</Text>
+        )}
+      </View>
+
+      <View style={st.center}>
+        <Text style={[st.gear, { color: state === 'lost' || state === 'idle' ? pal.dim : ink }]} numberOfLines={1} adjustsFontSizeToFit>{view.gear}</Text>
+        <View style={st.actionBox}>
+          <Text style={[st.action, { color: ink }]} numberOfLines={1} adjustsFontSizeToFit>{held === 'shift' ? shiftView.current?.action ?? '' : view.action}</Text>
+        </View>
+        <Text style={[st.detail, { color: sub }]} numberOfLines={1}>{held === 'shift' ? shiftView.current?.detail ?? '' : view.detail}</Text>
+      </View>
+
+      <View style={st.opts}>
+        <Opt label="BUZZ" value={set.shiftHaptics} options={['watch', 'phone', 'both']} onPick={(v) => setSettings({ shiftHaptics: v as any })} color={sub} />
+        <Opt label="SCREEN" value={set.coachBright} options={['auto', 'day', 'night']} onPick={(v) => setSettings({ coachBright: v as any })} color={sub} />
+        <Opt label="BOOST" value={set.coachBoost ? 'on' : 'off'} options={['on', 'off']} onPick={(v) => setSettings({ coachBoost: v === 'on' })} color={sub} />
+      </View>
+    </View>
+  );
+}
+
+function Opt({ label, value, options, onPick, color }: { label: string; value: string; options: string[]; onPick: (v: string) => void; color: string }) {
+  const next = options[(options.indexOf(value) + 1) % options.length];
+  return (
+    <Pressable onPress={() => onPick(next)} hitSlop={8} style={st.opt}>
+      <Text style={[st.optL, { color }]}>{label}</Text>
+      <Text style={[st.optV, { color }]}>{value.toUpperCase()}</Text>
+    </Pressable>
+  );
+}
+
+/** auto brightness: night palette between 19:00 and 07:00 local */
+function isNight(d = new Date()) { const h = d.getHours(); return h >= 19 || h < 7; }
+
+const st = StyleSheet.create({
+  root: { flex: 1, overflow: 'hidden' },
+  top: { height: 44, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingHorizontal: 20 },
+  small: { fontFamily: F.mono, fontSize: 18, fontVariant: ['tabular-nums'] },
+  center: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 16 },
+  gear: { fontFamily: F.head, fontSize: 220, lineHeight: 230, height: 230, textAlign: 'center', includeFontPadding: false },
+  actionBox: { height: 72, alignSelf: 'stretch', justifyContent: 'center' },
+  action: { fontFamily: F.head, fontSize: 52, textAlign: 'center', letterSpacing: 1 },
+  detail: { height: 30, fontFamily: F.mono, fontSize: 20, textAlign: 'center', fontVariant: ['tabular-nums'] },
+  opts: { height: 52, flexDirection: 'row', justifyContent: 'space-around', alignItems: 'center', paddingHorizontal: 12 },
+  opt: { alignItems: 'center', minWidth: 80 },
+  optL: { fontFamily: F.label, fontSize: 10, letterSpacing: 1.5 },
+  optV: { fontFamily: F.mono, fontSize: 13 },
+});

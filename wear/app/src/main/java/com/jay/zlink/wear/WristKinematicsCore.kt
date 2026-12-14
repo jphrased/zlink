@@ -117,7 +117,7 @@ class WristKinematicsCore(
 
     companion object {
         /** Gate positions next to each other on the 6MT H-pattern (R is beside 1), plus the wheel vs every gear. */
-        val NEIGHBOURS = listOf("1" to "2", "3" to "4", "5" to "6", "1" to "3", "3" to "5", "2" to "4", "4" to "6", "R" to "1", "R" to "2")
+        val NEIGHBOURS = listOf("1" to "2", "3" to "4", "5" to "6", "1" to "3", "3" to "5", "2" to "4", "4" to "6", "R" to "1", "R" to "2", "N" to "3", "N" to "4")
         const val NEAR_DEG = 4.0   // closer than this: indistinguishable
         const val CLEAR_DEG = 14.0 // this far apart or more: 100 %
         const val WHEEL_MIN_DEG = 25.0 // wheel must sit outside the gear zone…
@@ -150,7 +150,7 @@ class WristKinematicsCore(
                     if (wp < pct) { pct = wp; a = "WHEEL"; b = near.first; deg = near.second }
                 }
             }
-            val nm = { k: String -> if (k == "WHEEL") "wheel" else if (k == "R") "R" else "${k}${when (k) { "1" -> "st"; "2" -> "nd"; "3" -> "rd"; else -> "th" }}" }
+            val nm = { k: String -> if (k == "WHEEL") "wheel" else if (k == "R" || k == "N") k else "${k}${when (k) { "1" -> "st"; "2" -> "nd"; "3" -> "rd"; else -> "th" }}" }
             val warn = if (pct >= 60) null else "${nm(a)} and ${nm(b)} are only ${deg.toInt()}° apart. Redo with your hand fully in each spot."
             return Confidence(pct, a, b, deg, warn)
         }
@@ -163,6 +163,29 @@ class WristKinematicsCore(
         const val MAX_THROW_MS = 1500L
         const val GATE_DEG = 25.0
         const val REST_DEG = 20.0
+
+        /** Calibrate Shifter, parked: the 6MT H-pattern (Neutral first, Reverse last), then the hand on the wheel. */
+        val CALIB_STEPS = listOf("N", "1", "2", "3", "4", "5", "6", "R", "WHEEL")
+
+        /** A calibration hold must be still: every orientation within this of the average. */
+        const val HOLD_MAX_SPREAD_DEG = 8.0
+
+        /** Largest angle between any sample of a hold and its average (how much the hand moved). */
+        fun holdSpreadDeg(c: List<FloatArray>, avg: FloatArray): Double = c.maxOfOrNull { angleDeg(it, avg) } ?: 0.0
+
+        /**
+         * Nearest calibrated gear position (N, 1–6, R; not WHEEL) to an orientation, if within GATE_DEG and clearly
+         * nearer than the runner-up (3° margin), else null. Sent with each throw so the phone can cross-check
+         * the rpm/speed gear (telemetry-core WristGearCheck).
+         */
+        fun nearestGate(g: Map<String, FloatArray>, q: FloatArray): String? {
+            val d = g.filterKeys { it != "WHEEL" }.map { (k, v) -> k to angleDeg(v, q) }.sortedBy { it.second }
+            val best = d.firstOrNull() ?: return null
+            if (best.second >= GATE_DEG) return null
+            val second = d.getOrNull(1)
+            if (second != null && second.second - best.second < 3.0) return null
+            return best.first
+        }
 
         fun smoothness(peakJerk: Float): Int = (100f * (1f - ((peakJerk - 60f) / 340f).coerceIn(0f, 1f))).toInt()
         fun dot(a: FloatArray, b: FloatArray) = a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[3] * b[3]

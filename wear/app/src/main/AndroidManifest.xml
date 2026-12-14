@@ -20,6 +20,9 @@
     <uses-permission android:name="android.permission.BLUETOOTH_SCAN" android:usesPermissionFlags="neverForLocation" />
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
+    <!-- normal permission: lets the linked drive session use the connectedDevice service type (the phone link)
+         when heart-rate permission isn't granted, so the session and its Ongoing Activity still run -->
+    <uses-permission android:name="android.permission.CHANGE_NETWORK_STATE" />
     <uses-feature android:name="android.hardware.bluetooth_le" android:required="false" />
     <uses-feature android:name="android.hardware.location.gps" android:required="false" />
     <!-- cool-down "done" buzz on time even if the app is closed -->
@@ -71,6 +74,9 @@
                 <data android:scheme="wear" android:host="*" android:path="/zlink/solo_trip_ack" />
                 <data android:scheme="wear" android:host="*" android:path="/zlink/wake_session" />
                 <data android:scheme="wear" android:host="*" android:path="/zlink/launch_result" />
+                <data android:scheme="wear" android:host="*" android:path="/zlink/haptic_preset" />
+                <data android:scheme="wear" android:host="*" android:path="/zlink/haptic_test" />
+                <data android:scheme="wear" android:host="*" android:path="/zlink/calibrate" />
             </intent-filter>
             <!-- watch app update streamed from the phone: /zlink/update_apk/<build> -->
             <intent-filter>

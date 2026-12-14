@@ -13,9 +13,16 @@ import org.json.JSONObject
 class ZLinkWearListenerService : WearableListenerService() {
     override fun onMessageReceived(e: MessageEvent) {
         val json = String(e.data, Charsets.UTF_8)
+        WatchPrefs.init(this)
         LiveState.heard()
         when (e.path) {
-            "/zlink/cue" -> { LiveState.onShiftCue(json); HapticEngine.playJson(this, json) }
+            // shift / alert cue: CueGate (once, not stale) → ring + buzz, all inside playJson
+            "/zlink/cue" -> HapticEngine.playJson(this, json)
+            "/zlink/haptic_preset" -> WatchPrefs.setHapticPreset(try { JSONObject(json).optString("preset", "strong") } catch (_: Exception) { "strong" })
+            // parked Test on Watch from the phone: Get Ready then Shift Now with that preset
+            "/zlink/haptic_test" -> { HapticEngine.testPreset(this, (try { JSONObject(json).optString("preset") } catch (_: Exception) { "" }).ifEmpty { WatchPrefs.hapticPreset() }) }
+            // the phone asks for Calibrate Shifter: a notification to tap (apps can't open themselves from the background)
+            "/zlink/calibrate" -> WakeNotice.showCalibrate(this)
             // Garage health check: echo straight back so the phone can time the round trip
             "/zlink/ping" -> com.google.android.gms.wearable.Wearable.getMessageClient(this).sendMessage(e.sourceNodeId, "/zlink/pong", e.data)
             "/zlink/handshake_ack" -> LiveState.onAck(json)
@@ -23,6 +30,7 @@ class ZLinkWearListenerService : WearableListenerService() {
             "/zlink/wake_session" -> WakeNotice.show(this)
             "/zlink/solo_trip_ack" -> (try { JSONObject(json).optString("id") } catch (_: Exception) { "" }).takeIf { it.isNotEmpty() }?.let { SoloSync.onAck(this, it) }
             "/zlink/session" -> if (!(try { JSONObject(json).optBoolean("active") } catch (_: Exception) { false })) {
+                SessionLog.add("link", "phone ended the drive session")
                 LiveState.sessionEndedAt.value = System.currentTimeMillis()
                 LiveState.frame.value = null
             }

@@ -36,11 +36,32 @@ object HapticWaves {
         // misc
         "revMatch" to w(Priority.SHIFT, longArrayOf(0, 40), intArrayOf(0, 160)),
         "soft" to w(Priority.HABIT, longArrayOf(0, 30), intArrayOf(0, 90)),
-        // v0.9 shift light (paired with the ring colours): Get Ready single tap, Shift double tap, Over-rev urgent buzz
-        "slReady" to w(Priority.SHIFT, longArrayOf(0, 40), intArrayOf(0, 170)),
-        "slShift" to w(Priority.SHIFT, longArrayOf(0, 60, 50, 60), intArrayOf(0, 255, 0, 255)),
+        // shift light (paired with the ring colours), v1.0 after the first in-car test (the old taps were too short to feel
+        // over the wheel). Standard: Get Ready = two short taps, Shift Now = one longer firm pulse. Over-rev: its own rapid buzz.
+        "slReady" to w(Priority.SHIFT, longArrayOf(0, 60, 80, 60), intArrayOf(0, 220, 0, 220)),
+        "slShift" to w(Priority.SHIFT, longArrayOf(0, 220), intArrayOf(0, 255)),
         "slOver" to w(Priority.SHIFT, longArrayOf(0, 30, 25, 30, 25, 30, 25, 30), intArrayOf(0, 255, 0, 255, 0, 255, 0, 255)),
+        // Strong preset (default): Jay's double pulse to get ready, a longer pulse to shift
+        "slReadyStrong" to w(Priority.SHIFT, longArrayOf(0, 120, 60, 120), intArrayOf(0, 255, 0, 255)),
+        "slShiftStrong" to w(Priority.SHIFT, longArrayOf(0, 350), intArrayOf(0, 255)),
+        // Triple preset (to try on the Watch Ultra): Jay's sustained triple pulse to shift
+        "slShiftTriple" to w(Priority.SHIFT, longArrayOf(0, 220, 50, 220, 50, 300), intArrayOf(0, 255, 0, 255, 0, 255)),
+        // Calibrate Shifter: a gate position locked in
+        "calibLock" to w(Priority.EVENT, longArrayOf(0, 80, 60, 160), intArrayOf(0, 200, 0, 255)),
     )
+
+    val PRESETS = listOf("standard", "strong", "triple")
+
+    /** Shift-light cue for a preset (the phone's presetKind() maps the same way). Other cues are unchanged. */
+    fun forPreset(kind: String, preset: String): String = when {
+        preset == "standard" -> kind
+        kind == "slReady" -> "slReadyStrong"
+        kind == "slShift" -> if (preset == "triple") "slShiftTriple" else "slShiftStrong"
+        else -> kind
+    }
+
+    /** Shift cues (and the calibration buzz) always play at full amplitude: the Light/Medium setting only softens the rest. */
+    fun fullStrength(kind: String) = kind.startsWith("sl") || kind == "calibLock"
 }
 
 /**

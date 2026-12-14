@@ -28,3 +28,4 @@ keystore.properties
 # Python bytecode
 __pycache__/
 *.pyc
+src/map/vendor/*.generated.ts

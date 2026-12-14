@@ -12,16 +12,41 @@ const arcD = (cx: number, cy: number, r: number, a0: number, a1: number) => {
   return `M${x0} ${y0}A${r} ${r} 0 ${a1 - a0 > 180 ? 1 : 0} 1 ${x1} ${y1}`;
 };
 
-/** Big tachometer: 0-8k, minor ticks, numbers inside the arc, glowing yellow sweep, red zone, red peak tick. */
+const TA0 = -130, TA1 = 130, TMAX = 8000, TV = 300, TR = 120, TTH = 14, TCX = 150, TCY = 150;
+
+/** Tach face (track, red zone, ticks, numbers): drawn once per size/redline, not on every rpm change. */
+const TachFace = React.memo(function TachFace({ size, redline }: { size: number; redline: number }) {
+  const ar = TA0 + (TA1 - TA0) * (redline / TMAX);
+  return (
+    <Svg width={size} height={size} viewBox={`0 0 ${TV} ${TV}`} style={StyleSheet.absoluteFill}>
+      <Path d={arcD(TCX, TCY, TR, TA0, TA1)} stroke="rgba(255,255,255,0.06)" strokeWidth={TTH} fill="none" strokeLinecap="round" />
+      <Path d={arcD(TCX, TCY, TR, ar, TA1)} stroke={C.hot} strokeOpacity={0.3} strokeWidth={TTH} fill="none" />
+      {Array.from({ length: 41 }, (_, i) => {
+        const a = TA0 + ((TA1 - TA0) * i) / 40, major = i % 5 === 0, red = (i / 40) * TMAX >= redline;
+        const [x0, y0] = polar(TCX, TCY, TR + TTH / 2 + 4, a), [x1, y1] = polar(TCX, TCY, TR + TTH / 2 + (major ? 13 : 8), a);
+        return <Line key={i} x1={x0} y1={y0} x2={x1} y2={y1} stroke={red ? C.hot : major ? 'rgba(255,255,255,0.55)' : 'rgba(255,255,255,0.18)'} strokeWidth={major ? 2 : 1} />;
+      })}
+      {Array.from({ length: 9 }, (_, i) => {
+        const [x, y] = polar(TCX, TCY, TR - TTH - 10, TA0 + ((TA1 - TA0) * i) / 8);
+        return <SvgText key={i} x={x} y={y + 5} fontSize={15} fontFamily={F.label} textAnchor="middle" fill={i * 1000 >= redline ? C.hot : 'rgba(255,255,255,0.5)'}>{i}</SvgText>;
+      })}
+      <SvgText x={TCX} y={274} fontSize={11} fontFamily={F.label} letterSpacing={1.5} textAnchor="middle" fill="rgba(255,255,255,0.4)">×1000 RPM</SvgText>
+    </Svg>
+  );
+});
+
+/** Big tachometer: 0-8k, minor ticks, numbers inside the arc, glowing yellow sweep, red zone, red peak tick.
+ *  The static face is memoized; only the sweep, knob, band and peak tick redraw with rpm. */
 export function Tach({ size, rpm, peak, redline, band, children }: { size: number; rpm: number; peak?: number; redline: number; band?: { lo: number; hi: number; ok: boolean } | null; children?: React.ReactNode }) {
-  const A0 = -130, A1 = 130, max = 8000, V = 300, r = 120, th = 14, cx = 150, cy = 150;
-  const f = Math.max(0, Math.min(1, rpm / max)), av = A0 + (A1 - A0) * f, ar = A0 + (A1 - A0) * (redline / max);
+  const A0 = TA0, A1 = TA1, max = TMAX, r = TR, th = TTH, cx = TCX, cy = TCY;
+  const f = Math.max(0, Math.min(1, rpm / max)), av = A0 + (A1 - A0) * f;
   const ap = peak ? A0 + (A1 - A0) * Math.min(1, peak / max) : null;
   const hot = rpm >= redline - 300;
   const [kx, ky] = polar(cx, cy, r, av);
   return (
     <View style={{ width: size, height: size * 0.94 }}>
-      <Svg width={size} height={size} viewBox={`0 0 ${V} ${V}`}>
+      <TachFace size={size} redline={redline} />
+      <Svg width={size} height={size} viewBox={`0 0 ${TV} ${TV}`}>
         <Defs>
           <LinearGradient id="tg" x1="0" y1="1" x2="1" y2="0">
             <Stop offset="0" stopColor={C.accent} stopOpacity="0.35" />
@@ -29,17 +54,6 @@ export function Tach({ size, rpm, peak, redline, band, children }: { size: numbe
             <Stop offset="1" stopColor={hot ? C.hot : '#FFD24D'} />
           </LinearGradient>
         </Defs>
-        <Path d={arcD(cx, cy, r, A0, A1)} stroke="rgba(255,255,255,0.06)" strokeWidth={th} fill="none" strokeLinecap="round" />
-        <Path d={arcD(cx, cy, r, ar, A1)} stroke={C.hot} strokeOpacity={0.3} strokeWidth={th} fill="none" />
-        {Array.from({ length: 41 }, (_, i) => {
-          const a = A0 + ((A1 - A0) * i) / 40, major = i % 5 === 0, red = (i / 40) * max >= redline;
-          const [x0, y0] = polar(cx, cy, r + th / 2 + 4, a), [x1, y1] = polar(cx, cy, r + th / 2 + (major ? 13 : 8), a);
-          return <Line key={i} x1={x0} y1={y0} x2={x1} y2={y1} stroke={red ? C.hot : major ? 'rgba(255,255,255,0.55)' : 'rgba(255,255,255,0.18)'} strokeWidth={major ? 2 : 1} />;
-        })}
-        {Array.from({ length: 9 }, (_, i) => {
-          const [x, y] = polar(cx, cy, r - th - 10, A0 + ((A1 - A0) * i) / 8);
-          return <SvgText key={i} x={x} y={y + 5} fontSize={15} fontFamily={F.label} textAnchor="middle" fill={i * 1000 >= redline ? C.hot : 'rgba(255,255,255,0.5)'}>{i}</SvgText>;
-        })}
         {band && (
           // heel-toe window for the next lower gear: cyan while waiting, green once the blip lands in it
           <Path d={arcD(cx, cy, r + th / 2 + 9, A0 + (A1 - A0) * Math.min(1, band.lo / max), A0 + (A1 - A0) * Math.min(1, band.hi / max))} stroke={band.ok ? C.good : C.accent2} strokeWidth={7} fill="none" strokeLinecap="round" />
@@ -56,7 +70,6 @@ export function Tach({ size, rpm, peak, redline, band, children }: { size: numbe
         })()}
         <Circle cx={kx} cy={ky} r={13} fill={hot ? C.hot : C.accent} fillOpacity={0.25} />
         <Circle cx={kx} cy={ky} r={7} fill="#fff" />
-        <SvgText x={cx} y={274} fontSize={11} fontFamily={F.label} letterSpacing={1.5} textAnchor="middle" fill="rgba(255,255,255,0.4)">×1000 RPM</SvgText>
       </Svg>
       <View style={[StyleSheet.absoluteFill, { alignItems: 'center', justifyContent: 'center', paddingBottom: size * 0.04 }]} pointerEvents="none">{children}</View>
     </View>
