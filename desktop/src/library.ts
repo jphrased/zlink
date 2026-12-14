@@ -111,6 +111,7 @@ export function removeEntry(id: string) {
   if (!e) return;
   set({ entries: state.entries.filter((x) => x.id !== id) });
   if (e.origin !== 'demo') native.cacheRemove(cacheName(e.bundle, e.conflict)).catch(() => undefined);
+  seen.clear(); // so the next sync re-reads the folder and a removed trip that is still in Drive comes back
 }
 
 /** Try Demo: the simulated demo drive plus two comparable pull sessions (badged DEMO everywhere). */

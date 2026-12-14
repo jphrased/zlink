@@ -214,7 +214,12 @@ pub fn finish(p: Pending, client: &ClientConfig, timeout: Duration) -> Result<Se
                 sock.set_read_timeout(Some(Duration::from_secs(5))).ok();
                 let mut line = String::new();
                 let _ = BufReader::new(&sock).read_line(&mut line);
-                if line.starts_with("GET /favicon") {
+                // browser preconnects / probes (empty line) and stray requests (favicon, no OAuth
+                // params) must not end the wait: only Google's redirect carries state= or error=
+                if line.trim().is_empty() {
+                    continue;
+                }
+                if !(line.contains("state=") || line.contains("error=")) {
                     let _ = sock.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
                     continue;
                 }
