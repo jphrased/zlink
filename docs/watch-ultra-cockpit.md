@@ -1,0 +1,65 @@
+# Galaxy Watch Ultra: shift cockpit and shifter calibration (watch 1.1)
+
+## What's on the watch
+
+**Cockpit** (any live drive, or Demo Drive): segmented RPM ring on the perimeter, gear in the centre (`—` when
+unknown), RPM under it, one link dot at the top, Bookmark at the bottom. Tap the centre for the drive menu (Mark
+Issue, launch timer, modes, thermal, settings, Stop Demo).
+
+| State | Ring | Text |
+| --- | --- | --- |
+| cruise | dim rpm sweep, full at the shift target | gear, rpm |
+| approach | fills white toward the target | `1,200 TO SHIFT` |
+| ready | whole ring amber | `300 RPM` |
+| shift now | steady thick white ring (no flashing) | `↑ 4TH`, `SHIFT NOW` |
+| over-rev | steady red | `↑ 4TH`, `OVER-REV` |
+| post-shift | quality tint for ~1 s | `ON THE LIGHT` / `LATE SHIFT` … |
+| link lost | dimmed | `LINK LOST`, `SHIFT CUES PAUSED` (no shift buzz until fresh frames) |
+| critical | steady red | `OIL PRESSURE` / `KNOCK` / `ENGINE HOT` (beats every shift state for 8 s) |
+
+Wrist down (ambient): thin ring outline and the gear only. Raising the wrist brings back the live state of the
+same drive. Demo sessions show `DEMO` next to the link dot.
+
+**Parked view**: last-drive recap (duration, shifts, one timestamped best shift, wrist agreement), Demo Drive,
+Test Haptics (Standard / Strong; Ready, Shift Now, Urgent), Calibrate Shifter, ring theme.
+
+## Acceptance test (installed build on the Watch Ultra)
+
+Deploy from the PC with `bash scripts/deploy-watch.sh` (see `docs/watch-dev-deploy.md`), or install the release
+build once it is on `latest`.
+
+1. **Haptics by feel.** Parked view → Test Haptics. Pick Standard, eyes closed, wrist lowered: Ready (2 pulses),
+   Shift Now (1 long pulse), Urgent (rapid burst). Repeat with Strong.
+2. **Demo Drive.** Parked view → Demo Drive (about 18 s). Lower the wrist: you should feel Get Ready, then Shift
+   Now about 0.6 s later, then on the 3rd gear pull only Get Ready. During LINK LOST and after `BACK ONLINE`
+   nothing else buzzes. Raise the wrist: the cockpit shows the same demo. Settings → Session Log lists
+   `slShift dropped: link lost`, `slOver dropped: stale`, `slReady dropped: dup`.
+3. **Reconnect.** In a real (or phone-simulator) session, turn the phone's Bluetooth off for 5 s and back on. The
+   cockpit shows LINK LOST, then comes back; no old buzz plays.
+4. **Bookmark.** Double-press Back (or the Bookmark chip). The cockpit shows `BOOKMARKED`. After the drive, open
+   the trip in phone replay and in Studio: the bookmark sits at the moment you pressed it.
+5. Repeat 1–4 on the installed release build on a real drive.
+
+## Calibrate Shifter (parked, engine off, parking brake on)
+
+Neutral → 1st … 6th → Reverse (optional, SKIP) → hand on wheel (optional, SKIP), then the whole round again.
+Each gear: start in Neutral, tap GO, shift, rest the hand on the knob ~1.5 s. A capture fails (RETRY) if the hand
+moves during the hold or the watch has no orientation data. The review lists every gear as RELIABLE or UNKNOWN
+(didn't repeat, or looks like another gear); REDO FLAGGED redoes only those. The old profile stays in use until
+SAVE PROFILE; CANCEL keeps it. Review Saved Profile → tap a gear to recalibrate only that gear; Reset Profile.
+
+Saved as schema-2 profile (`packages/telemetry-core/src/shifterProfile.ts`), versioned, for the 2025 Z Performance
+6MT and the right wrist, and sent to the phone inside `/zlink/gate_profile` (older phone builds read only `gates`).
+
+While driving, each settled wrist throw becomes a candidate gear or Unknown. It never changes the gear shown or a
+shift cue. When the drive ends the watch compares the candidates with the OBD gear changes and writes the result
+to the session log, which lands in the phone's drive black box (`[watch wrist] …` lines): agree, disagree,
+uncertain (Unknown), missed (no throw), false positive (steering / reaching), unverified (no valid OBD gear).
+
+### Calibration acceptance test
+
+1. Complete a calibration; on one gear move your hand during the hold and RETRY it.
+2. Close the watch app (swipe away), reopen: Calibrate Shifter shows the same profile version.
+3. Start a new calibration and CANCEL halfway: the previous version is still shown.
+4. Drive, then read the black box report: check missed shifts and false positives from steering, reaching and
+   resting the hand on the shifter, and note which gears the review marks UNKNOWN.

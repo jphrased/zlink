@@ -702,7 +702,7 @@ class TelemetryEngine {
     sendFrame({
       rpm: v.rpm ?? null, gear: s.gear, kph: v.speed ?? null, oilC: v.oil ?? null, coolC: v.coolant ?? null, iatC: v.iat ?? null,
       boostKpa: v.map != null ? s.boost : null, peakBoostKpa: v.map != null ? this.peakBoost : null,
-      target, pre: target != null ? target - SHIFT_LIGHT.readyRpm : null, eff: sh.eff, mode, drive: set.driveMode, push: Math.round(s.intensity * 100), imp: set.units === 'imperial', topo: this.topology(s.t),
+      target, pre: target != null ? target - SHIFT_LIGHT.readyRpm : null, eff: sh.eff, mode, drive: set.driveMode, push: Math.round(s.intensity * 100), imp: set.units === 'imperial', topo: this.topology(s.t), sim: this.sim != null,
       sl: sl.stage, slFill: Math.round(sl.fill * 100) / 100, slNext: sl.nextGear, slQ: sl.quality,
     }, s.t, sl.stage !== 'off');
   }

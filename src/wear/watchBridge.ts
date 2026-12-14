@@ -16,6 +16,7 @@
  *     it is sideloaded to the watch over Wi-Fi ADB (docs/watch-sideload.md).
  * If the module is missing (e.g. Expo Go or web), every call here is a safe no-op.
  */
+import { parseShifterProfile, ShifterProfile } from '../../packages/telemetry-core/src/shifterProfile';
 import { requireOptionalNativeModule } from 'expo';
 import type { CueKind } from '../telemetry/cues';
 import { appendBiometrics } from '../db/trips';
@@ -199,7 +200,12 @@ export async function requestWatchCalibration(): Promise<{ ok: boolean; msg: str
   try { await native.sendMessage(PATHS.calibrate, JSON.stringify({ t: Date.now() })); return { ok: true, msg: 'Check the watch: tap the "Calibrate shifter" notification.' }; }
   catch (e: any) { return { ok: false, msg: `Send failed: ${e?.message ?? e}` }; }
 }
-export type GateProfile = { at: number; confidence: number | null; gates: Record<string, number[]> };
+/**
+ * Shifter calibration from the watch. Older watch builds send { at, confidence, gates }; schema-2 builds also send
+ * version and the full profile (telemetry-core ShifterProfile: two passes, repeatability, ambiguous pairs), kept as-is
+ * for review. The phone only needs `gates` to know the wrist is calibrated.
+ */
+export type GateProfile = { at: number; confidence: number | null; gates: Record<string, number[]>; version?: number; profile?: ShifterProfile | null };
 let gateHandler: ((g: GateProfile) => void) | null = null;
 /** The watch's saved shifter calibration (Calibrate Shifter), synced to the phone. */
 export function onGateProfile(fn: (g: GateProfile) => void) { gateHandler = fn; }
@@ -232,6 +238,8 @@ export type WatchFrame = {
   boostKpa: number | null; peakBoostKpa: number | null;
   target: number | null; pre: number | null; eff: string | null; // effective shift mode (auto resolves to street/spirited)
   mode: WatchShiftMode; drive: string; push: number; imp: boolean; topo?: string;
+  /** simulator session: the watch labels its cockpit DEMO and leaves it out of the wrist-vs-OBD check */
+  sim?: boolean;
   /** v0.9 shift light: stage, approach fill 0..1, gear to shift into, post-shift quality */
   sl?: string; slFill?: number; slNext?: number | null; slQ?: string | null;
 };
@@ -335,7 +343,7 @@ function handle(path: string, json: string, replay: boolean) {
       soloHandler?.();
       break;
     case PATHS.gateProfile:
-      if (m && typeof m.gates === 'object') gateHandler?.({ at: Number(m.at ?? Date.now()), confidence: m.confidence != null ? Number(m.confidence) : null, gates: m.gates });
+      if (m && typeof m.gates === 'object') gateHandler?.({ at: Number(m.at ?? Date.now()), confidence: m.confidence != null ? Number(m.confidence) : null, gates: m.gates, version: typeof m.version === 'number' ? m.version : undefined, profile: parseShifterProfile(m.profile) });
       return;
     case PATHS.watchLog:
       if (Array.isArray(m.lines)) watchLogHandler?.(m.lines.filter((l: any) => l && typeof l.t === 'number').map((l: any) => ({ t: l.t, kind: String(l.kind ?? 'watch'), text: String(l.text ?? '') })));

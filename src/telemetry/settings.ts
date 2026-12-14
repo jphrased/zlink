@@ -88,7 +88,7 @@ export type Settings = {
   /** Watch shift-buzz preset (sent to the watch; the watch can also change it). */
   watchHaptic: 'standard' | 'strong' | 'triple';
   /** shifter calibration synced from the watch (null = not calibrated): gates N/1-6/R as wrist pose */
-  gateProfile: { at: number; confidence: number | null; gates: Record<string, number[]> } | null;
+  gateProfile: { at: number; confidence: number | null; gates: Record<string, number[]>; version?: number; profile?: import('../../packages/telemetry-core/src/shifterProfile').ShifterProfile | null } | null;
 };
 export type UpdateSettings = {
   auto: boolean; // check every time ZLink opens

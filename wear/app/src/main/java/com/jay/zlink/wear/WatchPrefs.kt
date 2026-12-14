@@ -33,4 +33,12 @@ object WatchPrefs {
     /** Keep the screen on while the drive cockpit is showing (FLAG_KEEP_SCREEN_ON; costs battery). */
     fun keepScreenOn(): Boolean = prefs?.getBoolean("keepScreenOn", true) ?: true
     fun setKeepScreenOn(v: Boolean) = prefs?.edit()?.putBoolean("keepScreenOn", v)?.apply()
+
+    /** Shifter calibration profile, schema 2 (ShifterProfile JSON). The older `gates` save is the fallback. */
+    fun shifterProfileJson(): String? = prefs?.getString("shifterProfile", null)
+    fun setShifterProfileJson(v: String?) = prefs?.edit()?.putString("shifterProfile", v)?.apply()
+
+    /** Recap of the last drive, shown on the parked view. */
+    fun recapJson(): String? = prefs?.getString("recap", null)
+    fun setRecapJson(v: String?) = prefs?.edit()?.putString("recap", v)?.apply()
 }

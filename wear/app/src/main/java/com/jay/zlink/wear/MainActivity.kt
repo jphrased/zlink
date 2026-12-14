@@ -49,7 +49,7 @@ class MainActivity : ComponentActivity() {
         // never times out to the watch face mid-drive. Off on the gate, in settings, and when the drive ends.
         lifecycleScope.launch {
             vm.ui.collect { s ->
-                val want = s.unlocked && s.keepScreenOn
+                val want = s.cockpit && s.keepScreenOn
                 if (want != screenOn) {
                     screenOn = want
                     if (want) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -114,7 +114,7 @@ class MainActivity : ComponentActivity() {
             return true
         }
         val st = vm.ui.value
-        if (code == KeyEvent.KEYCODE_BACK && (st.unlocked || st.topology == Topology.WATCH_STANDALONE || st.topology == Topology.WATCH_DIRECT_OBD)) {
+        if (code == KeyEvent.KEYCODE_BACK && (st.cockpit || st.topology == Topology.WATCH_STANDALONE || st.topology == Topology.WATCH_DIRECT_OBD)) {
             if (event.action == KeyEvent.ACTION_UP) {
                 // presses less than 0.4 s apart are counted: 1 = back, 2 = bookmark, 3 = mark issue (drive black box)
                 backPresses++

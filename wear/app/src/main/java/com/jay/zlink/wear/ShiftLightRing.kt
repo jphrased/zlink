@@ -1,13 +1,6 @@
 package com.jay.zlink.wear
 
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -39,7 +32,7 @@ private val SlOff = Color(0xFF1C2027)
 
 /** Post-shift tint by quality: good teal, ok amber, late (over-rev / slow) orange-red, early (before the light) cyan. */
 fun qualityColor(q: String?): Color = when (q) { "good" -> SlTeal; "ok" -> SlAmber; "late" -> SlOrange; "early" -> SlCyan; else -> SlTeal }
-fun qualityLabel(q: String?): String = when (q) { "good" -> "ON THE LIGHT"; "ok" -> "A LITTLE LATE"; "late" -> "LATE SHIFT"; "early" -> "SHORT SHIFT"; else -> "" }
+fun qualityLabel(q: String?): String = CockpitCore.qualityText(q)
 
 /** Night-dim: the pref, or "auto" between 7 pm and 7 am. */
 fun ringNight(pref: String = WatchPrefs.ringBrightness(), hour: Int = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)): Boolean =
@@ -47,7 +40,7 @@ fun ringNight(pref: String = WatchPrefs.ringBrightness(), hour: Int = Calendar.g
 
 /**
  * Perimeter shift-light ring: 24 bezel segments that fill in pairs from 6 o'clock up to 12 (green), turn solid
- * amber at Get Ready, flash red/white with a big "↑ 4TH" on Shift, pulse rapid red on Over-rev, and tint by
+ * amber at Get Ready, steady white with a big "↑ 4TH" on Shift, steady red on Over-rev, and tint by
  * shift quality for one second after the new gear locks. Ambient (wrist down): a thin, static outline only.
  * Draws nothing and takes no touches when the light is off.
  */
@@ -59,24 +52,18 @@ fun ShiftLightOverlay(ambient: Boolean) {
     if (stage == ShiftStage.OFF) return
     val night = ringNight()
     val dimK = if (night) 0.45f else 1f
-    val tr = rememberInfiniteTransition(label = "sl")
-    val flash by tr.animateFloat(0f, 1f, infiniteRepeatable(tween(200, easing = LinearEasing), RepeatMode.Restart), label = "flash")
-    val pulse by tr.animateFloat(0.25f, 1f, infiniteRepeatable(tween(90, easing = LinearEasing), RepeatMode.Reverse), label = "pulse")
     val n = ShiftLightConfig.SEGMENTS_WATCH
 
     val (ring, lit) = when (stage) {
         ShiftStage.APPROACH -> SlGreen to ShiftLightCore.litSegments(v.fill, n)
         ShiftStage.READY -> SlAmber to n
-        ShiftStage.SHIFT -> (if (ambient) SlRed else if (flash < 0.5f || night) SlRed else Color.White) to n
-        ShiftStage.OVER_REV -> SlRed.copy(alpha = if (ambient) 1f else pulse) to n
+        // Watch Ultra spec: a brief, steady high-contrast ring, no repeated flashing
+        ShiftStage.SHIFT -> (if (night) SlRed else Color.White) to n
+        ShiftStage.OVER_REV -> SlRed to n
         ShiftStage.POST -> qualityColor(v.quality) to n
         else -> SlOff to 0
     }
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-        if (!ambient && (stage == ShiftStage.SHIFT || stage == ShiftStage.OVER_REV)) {
-            val bg = if (stage == ShiftStage.OVER_REV) SlRed.copy(alpha = 0.55f * pulse * dimK) else if (flash < 0.5f) SlRed.copy(alpha = 0.6f * dimK) else (if (night) SlRed.copy(alpha = 0.25f) else Color.White.copy(alpha = 0.85f))
-            Box(Modifier.fillMaxSize().background(bg))
-        }
         Canvas(Modifier.fillMaxSize().padding(1.dp)) {
             val stroke = (if (ambient) 2.dp else 8.dp).toPx()
             val inset = stroke / 2
@@ -97,7 +84,7 @@ fun ShiftLightOverlay(ambient: Boolean) {
         }
         if (!ambient) when (stage) {
             ShiftStage.SHIFT, ShiftStage.OVER_REV -> Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                val fg = if (stage == ShiftStage.SHIFT && flash >= 0.5f && !night) SlRed else Color.White
+                val fg = Color.White
                 Text(ShiftLightCore.prompt(v.next).ifEmpty { "SHIFT" }, color = fg, fontSize = 44.sp, fontWeight = FontWeight.Black, fontFamily = FontFamily.Monospace)
                 if (stage == ShiftStage.OVER_REV) Text("OVER-REV", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace)
             }

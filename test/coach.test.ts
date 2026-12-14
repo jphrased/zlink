@@ -6,7 +6,9 @@ import { describe, expect, test } from '@jest/globals';
 import * as fs from 'fs';
 import * as path from 'path';
 import { coachView, CoachIn, CueGate, rpmFresh } from '../packages/telemetry-core/src/coach';
-import { CONFLICT_HOLD_MS, NO_THROW_HOLD_MS, WristGearCheck } from '../packages/telemetry-core/src/wristGear';
+import { WristGearCheck } from '../packages/telemetry-core/src/wristGear';
+import { AGREE_POST_MS, AGREE_PRE_MS, WristAgreement } from '../packages/telemetry-core/src/wristAgreement';
+import { parseShifterProfile } from '../packages/telemetry-core/src/shifterProfile';
 import T from '../packages/telemetry-core/shared/shift-light.json';
 
 const base = (p: Partial<CoachIn> = {}, sl: Partial<CoachIn['sl']> = {}): CoachIn => ({
@@ -76,39 +78,71 @@ describe('CueGate (play each shift cue once)', () => {
   });
 });
 
-describe('WristGearCheck (wrist throw vs ratio gear)', () => {
+describe('WristGearCheck (wrist is a candidate only: gear shown comes from the car)', () => {
   const run = (w: WristGearCheck, seq: [number, number | null][]) => seq.map(([t, g]) => w.filter(g, t));
-  test('uncalibrated: ratio gear passes straight through', () => {
+  test('uncalibrated: ratio gear passes straight through, nothing recorded', () => {
     const w = new WristGearCheck();
     expect(run(w, [[0, 2], [200, 3]])).toEqual([2, 3]);
+    w.wristThrow(300, '3');
+    expect(w.agreement.records.map((r) => r.kind)).toEqual(['unverified']);
   });
-  test('throw to the same gate confirms the change at once', () => {
-    const w = new WristGearCheck(); w.calibrated = true;
-    w.filter(2, 0); w.wristThrow(150, '3');
-    expect(w.filter(3, 200)).toBe(3);
-    expect(w.last).toBe('agree');
-  });
-  test('ratio jump with no throw (rev blip, clutch in) is held, then believed if it persists', () => {
-    const w = new WristGearCheck(); w.calibrated = true;
-    w.filter(3, 0);
-    expect(w.filter(2, 100)).toBe(3);
-    expect(w.filter(3, 250)).toBe(3); // blip over: never showed 2
-    expect(w.filter(2, 1000)).toBe(3);
-    expect(w.filter(2, 1000 + NO_THROW_HOLD_MS)).toBe(2);
-    expect(w.last).toBe('noThrow');
-  });
-  test('throw to a different gate holds longer; ratio still wins in the end', () => {
+  test('calibrated: the ratio gear is never held or changed by the wrist', () => {
     const w = new WristGearCheck(); w.calibrated = true;
     w.filter(3, 0); w.wristThrow(50, '5');
-    expect(w.filter(4, 100)).toBe(3);
-    expect(w.filter(4, 100 + NO_THROW_HOLD_MS)).toBe(3);
-    expect(w.filter(4, 100 + CONFLICT_HOLD_MS)).toBe(4);
-    expect(w.stats.conflict).toBe(1);
+    expect(run(w, [[100, 4], [200, 4], [5000, 4]])).toEqual([4, 4, 4]);
+    expect(w.stats.disagree).toBe(1);
+    expect(w.last).toBe('disagree');
+    expect(w.filter(null, 6000)).toBe(null);
   });
-  test('never shows a gear the ratio did not see; neutral/stop passes through', () => {
+  test('agreement, missed and false positives are recorded for the post-drive review', () => {
     const w = new WristGearCheck(); w.calibrated = true;
-    w.filter(3, 0); w.wristThrow(10, '4');
-    expect(w.filter(3, 20)).toBe(3);
-    expect(w.filter(null, 30)).toBe(null);
+    w.filter(2, 0); w.wristThrow(150, '3'); w.filter(3, 200);
+    w.filter(4, 6000); // no throw
+    w.wristThrow(12000, null); // steering
+    w.agreement.finish(20000);
+    expect(w.agreement.records.map((r) => r.kind)).toEqual(['agree', 'missed', 'falsePositive']);
+    expect(w.agreement.summary()).toContain('1 agree');
+  });
+});
+
+describe('WristAgreement shared vectors (TS == watch Kotlin)', () => {
+  const doc = JSON.parse(fs.readFileSync(path.join(__dirname, '../packages/telemetry-core/shared/wrist-agreement-vectors.json'), 'utf8'));
+  test('windows match the module', () => {
+    expect(doc.config).toEqual({ preMs: AGREE_PRE_MS, postMs: AGREE_POST_MS });
+  });
+  test.each(doc.cases.map((c: any) => [c.name, c]))('%s', (_n, c: any) => {
+    const a = new WristAgreement();
+    for (const e of c.events) {
+      if (e[0] === 'gear') a.gear(e[1], e[2]);
+      else if (e[0] === 'throw') a.wristThrow(e[1], e[2], e[3]);
+      else if (e[0] === 'invalidate') a.invalidate(e[1]);
+      else a.finish(e[1]);
+    }
+    expect(a.records).toEqual(c.expect);
+    expect(a.stats).toEqual(c.stats);
+  });
+  test('Kotlin mirror uses the same windows', () => {
+    const kt = fs.readFileSync(path.join(__dirname, '../wear/app/src/main/java/com/jay/zlink/wear/WristAgreement.kt'), 'utf8');
+    expect(kt).toContain(`const val PRE_MS = ${AGREE_PRE_MS}L`);
+    expect(kt).toContain(`const val POST_MS = ${AGREE_POST_MS}L`);
+  });
+});
+
+describe('Shifter profile schema 2 (watch Calibrate Shifter)', () => {
+  const fixture = JSON.parse(fs.readFileSync(path.join(__dirname, '../packages/telemetry-core/fixtures/shifter-profile-v2.json'), 'utf8'));
+  test('the watch-written sample parses', () => {
+    const p = parseShifterProfile(fixture)!;
+    expect(p).not.toBeNull();
+    expect(p.schema).toBe(2);
+    expect(Object.keys(p.gears).sort()).toEqual(['1', '2', '3', '4', '5', '6', 'R']);
+    expect(p.car).toBe('2025 Nissan Z Performance 6MT');
+    for (const g of Object.values(p.gears)) expect(g.passes).toHaveLength(2);
+  });
+  test('older saves and incomplete profiles are rejected', () => {
+    expect(parseShifterProfile({ '1': [1, 0, 0, 0] })).toBeNull();
+    const { gears, ...rest } = fixture;
+    const { 6: _six, ...five } = gears;
+    expect(parseShifterProfile({ ...rest, gears: five })).toBeNull();
+    expect(parseShifterProfile({ ...fixture, schema: 1 })).toBeNull();
   });
 });

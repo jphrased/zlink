@@ -102,3 +102,15 @@ class HapticPolicy {
         }
     }
 }
+
+/**
+ * Parked Test Haptics samples (label → cue kind). Ready and Shift Now go through the preset (Standard / Strong);
+ * Urgent is the over-rev burst every preset shares. They differ by pulse count and length, not just strength,
+ * so they stay recognisable with eyes closed on watches without amplitude control.
+ */
+object HapticSamples {
+    const val URGENT = "slOver"
+    val SAMPLES = listOf("READY" to "slReady", "SHIFT NOW" to "slShift", "URGENT" to URGENT)
+    /** Presets offered on the watch (Triple still plays if the phone picked it). */
+    val OFFERED = listOf("standard", "strong")
+}
