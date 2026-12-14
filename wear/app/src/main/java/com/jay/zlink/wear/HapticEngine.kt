@@ -52,9 +52,10 @@ object HapticEngine {
         val t = if (o.has("t")) o.optLong("t") else now
         SessionLog.cueReceived(sent, if (sid != null) seq else null, if (o.has("t")) now - t else null, now)
         if (!gate.admit(sid, seq, t, now)) { SessionLog.cueDropped(sent, gate.lastDrop ?: "?", now); return }
-        // Watch Ultra cockpit: no shift cue while the telemetry feed is stale (LINK LOST); safety alerts always play
-        if (!CockpitRules.admitCue(sent, LiveState.link(now), LiveState.framesExpected)) { SessionLog.cueDropped(sent, "link lost (no fresh telemetry)", now); return }
-        if (CockpitRules.isCritical(sent)) LiveState.critical.value = sent to now
+        // Watch Ultra cockpit: no shift cue while the telemetry feed (LINK LOST) or the rpm reading (RPM STALE) is stale; safety alerts always play
+        val cl = LiveState.link(now)
+        val rpmStale = LiveState.frame.value?.rpmStale == true
+        if (!CockpitRules.admitCue(sent, cl, LiveState.framesExpected, rpmStale)) { SessionLog.cueDropped(sent, if (cl == CockpitRules.Link.LOST) "link lost (no fresh telemetry)" else "rpm stale", now); return }
         LiveState.onShiftCue(json)
         val kind = HapticWaves.forPreset(sent, WatchPrefs.hapticPreset())
         val wave = WAVES[kind] ?: run {

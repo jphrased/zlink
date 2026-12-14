@@ -32,12 +32,14 @@ class CockpitTest {
         assertTrue(CockpitRules.admitCue("knock", L.LOST, framesExpected = true))
         assertTrue(CockpitRules.admitCue("slShift", L.LIVE, framesExpected = true))
         assertTrue("nothing listening for frames: CueGate's age check decides", CockpitRules.admitCue("slShift", L.LOST, framesExpected = false))
+        assertFalse("RPM STALE pauses shift cues too", CockpitRules.admitCue("slShift", L.LIVE, framesExpected = true, rpmStale = true))
+        assertTrue("…but never safety alerts", CockpitRules.admitCue("heat", L.LIVE, framesExpected = true, rpmStale = true))
     }
 
     // ---- the face ----
-    private fun inp(stage: ShiftStage = ShiftStage.OFF, rpm: Double? = 5000.0, gear: Int? = 3, link: CockpitRules.Link = L.LIVE, critical: String? = null,
-                    ambient: Boolean = false, demo: Boolean = false, quality: String? = null) =
-        CockpitIn(link, demo, ambient, rpm, gear, 6400.0, stage, 0.5, if (gear != null && gear > 0) gear + 1 else null, quality, critical)
+    private fun inp(stage: ShiftStage = ShiftStage.OFF, rpm: Double? = 5000.0, gear: Int? = 3, link: CockpitRules.Link = L.LIVE, critical: CriticalAlert? = null,
+                    ambient: Boolean = false, demo: Boolean = false, quality: String? = null, bookmark: BookmarkMark = BookmarkMark.NONE, rpmStale: Boolean = false) =
+        CockpitIn(link, demo, ambient, rpm, gear, 6400.0, stage, 0.5, if (gear != null && gear > 0) gear + 1 else null, quality, critical, bookmark, rpmStale)
 
     @Test fun gearIsADashWhenUnknownAndPositionsStayFixed() {
         assertEquals("—", CockpitCore.gearLabel(null))
@@ -59,11 +61,33 @@ class CockpitTest {
         val r = CockpitCore.view(inp(ShiftStage.READY, rpm = 6100.0))
         assertEquals(Tone.AMBER, r.ringTone); assertEquals("300 RPM", r.sub); assertEquals(r.segments, r.lit)
         val s = CockpitCore.view(inp(ShiftStage.SHIFT, rpm = 6400.0))
-        assertEquals("↑ 4TH", s.center); assertTrue(s.prompt); assertEquals(Tone.WHITE, s.ringTone); assertTrue(s.ringThick); assertEquals(1f, s.ringAlpha)
+        assertEquals("↑ 4TH", s.center); assertTrue(s.prompt); assertTrue(s.ringThick); assertEquals(1f, s.ringAlpha)
+        assertEquals("Shift Now is solid Z-Yellow, not the white of Approach or the amber of Ready", Tone.YELLOW, s.ringTone)
+        assertEquals(Tone.WHITE, s.centerTone); assertEquals(Tone.WHITE, s.subTone)
+        assertEquals(Tone.WHITE, CockpitCore.view(inp(ShiftStage.APPROACH)).ringTone)
         val o = CockpitCore.view(inp(ShiftStage.OVER_REV, rpm = 6700.0))
-        assertEquals(Tone.RED, o.ringTone); assertEquals("OVER-REV", o.sub)
+        assertEquals(Tone.RED, o.ringTone); assertEquals("OVER-REV", o.label); assertEquals("6,700", o.sub)
         val p = CockpitCore.view(inp(ShiftStage.POST, gear = 4, quality = "good"))
-        assertEquals("ON THE LIGHT", p.label); assertEquals(Tone.TEAL, p.ringTone)
+        assertEquals("ON TARGET", p.label); assertEquals(Tone.TEAL, p.ringTone)
+        assertEquals("gear change only, no judgement", "SHIFT CONFIRMED", CockpitCore.view(inp(ShiftStage.POST, gear = 4, quality = null)).label)
+    }
+
+    @Test fun rpmStaleIsNotLinkLost() {
+        val v = CockpitCore.view(inp(ShiftStage.SHIFT, rpmStale = true))
+        assertEquals(CockpitState.RPM_STALE, v.state); assertEquals("RPM STALE", v.sub); assertEquals("SHIFT CUES PAUSED", v.label)
+        assertEquals("3", v.center); assertTrue(v.ringAlpha < 0.5f); assertEquals(Tone.AMBER, v.linkTone)
+        assertEquals(Tone.GREEN, CockpitCore.view(inp()).linkTone)
+    }
+
+    @Test fun bookmarkConfirmationSaysWhereItIs() {
+        assertEquals("BOOKMARKED", CockpitCore.view(inp(bookmark = BookmarkMark.SENT)).label)
+        val lost = CockpitCore.view(inp(link = L.LOST, bookmark = BookmarkMark.PENDING))
+        assertEquals("SAVED ON WATCH · PENDING SYNC", lost.label); assertEquals("LINK LOST", lost.sub)
+        assertEquals("SHIFT CUES PAUSED", CockpitCore.view(inp(link = L.LOST)).label)
+        val tap = HapticWaves.WAVES.getValue("bookmark")
+        HapticWaves.WAVES.filter { (k, w) -> w.priority == Priority.SHIFT && k != "bookmark" }.forEach { (k, w) ->
+            assertTrue("bookmark tap is shorter and lighter than $k", tap.durationMs < w.timings.filterIndexed { i, _ -> i % 2 == 1 }.max() && tap.amps.max() < w.amps.max())
+        }
     }
 
     @Test fun linkLostDimsTheRingAndHidesStaleNumbers() {
@@ -73,9 +97,26 @@ class CockpitTest {
     }
 
     @Test fun criticalAlertsHaveTheirOwnStateAndBeatShiftCues() {
-        val v = CockpitCore.view(inp(ShiftStage.SHIFT, critical = "critical"))
-        assertEquals(CockpitState.CRITICAL, v.state); assertEquals("OIL PRESSURE", v.label); assertEquals(Tone.RED, v.ringTone)
-        assertEquals("KNOCK", CockpitCore.view(inp(critical = "knock")).label)
+        val v = CockpitCore.view(inp(ShiftStage.SHIFT, critical = CriticalAlert("COOLANT TEMP", "230°F")))
+        assertEquals(CockpitState.CRITICAL, v.state); assertEquals("COOLANT TEMP", v.label); assertEquals("230°F", v.sub); assertEquals(Tone.RED, v.ringTone)
+    }
+
+    private fun frame(coolC: Double? = 90.0, oilC: Double? = 100.0, coolAge: Long? = 2_000, oilAge: Long? = 2_000, imperial: Boolean = true) =
+        TelemetryFrame(rpm = 3000.0, gear = 3, kph = 60.0, oilC = oilC, coolC = coolC, iatC = 30.0, boostKpa = null, peakBoostKpa = null, target = 6400.0, pre = null,
+            eff = null, mode = "auto", drive = "", push = 0, imperial = imperial, receivedAt = 0, coolAge = coolAge, oilAge = oilAge)
+
+    @Test fun criticalFaceNeedsAFreshVerifiedReadingOverItsLimit() {
+        val w = CriticalWatch()
+        assertNull("normal temps", w.update(L.LIVE, frame()))
+        assertEquals(CriticalAlert("COOLANT TEMP", "230°F"), w.update(L.LIVE, frame(coolC = 110.0)))
+        assertEquals("hysteresis: stays until 3 °C under", "COOLANT TEMP", w.update(L.LIVE, frame(coolC = 105.0))?.label)
+        assertNull(w.update(L.LIVE, frame(coolC = 103.0)))
+        assertEquals("oil beats coolant", "OIL TEMP", CriticalWatch().update(L.LIVE, frame(coolC = 110.0, oilC = 120.0))?.label)
+        assertEquals("metric", "120°C", CriticalWatch().update(L.LIVE, frame(oilC = 120.0, imperial = false))?.value)
+        assertNull("stale reading", CriticalWatch().update(L.LIVE, frame(coolC = 110.0, coolAge = CriticalWatch.FRESH_MS + 1)))
+        assertNull("older phone sends no age", CriticalWatch().update(L.LIVE, frame(coolC = 110.0, coolAge = null)))
+        assertNull("link lost", CriticalWatch().update(L.LOST, frame(coolC = 110.0)))
+        assertNull("no reading", CriticalWatch().update(L.LIVE, frame(coolC = null)))
     }
 
     @Test fun ambientKeepsRingAndGearDropsDetail() {

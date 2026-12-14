@@ -78,18 +78,18 @@ export const PATTERNS = {
   launch2: { timings: [0, 60], amplitudes: [0, 200] },
   launchGo: { timings: [0, 140], amplitudes: [0, 255] },
   hit60: { timings: [0, 70, 50, 110], amplitudes: [0, 220, 0, 255] },
-  bookmark: { timings: [0, 35], amplitudes: [0, 200] },
+  bookmark: { timings: [0, 18], amplitudes: [0, 110] },
   cooldownDone: { timings: [0, 80, 100, 80], amplitudes: [0, 160, 0, 160] },
   revMatch: { timings: [0, 40], amplitudes: [0, 160] },
   soft: { timings: [0, 30], amplitudes: [0, 90] },
   // shift light (ring + Coach), v1.0 after the first in-car test (old cues were too short to feel over the wheel):
   // Standard: Get Ready = two short taps, Shift Now = one longer firm pulse. Over-rev keeps its own rapid urgent buzz.
   slReady: { timings: [0, 60, 80, 60], amplitudes: [0, 220, 0, 220] },
-  slShift: { timings: [0, 220], amplitudes: [0, 255] },
+  slShift: { timings: [0, 300], amplitudes: [0, 255] },
   slOver: { timings: [0, 30, 25, 30, 25, 30, 25, 30], amplitudes: [0, 255, 0, 255, 0, 255, 0, 255] },
   // Strong preset (default): Jay's double pulse to get ready, a longer pulse to shift
   slReadyStrong: { timings: [0, 120, 60, 120], amplitudes: [0, 255, 0, 255] },
-  slShiftStrong: { timings: [0, 350], amplitudes: [0, 255] },
+  slShiftStrong: { timings: [0, 450], amplitudes: [0, 255] },
   // Triple preset (to try on the Watch Ultra): Jay's sustained triple pulse to shift
   slShiftTriple: { timings: [0, 220, 50, 220, 50, 300], amplitudes: [0, 255, 0, 255, 0, 255] },
   calibLock: { timings: [0, 80, 60, 160], amplitudes: [0, 200, 0, 255] },
@@ -240,6 +240,10 @@ export type WatchFrame = {
   mode: WatchShiftMode; drive: string; push: number; imp: boolean; topo?: string;
   /** simulator session: the watch labels its cockpit DEMO and leaves it out of the wrist-vs-OBD check */
   sim?: boolean;
+  /** Watch 1.1: phone connected but the rpm reading is stale (cues paused, watch shows RPM STALE) */
+  rpmStale?: boolean;
+  /** ms since the last coolant / oil temperature reading (null = none): the watch's critical face needs a fresh one */
+  coolAge?: number | null; oilAge?: number | null;
   /** v0.9 shift light: stage, approach fill 0..1, gear to shift into, post-shift quality */
   sl?: string; slFill?: number; slNext?: number | null; slQ?: string | null;
 };

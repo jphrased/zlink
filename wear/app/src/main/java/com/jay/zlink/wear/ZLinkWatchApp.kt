@@ -18,6 +18,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -113,15 +114,19 @@ fun ZLinkWatchApp(vm: ZLinkWatchViewModel, enableDirectObd: () -> Unit = {}) {
 @Composable
 private fun CockpitFace(s: WatchUi, ambient: Boolean, onCenter: () -> Unit, onBookmark: () -> Unit) {
     val sl by LiveState.shiftLight.collectAsStateWithLifecycle()
-    val crit by LiveState.critical.collectAsStateWithLifecycle()
     val bmAt by LiveState.bookmarkAt.collectAsStateWithLifecycle()
+    val bmPending by LiveState.bookmarkPending.collectAsStateWithLifecycle()
     val f = s.frame
-    val stage = if (s.now - sl.at > 3000) ShiftStage.OFF else sl.stage
-    val critical = crit?.takeIf { s.now - it.second < CockpitRules.CRITICAL_SHOW_MS }?.first
+    val rpmStale = f?.rpmStale == true
+    val stage = if (s.now - sl.at > 3000 || rpmStale) ShiftStage.OFF else sl.stage
+    val bookmark = when {
+        bmPending && s.now - bmAt < CockpitRules.BOOKMARK_PENDING_SHOW_MS -> BookmarkMark.PENDING
+        s.now - bmAt < CockpitRules.BOOKMARK_SHOW_MS -> BookmarkMark.SENT
+        else -> BookmarkMark.NONE
+    }
     val v = CockpitCore.view(CockpitIn(
         link = s.link, demo = s.demo, ambient = ambient, rpm = f?.rpm, gear = f?.gear, target = f?.target, stage = stage, fill = sl.fill,
-        next = sl.next ?: f?.gear?.takeIf { it in 1..5 }?.plus(1), quality = sl.quality, critical = critical,
-        bookmarked = s.now - bmAt < CockpitRules.BOOKMARK_SHOW_MS,
+        next = sl.next ?: f?.gear?.takeIf { it in 1..5 }?.plus(1), quality = sl.quality, critical = s.critical, bookmark = bookmark, rpmStale = rpmStale,
     ))
     val night = ringNight(s.ringBrightness)
     val dimK = (if (night) 0.55f else 1f) * (if (ambient) 0.6f else 1f)
@@ -149,15 +154,16 @@ private fun CockpitFace(s: WatchUi, ambient: Boolean, onCenter: () -> Unit, onBo
             v.badge?.let { Text("  $it", color = ZYellow, fontSize = 11.sp, fontWeight = FontWeight.Bold, fontFamily = Mono, letterSpacing = 2.sp) }
         }
         Column(Modifier.clickable(enabled = !ambient, onClick = onCenter).padding(horizontal = 24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-            Text(v.label ?: " ", color = tone(v.labelTone).copy(alpha = if (ambient) 0.7f else 1f), fontSize = 12.sp, fontWeight = FontWeight.Bold, fontFamily = Mono, letterSpacing = 1.sp, maxLines = 1)
+            Text(v.label ?: " ", color = tone(v.labelTone).copy(alpha = if (ambient) 0.7f else 1f), fontSize = if ((v.label?.length ?: 0) > 18) 9.sp else 12.sp, fontWeight = FontWeight.Bold, fontFamily = Mono, letterSpacing = 1.sp, maxLines = 1)
             if (v.prompt) Text(v.center, color = Ink, fontSize = 46.sp, fontWeight = FontWeight.Black, style = Tnum, maxLines = 1)
             else Text(v.center, color = tone(v.centerTone).copy(alpha = if (ambient) 0.85f else 1f), fontSize = 84.sp, fontWeight = FontWeight.Bold, style = Tnum, maxLines = 1)
             Text(v.sub.ifEmpty { " " }, color = tone(v.subTone), fontSize = 17.sp, fontWeight = FontWeight.SemiBold, style = Tnum, maxLines = 1)
         }
         if (!ambient) Column(Modifier.align(Alignment.BottomCenter).padding(bottom = 14.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-            if (s.demo) s.demoCaption?.let { Text(it, color = Dim, fontSize = 9.sp, fontFamily = Mono, maxLines = 1) }
+            // the face already says LINK LOST / SHIFT CUES PAUSED: no demo caption repeating it
+            if (s.demo && v.state != CockpitState.LINK_LOST) s.demoCaption?.let { Text(it, color = Dim, fontSize = 9.sp, fontFamily = Mono, maxLines = 1) }
             Box(Modifier.clip(RoundedCornerShape(14.dp)).background(Card).clickable(onClick = onBookmark).padding(horizontal = 12.dp, vertical = 4.dp)) {
-                Text(if (v.label == "BOOKMARKED") "✓ SAVED" else "BOOKMARK", color = ZYellow, fontSize = 11.sp, fontWeight = FontWeight.Bold, fontFamily = Mono)
+                Text(when (bookmark) { BookmarkMark.SENT -> "✓ SAVED"; BookmarkMark.PENDING -> "✓ ON WATCH"; else -> "BOOKMARK" }, color = ZYellow, fontSize = 11.sp, fontWeight = FontWeight.Bold, fontFamily = Mono)
             }
         }
     }
@@ -201,9 +207,10 @@ private fun ParkedScreen(s: WatchUi, vm: ZLinkWatchViewModel, openCalib: () -> U
                 )
             }
             s.recap?.let { r -> item { RecapCard(r) { vm.dismissRecap() } } }
-            item { BigButton("DEMO DRIVE", "Ready · Shift Now · Post-Shift · Link Lost", ZYellow) { vm.toggleDemo() } }
+            // the two parked tools first (Jay, 1.1 review), Calibrate Shifter directly under Test Haptics
             item { BigButton("TEST HAPTICS", "${s.hapticPreset.uppercase()} · Ready · Shift Now · Urgent", Amber) { openHaptics() } }
-            item { BigButton("CALIBRATE SHIFTER", s.profileVersion?.let { "profile v$it · ${s.calibConfidence ?: 0}% · review or redo" } ?: if (s.gatesCalibrated) "older one-pass save · recalibrate" else "not set · parked, engine off", Ink, openCalib) }
+            item { BigButton("CALIBRATE SHIFTER", s.profileVersion?.let { v -> "v$v · ${CalibReview.scoreText(CalibReview.score(s.profileRows, s.profileRows.map { it.key }.toSet())).lowercase()}" } ?: if (s.gatesCalibrated) "older one-pass save · recalibrate" else "not set · parked, engine off", Ink, openCalib) }
+            item { BigButton("DEMO DRIVE", "Ready · Shift Now · Post-Shift · Link Lost", ZYellow) { vm.toggleDemo() } }
             s.calibNote?.let { n -> item { StatusLine(n, Green) } }
             item { StatusLine("Theme (ring)", Dim) }
             items(3) { i -> val v = listOf("auto", "full", "night")[i]; ModeCard(when (v) { "auto" -> "AUTO NIGHT-DIM"; "full" -> "FULL BRIGHT"; else -> "NIGHT" }, s.ringBrightness == v) { vm.setRingBrightness(v) } }
@@ -340,11 +347,14 @@ private fun CalibrationScreen(s: WatchUi, vm: ZLinkWatchViewModel, openProfile: 
                         item { BigButton("CANCEL", s.profileVersion?.let { "keeps profile v$it" } ?: "nothing is saved", Dim) { vm.calibCancel(); close() } }
                     }
                     "review" -> {
-                        item { Text(if (c.canSave) "Confidence ${c.confidence ?: 0}%" else "Not complete", color = if (c.canSave) Ink else Red, fontSize = 15.sp, fontWeight = FontWeight.Bold, style = Tnum) }
-                        items(c.rows.size) { i -> CalibRowLine(c.rows[i], null) }
-                        items(c.issues.size) { i -> StatusLine(c.issues[i], Amber) }
+                        val sc = c.score
+                        item { Text(if (sc != null) CalibReview.scoreText(sc) else "NOT COMPLETE", color = if (sc == null) Red else if (sc.first == sc.second) Green else Ink, fontSize = 14.sp, fontWeight = FontWeight.Bold, fontFamily = Mono, style = Tnum, textAlign = TextAlign.Center) }
+                        if (sc != null) item { Text("Tap a gear for angle and timing", color = Faint, fontSize = 9.sp) }
+                        items(c.rows.size) { i -> CalibRowLine(c.rows[i]) }
+                        // incomplete: say what is missing (a complete review says it on the rows)
+                        if (!c.canSave) items(c.issues.size) { i -> StatusLine(c.issues[i], Amber) }
                         if (c.canSave) item { BigButton("SAVE PROFILE", if (c.issues.isEmpty()) "every gear repeatable and distinct" else "flagged gears stay Unknown", Green) { vm.calibSave(); close() } }
-                        if (c.redoGears.isNotEmpty()) item { BigButton("REDO FLAGGED", c.redoGears.joinToString(" ") { CalibIssue.name(it) }, ZYellow) { vm.calibRedoFlagged() } }
+                        if (c.redoGears.isNotEmpty()) item { BigButton("REDO FLAGGED", c.redoGears.joinToString(" ") { CalibIssue.name(it) } + " · straight through, two passes", ZYellow) { vm.calibRedoFlagged() } }
                         item { BigButton("CANCEL", s.profileVersion?.let { "keeps profile v$it" } ?: "nothing is saved", Dim) { vm.calibCancel(); close() } }
                     }
                 }
@@ -362,8 +372,9 @@ private fun ProfileScreen(s: WatchUi, vm: ZLinkWatchViewModel, openCalib: () -> 
             item { Text("SHIFTER PROFILE", color = ZYellow, fontSize = 13.sp, fontWeight = FontWeight.Bold, fontFamily = Mono) }
             if (s.profileVersion == null) { item { StatusLine("No profile saved", Dim) }; return@ScalingLazyColumn }
             s.profileSummary?.let { t -> item { Text(t, color = Dim, fontSize = 9.sp, textAlign = TextAlign.Center) } }
-            item { Text("Tap a gear to recalibrate just that one.", color = Faint, fontSize = 9.sp, textAlign = TextAlign.Center) }
-            items(s.profileRows.size) { i -> val r = s.profileRows[i]; CalibRowLine(r) { if (!s.moving) { vm.calibRedoGear(r.key); openCalib() } } }
+            item { Text(CalibReview.scoreText(CalibReview.score(s.profileRows, s.profileRows.map { it.key }.toSet())), color = Ink, fontSize = 13.sp, fontWeight = FontWeight.Bold, fontFamily = Mono, style = Tnum) }
+            item { Text("Tap a gear for details or to redo just that one.", color = Faint, fontSize = 9.sp, textAlign = TextAlign.Center) }
+            items(s.profileRows.size) { i -> val r = s.profileRows[i]; CalibRowLine(r, redo = if (r.key == "N" || s.moving) null else ({ vm.calibRedoGear(r.key); openCalib() })) }
             item { BigButton("RECALIBRATE ALL", "two passes · keeps this one until saved", ZYellow) { vm.calibStart(); openCalib() } }
             item { BigButton("RESET PROFILE", "wrist shifts become Unknown", Red) { vm.clearCalibration() } }
         }
@@ -371,20 +382,22 @@ private fun ProfileScreen(s: WatchUi, vm: ZLinkWatchViewModel, openCalib: () -> 
 }
 
 @Composable
-private fun CalibRowLine(r: CalibRow, onClick: (() -> Unit)?) {
+/**
+ * One gear in the calibration review / saved profile: plain language first ("3RD · TOO SIMILAR TO 4TH",
+ * "5TH · TRY AGAIN"); tap for angle and timing (and, on the saved profile, to redo just that gear).
+ */
+@Composable
+private fun CalibRowLine(r: CalibRow, redo: (() -> Unit)? = null) {
+    var open by androidx.compose.runtime.saveable.rememberSaveable(r.key) { androidx.compose.runtime.mutableStateOf(false) }
     val col = when (r.status) { "ok" -> Green; "ambiguous" -> Amber; else -> Red }
-    Row(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Card).then(if (onClick != null && r.key != "N") Modifier.clickable(onClick = onClick) else Modifier).padding(horizontal = 10.dp, vertical = 5.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(if (r.key == "N" || r.key == "R") r.key else r.key, color = Ink, fontSize = 16.sp, fontWeight = FontWeight.Bold, style = Tnum, modifier = Modifier.width(22.dp))
-        Column {
-            Text(when (r.status) { "ok" -> "RELIABLE"; "ambiguous" -> "UNKNOWN · LOOKS LIKE ${r.nearest}"; "notRepeatable" -> "UNKNOWN · DIDN'T REPEAT"; else -> r.status.uppercase() }, color = col, fontSize = 9.sp, fontWeight = FontWeight.Bold, fontFamily = Mono)
-            Text(buildString {
-                r.repeatDeg?.let { append("repeat ${"%.1f".format(it)}°") }
-                if (r.nearest != null && r.sepDeg != null) append(" · ${r.nearest} at ${"%.1f".format(r.sepDeg)}°")
-                r.throwMs?.let { append(" · ${it} ms") }
-            }, color = Dim, fontSize = 9.sp, style = Tnum)
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Card).clickable { open = !open }.padding(horizontal = 10.dp, vertical = 5.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(r.key, color = Ink, fontSize = 16.sp, fontWeight = FontWeight.Bold, style = Tnum, modifier = Modifier.width(22.dp))
+            Text(CalibReview.plain(r) ?: if (r.key == "N") "REFERENCE" else "RELIABLE", color = col, fontSize = 10.sp, fontWeight = FontWeight.Bold, fontFamily = Mono)
+        }
+        if (open) {
+            Text(CalibReview.details(r), color = Dim, fontSize = 9.sp, style = Tnum)
+            if (redo != null) Text("REDO THIS GEAR ›", color = ZYellow, fontSize = 10.sp, fontWeight = FontWeight.Bold, fontFamily = Mono, modifier = Modifier.clickable(onClick = redo).padding(top = 3.dp))
         }
     }
 }

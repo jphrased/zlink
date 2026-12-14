@@ -31,7 +31,8 @@ object HapticWaves {
         "launch2" to w(Priority.EVENT, longArrayOf(0, 60), intArrayOf(0, 200)),
         "launchGo" to w(Priority.EVENT, longArrayOf(0, 140), intArrayOf(0, 255)),
         "hit60" to w(Priority.EVENT, longArrayOf(0, 70, 50, 110), intArrayOf(0, 220, 0, 255)),
-        "bookmark" to w(Priority.EVENT, longArrayOf(0, 35), intArrayOf(0, 200)),
+        // bookmark: the lightest, shortest tap on the wrist, so it never reads as a shift cue
+        "bookmark" to w(Priority.EVENT, longArrayOf(0, 18), intArrayOf(0, 110)),
         "cooldownDone" to w(Priority.EVENT, longArrayOf(0, 80, 100, 80), intArrayOf(0, 160, 0, 160)),
         // misc
         "revMatch" to w(Priority.SHIFT, longArrayOf(0, 40), intArrayOf(0, 160)),
@@ -39,11 +40,11 @@ object HapticWaves {
         // shift light (paired with the ring colours), v1.0 after the first in-car test (the old taps were too short to feel
         // over the wheel). Standard: Get Ready = two short taps, Shift Now = one longer firm pulse. Over-rev: its own rapid buzz.
         "slReady" to w(Priority.SHIFT, longArrayOf(0, 60, 80, 60), intArrayOf(0, 220, 0, 220)),
-        "slShift" to w(Priority.SHIFT, longArrayOf(0, 220), intArrayOf(0, 255)),
+        "slShift" to w(Priority.SHIFT, longArrayOf(0, 300), intArrayOf(0, 255)), // v1.1: longer (Jay, 2026-12-14)
         "slOver" to w(Priority.SHIFT, longArrayOf(0, 30, 25, 30, 25, 30, 25, 30), intArrayOf(0, 255, 0, 255, 0, 255, 0, 255)),
         // Strong preset (default): Jay's double pulse to get ready, a longer pulse to shift
         "slReadyStrong" to w(Priority.SHIFT, longArrayOf(0, 120, 60, 120), intArrayOf(0, 255, 0, 255)),
-        "slShiftStrong" to w(Priority.SHIFT, longArrayOf(0, 350), intArrayOf(0, 255)),
+        "slShiftStrong" to w(Priority.SHIFT, longArrayOf(0, 450), intArrayOf(0, 255)),
         // Triple preset (to try on the Watch Ultra): Jay's sustained triple pulse to shift
         "slShiftTriple" to w(Priority.SHIFT, longArrayOf(0, 220, 50, 220, 50, 300), intArrayOf(0, 255, 0, 255, 0, 255)),
         // Calibrate Shifter: a gate position locked in

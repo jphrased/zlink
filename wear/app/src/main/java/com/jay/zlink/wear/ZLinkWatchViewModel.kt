@@ -51,6 +51,8 @@ data class WatchUi(
     val link: CockpitRules.Link = CockpitRules.Link.NONE,
     val demo: Boolean = false,
     val demoCaption: String? = null,
+    /** critical face (fresh verified reading over its limit), or null */
+    val critical: CriticalAlert? = null,
     val recap: DriveRecap? = null,
     val moving: Boolean = false,
     val directObd: Boolean = false,
@@ -84,6 +86,8 @@ data class CalibUi(
     val rows: List<CalibRow> = emptyList(),
     val canSave: Boolean = false,
     val confidence: Int? = null,
+    /** gates reliable / gates tested in this review ("1 / 4 GATES RELIABLE") */
+    val score: Pair<Int, Int>? = null,
     val optional: Boolean = false,
     val singleGear: Boolean = false,
 )
@@ -178,7 +182,7 @@ class ZLinkWatchViewModel(app: Application) : AndroidViewModel(app) {
     /** Bookmark (button, double-press Back, stem button): brief buzz + on-screen confirmation; lands at this moment in replay. */
     fun bookmark() {
         if (WearBackgroundSessionService.solo && !_ui.value.unlocked) WearBackgroundSessionService.bookmark(getApplication())
-        else if (!DemoDrive.running) link.bookmark()
+        else if (!DemoDrive.running) LiveState.bookmarkPending.value = !link.bookmark()
         DriveSession.bookmark()
         LiveState.bookmarkAt.value = System.currentTimeMillis()
         HapticEngine.play(getApplication(), "bookmark")
@@ -219,6 +223,8 @@ class ZLinkWatchViewModel(app: Application) : AndroidViewModel(app) {
     private var capture: HoldCapture? = null
     private var calib = CalibUi()
     private var pending: CalibEvaluation? = null
+    /** gates captured for the review on screen (empty = everything in the draft) */
+    private var reviewTested: Set<String> = emptySet()
 
     /** Parked only: engine off, parking brake on. Not while the car is moving or a drive is live. */
     private fun parked() = (LiveState.frame.value?.kph ?: 0.0) <= 3.0 && !DemoDrive.running
@@ -228,7 +234,7 @@ class ZLinkWatchViewModel(app: Application) : AndroidViewModel(app) {
     /** Full calibration: Neutral, 1st–6th, Reverse (skippable), hand on wheel (skippable), twice. The saved profile stays until Save. */
     fun calibStart() {
         if (!parked()) { calib = CalibUi(phase = "intro", message = "Park first: calibration runs with the car stopped."); refresh(); return }
-        draft.clear(); base = GateCalibration.profile(); pending = null
+        draft.clear(); base = GateCalibration.profile(); pending = null; reviewTested = emptySet()
         plan = CalibrationPlan.full(reverse = true, wheel = true); planIdx = 0
         startEngine()
         toStep(null)
@@ -238,7 +244,7 @@ class ZLinkWatchViewModel(app: Application) : AndroidViewModel(app) {
     fun calibRedoGear(key: String) {
         val p = GateCalibration.profile() ?: return
         if (!parked()) return
-        draft.clear(); base = p; pending = null
+        draft.clear(); base = p; pending = null; reviewTested = setOf(key)
         plan = CalibrationPlan.redo(listOf(key)); planIdx = 0
         startEngine()
         toStep(null, single = true)
@@ -311,9 +317,13 @@ class ZLinkWatchViewModel(app: Application) : AndroidViewModel(app) {
         calibEngine?.stop(); calibEngine = null
         val ev = ShifterCalibration.evaluate(draft, base, android.os.Build.MODEL ?: "watch", System.currentTimeMillis())
         pending = ev
+        val rows = ev.profile?.let { CalibReview.rows(it) } ?: emptyList()
+        // tested in this review = captured since the last review (a full round, Redo Flagged or one gear)
+        reviewTested = if (reviewTested.isEmpty()) draft.keys.toSet() else reviewTested
         calib = CalibUi(
             phase = "review", issues = ev.issues.map { it.text }, redoGears = ev.issues.flatMap { it.gears }.distinct(),
-            rows = ev.profile?.let { CalibReview.rows(it) } ?: emptyList(), canSave = ev.profile != null, confidence = ev.profile?.confidence,
+            rows = rows, canSave = ev.profile != null, confidence = ev.profile?.confidence,
+            score = if (ev.profile != null) CalibReview.score(rows, reviewTested) else null,
             singleGear = calib.singleGear,
         )
         refresh()
@@ -324,6 +334,7 @@ class ZLinkWatchViewModel(app: Application) : AndroidViewModel(app) {
         val keys = calib.redoGears
         if (keys.isEmpty()) return
         keys.forEach { draft.remove(it) }
+        reviewTested = keys.toSet()
         plan = CalibrationPlan.redo(keys); planIdx = 0
         startEngine()
         toStep(null)
@@ -334,7 +345,7 @@ class ZLinkWatchViewModel(app: Application) : AndroidViewModel(app) {
         GateCalibration.save(p)
         link.sendGateProfile(p)
         SessionLog.add("calib", "shifter profile saved: ${CalibReview.summary(p)}")
-        calibNote = "Saved profile v${p.version} · confidence ${p.confidence}%"
+        calibNote = "Saved profile v${p.version} · ${CalibReview.scoreText(CalibReview.score(CalibReview.rows(p), CalibReview.rows(p).map { it.key }.toSet())).lowercase()}"
         calib = CalibUi(); pending = null; draft.clear()
         refresh()
     }
@@ -429,6 +440,7 @@ class ZLinkWatchViewModel(app: Application) : AndroidViewModel(app) {
             link = cl,
             demo = demo,
             demoCaption = DemoDrive.caption,
+            critical = LiveState.criticalWatch.update(cl, f),
             recap = LiveState.recap.value,
             moving = (f?.kph ?: 0.0) > 3.0 && fresh,
             directObd = WatchPrefs.directObd(),

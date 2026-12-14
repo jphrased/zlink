@@ -84,7 +84,7 @@ object DemoScript {
         caption = "3RD GEAR PULL"
         while (steps.count { st -> st.cues.any { it.kind == "slReady" } } < 2) { rpm += (if (rpm < 5000) 1500.0 else 500.0) * STEP_MS / 1000.0; step(rpm, 3, 95.0) }
         val ready = lastReady!!
-        caption = "LINK LOST · CUES PAUSED"
+        caption = null // the face says LINK LOST · SHIFT CUES PAUSED itself
         val outageStart = t
         var midSent = false
         while (t - outageStart < OUTAGE_MS) {
