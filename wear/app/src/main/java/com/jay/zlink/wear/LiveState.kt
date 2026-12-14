@@ -26,6 +26,10 @@ data class TelemetryFrame(
     val slFill: Double = 0.0,
     val slNext: Int? = null,
     val slQ: String? = null,
+    /** phone send time (phone clock), for the bookmark clock check; null from older phone builds */
+    val t: Long? = null,
+    /** simulator session on the phone (or the watch's own Demo Drive): labelled DEMO, not used for wrist-vs-OBD */
+    val sim: Boolean = false,
 ) {
     companion object {
         private fun JSONObject.num(k: String): Double? = if (isNull(k)) null else optDouble(k).takeUnless { it.isNaN() }
@@ -43,6 +47,8 @@ data class TelemetryFrame(
                 sl = if (o.isNull("sl")) null else o.optString("sl", "").ifEmpty { null },
                 slFill = o.num("slFill") ?: 0.0, slNext = o.num("slNext")?.toInt(),
                 slQ = if (o.isNull("slQ")) null else o.optString("slQ", "").ifEmpty { null },
+                t = if (o.has("t") && !o.isNull("t")) o.optLong("t") else null,
+                sim = o.optBoolean("sim", false),
             )
         } catch (_: Exception) { null }
     }
@@ -127,6 +133,20 @@ object LiveState {
     val obdAt = MutableStateFlow(0L)
     /** v0.9 shift light ring (green approach → amber ready → red/white shift → red over-rev → quality tint). */
     val shiftLight = MutableStateFlow(ShiftLightView())
+    /** Watch Ultra cockpit: last critical alert (oil pressure / knock / heat) and when, for its own visual state. */
+    val critical = MutableStateFlow<Pair<String, Long>?>(null)
+    /** last bookmark (watch time) for the brief on-screen confirmation */
+    val bookmarkAt = MutableStateFlow(0L)
+    /** parked recap of the last drive */
+    val recap = MutableStateFlow<DriveRecap?>(null)
+    /** phone → watch clock offset from frame timestamps (bookmarks land on the right replay moment) */
+    val bookmarkClock = BookmarkClock()
+    /** how many places are listening for phone frames right now (cockpit screen, linked service, demo) */
+    @Volatile var frameListeners = 0
+    val framesExpected get() = frameListeners > 0 || DemoDrive.running
+
+    /** Link state for the cockpit and the cue rule (fresh frames / lost / no drive). */
+    fun link(now: Long = System.currentTimeMillis()) = CockpitRules.link(now, frame.value?.receivedAt, sessionEndedAt.value)
 
     /** Phone frame: steady-state stage (~10 Hz while lit). An instant cue from the last 120 ms wins over an older frame. */
     fun onFrameShiftLight(f: TelemetryFrame) {
@@ -144,7 +164,9 @@ object LiveState {
         val st = ShiftStage.of(o.optString("sl"))
         val next = if (o.isNull("next")) null else o.optInt("next")
         val q = if (o.isNull("q")) null else o.optString("q")
-        shiftLight.value = ShiftLightView(st, if (st == ShiftStage.POST) 0.0 else 1.0, next, q, System.currentTimeMillis(), "cue")
+        val now = System.currentTimeMillis()
+        shiftLight.value = ShiftLightView(st, if (st == ShiftStage.POST) 0.0 else 1.0, next, q, now, "cue")
+        if (st == ShiftStage.POST) DriveSession.quality(now, q)
     }
 
     /** Watch-computed stage (direct OBD, preview): same ShiftLightCore as the phone's TypeScript. */

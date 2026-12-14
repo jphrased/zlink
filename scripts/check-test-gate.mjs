@@ -33,6 +33,9 @@ const REQUIRED_JUNIT = [
   'com.jay.zlink.wear.WristKinematicsTest',
   'com.jay.zlink.wear.WatchUpdateTest',
   'com.jay.zlink.wear.InCarTest', // cue de-dupe, haptic presets, session log, shifter calibration
+  'com.jay.zlink.wear.CockpitTest', // Watch Ultra cockpit states, link-lost cue suspension, Demo Drive sequence, recap
+  'com.jay.zlink.wear.ShifterCalibrationTest', // two-pass calibration, ambiguity, Unknown, profile v2 fixture
+  'com.jay.zlink.wear.WristAgreementTest', // wrist-vs-OBD agreement vectors shared with TypeScript
 ];
 
 const arg = (name) => {

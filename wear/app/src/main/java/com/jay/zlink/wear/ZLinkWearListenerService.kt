@@ -33,6 +33,7 @@ class ZLinkWearListenerService : WearableListenerService() {
                 SessionLog.add("link", "phone ended the drive session")
                 LiveState.sessionEndedAt.value = System.currentTimeMillis()
                 LiveState.frame.value = null
+                DriveSession.check()
             }
             "/zlink/cooldown_prompt" -> {
                 val sec = (try { JSONObject(json).optInt("sec", 60) } catch (_: Exception) { 60 }).coerceIn(10, 300)

@@ -38,12 +38,21 @@ data class WatchUi(
     val launch: LaunchState = LaunchState(),
     val wristLive: Boolean = false,
     val gatesCalibrated: Boolean = false,
-    val calibStep: Int = -1,          // index into GateCalibration.STEPS, -1 = not calibrating
-    val calibCapturing: Boolean = false,
     val calibNote: String? = null,
     /** v0.8: how distinguishable the saved gate positions are (null = not calibrated) and a warning when too close. */
     val calibConfidence: Int? = null,
     val calibWarn: String? = null,
+    /** Watch Ultra: the calibration wizard, the saved schema-2 profile, the cockpit and the parked recap */
+    val calib: CalibUi = CalibUi(),
+    val profileVersion: Int? = null,
+    val profileRows: List<CalibRow> = emptyList(),
+    val profileSummary: String? = null,
+    val cockpit: Boolean = false,
+    val link: CockpitRules.Link = CockpitRules.Link.NONE,
+    val demo: Boolean = false,
+    val demoCaption: String? = null,
+    val recap: DriveRecap? = null,
+    val moving: Boolean = false,
     val directObd: Boolean = false,
     val obdStatus: String? = null,
     val obdRpm: Double? = null,
@@ -59,6 +68,24 @@ data class WatchUi(
     val log: List<LogLine> = emptyList(),
     val lastCueIn: String? = null,
     val lastCueOut: String? = null,
+)
+
+/** Calibration wizard state for the screen. phase: idle | intro | ready | capturing | accepted | failed | review */
+data class CalibUi(
+    val phase: String = "idle",
+    val step: CalibStep? = null,
+    val index: Int = 0,
+    val total: Int = 0,
+    val captureStage: String = "",
+    val holdProgress: Float = 0f,
+    val message: String? = null,
+    val issues: List<String> = emptyList(),
+    val redoGears: List<String> = emptyList(),
+    val rows: List<CalibRow> = emptyList(),
+    val canSave: Boolean = false,
+    val confidence: Int? = null,
+    val optional: Boolean = false,
+    val singleGear: Boolean = false,
 )
 
 val SHIFT_MODES = listOf(
@@ -84,17 +111,14 @@ class ZLinkWatchViewModel(app: Application) : AndroidViewModel(app) {
     private var lastSyncTry = 0L
     private var lastLinkedTry = 0L
     private var lastSoloTry = 0L
-    private var calibEngine: RightWristKinematicsEngine? = null
-    private val captured = HashMap<String, FloatArray>()
-    private var calibStep = -1
-    private var calibCapturing = false
     private var calibNote: String? = null
     var locationAllowed = false
 
     fun onStart(heartRateAllowed: Boolean) {
         WatchPrefs.init(getApplication())
         // a calibration saved on the watch reaches the phone even if the phone was away when it was saved
-        if (GateCalibration.gates().isNotEmpty()) viewModelScope.launch { delay(4000); val g = GateCalibration.gates(); link.sendGateProfile(g, WristKinematicsCore.calibrationConfidence(g).pct) }
+        GateCalibration.profile()?.let { p -> viewModelScope.launch { delay(4000); link.sendGateProfile(p) } }
+        DriveSession.loadRecap()
         probeStartedAt = System.currentTimeMillis()
         link.start()
         if (heartRateAllowed) bio.start()
@@ -123,11 +147,14 @@ class ZLinkWatchViewModel(app: Application) : AndroidViewModel(app) {
 
     fun setLinkMode(m: String) { WatchPrefs.setLinkMode(m); refresh() }
 
-    /** Indoor check of every ring colour and buzz, no phone or car needed. */
-    fun toggleShiftPreview() { if (ShiftLightPreview.running) ShiftLightPreview.stop() else ShiftLightPreview.start(getApplication(), viewModelScope); refresh() }
+    /** Parked Demo Drive: Ready, Shift Now, Post-Shift and Link Lost through the real cue path, no phone or car needed. */
+    fun toggleDemo() { if (DemoDrive.running) DemoDrive.stop("you stopped the demo") else if (parked() || DemoDrive.running) DemoDrive.start(getApplication()); refresh() }
+    /** Parked Test Haptics: READY / SHIFT NOW / URGENT with the current preset. */
+    fun testSample(kind: String) { if (parked()) HapticEngine.testSample(getApplication(), kind) }
+    fun dismissRecap() { LiveState.recap.value = null; WatchPrefs.setRecapJson(null); refresh() }
     fun setRingBrightness(v: String) { WatchPrefs.setRingBrightness(v); refresh() }
     fun setIntensity(v: String) { WatchPrefs.setIntensity(v); HapticEngine.play(getApplication(), "spiritedShift"); refresh() }
-    fun setHapticPreset(v: String) { WatchPrefs.setHapticPreset(v); testPreset(); refresh() }
+    fun setHapticPreset(v: String) { WatchPrefs.setHapticPreset(v); refresh() }
     /** Get Ready then Shift Now with the current preset (parked check is in the UI: hidden while moving). */
     fun testPreset() = HapticEngine.testPreset(getApplication(), WatchPrefs.hapticPreset())
     fun setKeepScreenOn(v: Boolean) { WatchPrefs.setKeepScreenOn(v); refresh() }
@@ -148,10 +175,14 @@ class ZLinkWatchViewModel(app: Application) : AndroidViewModel(app) {
         refresh()
     }
 
+    /** Bookmark (button, double-press Back, stem button): brief buzz + on-screen confirmation; lands at this moment in replay. */
     fun bookmark() {
         if (WearBackgroundSessionService.solo && !_ui.value.unlocked) WearBackgroundSessionService.bookmark(getApplication())
-        else link.bookmark()
+        else if (!DemoDrive.running) link.bookmark()
+        DriveSession.bookmark()
+        LiveState.bookmarkAt.value = System.currentTimeMillis()
         HapticEngine.play(getApplication(), "bookmark")
+        refresh()
     }
 
     /**
@@ -179,54 +210,150 @@ class ZLinkWatchViewModel(app: Application) : AndroidViewModel(app) {
         refresh()
     }
 
-    // ---- gate calibration wizard: WHEEL, 1–6, R; hold each position 1.5 s ----
-    fun startCalibration() {
-        captured.clear()
-        calibStep = 0; calibCapturing = false; calibNote = null
-        calibEngine?.stop()
-        calibEngine = RightWristKinematicsEngine(getApplication(), { _, _, _ -> }, { }).also { it.start() }
-        refresh()
+    // ---- Calibrate Shifter (parked, two passes, schema-2 profile) ----
+    private var calibEngine: RightWristKinematicsEngine? = null
+    private var plan: List<CalibStep> = emptyList()
+    private var planIdx = 0
+    private val draft = LinkedHashMap<String, MutableList<CalibPass>>()
+    private var base: ShifterProfile? = null
+    private var capture: HoldCapture? = null
+    private var calib = CalibUi()
+    private var pending: CalibEvaluation? = null
+
+    /** Parked only: engine off, parking brake on. Not while the car is moving or a drive is live. */
+    private fun parked() = (LiveState.frame.value?.kph ?: 0.0) <= 3.0 && !DemoDrive.running
+
+    fun calibIntro() { calib = CalibUi(phase = "intro"); refresh() }
+
+    /** Full calibration: Neutral, 1st–6th, Reverse (skippable), hand on wheel (skippable), twice. The saved profile stays until Save. */
+    fun calibStart() {
+        if (!parked()) { calib = CalibUi(phase = "intro", message = "Park first: calibration runs with the car stopped."); refresh(); return }
+        draft.clear(); base = GateCalibration.profile(); pending = null
+        plan = CalibrationPlan.full(reverse = true, wheel = true); planIdx = 0
+        startEngine()
+        toStep(null)
     }
 
-    fun captureStep() {
-        val eng = calibEngine ?: return
-        if (calibCapturing || calibStep < 0) return
-        calibCapturing = true
-        eng.beginCapture()
-        refresh()
-        viewModelScope.launch {
-            delay(1500)
-            val hold = eng.endCaptureHold()
-            calibCapturing = false
-            val key = GateCalibration.STEPS[calibStep]
-            val q = hold?.let { WristKinematicsCore.averageQuaternion(it) }
-            if (q == null) { calibNote = "No orientation data, try again"; HapticEngine.play(getApplication(), "soft"); refresh(); return@launch }
-            val spread = WristKinematicsCore.holdSpreadDeg(hold, q)
-            if (spread > WristKinematicsCore.HOLD_MAX_SPREAD_DEG) { calibNote = "Hand moved (${spread.toInt()}°). Hold still and capture again"; HapticEngine.play(getApplication(), "soft"); refresh(); return@launch }
-            captured[key] = q
-            HapticEngine.play(getApplication(), "calibLock") // locked in
-            calibNote = null
-            if (calibStep >= GateCalibration.STEPS.size - 1) {
-                GateCalibration.save(HashMap(captured))
-                val c = WristKinematicsCore.calibrationConfidence(captured)
-                calibNote = "Saved ${captured.size} positions · confidence ${c.pct}%"
-                if (c.warn != null) HapticEngine.play(getApplication(), "soft")
-                link.sendGateProfile(captured, c.pct)
-                SessionLog.add("calib", "shifter calibration saved: ${captured.size} positions, confidence ${c.pct}%")
-                stopCalibration(keepNote = true)
-            } else calibStep++
-            refresh()
+    /** Recalibrate one gear of the saved profile (both passes); the rest of the profile is kept. */
+    fun calibRedoGear(key: String) {
+        val p = GateCalibration.profile() ?: return
+        if (!parked()) return
+        draft.clear(); base = p; pending = null
+        plan = CalibrationPlan.redo(listOf(key)); planIdx = 0
+        startEngine()
+        toStep(null, single = true)
+    }
+
+    private fun startEngine() {
+        calibEngine?.stop()
+        calibEngine = RightWristKinematicsEngine(getApplication(), { _, _, _ -> }, { }).also { e ->
+            e.sampleSink = { t, gyro, acc, q -> onSample(t, gyro, acc, q) }
+            e.start()
         }
     }
 
-    fun stopCalibration(keepNote: Boolean = false) {
-        calibEngine?.stop(); calibEngine = null
-        calibStep = -1; calibCapturing = false
-        if (!keepNote) calibNote = null
+    private fun toStep(msg: String?, single: Boolean = calib.singleGear) {
+        if (planIdx >= plan.size) { review(); return }
+        val st = plan[planIdx]
+        calib = CalibUi(phase = "ready", step = st, index = planIdx, total = plan.size, message = msg, optional = st.key == "R" || st.key == "WHEEL", singleGear = single)
         refresh()
     }
 
-    fun clearCalibration() { GateCalibration.clear(); link.sendGateProfile(emptyMap(), null); calibNote = "Gate calibration cleared"; refresh() }
+    /** GO: hand on the knob in Neutral (gears) or at rest (Neutral / wheel), then shift and hold still. */
+    fun calibGo() {
+        val st = calib.step ?: return
+        val ref = draft["N"]?.lastOrNull()?.q ?: base?.neutral?.mean
+        capture = HoldCapture(st.needsMove, if (st.key == "N") null else ref, System.currentTimeMillis())
+        calib = calib.copy(phase = "capturing", message = null, holdProgress = 0f, captureStage = if (st.needsMove) "shift now" else "hold still")
+        refresh()
+    }
+
+    private fun onSample(t: Long, gyro: Double, acc: Double, q: FloatArray?) {
+        val c = capture ?: return
+        when (val r = c.feed(t, gyro, acc, q)) {
+            is CaptureResult.Running -> {
+                val stage = when (c.phase) { HoldCapture.Phase.WAIT_MOVE -> "shift now"; HoldCapture.Phase.MOVING -> "moving…"; HoldCapture.Phase.SETTLE -> "rest your hand"; HoldCapture.Phase.HOLD -> "hold still"; else -> "" }
+                if (stage != calib.captureStage || kotlin.math.abs(c.holdProgress - calib.holdProgress) > 0.05f) { calib = calib.copy(captureStage = stage, holdProgress = c.holdProgress); refresh() }
+            }
+            is CaptureResult.Done -> {
+                capture = null
+                val st = calib.step!!
+                draft.getOrPut(st.key) { ArrayList() }.let { l -> if (l.size >= st.pass) l[st.pass - 1] = r.pass else l += r.pass }
+                HapticEngine.play(getApplication(), "calibLock")
+                calib = calib.copy(phase = "accepted", holdProgress = 1f, message = "✓ ${st.label} locked in (pass ${st.pass})")
+                refresh()
+                viewModelScope.launch { delay(900); if (calib.phase == "accepted") { planIdx++; toStep(null) } }
+            }
+            is CaptureResult.Failed -> {
+                capture = null
+                HapticEngine.play(getApplication(), "soft")
+                SessionLog.add("calib", "${calib.step?.label} pass ${calib.step?.pass}: ${r.reason}")
+                calib = calib.copy(phase = "failed", message = r.message)
+                refresh()
+            }
+        }
+    }
+
+    fun calibRetry() { calib = calib.copy(phase = "ready", message = null); refresh() }
+
+    /** Skip an optional step (Reverse, wheel): drops it from both passes. */
+    fun calibSkip() {
+        val key = calib.step?.key ?: return
+        if (key != "R" && key != "WHEEL") return
+        capture = null
+        draft.remove(key)
+        plan = plan.take(planIdx) + plan.drop(planIdx).filter { it.key != key }
+        toStep("${CalibIssue.name(key)} skipped")
+    }
+
+    private fun review() {
+        capture = null
+        calibEngine?.stop(); calibEngine = null
+        val ev = ShifterCalibration.evaluate(draft, base, android.os.Build.MODEL ?: "watch", System.currentTimeMillis())
+        pending = ev
+        calib = CalibUi(
+            phase = "review", issues = ev.issues.map { it.text }, redoGears = ev.issues.flatMap { it.gears }.distinct(),
+            rows = ev.profile?.let { CalibReview.rows(it) } ?: emptyList(), canSave = ev.profile != null, confidence = ev.profile?.confidence,
+            singleGear = calib.singleGear,
+        )
+        refresh()
+    }
+
+    /** Redo only the flagged gears (both passes); everything else in the draft is kept. */
+    fun calibRedoFlagged() {
+        val keys = calib.redoGears
+        if (keys.isEmpty()) return
+        keys.forEach { draft.remove(it) }
+        plan = CalibrationPlan.redo(keys); planIdx = 0
+        startEngine()
+        toStep(null)
+    }
+
+    fun calibSave() {
+        val p = pending?.profile ?: return
+        GateCalibration.save(p)
+        link.sendGateProfile(p)
+        SessionLog.add("calib", "shifter profile saved: ${CalibReview.summary(p)}")
+        calibNote = "Saved profile v${p.version} · confidence ${p.confidence}%"
+        calib = CalibUi(); pending = null; draft.clear()
+        refresh()
+    }
+
+    /** Cancel: the draft is thrown away and the previous profile stays in use. */
+    fun calibCancel() {
+        capture = null
+        calibEngine?.stop(); calibEngine = null
+        val had = calib.phase != "idle" && calib.phase != "intro"
+        calib = CalibUi(); pending = null; draft.clear()
+        if (had) calibNote = GateCalibration.profile()?.let { "Cancelled. Profile v${it.version} kept." } ?: "Cancelled. Nothing saved."
+        refresh()
+    }
+
+    fun clearCalibration() {
+        GateCalibration.clear(); link.sendGateProfile(null)
+        SessionLog.add("calib", "shifter profile reset")
+        calibNote = "Shifter profile reset"; refresh()
+    }
 
     fun dismissCooldown() = CooldownAlarm.cancel(getApplication())
 
@@ -247,18 +374,21 @@ class ZLinkWatchViewModel(app: Application) : AndroidViewModel(app) {
         val probing = d.probing
         val obdLive = d.obdLive
         val topology = d.topology
-        if (fresh != lastFresh) { SessionLog.add("link", if (fresh) "drive live: phone frames arriving" else "no fresh phone frames (gate)"); lastFresh = fresh }
+        val demo = DemoDrive.running
+        val cl = LiveState.link(now)
+        if (fresh != lastFresh && !demo) { SessionLog.add("link", if (fresh) "drive live: phone frames arriving" else if (cl == CockpitRules.Link.LOST) "LINK LOST: no fresh phone frames" else "no fresh phone frames (gate)"); lastFresh = fresh }
+        DriveSession.check(now)
         // phone unreachable for 5 s in auto mode: record on the watch instead of waiting on the gate
-        if (d.startSolo && (locationAllowed || WatchPrefs.directObd()) && now - lastSoloTry > 15_000) {
+        if (!demo && d.startSolo && (locationAllowed || WatchPrefs.directObd()) && now - lastSoloTry > 15_000) {
             lastSoloTry = now
             WearBackgroundSessionService.start(getApplication())
         }
         // phone is back with a live session: switch the background service to linked mode
         // (closes the solo trip, which then syncs; keeps HR + wrist kinematics running screen-off)
-        if (linked && fresh && !WearBackgroundSessionService.linked && now - lastLinkedTry > 30_000) {
+        if (!demo && linked && fresh && !WearBackgroundSessionService.linked && now - lastLinkedTry > 30_000) {
             lastLinkedTry = now
             WearBackgroundSessionService.startLinked(getApplication())
-        } else if (linked && !fresh && WearBackgroundSessionService.solo) WearBackgroundSessionService.stop(getApplication(), "phone back, no live drive")
+        } else if (!demo && linked && !fresh && WearBackgroundSessionService.solo) WearBackgroundSessionService.stop(getApplication(), "phone back, no live drive")
         if (linked && now - lastSyncTry > 30_000) { lastSyncTry = now; SoloSync.trySync(getApplication()) }
         _ui.value = WatchUi(
             now = now,
@@ -270,7 +400,7 @@ class ZLinkWatchViewModel(app: Application) : AndroidViewModel(app) {
             pendingSync = LiveState.pendingSync.value,
             syncNote = LiveState.syncNote.value,
             locationAllowed = locationAllowed,
-            unlocked = fresh,
+            unlocked = fresh && !demo,
             frame = if (fresh) f else null, // never show stale telemetry
             phoneName = LiveState.phoneName.value,
             phoneHasApp = LiveState.phoneHasApp.value,
@@ -288,11 +418,19 @@ class ZLinkWatchViewModel(app: Application) : AndroidViewModel(app) {
             launch = LiveState.launch.value,
             wristLive = WearBackgroundSessionService.running,
             gatesCalibrated = GateCalibration.gates().isNotEmpty(),
-            calibStep = calibStep,
-            calibCapturing = calibCapturing,
             calibNote = calibNote,
-            calibConfidence = GateCalibration.gates().takeIf { it.isNotEmpty() }?.let { WristKinematicsCore.calibrationConfidence(it).pct },
-            calibWarn = GateCalibration.gates().takeIf { it.isNotEmpty() }?.let { WristKinematicsCore.calibrationConfidence(it).warn },
+            calibConfidence = GateCalibration.profile()?.confidence ?: GateCalibration.gates().takeIf { it.isNotEmpty() }?.let { WristKinematicsCore.calibrationConfidence(it).pct },
+            calibWarn = if (GateCalibration.profile() != null) null else GateCalibration.gates().takeIf { it.isNotEmpty() }?.let { WristKinematicsCore.calibrationConfidence(it).warn },
+            calib = calib,
+            profileVersion = GateCalibration.profile()?.version,
+            profileRows = GateCalibration.profile()?.let { CalibReview.rows(it) } ?: emptyList(),
+            profileSummary = GateCalibration.profile()?.let { CalibReview.summary(it) },
+            cockpit = demo || cl != CockpitRules.Link.NONE,
+            link = cl,
+            demo = demo,
+            demoCaption = DemoDrive.caption,
+            recap = LiveState.recap.value,
+            moving = (f?.kph ?: 0.0) > 3.0 && fresh,
             directObd = WatchPrefs.directObd(),
             obdStatus = LiveState.obdStatus.value,
             obdRpm = if (obdLive) LiveState.obdFrame.value?.first else null,

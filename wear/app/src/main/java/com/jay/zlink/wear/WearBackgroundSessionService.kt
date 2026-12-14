@@ -99,7 +99,8 @@ class WearBackgroundSessionService : Service(), LocationListener, SensorEventLis
             }
             ACTION_LAUNCH -> armSoloLaunch()
             ACTION_LINKED -> enterLinked()
-            else -> enterSolo() // ACTION_SOLO or a sticky restart
+            ACTION_DEMO -> enterDemo()
+            else -> if (mode == MODE_DEMO) enterDemo() else enterSolo() // ACTION_SOLO or a sticky restart
         }
         return START_STICKY
     }
@@ -128,8 +129,16 @@ class WearBackgroundSessionService : Service(), LocationListener, SensorEventLis
         link.startFramesOnly()
     }
 
+    /** Demo Drive: just the Ongoing Activity (no GPS, no frames from the phone), so the demo survives wrist-down. */
+    private fun enterDemo() {
+        if (!startInForeground(solo = false, demo = true)) return
+        mode = MODE_DEMO
+        startedAt = System.currentTimeMillis()
+    }
+
     override fun onDestroy() {
         SessionLog.add("service", "ended (${mode ?: "?"} mode)")
+        DriveSession.check(System.currentTimeMillis())
         link.sendLog(SessionLog.takeUnsent())
         main.removeCallbacksAndMessages(null)
         flushDwell(System.currentTimeMillis())
@@ -155,6 +164,8 @@ class WearBackgroundSessionService : Service(), LocationListener, SensorEventLis
                 if (LiveState.sessionEndedAt.value > startedAt) { SessionLog.add("service", "drive over: phone ended the session"); stopSelf(); return }
                 if (now - lastFrame > 120_000) { SessionLog.add("service", "drive over: no phone frames for 2 min"); stopSelf(); return }
             }
+            if (mode == MODE_DEMO && !DemoDrive.running) { stopSelf(); return }
+            DriveSession.check(now)
             // session log to the phone every 30 s while linked (lands in the drive black box)
             if (mode == MODE_LINKED && now - lastLogSent >= 30_000) { lastLogSent = now; link.sendLog(SessionLog.takeUnsent()) }
             if (now - lastDwellAt >= 30_000) { lastDwellAt = now; flushDwell(now) }
@@ -173,7 +184,12 @@ class WearBackgroundSessionService : Service(), LocationListener, SensorEventLis
     private fun onThrow(t: Long, ms: Long, smooth: Int) {
         if (speedNow() < 3 && mode == MODE_SOLO) return // parked: hand movement, not a shift
         LiveState.recordThrow(t, ms, smooth)
-        if (mode == MODE_LINKED) link.wristShift(t, ms, smooth, wrist?.let { w -> GateCalibration.gates().takeIf { it.isNotEmpty() }?.let { WristKinematicsCore.nearestGate(it, w.quat) } })
+        // candidate shift event only: never changes the gear shown or a shift cue
+        val profile = GateCalibration.profile()
+        val cand = wrist?.let { w -> if (profile != null) ShifterClassifier.classify(profile, w.quat) else GateCalibration.gates().takeIf { it.isNotEmpty() }?.let { g -> WristKinematicsCore.nearestGate(g, w.quat).let { GearCandidate(it, 0.0, 0.0, 0, if (it == null) "close" else "legacy") } } }
+        val f = LiveState.frame.value
+        DriveSession.wristThrow(t, cand?.gear, f != null && !f.sim && f.rpm != null && LiveState.link(t) == CockpitRules.Link.LIVE)
+        if (mode == MODE_LINKED) link.wristShift(t, ms, smooth, cand, profile?.version)
         else file?.let { SoloTripStore.append(it, JSONObject().put("t", t).put("ws", ms).put("sm", smooth)) }
     }
 
@@ -291,21 +307,21 @@ class WearBackgroundSessionService : Service(), LocationListener, SensorEventLis
     private var lastLogSent = 0L
 
     /** Foreground notification + Wear OS Ongoing Activity (keeps ZLink the current app instead of the watch face). */
-    private fun startInForeground(solo: Boolean): Boolean {
+    private fun startInForeground(solo: Boolean, demo: Boolean = false): Boolean {
         val nm = getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(NotificationChannel(CHANNEL, "ZLink drive session", NotificationManager.IMPORTANCE_LOW))
         // SINGLE_TOP: returns to the running cockpit (same drive) instead of starting a new screen
         val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val b = NotificationCompat.Builder(this, CHANNEL)
-            .setContentTitle(if (solo) "ZLink solo mode" else "ZLink drive")
-            .setContentText(if (solo) "Recording GPS, heart rate and shifts on the watch" else "Shift cues, heart rate and shift kinematics")
+            .setContentTitle(if (demo) "ZLink demo drive" else if (solo) "ZLink solo mode" else "ZLink drive")
+            .setContentText(if (demo) "Ready, Shift Now, Post-Shift and Link Lost on the watch" else if (solo) "Recording GPS, heart rate and shifts on the watch" else "Shift cues, heart rate and shift kinematics")
             .setSmallIcon(R.drawable.ic_launcher)
             .setContentIntent(open)
             .setCategory(NotificationCompat.CATEGORY_WORKOUT)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setOngoing(true)
         try {
-            val status = Status.Builder().addTemplate("#type# #time#").addPart("type", Status.TextPart(if (solo) "Solo" else "Drive"))
+            val status = Status.Builder().addTemplate("#type# #time#").addPart("type", Status.TextPart(if (demo) "Demo" else if (solo) "Solo" else "Drive"))
                 .addPart("time", Status.StopwatchPart(SystemClock.elapsedRealtime())).build()
             OngoingActivity.Builder(applicationContext, NOTIF_ID, b)
                 .setStaticIcon(R.drawable.ic_launcher)
@@ -328,7 +344,7 @@ class WearBackgroundSessionService : Service(), LocationListener, SensorEventLis
         } else {
             startForeground(NOTIF_ID, n)
         }
-        SessionLog.add("service", "running in the foreground (${if (solo) "solo" else "linked"}, ongoing activity)")
+        SessionLog.add("service", "running in the foreground (${if (demo) "demo" else if (solo) "solo" else "linked"}, ongoing activity)")
         return true
     }
 
@@ -340,6 +356,8 @@ class WearBackgroundSessionService : Service(), LocationListener, SensorEventLis
         const val ACTION_SOLO = "solo"
         const val ACTION_LINKED = "linked"
         const val ACTION_LAUNCH = "launch"
+        const val ACTION_DEMO = "demo"
+        const val MODE_DEMO = "demo"
         const val MODE_SOLO = "solo"
         const val MODE_LINKED = "linked"
         @Volatile var mode: String? = null
@@ -347,10 +365,13 @@ class WearBackgroundSessionService : Service(), LocationListener, SensorEventLis
         val running get() = mode != null
         val solo get() = mode == MODE_SOLO
         val linked get() = mode == MODE_LINKED
+        val demo get() = mode == MODE_DEMO
 
         private fun intent(c: Context, a: String) = Intent(c, WearBackgroundSessionService::class.java).setAction(a)
         fun start(c: Context) { mode = MODE_SOLO; ContextCompat.startForegroundService(c, intent(c, ACTION_SOLO)) }
         fun startLinked(c: Context) { mode = MODE_LINKED; ContextCompat.startForegroundService(c, intent(c, ACTION_LINKED)) }
+        fun startDemo(c: Context) { if (mode != null && mode != MODE_DEMO) return; mode = MODE_DEMO; ContextCompat.startForegroundService(c, intent(c, ACTION_DEMO)) }
+        fun stopDemo(c: Context) { if (mode == MODE_DEMO) stop(c, "demo over") }
         fun stop(c: Context, reason: String = "manual") { if (running) { stopReason = reason; c.startService(intent(c, ACTION_STOP)) } }
         fun bookmark(c: Context) { if (solo) c.startService(intent(c, ACTION_BOOKMARK)) }
         fun launch(c: Context) { if (solo) c.startService(intent(c, ACTION_LAUNCH)) }

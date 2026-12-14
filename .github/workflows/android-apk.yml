@@ -1,5 +1,5 @@
 name: Build Android APK
-# Pull requests: fast checks only (tsc, Jest, watch unit tests, contract gate), about 2-3 minutes.
+# Pull requests: fast checks (tsc, Jest, watch unit tests, contract gate) plus the watch release build with a throwaway key.
 # When they pass, auto-merge.yml squash-merges the PR and then starts this workflow on main.
 # main (push or workflow_dispatch): the same tests, then the phone and watch release builds, an R8 check
 # on each APK and the emulator smoke test. Only when all of that passes are the APKs published to the
@@ -172,6 +172,41 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: smoke-logcat, path: logcat.txt, if-no-files-found: ignore }
+
+  wear-pr:
+    # Pull requests: the watch RELEASE build (R8 on) with a throwaway key, so a PR that touches wear/ proves the
+    # release APK builds and R8 keeps every entry point before it can merge. Not published (main signs it with
+    # the phone's key in the wear job below).
+    name: Watch APK (PR release build + R8 check)
+    needs: test
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v5
+        with: { distribution: temurin, java-version: 17 }
+      - uses: gradle/actions/setup-gradle@v4
+        with: { gradle-version: '8.11.1' }
+      - name: Throwaway signing key (same alias and passwords as Expo's debug key)
+        run: |
+          mkdir -p keystore
+          keytool -genkeypair -v -keystore keystore/debug.keystore -storepass android -keypass android -alias androiddebugkey \
+            -keyalg RSA -keysize 2048 -validity 30 -dname "CN=ZLink PR build" -noprompt
+      - name: Assemble watch release APK
+        run: gradle -p wear assembleRelease --no-daemon -PzlinkKeystore=$GITHUB_WORKSPACE/keystore/debug.keystore -PzlinkBuild=$ZLINK_BUILD
+      - run: cp wear/app/build/outputs/apk/release/app-release.apk ZLink-Wear-pr.apk
+      - name: Verify R8 kept every component and reflective entry point
+        run: >
+          scripts/verify-apk.sh ZLink-Wear-pr.apk
+          com.jay.zlink.wear.MainActivity
+          com.jay.zlink.wear.ZLinkWearListenerService#onMessageReceived
+          com.jay.zlink.wear.WearBackgroundSessionService#onStartCommand
+          com.jay.zlink.wear.CooldownReceiver#onReceive
+          com.jay.zlink.wear.UpdateInstallReceiver#onReceive
+          com.jay.zlink.wear.ZLinkWearListenerService#onChannelOpened
+          com.google.android.gms.wearable.WearableListenerService
+      - uses: actions/upload-artifact@v4
+        with: { name: ZLink-Wear-pr-apk, path: ZLink-Wear-pr.apk, retention-days: 7 }
 
   wear:
     # ZLink for Wear OS (Galaxy Watch). Separate Gradle project in wear/, signed with the

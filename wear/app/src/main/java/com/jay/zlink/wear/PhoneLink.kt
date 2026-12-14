@@ -36,8 +36,15 @@ class PhoneLink(private val context: Context) {
         events.release()
     }
 
+    private var listening = false
+    private fun listen(on: Boolean) {
+        if (on == listening) return
+        listening = on
+        if (on) { messages.addListener(listener); LiveState.frameListeners++ } else { messages.removeListener(listener); LiveState.frameListeners = (LiveState.frameListeners - 1).coerceAtLeast(0) }
+    }
+
     fun start() {
-        messages.addListener(listener)
+        listen(true)
         data.addListener(dataListener)
         // shift mode last set on the phone (DataItem survives disconnects)
         data.getDataItems(Uri.parse("wear://*/zlink/shift_state")).addOnSuccessListener { buf ->
@@ -48,11 +55,11 @@ class PhoneLink(private val context: Context) {
     }
 
     /** Frames only (used by the background session service while the screen is off). */
-    fun startFramesOnly() { messages.addListener(listener) }
-    fun stopFramesOnly() { messages.removeListener(listener) }
+    fun startFramesOnly() = listen(true)
+    fun stopFramesOnly() = listen(false)
 
     fun stop() {
-        messages.removeListener(listener)
+        listen(false)
         data.removeListener(dataListener)
     }
 
@@ -64,9 +71,15 @@ class PhoneLink(private val context: Context) {
         send("/zlink/set_shift_mode", JSONObject().put("mode", mode).put("t", System.currentTimeMillis()))
     }
 
+    /**
+     * Bookmark: t is in the phone's clock (BookmarkClock corrects only a real clock difference, not latency) so it
+     * lands on the same moment in phone and Studio replay; watchT and skew are kept for checking that.
+     */
     fun bookmark() {
         LiveState.bookmarks.value += 1
-        send("/zlink/bookmark_event", JSONObject().put("t", System.currentTimeMillis()))
+        val now = System.currentTimeMillis()
+        val c = LiveState.bookmarkClock
+        send("/zlink/bookmark_event", JSONObject().put("t", c.phoneTime(now)).put("watchT", now).put("skew", c.skewMs ?: JSONObject.NULL))
     }
 
     /** Drive black box: "something felt off". The phone stamps rpm / gear / boost and keeps the raw adapter log around it. */
@@ -84,13 +97,28 @@ class PhoneLink(private val context: Context) {
         send("/zlink/launch_arm", JSONObject().put("t", System.currentTimeMillis()))
     }
 
-    fun wristShift(t: Long, ms: Long, smooth: Int, gate: String? = null) = send("/zlink/wrist_shift", JSONObject().put("t", t).put("ms", ms).put("smooth", smooth).apply { if (gate != null) put("gate", gate) })
+    /**
+     * Right-wrist throw as a candidate shift event. gate = the classifier's gear, only when it is sure (the phone's
+     * WristGearCheck records agreement with the OBD gear; it never changes the gear shown). cand/conf/why/pv are
+     * for the review: Unknown is sent as no gate with why = far / close / ambiguous / weakGear / noProfile.
+     */
+    fun wristShift(t: Long, ms: Long, smooth: Int, cand: GearCandidate?, profileVersion: Int?) = send("/zlink/wrist_shift", JSONObject()
+        .put("t", LiveState.bookmarkClock.phoneTime(t)).put("ms", ms).put("smooth", smooth)
+        .apply {
+            cand?.gear?.let { put("gate", it) }
+            if (cand != null) { put("conf", cand.confidence); put("why", cand.reason); put("dist", cand.distDeg) }
+            profileVersion?.let { put("pv", it) }
+        })
 
-    /** Calibrate Shifter result (N, 1–6, R, WHEEL quaternions) so the phone can cross-check gears. Empty = cleared. */
-    fun sendGateProfile(g: Map<String, FloatArray>, confidence: Int?) {
+    /**
+     * Calibrate Shifter result. gates (N, 1–6, R, WHEEL mean poses) is what older phone builds read; version and
+     * the full schema-2 profile ride along for the phone's review. null = profile reset.
+     */
+    fun sendGateProfile(p: ShifterProfile?) {
         val gates = JSONObject()
-        g.forEach { (k, q) -> gates.put(k, org.json.JSONArray(q.map { it.toDouble() })) }
-        send("/zlink/gate_profile", JSONObject().put("at", System.currentTimeMillis()).put("confidence", confidence ?: JSONObject.NULL).put("gates", gates))
+        p?.gates()?.forEach { (k, q) -> gates.put(k, org.json.JSONArray(q.map { it.toDouble() })) }
+        send("/zlink/gate_profile", JSONObject().put("at", System.currentTimeMillis()).put("confidence", p?.confidence ?: JSONObject.NULL).put("gates", gates)
+            .put("version", p?.version ?: JSONObject.NULL).put("profile", p?.toJson() ?: JSONObject.NULL))
     }
 
     /** Watch session log lines for the phone's drive black box. */
@@ -151,7 +179,10 @@ class PhoneLink(private val context: Context) {
         fun onFrame(data: ByteArray) {
             LiveState.heard()
             TelemetryFrame.parse(String(data, Charsets.UTF_8))?.let {
+                if (DemoDrive.running) DemoDrive.stop("phone session started")
+                LiveState.bookmarkClock.frame(it.receivedAt, it.t)
                 LiveState.frame.value = it
+                DriveSession.onFrame(it)
                 LiveState.onFrameShiftLight(it)
                 if (it.mode != LiveState.shiftMode.value) LiveState.shiftMode.value = it.mode
             }

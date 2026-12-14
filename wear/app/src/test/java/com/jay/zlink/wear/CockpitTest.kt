@@ -1,0 +1,172 @@
+package com.jay.zlink.wear
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/**
+ * Watch Ultra cockpit: link-lost rules and cue suspension, what the circular face shows in each state,
+ * Test Haptics distinctness by timing alone, bookmark clock, parked recap, and the Demo Drive sequence.
+ */
+private typealias L = CockpitRules.Link
+
+class CockpitTest {
+    // ---- link state ----
+    @Test fun linkGoesLiveLostThenNone() {
+        assertEquals(L.NONE, CockpitRules.link(10_000, null, 0))
+        assertEquals(L.LIVE, CockpitRules.link(10_000, 9_000, 0))
+        assertEquals(L.LOST, CockpitRules.link(10_000, 10_000 - CockpitRules.LINK_LOST_MS, 0))
+        assertEquals(L.LOST, CockpitRules.link(100_000, 10_000, 0))
+        assertEquals("drive over after 2 min", L.NONE, CockpitRules.link(10_000 + CockpitRules.DRIVE_END_MS, 10_000, 0))
+        assertEquals("phone ended the session", L.NONE, CockpitRules.link(10_000, 9_900, 9_950))
+    }
+
+    @Test fun shiftCuesWaitForFreshTelemetrySafetyAlertsNever() {
+        assertFalse(CockpitRules.admitCue("slShift", L.LOST, framesExpected = true))
+        assertFalse(CockpitRules.admitCue("slReadyStrong", L.LOST, framesExpected = true))
+        assertFalse(CockpitRules.admitCue("street", L.LOST, framesExpected = true))
+        assertTrue(CockpitRules.admitCue("critical", L.LOST, framesExpected = true))
+        assertTrue(CockpitRules.admitCue("knock", L.LOST, framesExpected = true))
+        assertTrue(CockpitRules.admitCue("slShift", L.LIVE, framesExpected = true))
+        assertTrue("nothing listening for frames: CueGate's age check decides", CockpitRules.admitCue("slShift", L.LOST, framesExpected = false))
+    }
+
+    // ---- the face ----
+    private fun inp(stage: ShiftStage = ShiftStage.OFF, rpm: Double? = 5000.0, gear: Int? = 3, link: CockpitRules.Link = L.LIVE, critical: String? = null,
+                    ambient: Boolean = false, demo: Boolean = false, quality: String? = null) =
+        CockpitIn(link, demo, ambient, rpm, gear, 6400.0, stage, 0.5, if (gear != null && gear > 0) gear + 1 else null, quality, critical)
+
+    @Test fun gearIsADashWhenUnknownAndPositionsStayFixed() {
+        assertEquals("—", CockpitCore.gearLabel(null))
+        assertEquals("N", CockpitCore.gearLabel(0)); assertEquals("R", CockpitCore.gearLabel(-1)); assertEquals("4", CockpitCore.gearLabel(4))
+        val v = CockpitCore.view(inp(gear = null))
+        assertEquals("—", v.center); assertEquals("5,000", v.sub)
+        assertEquals(CockpitCore.SEGMENTS, v.segments)
+    }
+
+    @Test fun approachFillsTheRingAndShowsRpmRemaining() {
+        val v = CockpitCore.view(inp(ShiftStage.APPROACH, rpm = 5200.0))
+        assertEquals(CockpitState.APPROACH, v.state)
+        assertEquals("1,200 TO SHIFT", v.sub)
+        assertEquals(ShiftLightCore.litSegments(5200 / 6400.0, CockpitCore.SEGMENTS), v.lit)
+        assertEquals("3", v.center)
+    }
+
+    @Test fun readyIsAmberWithAShortCueShiftIsSteadyHighContrast() {
+        val r = CockpitCore.view(inp(ShiftStage.READY, rpm = 6100.0))
+        assertEquals(Tone.AMBER, r.ringTone); assertEquals("300 RPM", r.sub); assertEquals(r.segments, r.lit)
+        val s = CockpitCore.view(inp(ShiftStage.SHIFT, rpm = 6400.0))
+        assertEquals("↑ 4TH", s.center); assertTrue(s.prompt); assertEquals(Tone.WHITE, s.ringTone); assertTrue(s.ringThick); assertEquals(1f, s.ringAlpha)
+        val o = CockpitCore.view(inp(ShiftStage.OVER_REV, rpm = 6700.0))
+        assertEquals(Tone.RED, o.ringTone); assertEquals("OVER-REV", o.sub)
+        val p = CockpitCore.view(inp(ShiftStage.POST, gear = 4, quality = "good"))
+        assertEquals("ON THE LIGHT", p.label); assertEquals(Tone.TEAL, p.ringTone)
+    }
+
+    @Test fun linkLostDimsTheRingAndHidesStaleNumbers() {
+        val v = CockpitCore.view(inp(ShiftStage.SHIFT, link = L.LOST))
+        assertEquals(CockpitState.LINK_LOST, v.state)
+        assertEquals("LINK LOST", v.sub); assertEquals("—", v.center); assertTrue(v.ringAlpha < 0.5f); assertEquals(Tone.RED, v.linkTone)
+    }
+
+    @Test fun criticalAlertsHaveTheirOwnStateAndBeatShiftCues() {
+        val v = CockpitCore.view(inp(ShiftStage.SHIFT, critical = "critical"))
+        assertEquals(CockpitState.CRITICAL, v.state); assertEquals("OIL PRESSURE", v.label); assertEquals(Tone.RED, v.ringTone)
+        assertEquals("KNOCK", CockpitCore.view(inp(critical = "knock")).label)
+    }
+
+    @Test fun ambientKeepsRingAndGearDropsDetail() {
+        val v = CockpitCore.view(inp(ShiftStage.APPROACH, ambient = true))
+        assertEquals("", v.sub); assertEquals("3", v.center); assertTrue(v.lit > 0)
+        assertEquals("LINK LOST", CockpitCore.view(inp(link = L.LOST, ambient = true)).sub)
+    }
+
+    @Test fun demoIsLabelled() { assertEquals("DEMO", CockpitCore.view(inp(demo = true)).badge); assertNull(CockpitCore.view(inp()).badge) }
+
+    // ---- Test Haptics: Ready, Shift Now, Urgent tell apart with eyes closed, even without amplitude control ----
+    @Test fun readyShiftAndUrgentDifferByTimingAlone() {
+        val w = HapticWaves.WAVES
+        fun pulses(x: Wave) = x.timings.filterIndexed { i, _ -> i % 2 == 1 }
+        listOf("standard", "strong").forEach { p ->
+            val ready = w.getValue(HapticWaves.forPreset("slReady", p)); val shift = w.getValue(HapticWaves.forPreset("slShift", p))
+            assertTrue("$p: Get Ready has 2 pulses", pulses(ready).size == 2)
+            assertTrue("$p: Shift Now has 1 pulse", pulses(shift).size == 1)
+            assertTrue("$p: Shift Now pulse at least 2.5x Get Ready's", pulses(shift).max() >= 2.5 * pulses(ready).max())
+        }
+        val urgent = w.getValue(HapticSamples.URGENT)
+        assertTrue("Urgent = rapid burst of 4+ short pulses", pulses(urgent).size >= 4 && pulses(urgent).all { it <= 40 })
+        assertEquals(listOf("slReady", "slShift", HapticSamples.URGENT), HapticSamples.SAMPLES.map { it.second })
+    }
+
+    // ---- bookmark clock ----
+    @Test fun bookmarkTimeIsOnlyCorrectedForARealClockDifference() {
+        val c = BookmarkClock()
+        assertEquals(5_000, c.phoneTime(5_000))
+        c.frame(10_060, 10_000); c.frame(10_310, 10_250) // same clocks, 60 ms latency
+        assertEquals(60L, c.skewMs); assertEquals("latency only: unchanged", 20_000, c.phoneTime(20_000))
+        val d = BookmarkClock()
+        d.frame(12_100, 10_000); d.frame(12_350, 10_300) // watch 2 s ahead
+        assertEquals(2_050L, d.skewMs); assertEquals(17_950, d.phoneTime(20_000))
+    }
+
+    // ---- parked recap ----
+    @Test fun recapCountsShiftsAndPicksOneTimestampedHighlight() {
+        val tr = DriveTracker(0, demo = false)
+        var t = 0L
+        fun g(gear: Int?, ms: Long = 250) { t += ms; tr.frame(t, gear, true) }
+        g(1); g(1); g(null); g(2)                      // 1→2, rated late (quality before the frame)
+        tr.quality(t - 100, "late")
+        g(2, 5_000); g(3); tr.quality(t + 50, "good")   // 2→3 on the light
+        val goodAt = t
+        g(3, 5_000); g(4); tr.quality(t + 10, "good")  // 3→4 also good, later
+        g(4, 60_000)
+        tr.bookmark()
+        val r = tr.end(t + 1_000)!!
+        assertEquals(3, r.shifts); assertEquals(1, r.bookmarks)
+        assertEquals(ShiftHighlight(goodAt, 2, 3, "good"), r.highlight)
+        assertNull("no calibration: no wrist line", r.wristChecked)
+        assertEquals(r, DriveRecap.fromJson(r.toJson()))
+        assertNull("a blip with no shifts is no drive", DriveTracker(0, false).end(20_000))
+    }
+
+    @Test fun recapCarriesWristAgreementWhenCalibrated() {
+        val tr = DriveTracker(0, demo = false).apply { calibrated = true }
+        tr.frame(1_000, 2, true); tr.wristThrow(2_800, "3", true); tr.frame(3_000, 3, true)
+        tr.wristThrow(9_000, null, true) // steering
+        val r = tr.end(70_000)!!
+        assertEquals(1, r.wristAgree); assertEquals(1, r.wristChecked)
+        assertEquals(1, tr.agreement.stats["falsePositive"])
+    }
+
+    // ---- Demo Drive: Ready, Shift Now, Post-Shift, Link Lost; no stale buzz on reconnect ----
+    @Test fun demoRunsTheWholeSequenceThroughTheRealCuePath() {
+        val steps = DemoScript.build()
+        val stages = steps.mapNotNull { it.frame?.out?.stage }.toSet()
+        assertTrue("$stages", stages.containsAll(listOf(ShiftStage.APPROACH, ShiftStage.READY, ShiftStage.SHIFT, ShiftStage.POST)))
+        val gate = CueGate()
+        var lastFrame: Long? = null
+        val played = ArrayList<String>(); val dropped = ArrayList<String>()
+        var lostMs = 0L
+        for (s in steps) {
+            if (s.frame != null) lastFrame = s.atMs
+            val link = CockpitRules.link(s.atMs, lastFrame, -1)
+            if (link == L.LOST) lostMs += DemoScript.STEP_MS
+            for (c in s.cues) {
+                if (!gate.admit("demo", c.seq, c.sentAtMs, s.atMs)) { dropped += "${c.kind}:${gate.lastDrop}"; continue }
+                if (!CockpitRules.admitCue(c.kind, link, framesExpected = true)) { dropped += "${c.kind}:linkLost"; continue }
+                played += c.kind
+            }
+        }
+        assertEquals(listOf("slReady", "slShift", "slPost", "slReady", "slPost"), played)
+        assertEquals(listOf("slShift:linkLost", "slOver:stale", "slReady:dup"), dropped)
+        assertTrue("link lost shown for ~2.5 s+: $lostMs", lostMs >= 2_000)
+        assertEquals("first Post-Shift is on the light", "good", steps.first { it.frame?.out?.stage == ShiftStage.POST }.frame!!.out.quality)
+        val r = steps.zipWithNext().first { (a, b) -> a.cues.any { it.kind == "slReady" } && b.atMs > a.atMs }.let { (a, _) -> a.atMs }
+        val sh = steps.first { st -> st.cues.any { it.kind == "slShift" } }.atMs
+        assertTrue("Get Ready to Shift Now ≥ 0.5 s, so they don't blur: ${sh - r} ms", sh - r >= 500)
+        assertNotNull(steps.last().caption)
+    }
+}

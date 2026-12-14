@@ -1,10 +1,6 @@
 package com.jay.zlink.wear
 
 import android.content.Context
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 import kotlin.math.abs
 
 /** Plays the shift-light haptic for a stage change (Stealth: none; Street: no Get Ready tap, soft tick to shift). */
@@ -56,54 +52,4 @@ object DirectShiftLight {
         LiveState.onLocalShiftLight(o, now)
         shiftLightHaptic(context, o.event)
     }
-}
-
-/**
- * Settings → SHIFT LIGHT PREVIEW: a 14-second scripted run fed through ShiftLightCore on the watch alone, so every
- * colour and buzz can be checked indoors: 1st→2nd on the light (green → amber → red/white → teal), a late 2nd→3rd
- * that over-revs (rapid red), and a short-shift (early). Target 6,600 rpm.
- */
-object ShiftLightPreview {
-    private var job: Job? = null
-    val running get() = job?.isActive == true
-
-    /** (gear, rpm/s climb, shift at rpm) legs of the preview run */
-    private val legs = listOf(Triple(1, 2600.0, 6600.0), Triple(2, 1500.0, 6850.0), Triple(3, 900.0, 5600.0), Triple(4, 650.0, 0.0))
-
-    fun start(context: Context, scope: CoroutineScope) {
-        job?.cancel()
-        val core = ShiftLightCore()
-        job = scope.launch {
-            var t = System.currentTimeMillis()
-            var rpm = 3800.0
-            for ((gear, climb, shiftAt) in legs) {
-                val until = if (shiftAt > 0) shiftAt else 6200.0
-                while (rpm < until) {
-                    rpm += climb * 0.05
-                    val o = core.feed(ShiftLightIn(t, rpm, gear, 100.0, 40.0 + gear * 25, 6600.0, 80))
-                    LiveState.onLocalShiftLight(o, System.currentTimeMillis()); shiftLightHaptic(context, o.event)
-                    delay(50); t += 50
-                }
-                if (shiftAt <= 0) break
-                // clutch in ~350 ms, then the next gear locks with the rpm dropped by the ratio step
-                repeat(7) {
-                    rpm -= 180
-                    val o = core.feed(ShiftLightIn(t, rpm, null, 0.0, 40.0 + gear * 25, 6600.0, 80))
-                    LiveState.onLocalShiftLight(o, System.currentTimeMillis()); shiftLightHaptic(context, o.event)
-                    delay(50); t += 50
-                }
-                rpm = shiftAt * (DIRECT_RATIOS[gear] / DIRECT_RATIOS[gear - 1])
-            }
-            repeat(30) {
-                val o = core.feed(ShiftLightIn(t, rpm, 4, 0.0, 120.0, 6600.0, 80))
-                LiveState.onLocalShiftLight(o, System.currentTimeMillis())
-                delay(50); t += 50
-            }
-            LiveState.shiftLight.value = ShiftLightView()
-        }
-    }
-
-    fun stop() { job?.cancel(); LiveState.shiftLight.value = ShiftLightView() }
-
-    private val DIRECT_RATIOS = doubleArrayOf(3.794, 2.324, 1.624, 1.271, 1.0, 0.794)
 }
