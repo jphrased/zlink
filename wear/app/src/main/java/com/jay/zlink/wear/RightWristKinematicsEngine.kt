@@ -5,7 +5,6 @@ import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
-import org.json.JSONArray
 import org.json.JSONObject
 import kotlin.math.sqrt
 
@@ -40,6 +39,10 @@ class RightWristKinematicsEngine(
 
     // calibration capture
     private var capture: MutableList<FloatArray>? = null
+    /** Raw samples for the calibration wizard: time, gyro |ω| rad/s, linear acceleration |a| m/s², orientation (rotation events only). */
+    var sampleSink: ((t: Long, gyro: Double, acc: Double, q: FloatArray?) -> Unit)? = null
+    private var lastGyro = 0.0
+    private var lastAcc = 0.0
 
     fun start() {
         val us = 20_000 // 50 Hz
@@ -56,12 +59,13 @@ class RightWristKinematicsEngine(
         val t = System.currentTimeMillis()
         val v = e.values
         when (e.sensor.type) {
-            Sensor.TYPE_LINEAR_ACCELERATION -> core.accel(t, sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]))
-            Sensor.TYPE_GYROSCOPE -> core.gyro(sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]))
+            Sensor.TYPE_LINEAR_ACCELERATION -> { val m = sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]); lastAcc = m.toDouble(); core.accel(t, m); sampleSink?.invoke(t, lastGyro, lastAcc, null) }
+            Sensor.TYPE_GYROSCOPE -> { val m = sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]); lastGyro = m.toDouble(); core.gyro(m); sampleSink?.invoke(t, lastGyro, lastAcc, null) }
             Sensor.TYPE_ROTATION_VECTOR -> {
                 SensorManager.getQuaternionFromVector(q, v)
                 core.orientation(q)
                 capture?.add(q.copyOf())
+                sampleSink?.invoke(t, lastGyro, lastAcc, q.copyOf())
             }
         }
     }
@@ -85,14 +89,23 @@ class RightWristKinematicsEngine(
     }
 }
 
-/** Stored gate positions: N, 1–6, R, WHEEL → quaternion (w, x, y, z). Older saves without N still work. */
+/**
+ * Saved shifter calibration. Schema 2 (ShifterProfile: two passes, repeatability, ambiguity, version) wins; an
+ * older single-pass gate save (N, 1–6, R, WHEEL → quaternion) still works until the next calibration.
+ */
 object GateCalibration {
-    /** Parked walk-through of the 6MT H-pattern (Neutral first, Reverse last), then the hand on the wheel. */
-    val STEPS = WristKinematicsCore.CALIB_STEPS
     private var cache: Map<String, FloatArray>? = null
+    private var profileCache: ShifterProfile? = null
+    private var profileLoaded = false
+
+    fun profile(): ShifterProfile? {
+        if (!profileLoaded) { profileCache = ShifterProfile.fromJson(WatchPrefs.shifterProfileJson()); profileLoaded = true }
+        return profileCache
+    }
 
     fun gates(): Map<String, FloatArray> {
         cache?.let { return it }
+        profile()?.let { p -> return p.gates().also { cache = it } }
         val raw = WatchPrefs.gateJson() ?: return emptyMap<String, FloatArray>().also { cache = it }
         val o = try { JSONObject(raw) } catch (_: Exception) { return emptyMap() }
         val m = HashMap<String, FloatArray>()
@@ -101,12 +114,12 @@ object GateCalibration {
         return m
     }
 
-    fun save(m: Map<String, FloatArray>) {
-        val o = JSONObject()
-        m.forEach { (k, q) -> o.put(k, JSONArray(q.map { it.toDouble() })) }
-        WatchPrefs.setGateJson(o.toString())
-        cache = m
+    /** Commits a complete profile (only called once every step of a calibration is in). */
+    fun save(p: ShifterProfile) {
+        WatchPrefs.setShifterProfileJson(p.toJson().toString())
+        WatchPrefs.setGateJson(null)
+        profileCache = p; profileLoaded = true; cache = null
     }
 
-    fun clear() { WatchPrefs.setGateJson(null); cache = emptyMap() }
+    fun clear() { WatchPrefs.setShifterProfileJson(null); WatchPrefs.setGateJson(null); profileCache = null; profileLoaded = true; cache = emptyMap() }
 }

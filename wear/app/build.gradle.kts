@@ -20,7 +20,7 @@ android {
         // CI passes -PzlinkBuild=<build number>: the in-app updater compares it with the release manifest.
         // Must only ever go up (Android refuses downgrades). Local builds stay at 10.
         versionCode = ((findProperty("zlinkBuild") as String?)?.toIntOrNull() ?: 10)
-        versionName = "0.8.0"
+        versionName = "1.1.0"
     }
 
     signingConfigs {
@@ -76,4 +76,5 @@ dependencies {
     implementation("com.google.android.gms:play-services-wearable:19.0.0")
     implementation("androidx.fragment:fragment-ktx:1.8.5") // play-services pulls an old Fragment; registerForActivityResult needs 1.3+
     testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20240303") // real org.json in JVM tests (android.jar only has stubs): profile + vectors parsing
 }

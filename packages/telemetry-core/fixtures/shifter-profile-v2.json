@@ -1,0 +1,427 @@
+{
+ "schema": 2,
+ "createdAt": 1765700000000,
+ "car": "2025 Nissan Z Performance 6MT",
+ "watch": "SM-L705U",
+ "wheel": [
+  0.58522,
+  0.0421,
+  0.80254,
+  0.10808
+ ],
+ "confidence": 33,
+ "neutral": {
+  "sigmaDeg": 1.5,
+  "passes": [
+   {
+    "q": [
+     0.9397,
+     0.09647,
+     0.32174,
+     0.06432
+    ],
+    "at": 2680,
+    "spreadDeg": 0.4,
+    "throwMs": null,
+    "peakGyro": 0,
+    "dir": [
+     0,
+     0,
+     0
+    ],
+    "travelDeg": 0,
+    "gyroRms": 0.05
+   },
+   {
+    "q": [
+     0.9397,
+     0.09647,
+     0.32174,
+     0.06432
+    ],
+    "at": 2680,
+    "spreadDeg": 0.4,
+    "throwMs": null,
+    "peakGyro": 0,
+    "dir": [
+     0,
+     0,
+     0
+    ],
+    "travelDeg": 0,
+    "gyroRms": 0.05
+   }
+  ],
+  "mean": [
+   0.9397,
+   0.09647,
+   0.32174,
+   0.06432
+  ],
+  "repeatDeg": 0,
+  "status": "ok"
+ },
+ "ambiguous": [],
+ "version": 1,
+ "wrist": "right",
+ "gears": {
+  "1": {
+   "sigmaDeg": 1.5,
+   "passes": [
+    {
+     "q": [
+      0.93407,
+      0.0223,
+      0.31245,
+      0.17141
+     ],
+     "at": 3180,
+     "spreadDeg": 0.4,
+     "throwMs": 300,
+     "peakGyro": 2.2,
+     "dir": [
+      -12,
+      0.9,
+      9
+     ],
+     "travelDeg": 15,
+     "gyroRms": 0.05
+    },
+    {
+     "q": [
+      0.93407,
+      0.0223,
+      0.31245,
+      0.17141
+     ],
+     "at": 3180,
+     "spreadDeg": 0.4,
+     "throwMs": 300,
+     "peakGyro": 2.2,
+     "dir": [
+      -12,
+      0.9,
+      9
+     ],
+     "travelDeg": 15,
+     "gyroRms": 0.05
+    }
+   ],
+   "mean": [
+    0.93407,
+    0.0223,
+    0.31245,
+    0.17141
+   ],
+   "repeatDeg": 0.1,
+   "status": "ok"
+  },
+  "2": {
+   "sigmaDeg": 1.5,
+   "passes": [
+    {
+     "q": [
+      0.91924,
+      0.2192,
+      0.31046,
+      0.10277
+     ],
+     "at": 3180,
+     "spreadDeg": 0.4,
+     "throwMs": 300,
+     "peakGyro": 2.2,
+     "dir": [
+      12,
+      -0.9,
+      9
+     ],
+     "travelDeg": 15,
+     "gyroRms": 0.05
+    },
+    {
+     "q": [
+      0.91924,
+      0.2192,
+      0.31046,
+      0.10277
+     ],
+     "at": 3180,
+     "spreadDeg": 0.4,
+     "throwMs": 300,
+     "peakGyro": 2.2,
+     "dir": [
+      12,
+      -0.9,
+      9
+     ],
+     "travelDeg": 15,
+     "gyroRms": 0.05
+    }
+   ],
+   "mean": [
+    0.91924,
+    0.2192,
+    0.31046,
+    0.10277
+   ],
+   "repeatDeg": 0,
+   "status": "ok"
+  },
+  "R": {
+   "sigmaDeg": 1.5,
+   "passes": [
+    {
+     "q": [
+      0.91335,
+      0.05215,
+      0.30887,
+      0.26015
+     ],
+     "at": 3180,
+     "spreadDeg": 0.4,
+     "throwMs": 300,
+     "peakGyro": 2.2,
+     "dir": [
+      -11.9,
+      2.1,
+      19.9
+     ],
+     "travelDeg": 23.3,
+     "gyroRms": 0.05
+    },
+    {
+     "q": [
+      0.91335,
+      0.05215,
+      0.30887,
+      0.26015
+     ],
+     "at": 3180,
+     "spreadDeg": 0.4,
+     "throwMs": 300,
+     "peakGyro": 2.2,
+     "dir": [
+      -11.9,
+      2.1,
+      19.9
+     ],
+     "travelDeg": 23.3,
+     "gyroRms": 0.05
+    }
+   ],
+   "mean": [
+    0.91335,
+    0.05215,
+    0.30887,
+    0.26015
+   ],
+   "repeatDeg": 0,
+   "status": "ok"
+  },
+  "3": {
+   "sigmaDeg": 1.5,
+   "passes": [
+    {
+     "q": [
+      0.94464,
+      -0.00228,
+      0.31325,
+      0.0976
+     ],
+     "at": 3180,
+     "spreadDeg": 0.4,
+     "throwMs": 300,
+     "peakGyro": 2.2,
+     "dir": [
+      -12,
+      0,
+      0
+     ],
+     "travelDeg": 12,
+     "gyroRms": 0.05
+    },
+    {
+     "q": [
+      0.94464,
+      -0.00228,
+      0.31325,
+      0.0976
+     ],
+     "at": 3180,
+     "spreadDeg": 0.4,
+     "throwMs": 300,
+     "peakGyro": 2.2,
+     "dir": [
+      -12,
+      0,
+      0
+     ],
+     "travelDeg": 12,
+     "gyroRms": 0.05
+    }
+   ],
+   "mean": [
+    0.94464,
+    -0.00228,
+    0.31325,
+    0.0976
+   ],
+   "repeatDeg": 0,
+   "status": "ok"
+  },
+  "4": {
+   "sigmaDeg": 1.5,
+   "passes": [
+    {
+     "q": [
+      0.92447,
+      0.19416,
+      0.32671,
+      0.03033
+     ],
+     "at": 3180,
+     "spreadDeg": 0.4,
+     "throwMs": 300,
+     "peakGyro": 2.2,
+     "dir": [
+      12,
+      0,
+      0
+     ],
+     "travelDeg": 12,
+     "gyroRms": 0.05
+    },
+    {
+     "q": [
+      0.92447,
+      0.19416,
+      0.32671,
+      0.03033
+     ],
+     "at": 3180,
+     "spreadDeg": 0.4,
+     "throwMs": 300,
+     "peakGyro": 2.2,
+     "dir": [
+      12,
+      0,
+      0
+     ],
+     "travelDeg": 12,
+     "gyroRms": 0.05
+    }
+   ],
+   "mean": [
+    0.92447,
+    0.19416,
+    0.32671,
+    0.03033
+   ],
+   "repeatDeg": 0,
+   "status": "ok"
+  },
+  "5": {
+   "sigmaDeg": 1.5,
+   "passes": [
+    {
+     "q": [
+      0.94938,
+      -0.02686,
+      0.31211,
+      0.02318
+     ],
+     "at": 3180,
+     "spreadDeg": 0.4,
+     "throwMs": 300,
+     "peakGyro": 2.2,
+     "dir": [
+      -12,
+      -0.9,
+      -9
+     ],
+     "travelDeg": 15,
+     "gyroRms": 0.05
+    },
+    {
+     "q": [
+      0.94938,
+      -0.02686,
+      0.31211,
+      0.02318
+     ],
+     "at": 3180,
+     "spreadDeg": 0.4,
+     "throwMs": 300,
+     "peakGyro": 2.2,
+     "dir": [
+      -12,
+      -0.9,
+      -9
+     ],
+     "travelDeg": 15,
+     "gyroRms": 0.05
+    }
+   ],
+   "mean": [
+    0.94938,
+    -0.02686,
+    0.31211,
+    0.02318
+   ],
+   "repeatDeg": 0.1,
+   "status": "ok"
+  },
+  "6": {
+   "sigmaDeg": 1.5,
+   "passes": [
+    {
+     "q": [
+      0.924,
+      0.16793,
+      0.34095,
+      -0.04229
+     ],
+     "at": 3180,
+     "spreadDeg": 0.4,
+     "throwMs": 300,
+     "peakGyro": 2.2,
+     "dir": [
+      12,
+      0.9,
+      -9
+     ],
+     "travelDeg": 15,
+     "gyroRms": 0.05
+    },
+    {
+     "q": [
+      0.924,
+      0.16793,
+      0.34095,
+      -0.04229
+     ],
+     "at": 3180,
+     "spreadDeg": 0.4,
+     "throwMs": 300,
+     "peakGyro": 2.2,
+     "dir": [
+      12,
+      0.9,
+      -9
+     ],
+     "travelDeg": 15,
+     "gyroRms": 0.05
+    }
+   ],
+   "mean": [
+    0.924,
+    0.16793,
+    0.34094,
+    -0.04229
+   ],
+   "repeatDeg": 0,
+   "status": "ok"
+  }
+ },
+ "updatedAt": 1765700000000
+}

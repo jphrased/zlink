@@ -52,6 +52,9 @@ object HapticEngine {
         val t = if (o.has("t")) o.optLong("t") else now
         SessionLog.cueReceived(sent, if (sid != null) seq else null, if (o.has("t")) now - t else null, now)
         if (!gate.admit(sid, seq, t, now)) { SessionLog.cueDropped(sent, gate.lastDrop ?: "?", now); return }
+        // Watch Ultra cockpit: no shift cue while the telemetry feed is stale (LINK LOST); safety alerts always play
+        if (!CockpitRules.admitCue(sent, LiveState.link(now), LiveState.framesExpected)) { SessionLog.cueDropped(sent, "link lost (no fresh telemetry)", now); return }
+        if (CockpitRules.isCritical(sent)) LiveState.critical.value = sent to now
         LiveState.onShiftCue(json)
         val kind = HapticWaves.forPreset(sent, WatchPrefs.hapticPreset())
         val wave = WAVES[kind] ?: run {
@@ -67,6 +70,9 @@ object HapticEngine {
 
     /** A shift-light cue made on the watch (direct OBD, preview, haptic test): the preset applies. */
     fun playShift(context: Context, kind: String) = play(context, HapticWaves.forPreset(kind, WatchPrefs.hapticPreset()))
+
+    /** Parked Test Haptics sample (READY / SHIFT NOW / URGENT) with the current preset. */
+    fun testSample(context: Context, kind: String) = playShift(context, kind)
 
     /** Parked "Test on Watch": Get Ready, then Shift Now 0.9 s later, with the given preset. */
     fun testPreset(context: Context, preset: String) {

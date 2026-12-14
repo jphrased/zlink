@@ -1,0 +1,464 @@
+{
+ "config": {
+  "preMs": 1500,
+  "postMs": 1000
+ },
+ "cases": [
+  {
+   "name": "clean upshifts: throw names the new gear",
+   "events": [
+    [
+     "gear",
+     0,
+     1
+    ],
+    [
+     "throw",
+     2000,
+     "2",
+     true
+    ],
+    [
+     "gear",
+     2300,
+     2
+    ],
+    [
+     "throw",
+     6000,
+     "3",
+     true
+    ],
+    [
+     "gear",
+     6200,
+     3
+    ],
+    [
+     "finish",
+     9000
+    ]
+   ],
+   "expect": [
+    {
+     "t": 2300,
+     "kind": "agree",
+     "from": 1,
+     "to": 2,
+     "cand": "2",
+     "throwT": 2000
+    },
+    {
+     "t": 6200,
+     "kind": "agree",
+     "from": 2,
+     "to": 3,
+     "cand": "3",
+     "throwT": 6000
+    }
+   ],
+   "stats": {
+    "agree": 2,
+    "disagree": 0,
+    "uncertain": 0,
+    "missed": 0,
+    "falsePositive": 0,
+    "unverified": 0
+   }
+  },
+  {
+   "name": "throw after the gear is confirmed still counts (hand settles late)",
+   "events": [
+    [
+     "gear",
+     0,
+     2
+    ],
+    [
+     "gear",
+     1000,
+     3
+    ],
+    [
+     "throw",
+     1700,
+     "3",
+     true
+    ],
+    [
+     "finish",
+     5000
+    ]
+   ],
+   "expect": [
+    {
+     "t": 1000,
+     "kind": "agree",
+     "from": 2,
+     "to": 3,
+     "cand": "3",
+     "throwT": 1700
+    }
+   ],
+   "stats": {
+    "agree": 1,
+    "disagree": 0,
+    "uncertain": 0,
+    "missed": 0,
+    "falsePositive": 0,
+    "unverified": 0
+   }
+  },
+  {
+   "name": "wrong gate, Unknown, and no throw at all",
+   "events": [
+    [
+     "gear",
+     0,
+     3
+    ],
+    [
+     "throw",
+     900,
+     "5",
+     true
+    ],
+    [
+     "gear",
+     1000,
+     4
+    ],
+    [
+     "throw",
+     4900,
+     null,
+     true
+    ],
+    [
+     "gear",
+     5000,
+     5
+    ],
+    [
+     "gear",
+     9000,
+     6
+    ],
+    [
+     "finish",
+     12000
+    ]
+   ],
+   "expect": [
+    {
+     "t": 1000,
+     "kind": "disagree",
+     "from": 3,
+     "to": 4,
+     "cand": "5",
+     "throwT": 900
+    },
+    {
+     "t": 5000,
+     "kind": "uncertain",
+     "from": 4,
+     "to": 5,
+     "cand": null,
+     "throwT": 4900
+    },
+    {
+     "t": 9000,
+     "kind": "missed",
+     "from": 5,
+     "to": 6,
+     "cand": null,
+     "throwT": null
+    }
+   ],
+   "stats": {
+    "agree": 0,
+    "disagree": 1,
+    "uncertain": 1,
+    "missed": 1,
+    "falsePositive": 0,
+    "unverified": 0
+   }
+  },
+  {
+   "name": "steering or reaching: throws with no gear change",
+   "events": [
+    [
+     "gear",
+     0,
+     4
+    ],
+    [
+     "throw",
+     3000,
+     "4",
+     true
+    ],
+    [
+     "throw",
+     8000,
+     null,
+     true
+    ],
+    [
+     "gear",
+     12000,
+     4
+    ],
+    [
+     "finish",
+     15000
+    ]
+   ],
+   "expect": [
+    {
+     "t": 3000,
+     "kind": "falsePositive",
+     "from": null,
+     "to": null,
+     "cand": "4",
+     "throwT": 3000
+    },
+    {
+     "t": 8000,
+     "kind": "falsePositive",
+     "from": null,
+     "to": null,
+     "cand": null,
+     "throwT": 8000
+    }
+   ],
+   "stats": {
+    "agree": 0,
+    "disagree": 0,
+    "uncertain": 0,
+    "missed": 0,
+    "falsePositive": 2,
+    "unverified": 0
+   }
+  },
+  {
+   "name": "neutral and clutch-in gaps are not changes; same gear back is not a change",
+   "events": [
+    [
+     "gear",
+     0,
+     3
+    ],
+    [
+     "gear",
+     500,
+     null
+    ],
+    [
+     "gear",
+     900,
+     3
+    ],
+    [
+     "gear",
+     1500,
+     null
+    ],
+    [
+     "throw",
+     1800,
+     "4",
+     true
+    ],
+    [
+     "gear",
+     2000,
+     4
+    ],
+    [
+     "finish",
+     6000
+    ]
+   ],
+   "expect": [
+    {
+     "t": 2000,
+     "kind": "agree",
+     "from": 3,
+     "to": 4,
+     "cand": "4",
+     "throwT": 1800
+    }
+   ],
+   "stats": {
+    "agree": 1,
+    "disagree": 0,
+    "uncertain": 0,
+    "missed": 0,
+    "falsePositive": 0,
+    "unverified": 0
+   }
+  },
+  {
+   "name": "no valid OBD: throws are unverified and the gap is not a change",
+   "events": [
+    [
+     "gear",
+     0,
+     2
+    ],
+    [
+     "invalidate",
+     1000
+    ],
+    [
+     "throw",
+     1500,
+     "3",
+     false
+    ],
+    [
+     "gear",
+     4000,
+     3
+    ],
+    [
+     "throw",
+     7000,
+     "3",
+     true
+    ],
+    [
+     "finish",
+     11000
+    ]
+   ],
+   "expect": [
+    {
+     "t": 1500,
+     "kind": "unverified",
+     "from": null,
+     "to": null,
+     "cand": "3",
+     "throwT": 1500
+    },
+    {
+     "t": 7000,
+     "kind": "falsePositive",
+     "from": null,
+     "to": null,
+     "cand": "3",
+     "throwT": 7000
+    }
+   ],
+   "stats": {
+    "agree": 0,
+    "disagree": 0,
+    "uncertain": 0,
+    "missed": 0,
+    "falsePositive": 1,
+    "unverified": 1
+   }
+  },
+  {
+   "name": "closest throw wins when two are in the window",
+   "events": [
+    [
+     "gear",
+     0,
+     1
+    ],
+    [
+     "throw",
+     1000,
+     "2",
+     true
+    ],
+    [
+     "throw",
+     2400,
+     "2",
+     true
+    ],
+    [
+     "gear",
+     2500,
+     2
+    ],
+    [
+     "finish",
+     6000
+    ]
+   ],
+   "expect": [
+    {
+     "t": 2500,
+     "kind": "agree",
+     "from": 1,
+     "to": 2,
+     "cand": "2",
+     "throwT": 2400
+    },
+    {
+     "t": 1000,
+     "kind": "falsePositive",
+     "from": null,
+     "to": null,
+     "cand": "2",
+     "throwT": 1000
+    }
+   ],
+   "stats": {
+    "agree": 1,
+    "disagree": 0,
+    "uncertain": 0,
+    "missed": 0,
+    "falsePositive": 1,
+    "unverified": 0
+   }
+  },
+  {
+   "name": "downshift: rev-match throw to 3rd from 4th",
+   "events": [
+    [
+     "gear",
+     0,
+     4
+    ],
+    [
+     "throw",
+     2900,
+     "3",
+     true
+    ],
+    [
+     "gear",
+     3300,
+     3
+    ],
+    [
+     "finish",
+     7000
+    ]
+   ],
+   "expect": [
+    {
+     "t": 3300,
+     "kind": "agree",
+     "from": 4,
+     "to": 3,
+     "cand": "3",
+     "throwT": 2900
+    }
+   ],
+   "stats": {
+    "agree": 1,
+    "disagree": 0,
+    "uncertain": 0,
+    "missed": 0,
+    "falsePositive": 0,
+    "unverified": 0
+   }
+  }
+ ]
+}

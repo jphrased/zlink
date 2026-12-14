@@ -1,7 +1,5 @@
 package com.jay.zlink.wear
 
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -15,6 +13,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -26,6 +26,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -40,22 +41,32 @@ import androidx.wear.compose.material.Text
 import androidx.wear.compose.navigation.SwipeDismissableNavHost
 import androidx.wear.compose.navigation.composable
 import androidx.wear.compose.navigation.rememberSwipeDismissableNavController
-import kotlin.math.cos
 import kotlin.math.roundToInt
-import kotlin.math.sin
 
-// OLED palette: pure black, amber accents
-private val Black = Color(0xFF000000)
-private val Amber = Color(0xFFFFB300)
-private val Red = Color(0xFFFF3B30)
-private val Green = Color(0xFF22C55E)
-private val Cyan = Color(0xFF22D3EE)
-private val Dim = Color(0xFF8A93A3)
-private val Card = Color(0xFF15181D)
-private val Track = Color(0xFF1C2027)
+// Palette shared with the phone and Studio (src/ui/theme.ts): near-black face, white tabular numerals, Z-yellow highlights.
+private val Black = Color(0xFF050608)
+private val ZYellow = Color(0xFFF5B800) // Ikazuchi yellow: highlights, primary actions
+private val Amber = Color(0xFFFF9F1A)   // the shift ready window (distinct from Z-yellow highlights)
+private val Red = Color(0xFFFF2A3C)
+private val Green = Color(0xFF00E676)
+private val Teal = Color(0xFF2DD4BF)
+private val Cyan = Color(0xFF00E5FF)
+private val Orange = Color(0xFFFF6A3D)
+private val Ink = Color(0xFFEEF1F6)
+private val Dim = Color(0xFFA3AAB6) // brighter than the old #8A93A3 for at-a-glance legibility
+private val Faint = Color(0xFF4A515C)
+private val Card = Color(0xFF12161C)
+private val Track = Color(0xFF1C2128)
 private val Mono = FontFamily.Monospace
 
-private const val RPM_MAX = 7500.0
+/** Tabular numerals: digits keep their width, so 4,850 → 4,900 doesn't jitter. */
+private val Tnum = TextStyle(fontFeatureSettings = "tnum")
+
+private fun tone(t: Tone): Color = when (t) {
+    Tone.WHITE -> Ink; Tone.DIM -> Dim; Tone.FAINT -> Faint; Tone.YELLOW -> ZYellow; Tone.AMBER -> Amber; Tone.RED -> Red
+    Tone.GREEN -> Green; Tone.TEAL -> Teal; Tone.ORANGE -> Orange; Tone.CYAN -> Cyan
+}
+
 private const val ARC_START = 135f
 private const val ARC_SWEEP = 270f
 
@@ -65,115 +76,332 @@ fun ZLinkWatchApp(vm: ZLinkWatchViewModel, enableDirectObd: () -> Unit = {}) {
     Box(Modifier.fillMaxSize().background(Black)) {
         val nav = rememberSwipeDismissableNavController()
         // the phone (or the "Calibrate shifter" notification) asked for calibration
-        androidx.compose.runtime.LaunchedEffect(s.openCalib) { if (s.openCalib > 0L) nav.navigate("calib") }
+        androidx.compose.runtime.LaunchedEffect(s.openCalib) { if (s.openCalib > 0L) { vm.calibIntro(); nav.navigate("calib") } }
         when {
-            s.ambient -> AmbientView(s)
+            s.ambient && s.cockpit -> CockpitFace(s, ambient = true, onCenter = {}, onBookmark = {})
+            s.ambient -> AmbientParked(s)
             else -> SwipeDismissableNavHost(navController = nav, startDestination = "home") {
                 composable("home") {
                     when {
-                        s.unlocked -> ShiftScreen(s, vm, { nav.navigate("thermal") }, { nav.navigate("settings") })
+                        s.cockpit -> CockpitFace(s, ambient = false, onCenter = { nav.navigate("drive") }, onBookmark = { vm.bookmark() })
                         s.topology == Topology.WATCH_STANDALONE || s.topology == Topology.WATCH_DIRECT_OBD -> SoloScreen(s, vm) { nav.navigate("settings") }
-                        else -> GateScreen(s, vm) { nav.navigate("settings") }
+                        else -> ParkedScreen(s, vm, { vm.calibIntro(); nav.navigate("calib") }, { nav.navigate("haptics") }, { nav.navigate("settings") })
                     }
                 }
+                composable("drive") { DriveMenu(s, vm, { nav.navigate("thermal") }, { nav.navigate("settings") }) }
                 composable("thermal") { ThermalScreen(s) }
-                composable("settings") { SettingsScreen(s, vm, { nav.navigate("calib") }, enableDirectObd, { nav.navigate("log") }) }
-                composable("calib") { CalibrationScreen(s, vm) }
+                composable("settings") { SettingsScreen(s, vm, { vm.calibIntro(); nav.navigate("calib") }, enableDirectObd, { nav.navigate("log") }) }
+                composable("haptics") { TestHapticsScreen(s, vm) }
+                composable("calib") { CalibrationScreen(s, vm, { nav.navigate("profile") }) { nav.popBackStack() } }
+                composable("profile") { ProfileScreen(s, vm, { nav.navigate("calib") }) }
                 composable("log") { SessionLogScreen(s) }
             }
         }
         if (s.cooldownLeftSec > 0 && !s.ambient) CooldownOverlay(s) { vm.dismissCooldown() }
-        // v0.9 shift-light ring on top of whatever screen is showing (phone session, direct OBD or the preview)
-        if (s.unlocked || s.directObd || ShiftLightPreview.running) ShiftLightOverlay(s.ambient)
+        // direct OBD on the solo screen keeps the plain shift-light ring; the cockpit draws its own
+        if (!s.cockpit && s.directObd) ShiftLightOverlay(s.ambient)
     }
 }
 
-// ---------------------------------------------------------------- State A: the gate
+// ---------------------------------------------------------------- the wrist cockpit (one glance)
+/**
+ * Fixed layout on the round screen: segmented RPM ring on the perimeter (270°, open at the bottom), the gear big
+ * in the centre, RPM (or RPM to shift) under it, one small link dot at the top, Bookmark at the bottom. Nothing
+ * moves around between states; only colours and the two text lines change. Tap the centre for the drive menu.
+ * Ambient (wrist down): thin ring outline and the gear only; the live state is back as soon as the wrist comes up.
+ */
 @Composable
-private fun GateScreen(s: WatchUi, vm: ZLinkWatchViewModel, openSettings: () -> Unit) {
+private fun CockpitFace(s: WatchUi, ambient: Boolean, onCenter: () -> Unit, onBookmark: () -> Unit) {
+    val sl by LiveState.shiftLight.collectAsStateWithLifecycle()
+    val crit by LiveState.critical.collectAsStateWithLifecycle()
+    val bmAt by LiveState.bookmarkAt.collectAsStateWithLifecycle()
+    val f = s.frame
+    val stage = if (s.now - sl.at > 3000) ShiftStage.OFF else sl.stage
+    val critical = crit?.takeIf { s.now - it.second < CockpitRules.CRITICAL_SHOW_MS }?.first
+    val v = CockpitCore.view(CockpitIn(
+        link = s.link, demo = s.demo, ambient = ambient, rpm = f?.rpm, gear = f?.gear, target = f?.target, stage = stage, fill = sl.fill,
+        next = sl.next ?: f?.gear?.takeIf { it in 1..5 }?.plus(1), quality = sl.quality, critical = critical,
+        bookmarked = s.now - bmAt < CockpitRules.BOOKMARK_SHOW_MS,
+    ))
+    val night = ringNight(s.ringBrightness)
+    val dimK = (if (night) 0.55f else 1f) * (if (ambient) 0.6f else 1f)
+    Box(Modifier.fillMaxSize().background(Color.Black), contentAlignment = Alignment.Center) {
+        Canvas(Modifier.fillMaxSize().padding(3.dp)) {
+            val stroke = (if (ambient) 3.dp else if (v.ringThick) 12.dp else 9.dp).toPx()
+            val inset = stroke / 2
+            val sz = Size(size.width - stroke, size.height - stroke)
+            val tl = Offset(inset, inset)
+            val n = v.segments
+            val seg = ARC_SWEEP / n
+            val gap = 2.4f
+            val lit = tone(v.ringTone).copy(alpha = (v.ringAlpha * dimK).coerceIn(0f, 1f))
+            for (k in 0 until n) {
+                val on = k < v.lit
+                if (ambient && !on) continue
+                drawArc(if (on) lit else Track, ARC_START + k * seg + gap / 2, seg - gap, false, tl, sz, style = Stroke(stroke, cap = StrokeCap.Butt))
+            }
+            // shift target tick at the end of the sweep
+            if (!ambient && f?.target != null) drawArc(Ink.copy(alpha = 0.8f * dimK), ARC_START + ARC_SWEEP - 1.2f, 1.2f, false, Offset(0f, 0f), Size(size.width, size.height), style = Stroke(3.dp.toPx()))
+        }
+        // top: one small link dot (+ DEMO)
+        Row(Modifier.align(Alignment.TopCenter).padding(top = 20.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(7.dp).clip(CircleShape).background(tone(v.linkTone).copy(alpha = if (ambient) 0.6f else 1f)))
+            v.badge?.let { Text("  $it", color = ZYellow, fontSize = 11.sp, fontWeight = FontWeight.Bold, fontFamily = Mono, letterSpacing = 2.sp) }
+        }
+        Column(Modifier.clickable(enabled = !ambient, onClick = onCenter).padding(horizontal = 24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(v.label ?: " ", color = tone(v.labelTone).copy(alpha = if (ambient) 0.7f else 1f), fontSize = 12.sp, fontWeight = FontWeight.Bold, fontFamily = Mono, letterSpacing = 1.sp, maxLines = 1)
+            if (v.prompt) Text(v.center, color = Ink, fontSize = 46.sp, fontWeight = FontWeight.Black, style = Tnum, maxLines = 1)
+            else Text(v.center, color = tone(v.centerTone).copy(alpha = if (ambient) 0.85f else 1f), fontSize = 84.sp, fontWeight = FontWeight.Bold, style = Tnum, maxLines = 1)
+            Text(v.sub.ifEmpty { " " }, color = tone(v.subTone), fontSize = 17.sp, fontWeight = FontWeight.SemiBold, style = Tnum, maxLines = 1)
+        }
+        if (!ambient) Column(Modifier.align(Alignment.BottomCenter).padding(bottom = 14.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            if (s.demo) s.demoCaption?.let { Text(it, color = Dim, fontSize = 9.sp, fontFamily = Mono, maxLines = 1) }
+            Box(Modifier.clip(RoundedCornerShape(14.dp)).background(Card).clickable(onClick = onBookmark).padding(horizontal = 12.dp, vertical = 4.dp)) {
+                Text(if (v.label == "BOOKMARKED") "✓ SAVED" else "BOOKMARK", color = ZYellow, fontSize = 11.sp, fontWeight = FontWeight.Bold, fontFamily = Mono)
+            }
+        }
+    }
+}
+
+/** Drive menu (tap the cockpit centre): Bookmark, Mark Issue, launch, modes, thermal, settings, stop demo. */
+@Composable
+private fun DriveMenu(s: WatchUi, vm: ZLinkWatchViewModel, openThermal: () -> Unit, openSettings: () -> Unit) {
     val list = rememberScalingLazyListState()
     Scaffold(positionIndicator = { PositionIndicator(scalingLazyListState = list) }) {
-        ScalingLazyColumn(state = list, modifier = Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
-            item { Text("ZLINK", color = Amber, fontSize = 20.sp, fontWeight = FontWeight.Bold, letterSpacing = 3.sp, fontFamily = Mono) }
+        ScalingLazyColumn(state = list, modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            item { Text("DRIVE", color = ZYellow, fontSize = 14.sp, fontWeight = FontWeight.Bold, fontFamily = Mono, letterSpacing = 2.sp) }
+            if (s.demo) item { BigButton("STOP DEMO", "back to the parked view", Red) { vm.toggleDemo() } }
+            item { BigButton("BOOKMARK", if (s.bookmarks > 0) "${s.bookmarks} this drive · or double-press Back" else "or double-press Back", ZYellow) { vm.bookmark() } }
+            item { BigButton("MARK ISSUE", "logs rpm · gear · boost · or triple-press Back", Red) { vm.markIssue() } }
+            if (showLaunch(s, s.frame?.kph)) item { LaunchCard(s, vm) }
+            items(SHIFT_MODES.size) { i -> val (id, label) = SHIFT_MODES[i]; ModeCard(label, id == s.shiftMode) { vm.selectMode(id) } }
+            item { BigButton("THERMAL & BOOST", "oil · coolant · IAT · boost", Cyan, openThermal) }
+            item { BigButton("SETTINGS", "${s.linkMode.uppercase()} · haptics ${s.intensity}", Dim, openSettings) }
+            s.frame?.let { f -> item { Text("${speedText(f)}   ♥ ${s.heartRate ?: "--"}   ${Topology.label(s.topology)}", color = Dim, fontSize = 10.sp, style = Tnum, textAlign = TextAlign.Center) } }
+        }
+    }
+}
+
+// ---------------------------------------------------------------- parked view
+@Composable
+private fun ParkedScreen(s: WatchUi, vm: ZLinkWatchViewModel, openCalib: () -> Unit, openHaptics: () -> Unit, openSettings: () -> Unit) {
+    val list = rememberScalingLazyListState()
+    Scaffold(positionIndicator = { PositionIndicator(scalingLazyListState = list) }) {
+        ScalingLazyColumn(state = list, modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             item {
-                StatusLine(
-                    when { !s.phoneChecked -> "Checking phone link…"; s.phoneName == null -> "✕ Not linked to a phone"; else -> "✓ Linked: ${s.phoneName}" },
-                    if (s.phoneName == null) Red else Green,
-                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.size(7.dp).clip(CircleShape).background(if (s.phoneName != null && s.ack != null) Green else if (s.phoneName != null) ZYellow else Red))
+                    Text("  ZLINK", color = ZYellow, fontSize = 18.sp, fontWeight = FontWeight.Bold, letterSpacing = 3.sp, fontFamily = Mono)
+                }
             }
             item {
                 StatusLine(
-                    when (s.phoneHasApp) { true -> "✓ ZLink installed on phone"; false -> "✕ ZLink not seen on phone (update the phone app)"; null -> "" },
-                    if (s.phoneHasApp == true) Green else Red,
+                    when { !s.phoneChecked -> "Checking phone link…"; s.phoneName == null -> "Not linked to a phone"; s.ack?.session == true -> "${shortName(s.phoneName)} · session live"; s.ack != null -> "${shortName(s.phoneName)} · ready"; else -> "${shortName(s.phoneName)} · open ZLink on the phone" },
+                    if (s.phoneName == null) Red else Dim,
                 )
             }
+            s.recap?.let { r -> item { RecapCard(r) { vm.dismissRecap() } } }
+            item { BigButton("DEMO DRIVE", "Ready · Shift Now · Post-Shift · Link Lost", ZYellow) { vm.toggleDemo() } }
+            item { BigButton("TEST HAPTICS", "${s.hapticPreset.uppercase()} · Ready · Shift Now · Urgent", Amber) { openHaptics() } }
+            item { BigButton("CALIBRATE SHIFTER", s.profileVersion?.let { "profile v$it · ${s.calibConfidence ?: 0}% · review or redo" } ?: if (s.gatesCalibrated) "older one-pass save · recalibrate" else "not set · parked, engine off", Ink, openCalib) }
+            s.calibNote?.let { n -> item { StatusLine(n, Green) } }
+            item { StatusLine("Theme (ring)", Dim) }
+            items(3) { i -> val v = listOf("auto", "full", "night")[i]; ModeCard(when (v) { "auto" -> "AUTO NIGHT-DIM"; "full" -> "FULL BRIGHT"; else -> "NIGHT" }, s.ringBrightness == v) { vm.setRingBrightness(v) } }
+            item { StatusLine("Phone", Dim) }
             item {
                 val a = s.ack
-                StatusLine(
-                    when {
-                        a == null -> "… Phone app: no reply yet"
-                        a.session -> "✓ Phone app: session live"
-                        else -> "✓ Phone app replied ${ago(s.now - a.at)}"
-                    },
-                    if (a == null) Dim else Green,
-                )
+                StatusLine(when { s.phoneHasApp == false -> "ZLink not seen on the phone (update it)"; a == null -> "Phone app: no reply yet"; a.session -> "Phone app: session live"; else -> "Phone app replied ${ago(s.now - a.at)}" }, if (a == null) Dim else Green)
             }
-            item {
-                Text(
-                    if (s.ack == null) "Tap PING PHONE. If it never replies, open ZLink on the phone once."
-                    else "Connect to the car or start the simulator in ZLink on the phone. This unlocks by itself.",
-                    color = Dim, fontSize = 11.sp, textAlign = TextAlign.Center, modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                )
-            }
-            if (s.probing) item { StatusLine("Looking for the phone…", Amber) }
-            else if (s.linkMode == "manual") item { StatusLine("MANUAL mode: pick what to do", Dim) }
-            item { BigButton("TEST BUZZ", "${modeLabel(s.shiftMode)} pattern", Amber) { vm.testBuzz() } }
+            if (s.probing) item { StatusLine("Looking for the phone…", ZYellow) }
             item { BigButton("PING PHONE", s.lastHeard?.let { "last heard ${ago(s.now - it)}" } ?: "wake the phone app", Cyan) { vm.ping() } }
-            if (s.linkMode == "manual") item { BigButton("START SOLO", if (s.locationAllowed) "record on the watch only" else "needs location permission", Color.White) { vm.startSolo() } }
+            if (s.linkMode == "manual") item { BigButton("START SOLO", if (s.locationAllowed) "record on the watch only" else "needs location permission", Ink) { vm.startSolo() } }
             items(SHIFT_MODES.size) { i -> val (id, label) = SHIFT_MODES[i]; ModeCard(label, id == s.shiftMode) { vm.selectMode(id) } }
-            item { BigButton("SETTINGS", "${s.linkMode.uppercase()} · haptics ${s.intensity}", Dim, openSettings) }
-            if (s.heartRate != null) item { Text("♥ ${s.heartRate}", color = Red, fontSize = 13.sp, fontFamily = Mono) }
+            item { BigButton("SETTINGS", "${s.linkMode.uppercase()} · other buzzes ${s.intensity}", Dim, openSettings) }
+            if (s.heartRate != null) item { Text("♥ ${s.heartRate}", color = Red, fontSize = 13.sp, style = Tnum) }
         }
     }
 }
 
-// ---------------------------------------------------------------- State B: unlocked cockpit
+/** Last drive: duration, shifts, one timestamped highlight when the data has one. Details live on the phone. */
 @Composable
-private fun ShiftScreen(s: WatchUi, vm: ZLinkWatchViewModel, openThermal: () -> Unit, openSettings: () -> Unit) {
-    val f = s.frame ?: return
-    val list = rememberScalingLazyListState(initialCenterItemIndex = 0)
-    Box(Modifier.fillMaxSize().background(Black)) {
-        RpmRing(f, s.cue, s.now)
+private fun RecapCard(r: DriveRecap, onDismiss: () -> Unit) {
+    val fmt = java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.getDefault())
+    Column(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp)).background(Card).border(1.dp, Track, RoundedCornerShape(22.dp)).clickable(onClick = onDismiss).padding(horizontal = 12.dp, vertical = 8.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text(if (r.demo) "LAST DEMO" else "LAST DRIVE", color = ZYellow, fontSize = 10.sp, fontWeight = FontWeight.Bold, fontFamily = Mono, letterSpacing = 2.sp)
+        Text("${mmss(r.durationMs / 1000)}  ·  ${r.shifts} shift${if (r.shifts == 1) "" else "s"}", color = Ink, fontSize = 18.sp, fontWeight = FontWeight.Bold, style = Tnum)
+        r.highlight?.let { h -> Text("Best ${h.from}→${h.to} ${qualityLabel(h.quality)} · ${fmt.format(java.util.Date(h.t))}", color = qualityColor(h.quality), fontSize = 10.sp, textAlign = TextAlign.Center, style = Tnum) }
+        if (r.wristChecked != null && r.wristChecked > 0) Text("Wrist matched ${r.wristAgree ?: 0} of ${r.wristChecked} gear changes", color = Dim, fontSize = 9.sp, textAlign = TextAlign.Center)
+        if (r.bookmarks > 0) Text("${r.bookmarks} bookmark${if (r.bookmarks == 1) "" else "s"}", color = Dim, fontSize = 9.sp)
+        Text(if (r.demo) "tap to clear" else "Full analysis: ZLink on the phone → Trips · tap to clear", color = Faint, fontSize = 8.sp, textAlign = TextAlign.Center)
+    }
+}
+
+/** Parked Test Haptics: pick Standard or Strong, then feel Ready, Shift Now and Urgent (eyes closed, wrist lowered). */
+@Composable
+private fun TestHapticsScreen(s: WatchUi, vm: ZLinkWatchViewModel) {
+    val list = rememberScalingLazyListState()
+    Scaffold(positionIndicator = { PositionIndicator(scalingLazyListState = list) }) {
+        ScalingLazyColumn(state = list, modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            item { Text("TEST HAPTICS", color = ZYellow, fontSize = 14.sp, fontWeight = FontWeight.Bold, fontFamily = Mono) }
+            item { Text(if (s.moving) "Parked only." else "Tap one, lower your wrist, and feel it. Each has its own rhythm, not just strength.", color = Dim, fontSize = 10.sp, textAlign = TextAlign.Center) }
+            val presets = HapticSamples.OFFERED + (if (s.hapticPreset !in HapticSamples.OFFERED) listOf(s.hapticPreset) else emptyList())
+            items(presets.size) { i -> val p = presets[i]; ModeCard(when (p) { "standard" -> "STANDARD"; "strong" -> "STRONG"; else -> p.uppercase() }, s.hapticPreset == p) { vm.setHapticPreset(p) } }
+            items(HapticSamples.SAMPLES.size) { i ->
+                val (label, kind) = HapticSamples.SAMPLES[i]
+                val desc = when (kind) { "slReady" -> if (s.hapticPreset == "standard") "two short taps" else "double pulse"; "slShift" -> if (s.hapticPreset == "standard") "one firm pulse" else "one long pulse"; else -> "rapid burst (over-rev)" }
+                BigButton(label, desc, if (s.moving) Faint else when (kind) { "slReady" -> Amber; "slShift" -> Ink; else -> Red }) { vm.testSample(kind) }
+            }
+            item { Text("Shift cues always play at full strength. Where the watch has no amplitude control, the rhythm still tells them apart.", color = Dim, fontSize = 9.sp, textAlign = TextAlign.Center) }
+        }
+    }
+}
+
+@Composable
+private fun SettingsScreen(s: WatchUi, vm: ZLinkWatchViewModel, openCalib: () -> Unit, enableDirectObd: () -> Unit, openLog: () -> Unit) {
+    val list = rememberScalingLazyListState()
+    Scaffold(positionIndicator = { PositionIndicator(scalingLazyListState = list) }) {
+        ScalingLazyColumn(state = list, modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            item { Text("SETTINGS", color = ZYellow, fontSize = 14.sp, fontWeight = FontWeight.Bold, fontFamily = Mono) }
+            item { StatusLine("Phone link", Dim) }
+            item { ModeCard("AUTO", s.linkMode == "auto") { vm.setLinkMode("auto") } }
+            item { ModeCard("MANUAL", s.linkMode == "manual") { vm.setLinkMode("manual") } }
+            item { Text("Auto: unlocks with the phone, or goes solo after 5 s without it. Manual: stays parked until you choose.", color = Dim, fontSize = 9.sp, textAlign = TextAlign.Center) }
+            item { StatusLine("Other buzzes", Dim) }
+            items(3) { i -> val v = listOf("light", "medium", "strong")[i]; ModeCard(v.uppercase(), s.intensity == v) { vm.setIntensity(v) } }
+            item { Text("Shift cues use the Test Haptics preset at full strength. Heat, knock and oil-pressure alerts never drop below 80 %.", color = Dim, fontSize = 9.sp, textAlign = TextAlign.Center) }
+            item { StatusLine("Drive screen", Dim) }
+            item { ModeCard(if (s.keepScreenOn) "KEEP SCREEN ON: ON" else "KEEP SCREEN ON: OFF", s.keepScreenOn) { vm.setKeepScreenOn(!s.keepScreenOn) } }
+            item { Text("On: the cockpit never times out (more battery). Off: wrist down dims it; cues still buzz and the drive stays open.", color = Dim, fontSize = 9.sp, textAlign = TextAlign.Center) }
+            item { BigButton("SESSION LOG", s.lastCueOut?.let { "last cue played: $it" } ?: "activity, service, link, cues, wrist", Cyan, openLog) }
+            item { BigButton("CALIBRATE SHIFTER", s.profileVersion?.let { "profile v$it" } ?: "not set", ZYellow, openCalib) }
+            item { StatusLine("Direct OBD-II (experimental)", Dim) }
+            item { ModeCard(if (s.directObd) "DIRECT OBD: ON" else "DIRECT OBD: OFF", s.directObd) { if (s.directObd) vm.setDirectObd(false) else enableDirectObd() } }
+            item { Text("Solo drives only. BLE adapters (Vgate, Veepeak BLE, vLinker BLE mode). Not the OBDLink MX+ (Classic Bluetooth). The phone must not be connected to the adapter at the same time.", color = Dim, fontSize = 9.sp, textAlign = TextAlign.Center) }
+            s.obdStatus?.let { st -> item { StatusLine(st, Dim) } }
+        }
+    }
+}
+
+// ---------------------------------------------------------------- Calibrate Shifter (parked, two passes)
+@Composable
+private fun CalibrationScreen(s: WatchUi, vm: ZLinkWatchViewModel, openProfile: () -> Unit, close: () -> Unit) {
+    val c = s.calib
+    val list = rememberScalingLazyListState()
+    // leaving the screen mid-calibration cancels it: the previous profile stays
+    androidx.compose.runtime.DisposableEffect(Unit) { onDispose { if (vm.ui.value.calib.phase !in listOf("idle", "intro", "review")) vm.calibCancel() } }
+    Box(Modifier.fillMaxSize()) {
+        if (c.phase == "capturing" || c.phase == "accepted") {
+            Canvas(Modifier.fillMaxSize().padding(3.dp)) {
+                val st = 8.dp.toPx()
+                val sz = Size(size.width - st, size.height - st)
+                drawArc(Track, -90f, 360f, false, Offset(st / 2, st / 2), sz, style = Stroke(st))
+                drawArc(if (c.phase == "accepted") Green else ZYellow, -90f, 360f * c.holdProgress, false, Offset(st / 2, st / 2), sz, style = Stroke(st, cap = StrokeCap.Round))
+            }
+        }
         Scaffold(positionIndicator = { PositionIndicator(scalingLazyListState = list) }) {
             ScalingLazyColumn(state = list, modifier = Modifier.fillMaxSize().padding(horizontal = 14.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                item {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text("● ${shortName(s.phoneName)} LINKED · ${Topology.label(s.topology)}", color = Green, fontSize = 8.sp, fontFamily = Mono, letterSpacing = 1.sp)
-                        Text(if (f.rpm == null) "--" else gearText(f.gear), color = Color.White, fontSize = 64.sp, fontWeight = FontWeight.Bold, fontFamily = Mono)
-                        Text("${f.rpm?.roundToInt() ?: "--"} RPM", color = Color.White, fontSize = 15.sp, fontFamily = Mono)
-                        val eff = f.eff?.uppercase()
-                        Text(
-                            buildString {
-                                append(modeLabel(s.shiftMode).substringBefore(" /"))
-                                if (s.shiftMode == "auto" && eff != null) append(" → $eff")
-                                f.target?.let { append(" · ${it.roundToInt()}") }
-                            },
-                            color = Amber, fontSize = 10.sp, fontFamily = Mono,
-                        )
-                        Text("${speedText(f)}   ♥ ${s.heartRate ?: "--"}", color = Dim, fontSize = 10.sp, fontFamily = Mono)
+                item { Text("CALIBRATE SHIFTER", color = ZYellow, fontSize = 13.sp, fontWeight = FontWeight.Bold, fontFamily = Mono) }
+                when (c.phase) {
+                    "idle", "intro" -> {
+                        item { Text("Parked, engine off, parking brake on. Sit as you drive, right hand on the knob.\n\nNeutral, then 1st to 6th, Reverse and hand-on-wheel (both optional), and the whole round a second time to check repeatability. For each gear: start in Neutral, tap GO, shift, then rest your hand on the knob and keep still about 1.5 s.", color = Dim, fontSize = 10.sp, textAlign = TextAlign.Center) }
+                        c.message?.let { m -> item { StatusLine(m, Red) } }
+                        item { BigButton("START", "about 3 minutes · your saved profile stays until you save", Green) { vm.calibStart() } }
+                        if (s.profileVersion != null) item { BigButton("REVIEW SAVED PROFILE", "v${s.profileVersion} · redo one gear · reset", Ink, openProfile) }
+                        s.calibNote?.let { n -> item { StatusLine(n, Green) } }
+                    }
+                    "ready", "capturing", "accepted", "failed" -> {
+                        val st = c.step
+                        item {
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                Text("${if (c.singleGear) "REDO" else "PASS ${st?.pass ?: 1}"} · ${c.index + 1}/${c.total}", color = Dim, fontSize = 10.sp, style = Tnum)
+                                Text(st?.label ?: "", color = Ink, fontSize = if (st?.needsMove == true) 40.sp else 20.sp, fontWeight = FontWeight.Bold, style = Tnum)
+                                Text(
+                                    when (c.phase) {
+                                        "capturing" -> c.captureStage.uppercase()
+                                        "accepted" -> c.message ?: ""
+                                        "failed" -> ""
+                                        else -> when (st?.key) {
+                                            "N" -> "Hand on the knob in Neutral. Tap GO and keep still."
+                                            "WHEEL" -> "Hand on the wheel where you hold it. Tap GO and keep still."
+                                            else -> "Start in Neutral. Tap GO, shift into ${st?.label}, rest your hand on the knob."
+                                        }
+                                    },
+                                    color = when (c.phase) { "accepted" -> Green; "capturing" -> ZYellow; else -> Dim }, fontSize = if (c.phase == "capturing") 13.sp else 10.sp, textAlign = TextAlign.Center,
+                                )
+                            }
+                        }
+                        if (c.phase == "failed") item { StatusLine(c.message ?: "Capture failed", Red) }
+                        if (c.phase == "ready") { c.message?.let { m -> item { StatusLine(m, Dim) } }; item { BigButton("GO", null, Green) { vm.calibGo() } } }
+                        if (c.phase == "failed") item { BigButton("RETRY", "this step only", ZYellow) { vm.calibRetry() } }
+                        if (c.optional && (c.phase == "ready" || c.phase == "failed")) item { BigButton("SKIP", "optional", Dim) { vm.calibSkip() } }
+                        item { BigButton("CANCEL", s.profileVersion?.let { "keeps profile v$it" } ?: "nothing is saved", Dim) { vm.calibCancel(); close() } }
+                    }
+                    "review" -> {
+                        item { Text(if (c.canSave) "Confidence ${c.confidence ?: 0}%" else "Not complete", color = if (c.canSave) Ink else Red, fontSize = 15.sp, fontWeight = FontWeight.Bold, style = Tnum) }
+                        items(c.rows.size) { i -> CalibRowLine(c.rows[i], null) }
+                        items(c.issues.size) { i -> StatusLine(c.issues[i], Amber) }
+                        if (c.canSave) item { BigButton("SAVE PROFILE", if (c.issues.isEmpty()) "every gear repeatable and distinct" else "flagged gears stay Unknown", Green) { vm.calibSave(); close() } }
+                        if (c.redoGears.isNotEmpty()) item { BigButton("REDO FLAGGED", c.redoGears.joinToString(" ") { CalibIssue.name(it) }, ZYellow) { vm.calibRedoFlagged() } }
+                        item { BigButton("CANCEL", s.profileVersion?.let { "keeps profile v$it" } ?: "nothing is saved", Dim) { vm.calibCancel(); close() } }
                     }
                 }
-                item { BigButton("MARK ISSUE", "logs rpm · gear · boost · or triple-press Back", Red) { vm.markIssue() } }
-                if (showLaunch(s, f.kph)) item { LaunchCard(s, vm) }
-                items(SHIFT_MODES.size) { i -> val (id, label) = SHIFT_MODES[i]; ModeCard(label, id == s.shiftMode) { vm.selectMode(id) } }
-                item { BigButton("THERMAL & BOOST", "oil · coolant · IAT · boost", Cyan, openThermal) }
-                item { BigButton("BOOKMARK", if (s.bookmarks > 0) "${s.bookmarks} this session · or double-press Back" else "or double-press Back", Color.White) { vm.bookmark() } }
-                item { BigButton("SETTINGS", "${s.linkMode.uppercase()} · haptics ${s.intensity}", Dim, openSettings) }
             }
         }
     }
 }
 
+/** Saved profile: which gears are reliable, recalibrate one gear, reset. */
+@Composable
+private fun ProfileScreen(s: WatchUi, vm: ZLinkWatchViewModel, openCalib: () -> Unit) {
+    val list = rememberScalingLazyListState()
+    Scaffold(positionIndicator = { PositionIndicator(scalingLazyListState = list) }) {
+        ScalingLazyColumn(state = list, modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            item { Text("SHIFTER PROFILE", color = ZYellow, fontSize = 13.sp, fontWeight = FontWeight.Bold, fontFamily = Mono) }
+            if (s.profileVersion == null) { item { StatusLine("No profile saved", Dim) }; return@ScalingLazyColumn }
+            s.profileSummary?.let { t -> item { Text(t, color = Dim, fontSize = 9.sp, textAlign = TextAlign.Center) } }
+            item { Text("Tap a gear to recalibrate just that one.", color = Faint, fontSize = 9.sp, textAlign = TextAlign.Center) }
+            items(s.profileRows.size) { i -> val r = s.profileRows[i]; CalibRowLine(r) { if (!s.moving) { vm.calibRedoGear(r.key); openCalib() } } }
+            item { BigButton("RECALIBRATE ALL", "two passes · keeps this one until saved", ZYellow) { vm.calibStart(); openCalib() } }
+            item { BigButton("RESET PROFILE", "wrist shifts become Unknown", Red) { vm.clearCalibration() } }
+        }
+    }
+}
+
+@Composable
+private fun CalibRowLine(r: CalibRow, onClick: (() -> Unit)?) {
+    val col = when (r.status) { "ok" -> Green; "ambiguous" -> Amber; else -> Red }
+    Row(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Card).then(if (onClick != null && r.key != "N") Modifier.clickable(onClick = onClick) else Modifier).padding(horizontal = 10.dp, vertical = 5.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(if (r.key == "N" || r.key == "R") r.key else r.key, color = Ink, fontSize = 16.sp, fontWeight = FontWeight.Bold, style = Tnum, modifier = Modifier.width(22.dp))
+        Column {
+            Text(when (r.status) { "ok" -> "RELIABLE"; "ambiguous" -> "UNKNOWN · LOOKS LIKE ${r.nearest}"; "notRepeatable" -> "UNKNOWN · DIDN'T REPEAT"; else -> r.status.uppercase() }, color = col, fontSize = 9.sp, fontWeight = FontWeight.Bold, fontFamily = Mono)
+            Text(buildString {
+                r.repeatDeg?.let { append("repeat ${"%.1f".format(it)}°") }
+                if (r.nearest != null && r.sepDeg != null) append(" · ${r.nearest} at ${"%.1f".format(r.sepDeg)}°")
+                r.throwMs?.let { append(" · ${it} ms") }
+            }, color = Dim, fontSize = 9.sp, style = Tnum)
+        }
+    }
+}
+
+/** Wrist down, no drive: static and dark. Buzzes keep working. */
+@Composable
+private fun AmbientParked(s: WatchUi) {
+    Box(Modifier.fillMaxSize().background(Color.Black), contentAlignment = Alignment.Center) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Text("ZLINK", color = Dim, fontSize = 12.sp, fontFamily = Mono, letterSpacing = 3.sp)
+            Text(modeLabel(s.shiftMode).substringBefore(" /"), color = Faint, fontSize = 11.sp, fontFamily = Mono)
+            if (s.cooldownLeftSec > 0) Text("COOL-DOWN ${s.cooldownLeftSec}s", color = Ink, fontSize = 11.sp, style = Tnum)
+        }
+    }
+}
+
+// ---------------------------------------------------------------- watch standalone (solo)
 // ---------------------------------------------------------------- Watch standalone (solo)
 @Composable
 private fun SoloScreen(s: WatchUi, vm: ZLinkWatchViewModel, openSettings: () -> Unit) {
@@ -211,47 +439,6 @@ private fun SoloScreen(s: WatchUi, vm: ZLinkWatchViewModel, openSettings: () -> 
     }
 }
 
-@Composable
-private fun SettingsScreen(s: WatchUi, vm: ZLinkWatchViewModel, openCalib: () -> Unit, enableDirectObd: () -> Unit, openLog: () -> Unit) {
-    val list = rememberScalingLazyListState()
-    Scaffold(positionIndicator = { PositionIndicator(scalingLazyListState = list) }) {
-        ScalingLazyColumn(state = list, modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-            item { Text("SETTINGS", color = Amber, fontSize = 14.sp, fontWeight = FontWeight.Bold, fontFamily = Mono) }
-            item { StatusLine("Phone link", Dim) }
-            item { ModeCard("AUTO", s.linkMode == "auto") { vm.setLinkMode("auto") } }
-            item { ModeCard("MANUAL", s.linkMode == "manual") { vm.setLinkMode("manual") } }
-            item { Text("Auto: unlocks with the phone, or goes solo after 5 s without it. Manual: stays on the gate until you choose.", color = Dim, fontSize = 9.sp, textAlign = TextAlign.Center) }
-            item { StatusLine("Shift buzz", Dim) }
-            items(3) { i ->
-                val (v, d) = listOf("standard" to "2 taps · 1 firm pulse", "strong" to "double pulse · long pulse", "triple" to "double pulse · triple pulse")[i]
-                ModeCard("${v.uppercase()}  ·  $d", s.hapticPreset == v) { vm.setHapticPreset(v) }
-            }
-            val moving = (s.frame?.kph ?: 0.0) > 3.0
-            item { BigButton("TEST ON WATCH", if (moving) "parked only" else "Get Ready, then Shift Now", if (moving) Dim else Amber) { if (!moving) vm.testPreset() } }
-            item { Text("Shift cues always play at full strength. Over-rev keeps its own rapid buzz.", color = Dim, fontSize = 9.sp, textAlign = TextAlign.Center) }
-            item { StatusLine("Other buzzes", Dim) }
-            items(3) { i -> val v = listOf("light", "medium", "strong")[i]; ModeCard(v.uppercase(), s.intensity == v) { vm.setIntensity(v) } }
-            item { Text("Heat, knock and oil-pressure alerts never drop below 80 %.", color = Dim, fontSize = 9.sp, textAlign = TextAlign.Center) }
-            item { StatusLine("Drive screen", Dim) }
-            item { ModeCard(if (s.keepScreenOn) "KEEP SCREEN ON: ON" else "KEEP SCREEN ON: OFF", s.keepScreenOn) { vm.setKeepScreenOn(!s.keepScreenOn) } }
-            item { Text("On: the drive cockpit never dims or times out (uses more battery). Off: wrist down dims it; cues still buzz and the drive stays open.", color = Dim, fontSize = 9.sp, textAlign = TextAlign.Center) }
-            item { BigButton("SESSION LOG", s.lastCueOut?.let { "last cue played: $it" } ?: "activity, service, link, cues", Cyan, openLog) }
-            item { StatusLine("Shift hand (right wrist)", Dim) }
-            item { BigButton("CALIBRATE SHIFTER", if (s.gatesCalibrated) "confidence ${s.calibConfidence ?: 0}% · tap to redo" else "not set · every clean throw counts", Amber, openCalib) }
-            s.calibWarn?.let { w -> item { StatusLine("LOW CONFIDENCE: $w", Red) } }
-            if (s.gatesCalibrated) item { BigButton("CLEAR CALIBRATION", null, Dim) { vm.clearCalibration() } }
-            s.calibNote?.let { n -> item { StatusLine(n, Green) } }
-            item { StatusLine("Direct OBD-II (experimental)", Dim) }
-            item { ModeCard(if (s.directObd) "DIRECT OBD: ON" else "DIRECT OBD: OFF", s.directObd) { if (s.directObd) vm.setDirectObd(false) else enableDirectObd() } }
-            item { Text("Solo drives only. BLE adapters (Vgate, Veepeak BLE, vLinker BLE mode). Not the OBDLink MX+ (Classic Bluetooth). The phone must not be connected to the adapter at the same time.", color = Dim, fontSize = 9.sp, textAlign = TextAlign.Center) }
-            s.obdStatus?.let { st -> item { StatusLine(st, Dim) } }
-            item { StatusLine("Shift light ring", Dim) }
-            item { BigButton(if (ShiftLightPreview.running) "STOP PREVIEW" else "SHIFT LIGHT PREVIEW", "green · amber · red/white · over-rev · tint", Amber) { vm.toggleShiftPreview() } }
-            items(3) { i -> val v = listOf("auto", "full", "night")[i]; ModeCard(if (v == "auto") "AUTO NIGHT-DIM" else v.uppercase(), s.ringBrightness == v) { vm.setRingBrightness(v) } }
-            item { Text("Night dims the ring and swaps the white flash for red. Auto = night from 7 pm to 7 am. Wrist down shows a thin outline only.", color = Dim, fontSize = 9.sp, textAlign = TextAlign.Center) }
-        }
-    }
-}
 
 @Composable
 private fun ThermalScreen(s: WatchUi) {
@@ -292,40 +479,6 @@ private fun Metric(label: String, value: String, sub: String?, color: Color) {
     }
 }
 
-@Composable
-private fun RpmRing(f: TelemetryFrame, cue: Pair<String, Long>?, now: Long) {
-    val rpm = f.rpm ?: 0.0
-    val frac by animateFloatAsState((rpm / RPM_MAX).toFloat().coerceIn(0f, 1f), tween(180), label = "rpm")
-    val target = f.target
-    val warnAt = f.pre ?: target?.minus(800)
-    val color = when {
-        target == null -> Amber
-        rpm >= target -> Red
-        warnAt != null && rpm >= warnAt -> Amber
-        else -> Green
-    }
-    val flash = cue != null && now - cue.second < 350
-    val k = cue?.first
-    val flashColor = if (k == "knock" || k == "heat" || k == "critical") Red else Amber
-    Canvas(Modifier.fillMaxSize().padding(11.dp)) {
-        val stroke = 9.dp.toPx()
-        val inset = stroke / 2
-        val arcSize = Size(size.width - stroke, size.height - stroke)
-        val tl = Offset(inset, inset)
-        drawArc(Track, ARC_START, ARC_SWEEP, false, tl, arcSize, style = Stroke(stroke, cap = StrokeCap.Round))
-        if (frac > 0f) drawArc(color, ARC_START, ARC_SWEEP * frac, false, tl, arcSize, style = Stroke(stroke, cap = StrokeCap.Round))
-        fun tick(r: Double, c: Color) {
-            val a = Math.toRadians((ARC_START + ARC_SWEEP * (r / RPM_MAX).coerceIn(0.0, 1.0).toFloat()).toDouble())
-            val r1 = size.minDimension / 2 - stroke * 1.7f
-            val r2 = size.minDimension / 2
-            drawLine(c, Offset(center.x + (r1 * cos(a)).toFloat(), center.y + (r1 * sin(a)).toFloat()),
-                Offset(center.x + (r2 * cos(a)).toFloat(), center.y + (r2 * sin(a)).toFloat()), strokeWidth = 3.dp.toPx(), cap = StrokeCap.Round)
-        }
-        f.pre?.let { tick(it, Amber) }
-        target?.let { tick(it, Color.White) }
-        if (flash) drawCircle(flashColor, radius = size.minDimension / 2 - inset, style = Stroke(stroke * 1.4f))
-    }
-}
 
 // ---------------------------------------------------------------- overlays
 @Composable
@@ -342,48 +495,6 @@ private fun CooldownOverlay(s: WatchUi, onDismiss: () -> Unit) {
             Text("TURBO COOL-DOWN", color = Cyan, fontSize = 11.sp, fontFamily = Mono, letterSpacing = 1.sp)
             Text("${s.cooldownLeftSec}", color = Color.White, fontSize = 54.sp, fontWeight = FontWeight.Bold, fontFamily = Mono)
             Text("idle, then shut off · tap to hide", color = Dim, fontSize = 9.sp, fontFamily = Mono)
-        }
-    }
-}
-
-/** Wrist down: static, low-power, outline-only. Buzzes keep working in the background. */
-@Composable
-private fun AmbientView(s: WatchUi) {
-    Box(Modifier.fillMaxSize().background(Black), contentAlignment = Alignment.Center) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Text("ZLINK", color = Dim, fontSize = 12.sp, fontFamily = Mono, letterSpacing = 3.sp)
-            Text(if (s.unlocked) gearText(s.frame?.gear) else "–", color = Color.White, fontSize = 48.sp, fontFamily = Mono)
-            Text(modeLabel(s.shiftMode).substringBefore(" /"), color = Dim, fontSize = 11.sp, fontFamily = Mono)
-            if (s.cooldownLeftSec > 0) Text("COOL-DOWN ${s.cooldownLeftSec}s", color = Color.White, fontSize = 11.sp, fontFamily = Mono)
-        }
-    }
-}
-
-// ---------------------------------------------------------------- pieces
-@Composable
-private fun CalibrationScreen(s: WatchUi, vm: ZLinkWatchViewModel) {
-    val list = rememberScalingLazyListState()
-    androidx.compose.runtime.DisposableEffect(Unit) { onDispose { if (vm.ui.value.calibStep >= 0) vm.stopCalibration() } }
-    Scaffold(positionIndicator = { PositionIndicator(scalingLazyListState = list) }) {
-        ScalingLazyColumn(state = list, modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-            item { Text("CALIBRATE SHIFTER", color = Amber, fontSize = 13.sp, fontWeight = FontWeight.Bold, fontFamily = Mono) }
-            if (s.calibStep < 0) {
-                item { Text("Parked, engine off, clutch in, seated as you drive. Rest your hand on the shift knob in each gate, tap CAPTURE and hold still 1.5 s: N, 1 to 6, R, then your hand on the wheel. A buzz confirms each one.", color = Dim, fontSize = 10.sp, textAlign = TextAlign.Center) }
-                item { BigButton("START", "${GateCalibration.STEPS.size} positions", Green) { vm.startCalibration() } }
-                s.calibNote?.let { n -> item { StatusLine(n, if (s.calibWarn != null) Amber else Green) } }
-                s.calibWarn?.let { w -> item { StatusLine(w, Red) } }
-            } else {
-                val key = GateCalibration.STEPS[s.calibStep]
-                item {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text("${s.calibStep + 1} / ${GateCalibration.STEPS.size}", color = Dim, fontSize = 10.sp, fontFamily = Mono)
-                        Text(when (key) { "WHEEL" -> "HAND ON WHEEL"; "N" -> "NEUTRAL"; "R" -> "REVERSE"; else -> key }, color = Color.White, fontSize = if (key == "WHEEL" || key == "N" || key == "R") 18.sp else 40.sp, fontWeight = FontWeight.Bold, fontFamily = Mono)
-                    }
-                }
-                item { BigButton(if (s.calibCapturing) "HOLD STILL…" else "CAPTURE", if (s.calibCapturing) "1.5 s" else "then move to the next spot", if (s.calibCapturing) Amber else Green) { vm.captureStep() } }
-                s.calibNote?.let { n -> item { StatusLine(n, Red) } }
-                item { BigButton("CANCEL", null, Dim) { vm.stopCalibration() } }
-            }
         }
     }
 }
@@ -475,7 +586,6 @@ private fun ModeCard(label: String, selected: Boolean, onClick: () -> Unit) {
 }
 
 private fun modeLabel(id: String) = SHIFT_MODES.firstOrNull { it.first == id }?.second ?: id.uppercase()
-private fun gearText(g: Int?) = when { g == null || g == 0 -> "N"; g < 0 -> "R"; else -> g.toString() }
 private fun shortName(n: String?) = n?.split(' ')?.lastOrNull()?.uppercase()?.take(8) ?: "PHONE"
 private fun speedText(f: TelemetryFrame) = f.kph?.let { if (f.imperial) "${(it * 0.621371).roundToInt()} MPH" else "${it.roundToInt()} KM/H" } ?: "-- MPH"
 private fun temp(c: Double?, imp: Boolean) = c?.let { if (imp) "${(it * 9 / 5 + 32).roundToInt()}°" else "${it.roundToInt()}°" } ?: "--"
