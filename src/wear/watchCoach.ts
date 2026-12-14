@@ -15,6 +15,24 @@ const OIL_HOT_C = F_TO_C(245); // 118.3
 const COOL_HOT_C = F_TO_C(225); // 107.2
 const IAT_HOT_C = F_TO_C(135); // 57.2
 
+/**
+ * Critical temperature limits for the wrist, from Garage (oilHotC / coolantHotC), so the phone banner, the watch
+ * heat buzz and the watch's red critical face all turn on at the same reading. Sent in every telemetry frame
+ * (coolLimC / oilLimC). Safe defaults when unset or not a number; clamped so a typo can't switch the alert off.
+ * Mirrored in CockpitCore.kt CriticalWatch (contract-tested).
+ */
+export type TempLimits = { coolC: number; oilC: number };
+export const TEMP_LIMIT_DEFAULTS: TempLimits = { coolC: COOL_HOT_C, oilC: OIL_HOT_C };
+export const TEMP_LIMIT_RANGE = { cool: [80, 125], oil: [90, 150] } as const;
+const clampLim = (v: unknown, [lo, hi]: readonly [number, number], dflt: number) =>
+  (typeof v === 'number' && Number.isFinite(v) ? Math.round(Math.min(hi, Math.max(lo, v)) * 10) / 10 : dflt);
+export function watchTempLimits(set: { coolantHotC?: number | null; oilHotC?: number | null } | null | undefined): TempLimits {
+  return {
+    coolC: clampLim(set?.coolantHotC, TEMP_LIMIT_RANGE.cool, TEMP_LIMIT_DEFAULTS.coolC),
+    oilC: clampLim(set?.oilHotC, TEMP_LIMIT_RANGE.oil, TEMP_LIMIT_DEFAULTS.oilC),
+  };
+}
+
 export type Frame = {
   t: number; rpm: number; kph: number; throttle: number; boostKpa: number; gear: number | null;
   oilC: number | null; coolC: number | null; iatC: number | null; knockDeg: number | null; slipPct: number | null;
@@ -99,8 +117,9 @@ export class WatchAlerts {
   /** New drive cycle (phone connected to the car / sim). */
   reset() { Object.assign(this, new WatchAlerts()); }
 
-  feed(f: Frame): AlertOut {
+  feed(f: Frame, lim: TempLimits = TEMP_LIMIT_DEFAULTS): AlertOut {
     const cues: WatchCueKind[] = [];
+    const OIL_HOT_C = lim.oilC, COOL_HOT_C = lim.coolC;
     let heatReason: string | null = null;
     // 1) warm-up green light: once per drive, only if we actually saw it cold
     if (f.oilC != null) {
@@ -108,7 +127,7 @@ export class WatchAlerts {
       if (this.sawCold && !this.warmDone && f.oilC >= OIL_WARM_C) { cues.push('warmup'); this.warmDone = true; }
       this.peakOil = Math.max(this.peakOil, f.oilC);
     }
-    // 2) heat soak / over-temp: 90 s cooldown, re-arms after it drops 3 °C below every limit
+    // 2) heat soak / over-temp (Garage limits): 90 s cooldown, re-arms after it drops 3 °C below every limit
     const hot = (f.oilC ?? 0) > OIL_HOT_C ? 'oil' : (f.coolC ?? 0) > COOL_HOT_C ? 'coolant' : (f.iatC ?? 0) > IAT_HOT_C ? 'intake air' : null;
     const clear = (f.oilC ?? 0) < OIL_HOT_C - 3 && (f.coolC ?? 0) < COOL_HOT_C - 3 && (f.iatC ?? 0) < IAT_HOT_C - 3;
     if (hot && (!this.heatOn || f.t - this.heatAt > 90000)) { cues.push('heat'); this.heatAt = f.t; this.heatOn = true; heatReason = hot; }

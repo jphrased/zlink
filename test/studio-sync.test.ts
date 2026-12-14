@@ -1,4 +1,4 @@
-import { describe, expect, it } from '@jest/globals';
+import { afterAll, beforeAll, describe, expect, it } from '@jest/globals';
 /**
  * ZLink Studio sync + import pipeline (desktop/src/syncCore.ts, desktop/src/library.ts), run against a
  * fixture DERIVED from Jay's real trip 351ba681 (40 s around the 09:37 recording gap; GPS, heart rate,
@@ -9,6 +9,7 @@ import { join } from 'node:path';
 import { bundleChecksum, parseTripBundle } from '@core/bundle';
 import { classify, matchCompanion, reportPieces, summarize, emptyTally } from '../desktop/src/syncCore';
 import { getLibrary, importFiles, processFiles, loadDemos, isDemo, type SourceFile } from '../desktop/src/library';
+import { native } from '../desktop/src/platform';
 
 const FX = join(__dirname, 'fixtures');
 const bundleText = readFileSync(join(FX, 'studio-351ba681-derived.zlink-trip'), 'utf8');
@@ -121,3 +122,68 @@ describe('one pipeline: import, sync, re-import → one trip', () => {
     expect(getLibrary().entries.filter((e) => !isDemo(e)).map((e) => e.id)).toContain(UUID);
   });
 });
+
+describe('offline cache keeps the last good revision (351ba681 fixture)', () => {
+  const rev = (n: number) => {
+    const o = JSON.parse(bundleText); o.revision = n;
+    delete o.checksum; o.checksum = { alg: 'sha256', value: bundleChecksum(o) };
+    return JSON.stringify(o);
+  };
+  const disk = new Map<string, string>();
+  let failPut: string | null = null;
+  const orig = { put: native.cachePut, remove: native.cacheRemove };
+  beforeAll(() => {
+    native.cachePut = async (name, text) => { if (failPut && name.includes(failPut)) throw new Error('disk full'); disk.set(name, text); };
+    native.cacheRemove = async (name) => { disk.delete(name); };
+  });
+  afterAll(() => { native.cachePut = orig.put; native.cacheRemove = orig.remove; });
+  const sync = async (text: string, version: string) => {
+    const t = emptyTally();
+    await processFiles([{ key: 'cache-fx/trip', name: `${NAME}.zlink-trip`, version, origin: 'inbox', read: async () => text }], t);
+    return t;
+  };
+
+  it('a failed save of a newer revision is reported and does not delete the previous cached copy', async () => {
+    disk.clear();
+    disk.set(`${UUID}.r1.zlink-trip`, bundleText); // revision 1 already cached from an earlier session
+    const cur = getLibrary().entries.find((e) => e.id === UUID)!;
+    expect(cur.bundle.revision).toBe(1);
+    failPut = '.r2.';
+    const t = await sync(rev(2), 'v2');
+    expect(t.updated).toBe(0); // not reported as a successful update
+    expect(t.cacheFailed).toEqual([{ file: `${NAME}.zlink-trip`, error: 'disk full' }]);
+    const s = summarize(t);
+    expect(s.tone).toBe('bad');
+    expect(s.text).toMatch(/not saved offline: disk full \(previous copy kept\)/);
+    expect(disk.has(`${UUID}.r1.zlink-trip`)).toBe(true); // last good offline copy survives
+    expect(disk.has(`${UUID}.r2.zlink-trip`)).toBe(false);
+    expect(getLibrary().problems.some((p) => p.file === `${NAME}.zlink-trip` && /Offline copy not saved/.test(p.error))).toBe(true);
+    const e = getLibrary().entries.find((x) => x.id === UUID)!;
+    expect(e.bundle.revision).toBe(2); // the newer data is still shown this session
+    expect(e.unsaved?.supersedes).toEqual([`${UUID}.r1.zlink-trip`]);
+  });
+
+  it('the next sync retries the same file; once saved, the old revision is removed', async () => {
+    failPut = null;
+    const t = await sync(rev(2), 'v2'); // same version: not skipped as "seen", because the save failed
+    expect(t.cacheFailed).toEqual([]);
+    expect(t.updated).toBe(1);
+    expect(disk.get(`${UUID}.r2.zlink-trip`)).toBe(rev(2));
+    expect(disk.has(`${UUID}.r1.zlink-trip`)).toBe(false);
+    expect(getLibrary().entries.find((x) => x.id === UUID)!.unsaved).toBeUndefined();
+    expect(summarize(await sync(rev(2), 'v2')).text).toBe('Up to date');
+  });
+
+  it('two failures in a row still keep the original copy, and a later revision replaces both', async () => {
+    failPut = '.r3.';
+    await sync(rev(3), 'v3');
+    failPut = '.r';
+    await sync(rev(4), 'v4');
+    expect(disk.has(`${UUID}.r2.zlink-trip`)).toBe(true);
+    expect(getLibrary().entries.find((x) => x.id === UUID)!.unsaved?.supersedes).toEqual([`${UUID}.r2.zlink-trip`]);
+    failPut = null;
+    await sync(rev(4), 'v4');
+    expect([...disk.keys()].filter((k) => k.startsWith(UUID))).toEqual([`${UUID}.r4.zlink-trip`]);
+  });
+});
+

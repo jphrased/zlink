@@ -49,8 +49,10 @@ export type SyncTally = {
   /** companions whose trip isn't here yet (kept; they attach when the bundle arrives) */
   waiting: number;
   errors: { file: string; error: string }[];
+  /** valid bundles shown this session whose offline copy could not be written (older saved copy kept) */
+  cacheFailed: { file: string; error: string }[];
 };
-export const emptyTally = (): SyncTally => ({ added: 0, updated: 0, unchanged: 0, conflicts: 0, reportsAttached: 0, csvsAttached: 0, waiting: 0, errors: [] });
+export const emptyTally = (): SyncTally => ({ added: 0, updated: 0, unchanged: 0, conflicts: 0, reportsAttached: 0, csvsAttached: 0, waiting: 0, errors: [], cacheFailed: [] });
 
 export function countResult(t: SyncTally, r: ImportResult) {
   if (r === 'added') t.added++;
@@ -69,9 +71,10 @@ export function summarize(t: SyncTally): { text: string; tone: 'good' | 'info' |
   if (t.conflicts) parts.push(`${plural(t.conflicts, 'conflicting copy', 'conflicting copies')} kept`);
   if (t.reportsAttached) parts.push(t.reportsAttached === 1 ? 'Report attached' : `${t.reportsAttached} reports attached`);
   if (t.csvsAttached) parts.push(t.csvsAttached === 1 ? 'CSV available' : `${t.csvsAttached} CSVs available`);
+  if (t.cacheFailed.length) parts.push(`${plural(t.cacheFailed.length, 'trip')} not saved offline: ${t.cacheFailed[0].error} (previous copy kept)`);
   if (t.errors.length) parts.push(`${plural(t.errors.length, 'file')} not imported: ${t.errors[0].error}`);
   if (!parts.length) return { text: 'Up to date', tone: 'info' };
-  const tone = t.errors.length ? (t.added || t.updated ? 'warn' : 'bad') : 'good';
+  const tone = t.errors.length || t.cacheFailed.length ? (t.added || t.updated ? 'warn' : 'bad') : 'good';
   return { text: parts.join(' · '), tone };
 }
 

@@ -8,6 +8,9 @@ import { describe, expect, test } from '@jest/globals';
 import * as fs from 'fs';
 import * as path from 'path';
 import { PATHS, PATTERNS } from '../src/wear/watchBridge';
+import { TEMP_LIMIT_DEFAULTS, TEMP_LIMIT_RANGE, toCoachFrame, WatchAlerts, watchTempLimits } from '../src/wear/watchCoach';
+import { liveAlerts, type AlertInput } from '../src/telemetry/alerts';
+import { settings } from '../src/telemetry/settings';
 
 const ROOT = path.join(__dirname, '..');
 const read = (p: string) => fs.readFileSync(path.join(ROOT, p), 'utf8');
@@ -121,3 +124,41 @@ describe('shift light: phone (TypeScript) and watch (Kotlin) share thresholds', 
     expect(Number(m![1])).toBe(json[k]);
   });
 });
+
+describe('critical temperature limits: phone Garage → watch', () => {
+  const KT = read('wear/app/src/main/java/com/jay/zlink/wear/CockpitCore.kt');
+  const kconst = (name: string) => Number(KT.match(new RegExp(`const val ${name} = ([\\d.]+)`))![1]);
+  test('the watch defaults and clamp ranges are the same numbers as the phone', () => {
+    expect(kconst('COOLANT_C')).toBeCloseTo(TEMP_LIMIT_DEFAULTS.coolC, 1);
+    expect(kconst('OIL_C')).toBeCloseTo(TEMP_LIMIT_DEFAULTS.oilC, 1);
+    expect([kconst('COOL_MIN_C'), kconst('COOL_MAX_C')]).toEqual([...TEMP_LIMIT_RANGE.cool]);
+    expect([kconst('OIL_MIN_C'), kconst('OIL_MAX_C')]).toEqual([...TEMP_LIMIT_RANGE.oil]);
+  });
+  test('every frame carries the Garage limits and the watch reads them (no hardcoded limits left on the watch)', () => {
+    expect(read('src/telemetry/engine.ts')).toMatch(/coolLimC: lim\.coolC, oilLimC: lim\.oilC/);
+    expect(read('src/telemetry/engine.ts')).toMatch(/const lim = watchTempLimits\(set\)/);
+    expect(WEAR).toMatch(/o\.num\("coolLimC"\)/);
+    expect(WEAR).toMatch(/o\.num\("oilLimC"\)/);
+    expect(KT).toMatch(/latch\(coolOn, f\.coolC, f\.coolAge, coolLimit\(f\)\)/);
+    expect(KT).toMatch(/latch\(oilOn, f\.oilC, f\.oilAge, oilLimit\(f\)\)/);
+    expect(WEAR).not.toMatch(/tempColor\(f\.coolC, 107\.2\)/);
+  });
+  test('safe defaults and clamping', () => {
+    expect(watchTempLimits(null)).toEqual(TEMP_LIMIT_DEFAULTS);
+    expect(watchTempLimits({ coolantHotC: NaN, oilHotC: undefined })).toEqual(TEMP_LIMIT_DEFAULTS);
+    expect(watchTempLimits({ coolantHotC: 400, oilHotC: 10 })).toEqual({ coolC: 125, oilC: 90 });
+    expect(watchTempLimits({ coolantHotC: 104, oilHotC: 130 })).toEqual({ coolC: 104, oilC: 130 });
+  });
+  test('the phone banner and the watch heat buzz turn on at the same reading for a changed Garage limit', () => {
+    const set = { ...settings(), coolantHotC: 100, oilHotC: 125 };
+    const lim = watchTempLimits(set);
+    const base = { t: 0, rpm: 2500, speed: 60, throttle: 20, boost: 0, gear: 3 };
+    for (const [coolant, hot] of [[99.5, false], [100.5, true]] as const) {
+      const input: AlertInput = { v: { coolant }, rpm: 2500, speed: 60, warmupSec: null, cooldownSec: 0, knockRetard: 0, soak: null, opc: null, reconnecting: false, now: 0 };
+      const banner = liveAlerts(input, set, 'metric').some((a) => a.id === 'coolHot');
+      const buzz = new WatchAlerts().feed(toCoachFrame({ ...base, v: { coolant } }, null, null), lim).cues.includes('heat');
+      expect([banner, buzz]).toEqual([hot, hot]);
+    }
+  });
+});
+

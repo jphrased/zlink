@@ -115,7 +115,8 @@ export function shiftScore(w: Pick<ShiftLike, 'mismatchPct' | 'slip' | 'ms'>): n
   return Math.max(0, Math.min(100, Math.round(s)));
 }
 
-export type ValueState = 'measured' | 'derived' | 'stale' | 'unavailable' | 'demo';
+/** 'gap' = the cursor is inside a recording gap: the value shown is the last one before it, held, not live. */
+export type ValueState = 'measured' | 'derived' | 'stale' | 'unavailable' | 'demo' | 'gap';
 /** Freshness of one PID key at sample index i: ms since the last sample that carried a NEW reading for it. */
 export function keyAge(samples: Sample[], i: number, key: string, lookback = 60): number | null {
   const s = samples[i];
@@ -124,11 +125,27 @@ export function keyAge(samples: Sample[], i: number, key: string, lookback = 60)
   for (let j = i; j >= 0 && i - j <= lookback; j--) if (samples[j].fresh?.includes(key)) return s.t - samples[j].t;
   return s.t - samples[Math.max(0, i - lookback)].t;
 }
-export function valueState(opts: { present: boolean; ageMs?: number | null; staleMs?: number; derived?: boolean; demo?: boolean }): ValueState {
+export function valueState(opts: { present: boolean; ageMs?: number | null; staleMs?: number; derived?: boolean; demo?: boolean; inGap?: boolean }): ValueState {
   if (!opts.present) return 'unavailable';
+  if (opts.inGap) return 'gap'; // a held value is never shown as live, even on a demo trip
   if (opts.demo) return 'demo';
   if (opts.ageMs != null && opts.ageMs > (opts.staleMs ?? 1500)) return 'stale';
   return opts.derived ? 'derived' : 'measured';
+}
+
+/**
+ * State of one replay readout tile at the cursor (time `t`, sample index `i`). Inside a recording gap every
+ * tile says GAP, whatever its own age; otherwise age = the key's freshness plus how far the cursor is past
+ * the sample. Boost is computed from every sample (MAP − baro), so it ages with the sample itself.
+ */
+export function replayTileState(samples: Sample[], i: number, key: string, o: { t: number; inGap: boolean; derived?: boolean; demo?: boolean; staleMs?: number }): ValueState {
+  const smp = samples[i];
+  if (!smp) return 'unavailable';
+  const age = Math.max(0, o.t - smp.t);
+  const sampleWide = key === 'boost';
+  const present = sampleWide || smp.v[key] != null;
+  const ageMs = sampleWide ? age : (keyAge(samples, i, key) ?? 0) + age;
+  return valueState({ present, ageMs, staleMs: o.staleMs ?? 3000, derived: o.derived, demo: o.demo, inGap: o.inGap });
 }
 
 /** Recording gaps (> gapMs between samples) as [tFrom, tTo] in ms epoch. */

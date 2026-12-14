@@ -66,7 +66,10 @@ data class CriticalAlert(val label: String, val value: String)
  * RZ34 (first drive 2026-12-13: PID 05 coolant, PID 5C oil temp) with a reading younger than FRESH_MS and over a
  * configured limit; unverified channels (oil pressure) and estimates (knock) still buzz but never take over the face.
  * Over-rev is its own state (OVER_REV), driven by the same verified rpm as the shift light.
- * Limits mirror src/wear/watchCoach.ts (OIL_HOT_C 245 °F, COOL_HOT_C 225 °F); clears CLEAR_C below the limit.
+ * Limits come from the phone's Garage settings in every frame (coolLimC / oilLimC, src/wear/watchCoach.ts
+ * watchTempLimits), so the face turns red at the same reading as the phone banner. A frame without them (older
+ * phone) or with a non-number uses the safe defaults (coolant 225 °F, oil 245 °F); values are clamped to the same
+ * ranges as the phone. Over the limit = strictly above it, like the phone; clears CLEAR_C below the limit.
  */
 class CriticalWatch {
     private var coolOn = false
@@ -74,8 +77,8 @@ class CriticalWatch {
 
     fun update(link: CockpitRules.Link, f: TelemetryFrame?): CriticalAlert? {
         if (f == null || link != CockpitRules.Link.LIVE) return null
-        coolOn = latch(coolOn, f.coolC, f.coolAge, COOLANT_C)
-        oilOn = latch(oilOn, f.oilC, f.oilAge, OIL_C)
+        coolOn = latch(coolOn, f.coolC, f.coolAge, coolLimit(f))
+        oilOn = latch(oilOn, f.oilC, f.oilAge, oilLimit(f))
         return when {
             oilOn -> CriticalAlert("OIL TEMP", temp(f.oilC!!, f.imperial))
             coolOn -> CriticalAlert("COOLANT TEMP", temp(f.coolC!!, f.imperial))
@@ -85,13 +88,21 @@ class CriticalWatch {
 
     private fun latch(on: Boolean, c: Double?, age: Long?, limit: Double): Boolean {
         if (c == null || age == null || age > FRESH_MS) return false
-        return if (on) c > limit - CLEAR_C else c >= limit
+        return if (on) c > limit - CLEAR_C else c > limit
     }
 
     companion object {
-        const val COOLANT_C = 107.2 // 225 °F
-        const val OIL_C = 118.3 // 245 °F
+        const val COOLANT_C = 107.2 // 225 °F, default when the phone sends no limit
+        const val OIL_C = 118.3 // 245 °F, default when the phone sends no limit
+        /** same clamp ranges as TEMP_LIMIT_RANGE in src/wear/watchCoach.ts */
+        const val COOL_MIN_C = 80.0
+        const val COOL_MAX_C = 125.0
+        const val OIL_MIN_C = 90.0
+        const val OIL_MAX_C = 150.0
         const val CLEAR_C = 3.0
+        private fun lim(v: Double?, lo: Double, hi: Double, dflt: Double) = if (v == null || v.isNaN() || v.isInfinite()) dflt else v.coerceIn(lo, hi)
+        fun coolLimit(f: TelemetryFrame?) = lim(f?.coolLimC, COOL_MIN_C, COOL_MAX_C, COOLANT_C)
+        fun oilLimit(f: TelemetryFrame?) = lim(f?.oilLimC, OIL_MIN_C, OIL_MAX_C, OIL_C)
         /** temperatures are read in the slow loop (a few seconds apart); older than this is not "fresh" */
         const val FRESH_MS = 15_000L
         fun temp(c: Double, imperial: Boolean) = if (imperial) "${(c * 9 / 5 + 32).roundToInt()}°F" else "${c.roundToInt()}°C"
