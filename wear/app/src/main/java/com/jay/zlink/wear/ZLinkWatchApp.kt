@@ -381,7 +381,6 @@ private fun ProfileScreen(s: WatchUi, vm: ZLinkWatchViewModel, openCalib: () -> 
     }
 }
 
-@Composable
 /**
  * One gear in the calibration review / saved profile: plain language first ("3RD · TOO SIMILAR TO 4TH",
  * "5TH · TRY AGAIN"); tap for angle and timing (and, on the saved profile, to redo just that gear).
