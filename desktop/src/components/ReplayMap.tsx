@@ -4,7 +4,8 @@
  * by speed or boost, a Z-yellow car marker on the playback clock, Follow Car + Recenter, click the route to seek.
  *
  * Honest drawing: the route breaks at recording gaps and missing fixes (never bridged); the marker sits on
- * the last real fix (no interpolation). If tiles fail (offline, blocked), the route and marker stay visible
+ * the last real fix (no interpolation). If the street map can't start (no WebGL) or its style fails, Studio
+ * falls back to Esri raster tiles; if tiles fail too (offline, blocked), the route and marker stay visible
  * on the dark background and the stage header shows "Basemap unavailable". No GPS → says so; charts still work.
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -15,6 +16,7 @@ import { maplibreGL } from '@maplibre/maplibre-gl-leaflet';
 import type { Trip } from '../analysis';
 import { CURSOR } from '../channels';
 import { fmtU, type Units } from '../units';
+import { startStreetLayer, webglAvailable, type GLLayer } from '../mapBase';
 
 type Base = 'dark' | 'satellite';
 type ColorBy = 'speed' | 'boost';
@@ -41,6 +43,7 @@ export function ReplayMap({ tr, idx, onSeek, units = 'us', onTiles }: { tr: Trip
   const [colorBy, setColorBy] = useState<ColorBy>('speed');
   const [follow, setFollow] = useState(true);
   const [tileFail, setTileFail] = useState(false);
+  const [streetFallback, setStreetFallback] = useState<string | null>(null);
   const gps = hasGps(tr);
   useEffect(() => onTiles?.(tileFail), [tileFail, onTiles]);
   const lat = tr.b.columns.lat, lon = tr.b.columns.lon;
@@ -61,36 +64,59 @@ export function ReplayMap({ tr, idx, onSeek, units = 'us', onTiles }: { tr: Trip
     return () => { ro.disconnect(); m.remove(); map.current = null; };
   }, [gps]);
 
-  // basemap
+  // basemap. The street (MapLibre) start-up is wrapped: any failure falls back to Esri raster, then route-only.
   useEffect(() => {
     const m = map.current; if (!m) return;
     localStorage.setItem('zlink.studio.mapBase', base);
-    tiles.current?.remove();
-    let ok = 0, bad = 0;
+    let ok = 0, bad = 0, disposed = false;
+    const cleanups: (() => void)[] = [];
     setTileFail(false);
-    const good = () => { ok++; setTileFail(false); };
-    const fail = () => { bad++; if (bad >= 3 && ok === 0) setTileFail(true); };
-    if (base === 'satellite') {
+    setStreetFallback(null);
+    const good = () => { if (disposed) return; ok++; setTileFail(false); };
+    const fail = () => { if (disposed) return; bad++; if (bad >= 3 && ok === 0) setTileFail(true); };
+    const addRaster = () => {
       const layer = L.tileLayer(SAT_TILES.url, { attribution: SAT_TILES.attribution, maxZoom: SAT_TILES.maxZoom, crossOrigin: false });
       layer.on('tileload', good);
       layer.on('tileerror', fail);
       layer.addTo(m);
       layer.bringToBack();
       tiles.current = layer;
+    };
+    const fallBack = (reason: string) => {
+      if (disposed) return;
+      try { tiles.current?.remove(); } catch { /* broken GL layer */ }
+      tiles.current = null;
+      setStreetFallback(reason);
+      ok = 0; bad = 0;
+      addRaster();
+    };
+    if (base === 'satellite') {
+      addRaster();
     } else {
-      const layer = maplibreGL({ style: STREET_STYLE, attributionControl: false });
-      layer.addTo(m);
       const attr = '<a href="https://openfreemap.org" target="_blank">OpenFreeMap</a> © <a href="https://www.openstreetmap.org/copyright" target="_blank">OpenStreetMap</a>';
-      m.attributionControl?.addAttribution(attr);
-      const gl = layer.getMaplibreMap();
       let loaded = false;
-      gl.on('load', () => { loaded = true; good(); });
-      // style or tiles failed before the first render: the route still draws on the dark background
-      gl.on('error', () => { if (!loaded) { bad = 3; fail(); } });
-      const timer = setTimeout(() => { if (!loaded) { bad = 3; fail(); } }, 15000);
-      tiles.current = layer;
-      return () => { clearTimeout(timer); m.attributionControl?.removeAttribution(attr); };
+      const r = startStreetLayer(m, () => maplibreGL({ style: STREET_STYLE, attributionControl: false }) as unknown as GLLayer, {
+        webgl: webglAvailable(),
+        onLoad: () => { loaded = true; good(); },
+        // style or tiles failed before the first render: show raster instead; the route still draws regardless
+        onFail: (reason) => fallBack(reason),
+      });
+      if (r.ok) {
+        tiles.current = r.layer as unknown as L.Layer;
+        m.attributionControl?.addAttribution(attr);
+        cleanups.push(() => m.attributionControl?.removeAttribution(attr));
+        const timer = setTimeout(() => { if (!loaded) fallBack('street map timed out'); }, 15000);
+        cleanups.push(() => clearTimeout(timer));
+      } else {
+        fallBack(r.reason);
+      }
     }
+    return () => {
+      disposed = true;
+      cleanups.forEach((f) => f());
+      try { tiles.current?.remove(); } catch { /* already gone */ }
+      tiles.current = null;
+    };
   }, [base, gps]);
 
   // route: runs of the same colour bucket, broken at gaps / missing fixes
@@ -166,7 +192,7 @@ export function ReplayMap({ tr, idx, onSeek, units = 'us', onTiles }: { tr: Trip
       <div className="mapctl">
         <div className="gpill" title="Basemap">
           <span className="gl">View</span>
-          <button className={base === 'dark' ? 'on' : ''} onClick={() => setBase('dark')}>Street</button>
+          <button className={base === 'dark' ? 'on' : ''} onClick={() => setBase('dark')} title={streetFallback ? `Street map unavailable (${streetFallback}); showing satellite tiles` : undefined}>Street{base === 'dark' && streetFallback ? ' ⚠' : ''}</button>
           <button className={base === 'satellite' ? 'on' : ''} onClick={() => setBase('satellite')}>Satellite</button>
         </div>
         <div className="gpill" title="Route colour and camera">
@@ -178,6 +204,7 @@ export function ReplayMap({ tr, idx, onSeek, units = 'us', onTiles }: { tr: Trip
           <button onClick={() => { setFollow(true); if (fix) map.current?.setView(fix.ll, Math.max(map.current.getZoom(), 15)); }} title="Recenter on the car">⌖</button>
         </div>
       </div>
+      {base === 'dark' && streetFallback && <div className="mapnote" role="status">Street map unavailable ({streetFallback}). Showing satellite.</div>}
       <div className="mapkey">
         <span>{fmtU(units, colorBy === 'speed' ? 'speed' : 'boost', range.lo)}</span>
         <i className="ramp2" style={{ background: `linear-gradient(90deg, ${RAMP.join(',')})` }} />

@@ -192,6 +192,7 @@ button.primary { background: rgba(245,184,0,0.16); border-color: var(--z); color
 .rmap .mapctl button { background: rgba(7,9,12,0.85); }
 .rmap .mapctl button.on { background: rgba(245,184,0,0.2); }
 .rmap .mapkey { z-index: 500; background: rgba(7,9,12,0.8); padding: 3px 8px; border-radius: 8px; bottom: 22px; }
+.rmap .mapnote { position: absolute; left: 10px; top: 8px; z-index: 500; background: rgba(7,9,12,0.85); color: var(--ink2); font-size: 11px; padding: 3px 8px; border-radius: 8px; pointer-events: none; }
 .ramp2 { display: inline-block; width: 90px; height: 6px; border-radius: 3px; }
 .mapnote { position: absolute; left: 50%; bottom: 52px; transform: translateX(-50%); z-index: 500; background: rgba(7,9,12,0.9); border: 1px solid var(--z); color: var(--z); border-radius: 8px; padding: 4px 10px; font-size: 11px; }
 .leaflet-container { background: #0b0f14; font: inherit; }

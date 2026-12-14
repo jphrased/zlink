@@ -26,7 +26,7 @@ import { fetchWeather } from './weather';
 import { filterDtcs, OpcEvent, OpcWatchdog } from './virtualDyno';
 import { CueEdges } from './cues';
 import { cooldownPrompt, currentHr, shiftLightCue, getWatchShiftMode, initWatch, initWatchHub, onWatchBookmark, onWatchMessage, sendFrame, setHrTrip, setWatchSession, startHeartRate, watchBuzz } from '../wear/watchBridge';
-import { toCoachFrame, WatchAlerts, WatchShiftCues } from '../wear/watchCoach';
+import { toCoachFrame, WatchAlerts, WatchShiftCues, watchTempLimits } from '../wear/watchCoach';
 import { onTripFinished } from '../sync/driveSync';
 import { SHIFT_LIGHT, ShiftLight, ShiftLightLog, ShiftLightOut } from '../../packages/telemetry-core/src/shiftLight';
 import { GearTracker } from './gearRatio';
@@ -663,7 +663,8 @@ class TelemetryEngine {
     const f = toCoachFrame(s, knock, slip);
     this.wShift.dashRpm = set.shiftTarget === 'limiter' ? null : (g) => raceShiftTarget(g ?? 3, set);
     const sh = this.wShift.feed(f, mode); // resolves the shift rpm (mode, Match my dash, Custom by gear); its own buzzes are replaced by the shift light's
-    const al = this.wAlerts.feed(f);
+    const lim = watchTempLimits(set); // Garage limits: same numbers for the phone banner, watch buzz and watch face
+    const al = this.wAlerts.feed(f, lim);
     if (al.cues.includes('warmup')) this.callout('Oil temp ready');
     // Shift light (shared state machine): phone cockpit strip, watch ring and the shift haptics, all from one place.
     // Off without real rpm (phone-only) and in Stealth.
@@ -705,6 +706,7 @@ class TelemetryEngine {
       target, pre: target != null ? target - SHIFT_LIGHT.readyRpm : null, eff: sh.eff, mode, drive: set.driveMode, push: Math.round(s.intensity * 100), imp: set.units === 'imperial', topo: this.topology(s.t), sim: this.sim != null,
       // Watch 1.1: RPM STALE vs LINK LOST, and the age of the verified temperature channels (critical face needs a fresh reading)
       rpmStale: stale, coolAge: this.ageOf('coolant', s.t), oilAge: this.ageOf('oil', s.t),
+      coolLimC: lim.coolC, oilLimC: lim.oilC,
       sl: sl.stage, slFill: Math.round(sl.fill * 100) / 100, slNext: sl.nextGear, slQ: sl.quality,
     }, s.t, sl.stage !== 'off');
   }

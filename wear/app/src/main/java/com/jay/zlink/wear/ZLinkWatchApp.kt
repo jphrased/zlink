@@ -459,17 +459,19 @@ private fun ThermalScreen(s: WatchUi) {
         if (f == null) { Text("No live data", color = Dim); return@Box }
         val imp = f.imperial
         val oilF = f.oilC?.let { it * 9 / 5 + 32 }
+        val oilLimF = CriticalWatch.oilLimit(f) * 9 / 5 + 32
         val (oilTag, oilColor) = when {
             oilF == null -> "--" to Dim
             oilF < 175 -> "COLD" to Cyan
-            oilF <= 235 -> "READY" to Green
-            oilF <= 240 -> "WARM" to Amber
+            // HOT = over the phone's Garage oil limit (same as the critical face); WARM = the last 10 °F before it
+            oilF <= oilLimF - 10 -> "READY" to Green
+            oilF <= oilLimF -> "WARM" to Amber
             else -> "HOT" to Red
         }
         Column(verticalArrangement = Arrangement.spacedBy(6.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Metric("OIL", temp(f.oilC, imp), oilTag, oilColor)
-                Metric("COOLANT", temp(f.coolC, imp), null, tempColor(f.coolC, 107.2))
+                Metric("COOLANT", temp(f.coolC, imp), null, tempColor(f.coolC, CriticalWatch.coolLimit(f)))
             }
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Metric("IAT", temp(f.iatC, imp), null, tempColor(f.iatC, 57.2))

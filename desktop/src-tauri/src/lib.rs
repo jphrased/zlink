@@ -247,7 +247,8 @@ fn cache_read(app: tauri::AppHandle, name: String) -> Result<String, String> {
     fs::read_to_string(&p).map_err(|e| e.to_string())
 }
 
-/// Write to a temp file then rename, so a crash never leaves half a bundle in the cache.
+/// Write to a temp file, flush it, read it back and compare, then rename. An Err means the new copy is not in
+/// the cache (the caller keeps the previous revision); a crash never leaves half a bundle under the real name.
 #[tauri::command]
 fn cache_put(app: tauri::AppHandle, name: String, text: String) -> Result<(), String> {
     let name = safe_name(&name)?;
@@ -255,9 +256,26 @@ fn cache_put(app: tauri::AppHandle, name: String, text: String) -> Result<(), St
         return Err("cache only holds .zlink-trip bundles and their reports".into());
     }
     let dir = cache_dir(&app)?;
-    let tmp = dir.join(format!("{name}.part"));
-    fs::write(&tmp, text).map_err(|e| e.to_string())?;
-    fs::rename(&tmp, dir.join(name)).map_err(|e| e.to_string())
+    write_verified(&dir.join(format!("{name}.part")), &dir.join(name), text.as_bytes())
+}
+
+fn write_verified(tmp: &Path, dest: &Path, bytes: &[u8]) -> Result<(), String> {
+    use std::io::Write;
+    let result = (|| -> Result<(), String> {
+        let mut f = fs::File::create(tmp).map_err(|e| e.to_string())?;
+        f.write_all(bytes).map_err(|e| e.to_string())?;
+        f.sync_all().map_err(|e| e.to_string())?;
+        drop(f);
+        let back = fs::read(tmp).map_err(|e| e.to_string())?;
+        if back != bytes {
+            return Err("offline copy failed verification (read-back differs)".into());
+        }
+        fs::rename(tmp, dest).map_err(|e| e.to_string())
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(tmp);
+    }
+    result
 }
 
 #[tauri::command]
@@ -578,4 +596,26 @@ pub fn run() {
         ])
         .run(tauri::generate_context!())
         .expect("error while running ZLink Studio");
+}
+
+#[cfg(test)]
+mod cache_tests {
+    use super::write_verified;
+    use std::fs;
+
+    #[test]
+    fn verified_write_lands_and_leaves_no_temp() {
+        let dir = std::env::temp_dir().join(format!("zlink-cache-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let (tmp, dest) = (dir.join("a.zlink-trip.part"), dir.join("a.zlink-trip"));
+        write_verified(&tmp, &dest, b"{\"ok\":1}").unwrap();
+        assert_eq!(fs::read(&dest).unwrap(), b"{\"ok\":1}");
+        assert!(!tmp.exists());
+        // a destination that can't be replaced (a directory) fails and cleans up the temp file
+        let blocked = dir.join("b.zlink-trip");
+        fs::create_dir_all(blocked.join("x")).unwrap();
+        assert!(write_verified(&dir.join("b.part"), &blocked, b"x").is_err());
+        assert!(!dir.join("b.part").exists());
+        let _ = fs::remove_dir_all(&dir);
+    }
 }

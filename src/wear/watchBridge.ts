@@ -244,6 +244,8 @@ export type WatchFrame = {
   rpmStale?: boolean;
   /** ms since the last coolant / oil temperature reading (null = none): the watch's critical face needs a fresh one */
   coolAge?: number | null; oilAge?: number | null;
+  /** Garage critical limits (°C, watchTempLimits): the watch face turns red at the same reading as the phone */
+  coolLimC?: number; oilLimC?: number;
   /** v0.9 shift light: stage, approach fill 0..1, gear to shift into, post-shift quality */
   sl?: string; slFill?: number; slNext?: number | null; slQ?: string | null;
 };

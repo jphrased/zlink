@@ -119,6 +119,28 @@ class CockpitTest {
         assertNull("no reading", CriticalWatch().update(L.LIVE, frame(coolC = null)))
     }
 
+    @Test fun criticalFaceUsesTheGarageLimitsFromThePhone() {
+        fun fr(coolC: Double? = 90.0, oilC: Double? = 100.0, coolLim: Double? = null, oilLim: Double? = null) =
+            frame(coolC = coolC, oilC = oilC).copy(coolLimC = coolLim, oilLimC = oilLim)
+        // Garage coolant 100 °C: 102 °C is critical on the watch, as on the phone (the old fixed 107.2 °C missed it)
+        assertEquals("COOLANT TEMP", CriticalWatch().update(L.LIVE, fr(coolC = 102.0, coolLim = 100.0))?.label)
+        // Garage oil 130 °C (the phone default): 125 °C is not critical any more
+        assertNull(CriticalWatch().update(L.LIVE, fr(oilC = 125.0, oilLim = 130.0)))
+        assertEquals("OIL TEMP", CriticalWatch().update(L.LIVE, fr(oilC = 131.0, oilLim = 130.0))?.label)
+        // over = strictly above, like the phone banner
+        assertNull(CriticalWatch().update(L.LIVE, fr(oilC = 130.0, oilLim = 130.0)))
+        // older phone (no limits) or garbage: safe defaults; absurd limits are clamped so the alert can't be switched off
+        assertEquals(CriticalWatch.COOLANT_C, CriticalWatch.coolLimit(fr()), 0.0)
+        assertEquals(CriticalWatch.OIL_C, CriticalWatch.oilLimit(fr(oilLim = Double.NaN)), 0.0)
+        assertEquals(CriticalWatch.OIL_MAX_C, CriticalWatch.oilLimit(fr(oilLim = 400.0)), 0.0)
+        assertEquals(CriticalWatch.COOL_MIN_C, CriticalWatch.coolLimit(fr(coolLim = 10.0)), 0.0)
+        assertEquals(CriticalWatch.COOLANT_C, CriticalWatch.coolLimit(null), 0.0)
+        // the limits arrive in the frame JSON
+        val parsed = TelemetryFrame.parse("{\"rpm\":3000,\"coolLimC\":101.5,\"oilLimC\":128}")!!
+        assertEquals(101.5, parsed.coolLimC!!, 0.0); assertEquals(128.0, parsed.oilLimC!!, 0.0)
+        assertNull(TelemetryFrame.parse("{\"rpm\":3000}")!!.oilLimC)
+    }
+
     @Test fun ambientKeepsRingAndGearDropsDetail() {
         val v = CockpitCore.view(inp(ShiftStage.APPROACH, ambient = true))
         assertEquals("", v.sub); assertEquals("3", v.center); assertTrue(v.lit > 0)

@@ -34,6 +34,9 @@ data class TelemetryFrame(
     /** ms since the last coolant / oil temp reading; null = unknown (older phone): no critical temperature face */
     val coolAge: Long? = null,
     val oilAge: Long? = null,
+    /** Garage critical limits (°C) from the phone; null = older phone: CriticalWatch uses its safe defaults */
+    val coolLimC: Double? = null,
+    val oilLimC: Double? = null,
 ) {
     companion object {
         private fun JSONObject.num(k: String): Double? = if (isNull(k)) null else optDouble(k).takeUnless { it.isNaN() }
@@ -55,6 +58,7 @@ data class TelemetryFrame(
                 sim = o.optBoolean("sim", false),
                 rpmStale = o.optBoolean("rpmStale", false),
                 coolAge = o.num("coolAge")?.toLong(), oilAge = o.num("oilAge")?.toLong(),
+                coolLimC = o.num("coolLimC"), oilLimC = o.num("oilLimC"),
             )
         } catch (_: Exception) { null }
     }

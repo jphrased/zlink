@@ -59,15 +59,16 @@ export function SpeedGear({ speed, unit, source, gear, gearSub, gearSmall, accen
   );
 }
 
-const STATE_TEXT: Record<ValueState, string> = { measured: '', derived: '≈ ', stale: 'STALE ', unavailable: '', demo: 'SIM ' };
+const STATE_TEXT: Record<ValueState, string> = { measured: '', derived: '≈ ', stale: 'STALE ', unavailable: '', demo: 'SIM ', gap: 'GAP · HELD ' };
+const held = (st: ValueState) => st === 'stale' || st === 'gap';
 /** A small readout tile; its data state is shown in words, not only in colour. */
 export function Tile({ label, value, unit, state, note, style }: { label: string; value: string; unit?: string; state: ValueState; note?: string; style?: ViewStyle }) {
   const off = state === 'unavailable';
   return (
-    <View style={[x.tile, style, { opacity: state === 'stale' ? 0.5 : 1 }]}>
+    <View style={[x.tile, style, { opacity: held(state) ? 0.5 : 1 }]}>
       <Text style={x.lab} numberOfLines={1}>{label}</Text>
       <Text style={[x.num, { fontSize: 19, color: off ? K.faint : K.text }]} numberOfLines={1}>{off ? '—' : value}{!off && unit ? <Text style={{ fontSize: 10, color: K.sub }}> {unit}</Text> : null}</Text>
-      {(note || state !== 'measured') && <Text style={[x.note, state === 'demo' && { color: SEM.warn }]} numberOfLines={1}>{STATE_TEXT[state]}{note ?? (off ? 'no verified signal' : '')}</Text>}
+      {(note || state !== 'measured') && <Text style={[x.note, (state === 'demo' || state === 'gap') && { color: SEM.warn }]} numberOfLines={1}>{STATE_TEXT[state]}{note ?? (off ? 'no verified signal' : '')}</Text>}
     </View>
   );
 }
@@ -79,7 +80,7 @@ export function Row({ label, value, unit, tag, state, tagColor, detail, bar, acc
   const showTag = !!tag && (detail || !!tagColor || off);
   const stateWord = STATE_TEXT[state].trim();
   return (
-    <View style={[x.row, { opacity: state === 'stale' ? 0.5 : 1 }]}>
+    <View style={[x.row, { opacity: held(state) ? 0.5 : 1 }]}>
       <View style={{ flex: 1, minWidth: 0 }}>
         <Text style={x.lab} numberOfLines={1}>{label}{stateWord && !showTag ? <Text style={{ color: state === 'demo' ? SEM.warn : K.faint }}>  {stateWord}</Text> : null}</Text>
         {showTag && <Text style={[x.note, tagColor ? { color: tagColor } : null]} numberOfLines={1}>{STATE_TEXT[state]}{tag}</Text>}

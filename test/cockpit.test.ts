@@ -5,8 +5,9 @@
  */
 import { describe, expect, test } from '@jest/globals';
 import { tachSegments,
-  activeShift, boostRecovery, canShowBoth, focusRange, gearView, idxAtTime, keyAge, recordingGaps, revMatch, rpmStrip, RPM_SCALE_MAX, shiftScore, shiftWindows, valueState,
+  activeShift, boostRecovery, canShowBoth, focusRange, gearView, idxAtTime, keyAge, recordingGaps, revMatch, rpmStrip, RPM_SCALE_MAX, shiftScore, shiftWindows, valueState, replayTileState,
 } from '../src/cockpit/replayModel';
+import { PlaybackClock } from '../src/replay/playback';
 import { rz34Paths, STAGE_ORDER, stageStyle } from '../src/cockpit/rz34Mesh';
 import { ACCENTS, accentColor, SEM } from '../src/cockpit/accent';
 import { rpmAt } from '../packages/telemetry-core/src/gearRatio';
@@ -168,3 +169,40 @@ describe('RZ34 wireframe + accents', () => {
     expect(ACCENTS.map((a) => a.color)).not.toContain(SEM.crit);
   });
 });
+
+describe('landscape replay readouts during a recording gap', () => {
+  // 5.2 Hz samples with a 2.6 s hole (like the 09:37 gap in trip 351ba681): boost/pedal/temps held from the last sample
+  const pre = Array.from({ length: 20 }, (_, i) => smp(i, { boost: 12, throttle: 80, v: { pedal: 80, oil: 110, coolant: 92, iat: 40 }, fresh: ['pedal', 'oil', 'coolant', 'iat'] }));
+  const lastT = pre[pre.length - 1].t;
+  const post = Array.from({ length: 10 }, (_, i) => smp(0, { t: lastT + 2600 + i * 190, boost: 3, throttle: 20, v: { pedal: 20, oil: 111, coolant: 92, iat: 41 }, fresh: ['pedal', 'oil', 'coolant', 'iat'] }));
+  const s = [...pre, ...post];
+  const at = (msIntoGap: number) => {
+    const c = new PlaybackClock(s);
+    c.seekMs(lastT - s[0].t + msIntoGap);
+    const snap = c.snap();
+    const t = s[0].t + snap.ms;
+    return { snap, tile: (k: string, derived = false) => replayTileState(s, snap.idx, k, { t, inGap: snap.inGap, derived, demo: false }) };
+  };
+  test('every tile says GAP even when the held value is only 0.5 s old (it used to read as live)', () => {
+    const { snap, tile } = at(500);
+    expect(snap.inGap).toBe(true);
+    for (const k of ['boost', 'pedal']) expect(tile(k, true)).toBe('gap');
+    for (const k of ['oil', 'coolant', 'iat']) expect(tile(k)).toBe('gap');
+  });
+  test('a demo trip in a gap is still GAP, not SIM; a missing PID stays unavailable', () => {
+    const { snap } = at(1200);
+    const t = s[0].t + snap.ms;
+    expect(replayTileState(s, snap.idx, 'boost', { t, inGap: true, derived: true, demo: true })).toBe('gap');
+    expect(replayTileState(s, snap.idx, 'fuel', { t, inGap: true })).toBe('unavailable');
+  });
+  test('outside the gap the tiles are live again', () => {
+    const c = new PlaybackClock(s);
+    c.seekMs(post[2].t - s[0].t);
+    const snap = c.snap();
+    expect(snap.inGap).toBe(false);
+    const t = s[0].t + snap.ms;
+    expect(replayTileState(s, snap.idx, 'boost', { t, inGap: snap.inGap, derived: true })).toBe('derived');
+    expect(replayTileState(s, snap.idx, 'oil', { t, inGap: snap.inGap })).toBe('measured');
+  });
+});
+

@@ -20,7 +20,7 @@ import { fmt, useUnits } from '../ui/units';
 import { F } from '../ui/theme';
 import { K, SEM, useAccent } from '../cockpit/accent';
 import {
-  activeShift, boostRecovery, BoostRecovery, canShowBoth, focusRange, gearView, idxAtTime, keyAge, recordingGaps, revMatch, RevMatch, shiftScore, shiftWindows, ShiftWindow, valueState,
+  activeShift, boostRecovery, BoostRecovery, canShowBoth, focusRange, gearView, idxAtTime, recordingGaps, replayTileState, revMatch, RevMatch, shiftScore, shiftWindows, ShiftWindow,
 } from '../cockpit/replayModel';
 import { AccentPicker, Chip, RpmStrip, Seg, SpeedGear, Tile, x as P } from './cockpit/parts';
 import { RZ34Stage } from './cockpit/RZ34Stage';
@@ -207,7 +207,8 @@ function Readouts({ cursor, samples, windows, gearKnown, accent, demo }: { curso
   const age = Math.max(0, t - smp.t);
   const stale = snap.inGap || age > 1500;
   const v = smp.v;
-  const st = (k: string, derived = false) => valueState({ present: v[k] != null || (k === 'boost' && !!smp), ageMs: k === 'boost' ? age : (keyAge(samples, snap.idx, k) ?? 0) + age, staleMs: 3000, derived, demo });
+  // every tile carries its own GAP label inside a recording gap (held values are never shown as live)
+  const st = (k: string, derived = false) => replayTileState(samples, snap.idx, k, { t, inGap: snap.inGap, derived, demo });
   const temp = (k: string) => (v[k] == null ? '' : Math.round(fmt.temp(v[k], u)).toString());
   return (
     <View style={{ flex: 1, gap: 6 }}>
