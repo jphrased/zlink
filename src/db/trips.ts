@@ -399,7 +399,8 @@ export async function finishTrip(tripId: number, endedAt: number, mode: string, 
   summary.baseline = tripBaseline(samples, summary);
   const bio = await d.getAllAsync<{ hr: number }>('SELECT hr FROM biometrics WHERE trip_id = ?', tripId);
   if (bio.length) { summary.hrMax = Math.max(...bio.map((b) => b.hr)); summary.hrAvg = Math.round(bio.reduce((a, b) => a + b.hr, 0) / bio.length); }
-  await d.runAsync('UPDATE trips SET ended_at = ?, short = ?, summary = ?, density_altitude = ? WHERE id = ?', endedAt, summary.short ? 1 : 0, JSON.stringify(summary), summary.densityAltFt ?? null, tripId);
+  // mode too: the summary, the trip list and the Drive file name must all say the same mode
+  await d.runAsync('UPDATE trips SET ended_at = ?, short = ?, summary = ?, density_altitude = ?, mode = ? WHERE id = ?', endedAt, summary.short ? 1 : 0, JSON.stringify(summary), summary.densityAltFt ?? null, mode, tripId);
   for (const p of summary.pulls ?? []) {
     await d.runAsync(
       'INSERT INTO dyno_runs (trip_id, at, gear, peak_whp, peak_whp_rpm, peak_tq, peak_tq_rpm, density_altitude, corrected, curve) VALUES (?,?,?,?,?,?,?,?,?,?)',
@@ -543,7 +544,9 @@ export function summarize(id: number, s: Sample[], mode = 'daily'): TripSummary 
     }
     if (x.v.oil != null) maxOil = Math.max(maxOil ?? -99, x.v.oil);
     if (x.v.coolant != null) maxCool = Math.max(maxCool ?? -99, x.v.coolant);
-    if (x.v.iat != null) maxCat = Math.max(maxCat ?? -99, x.v.iat);
+    // charge air if the car has it, else intake air (the RZ34 answers PID 68, not 0F)
+    const it = x.v.cact ?? x.v.iat ?? x.v.iatSensor;
+    if (it != null) maxCat = Math.max(maxCat ?? -99, it);
     maxRpm = Math.max(maxRpm, x.rpm);
     maxG = Math.max(maxG, x.gTot);
     if (x.speed > best.speed) { best.speed = x.speed; at.speed = i; }

@@ -191,12 +191,21 @@ export function icEfficiency(v: Record<string, number>, boostKpa: number, iatLoc
  */
 export class KnockGuard {
   private base = new Map<string, number>();
+  private recent: { t: number; throttle: number; gear: number | null }[] = [];
   retard = 0;
   estimated = true;
   feed(s: Sample): number {
     if (s.v.knock != null) { this.estimated = false; this.retard = Math.abs(s.v.knock); return this.retard; }
+    this.recent.push({ t: s.t, throttle: s.throttle, gear: s.gear });
+    while (this.recent.length && s.t - this.recent[0].t > 1500) this.recent.shift();
     const tim = s.v.timing;
     if (tim == null || s.rpm < 1500) { this.retard *= 0.95; return this.retard; }
+    // Without a real knock channel this is only a guess from timing advance. The ECU pulls timing on purpose
+    // at every tip-in, shift and rev-match (torque management), and can go negative for traction/torque cuts:
+    // none of that is knock, so only steady throttle in a steady gear counts (first drive: 10 false "events").
+    const th = this.recent.map((x) => x.throttle);
+    const transient = Math.max(...th) - Math.min(...th) > 10 || this.recent.some((x) => x.gear !== s.gear) || s.gear == null || tim < 0;
+    if (transient) { this.retard *= 0.9; return this.retard; }
     const key = `${Math.round(s.rpm / 500)}:${Math.round((s.v.load ?? 0) / 10)}`;
     const b = this.base.get(key);
     if (b == null) { this.base.set(key, tim); return this.retard; }
@@ -204,6 +213,22 @@ export class KnockGuard {
     if (r >= 2 && s.boost > 10) this.retard = r; // sudden pull under boost: don't learn it as normal
     else { this.base.set(key, b + (tim - b) * 0.03); this.retard *= 0.9; }
     return this.retard;
+  }
+}
+
+/**
+ * Accelerator pedal scaled to real travel. PID 49 is a raw sensor percentage: the RZ34 reads 12.9% with the
+ * foot off and 91% floored, so "pedal < 5%" (lift-off, idle) never happened and "WOT" was out of reach.
+ * Rest = lowest reading seen (under 30%), floor = highest seen (at least 85% until the pedal has been floored).
+ */
+export class PedalScale {
+  rest: number | null = null;
+  full = 0;
+  feed(raw: number): number {
+    if (raw < 30) this.rest = this.rest == null ? raw : Math.min(this.rest, raw);
+    this.full = Math.max(this.full, raw);
+    const r = this.rest ?? 0, f = Math.max(this.full, 85);
+    return f - r < 20 ? raw : Math.max(0, Math.min(100, ((raw - r) / (f - r)) * 100));
   }
 }
 
@@ -231,7 +256,9 @@ export function wheelSlip(v: Record<string, number>, speed: number, gpsSpeed: nu
     if (front == null || front < 3) return rear > 5 ? 100 : null;
     return Math.max(0, ((rear - front) / front) * 100);
   }
-  if (gpsSpeed == null || gpsSpeed < 5) return null;
+  // GPS speed lags and wanders at low speed (first drive: "47% slip" on a gentle launch, 135% max), so the GPS
+  // fallback only runs once both speeds are above 30 km/h. Launch slip needs real wheel speeds (Drag mode).
+  if (gpsSpeed == null || gpsSpeed < 30 || speed < 30) return null;
   // PID 0D vs GPS. If 0D is the 4-wheel ABS average, the (non-driven) fronts dilute rear spin by half.
   const k = source === 'abs4' ? 2 : 1;
   return Math.max(0, ((speed - gpsSpeed) / gpsSpeed) * 100 * k);

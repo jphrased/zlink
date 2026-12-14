@@ -96,6 +96,8 @@ export class DiagRecorder {
   hex: HexSnapshot[] = [];
   adapter: AdapterInfo | null = null;
   pollHz: number | null = null;
+  /** set by the engine while rpm is 0: the ECU answering NO DATA then is the car going to sleep, not a fault */
+  engineOff = false;
   dropped = 0;
   /** the recorder's start: events before a trip's start still belong to it if they came after the last trip ended */
   since: number;
@@ -116,6 +118,8 @@ export class DiagRecorder {
     const kind = classifyReply(reply, timedOut);
     // AT/ST setup commands answering '?' (an ELM clone not knowing STI) aren't faults
     if (/^(AT|ST)/i.test(cmd) && (kind === 'unknown' || kind === 'ok')) return kind;
+    // engine switched off: the ECU goes quiet. Expected, so neither counted nor logged (first drive: 69 "failures")
+    if (this.engineOff && (kind === 'noData' || kind === 'timeout')) return kind;
     const key = cmdKey(cmd.toUpperCase(), this.header);
     const st = this.cmds.get(key) ?? { cmd: key, ok: 0, noData: 0, unknown: 0, timeout: 0, error: 0, lastError: null, lastAt: null };
     this.cmds.set(key, st);
@@ -191,9 +195,15 @@ const fails = (c: CmdStat) => c.noData + c.unknown + c.timeout + c.error;
 // ---------------------------------------------------------------- channel analysis (samples only)
 
 const NEVER = new Set(['lat', 'lon', 'alt', 'heading', 'baroAlt']); // GPS never enters diagnostics
+/** computed by the app, not read from the car: no polling rate, never "never read" */
+const DERIVED = new Set(['hr', 'slip', 'knockRet', 'knockEst', 'icEff']);
 const FAST = new Set(['rpm', 'speed', 'map', 'throttle', 'pedal', 'load', 'maf']);
-/** one-reading jump that comes straight back = sensor/bus glitch */
-const SPIKE: Record<string, number> = { rpm: 1500, speed: 30, map: 60, throttle: 50, pedal: 50, load: 50, coolant: 15, oil: 15, iat: 15, cact: 15, voltage: 2, timing: 20, maf: 80 };
+/**
+ * One-reading jump that comes straight back = sensor/bus glitch. Not for throttle, pedal, load or timing: the
+ * ECU really does blip the throttle for a rev-match and heel-toe blips are real (first drive: both "spikes" were),
+ * and at ~5 Hz a real blip is one reading wide.
+ */
+const SPIKE: Record<string, number> = { rpm: 1500, speed: 30, map: 60, coolant: 15, oil: 15, iat: 15, iatSensor: 15, cact: 15, voltage: 2, maf: 80 };
 const LABEL: Record<string, string> = { rpm: 'Engine RPM', speed: 'Speed', map: 'Manifold pressure', throttle: 'Throttle', pedal: 'Accelerator pedal', load: 'Engine load', maf: 'Mass air flow', coolant: 'Coolant temp', oil: 'Oil temp', iat: 'Intake air temp', cact: 'Charge-air temp', voltage: 'Battery voltage', timing: 'Timing advance', baro: 'Barometric', fuel: 'Fuel level', ambient: 'Ambient temp' };
 
 /** value of channel k at a sample (top-level rpm/speed, else v[k]) */
@@ -225,8 +235,8 @@ export function analyzeChannels(s: Sample[]): ChannelHealth[] {
   for (let i = 1; i < s.length; i++) { const d = s[i].t - s[i - 1].t; if (d > 0 && d <= 2000) activeS += d / 1000; }
   const keys = new Set<string>();
   for (const p of s) {
-    for (const k of Object.keys(p.v)) if (!k.startsWith('_') && !NEVER.has(k) && k !== 'hr') keys.add(k);
-    for (const k of p.fresh ?? []) if (!k.startsWith('_') && !NEVER.has(k)) keys.add(k);
+    for (const k of Object.keys(p.v)) if (!k.startsWith('_') && !NEVER.has(k) && !DERIVED.has(k)) keys.add(k);
+    for (const k of p.fresh ?? []) if (!k.startsWith('_') && !NEVER.has(k) && !DERIVED.has(k)) keys.add(k);
   }
   const out: ChannelHealth[] = [];
   const running = (p: Sample) => (val(p, 'rpm') ?? 0) > 400;
@@ -386,7 +396,10 @@ export function diagnosticsMarkdown(d: DiagnosticsLog, o: ReportOptions = {}): s
   L.push('');
   if (d.adapter) L.push(`**Adapter:** ${d.adapter.chip || 'unknown chip'} via ${d.adapter.source}, protocol ${d.adapter.protocol || '?'}, ${d.adapter.batch > 1 ? `${d.adapter.batch}-PID batching` : 'no batching'}, ${d.adapter.supported} standard PIDs advertised.`);
   else L.push('**Adapter:** no adapter log for this trip (recorded before the black box existed, or phone-only / watch-only).');
-  if (d.pollHz != null) L.push(`**Fast loop rate:** ${d.pollHz.toFixed(1)} Hz (last measured).`);
+  // the trip's real rate is the rpm channel's; the engine's last measurement can be from after key-off
+  const rpmHz = d.channels.find((x) => x.key === 'rpm')?.hz ?? null;
+  if (rpmHz != null) L.push(`**Fast loop rate:** ${rpmHz.toFixed(1)} Hz average over the trip${d.pollHz != null ? ` (last measured ${d.pollHz.toFixed(1)} Hz)` : ''}.`);
+  else if (d.pollHz != null) L.push(`**Fast loop rate:** ${d.pollHz.toFixed(1)} Hz (last measured).`);
   L.push('');
 
   if (d.marks.length) {

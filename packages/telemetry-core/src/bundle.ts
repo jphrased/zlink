@@ -67,7 +67,7 @@ export const CHANNEL_CATALOG: Record<string, { label: string; unit: string }> = 
   oil: { label: 'Oil temp', unit: '°C' }, coolant: { label: 'Coolant temp', unit: '°C' }, iat: { label: 'Intake air temp', unit: '°C' }, cact: { label: 'Charge-air temp', unit: '°C' },
   ambient: { label: 'Ambient', unit: '°C' }, voltage: { label: 'Battery', unit: 'V' }, timing: { label: 'Timing advance', unit: '°' }, load: { label: 'Engine load', unit: '%' },
   map: { label: 'Manifold pressure', unit: 'kPa' }, baro: { label: 'Barometric', unit: 'kPa' }, slip: { label: 'Wheel slip', unit: '%' }, hr: { label: 'Heart rate', unit: 'bpm' },
-  knockRet: { label: 'Knock retard', unit: '°' }, icEff: { label: 'Intercooler efficiency', unit: '%' }, oilPress: { label: 'Oil pressure', unit: 'kPa' }, wgdc: { label: 'Wastegate duty', unit: '%' },
+  knockRet: { label: 'Knock retard', unit: '°' }, knockEst: { label: 'Timing drop (estimate)', unit: '°' }, iatSensor: { label: 'Intake air temp (sensor 1)', unit: '°C' }, iatSensor2: { label: 'Intake air temp (sensor 2)', unit: '°C' }, icEff: { label: 'Intercooler efficiency', unit: '%' }, oilPress: { label: 'Oil pressure', unit: 'kPa' }, wgdc: { label: 'Wastegate duty', unit: '%' },
   pedal: { label: 'Accelerator pedal', unit: '%' }, fuel: { label: 'Fuel level', unit: '%' }, transTemp: { label: 'Transmission temp', unit: '°C' },
 };
 
