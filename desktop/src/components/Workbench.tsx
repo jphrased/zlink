@@ -26,6 +26,8 @@ type Props = {
   rpmRanges: RpmRange[]; // per trip (X = RPM only)
   cursor: number | null; // sample index in trip A
   setCursor: (i: number | null) => void;
+  /** Replay: click / drag seeks (no hover cursor); Shift + drag pans. Default: hover moves the cursor, drag pans. */
+  scrub?: boolean;
 };
 
 const LEFT = 150, RIGHT = 14, TOP = 6, AXIS = 26, GAP = 6;
@@ -49,6 +51,7 @@ export function Workbench(p: Props) {
   const wrap = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState({ w: 900, h: 600 });
   const drag = useRef<{ x: number; v: View } | null>(null);
+  const scrubbing = useRef(false);
 
   useEffect(() => {
     const el = wrap.current; if (!el) return;
@@ -250,11 +253,16 @@ export function Workbench(p: Props) {
           p.setView(clamp({ x0: drag.current.v.x0 - dx, x1: drag.current.v.x1 - dx }, p.fullView));
           return;
         }
-        if (X >= LEFT) p.setCursor(pick(X));
+        if (X >= LEFT && (!p.scrub || scrubbing.current)) p.setCursor(pick(X));
       }}
-      onMouseDown={(e) => { if (e.nativeEvent.offsetX >= LEFT && p.xMode !== 'rpm') drag.current = { x: e.nativeEvent.offsetX, v: p.view }; }}
-      onMouseUp={() => { drag.current = null; }}
-      onMouseLeave={() => { drag.current = null; }}
+      onMouseDown={(e) => {
+        const X = e.nativeEvent.offsetX;
+        if (X < LEFT) return;
+        if (p.scrub && !e.shiftKey) { scrubbing.current = true; p.setCursor(pick(X)); return; }
+        if (p.xMode !== 'rpm') drag.current = { x: X, v: p.view };
+      }}
+      onMouseUp={() => { drag.current = null; scrubbing.current = false; }}
+      onMouseLeave={() => { drag.current = null; scrubbing.current = false; }}
       onDoubleClick={() => p.setView(p.fullView)}
       onWheel={(e) => {
         if (p.xMode === 'rpm') return;

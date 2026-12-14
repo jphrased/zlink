@@ -16,6 +16,10 @@ env:
   # Studio build number = this workflow's run number: compiled into the app (updater.rs reads ZLINK_BUILD)
   # and written to studio-version.json. Don't rename this file: the count would restart.
   ZLINK_BUILD: ${{ github.run_number }}
+  # Optional: Studio's own Google Drive sign-in (desktop/src-tauri/src/gdrive.rs). A "Desktop app" OAuth client
+  # in the phone's Google Cloud project. Without these secrets Studio asks for the client once (docs/studio-sync.md).
+  ZLINK_GOOGLE_CLIENT_ID: ${{ secrets.ZLINK_GOOGLE_CLIENT_ID }}
+  ZLINK_GOOGLE_CLIENT_SECRET: ${{ secrets.ZLINK_GOOGLE_CLIENT_SECRET }}
 jobs:
   build:
     name: Windows installer (NSIS + MSI)
