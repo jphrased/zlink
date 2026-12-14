@@ -242,12 +242,11 @@ export const useBase = themed(() => StyleSheet.create({
 export function ShiftLights({ rpm, start = 3500, shift = 6500, leds = 18 }: { rpm: number; start?: number; shift?: number; leds?: number }) {
   const f = (rpm - start) / (shift - start);
   const lit = Math.max(0, Math.min(leds, Math.ceil(f * leds)));
-  const flash = rpm >= shift && Math.floor(Date.now() / 90) % 2 === 0;
   return (
     <View style={{ flexDirection: 'row', gap: 4, height: 10, alignSelf: 'stretch' }}>
       {Array.from({ length: leds }, (_, i) => {
         const col = i < leds * 0.45 ? C.good : i < leds * 0.75 ? C.accent : C.hot;
-        const on = rpm >= shift ? flash : i < lit;
+        const on = rpm >= shift || i < lit; // steady at the shift point (no strobe)
         return <View key={i} style={{ flex: 1, borderRadius: 3, backgroundColor: on ? (rpm >= shift ? C.hot : col) : 'rgba(255,255,255,0.07)', shadowColor: rpm >= shift ? C.hot : col, shadowOpacity: on ? 0.9 : 0, shadowRadius: 6, elevation: on ? 4 : 0 }} />;
       })}
     </View>

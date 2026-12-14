@@ -18,7 +18,7 @@ import kotlin.math.sqrt
  *    With a calibrated gate, a throw only counts if the hand ends near one of the gear positions.
  *  - Shifter rest: hand held in the shifter zone (within 20° of a calibrated gear position)
  *    for > 10 s above 25 mph with no throw → gentle double nudge (30 s cooldown).
- *  - Gate calibration: average orientation (quaternion) held 1.5 s at the wheel and at 1–6, R.
+ *  - Gate calibration: average orientation (quaternion) held 1.5 s at N, 1–6, R and the wheel (hold must be still).
  *
  * Which gear you're in comes from OBD-II rpm/speed when connected (ground truth); this engine
  * measures how the hand got there.
@@ -71,10 +71,12 @@ class RightWristKinematicsEngine(
 
     // ---- calibration capture (driven by the UI) ----
     fun beginCapture() { capture = mutableListOf() }
-    fun endCapture(): FloatArray? {
+    fun endCapture(): FloatArray? = endCaptureHold()?.let { WristKinematicsCore.averageQuaternion(it) }
+    /** The raw orientations of the hold (for the stillness check), or null. */
+    fun endCaptureHold(): List<FloatArray>? {
         val c = capture ?: return null
         capture = null
-        return WristKinematicsCore.averageQuaternion(c)
+        return c
     }
 
     companion object {
@@ -83,9 +85,10 @@ class RightWristKinematicsEngine(
     }
 }
 
-/** Stored gate positions: WHEEL, 1–6, R → quaternion (w, x, y, z). */
+/** Stored gate positions: N, 1–6, R, WHEEL → quaternion (w, x, y, z). Older saves without N still work. */
 object GateCalibration {
-    val STEPS = listOf("WHEEL", "1", "2", "3", "4", "5", "6", "R")
+    /** Parked walk-through of the 6MT H-pattern (Neutral first, Reverse last), then the hand on the wheel. */
+    val STEPS = WristKinematicsCore.CALIB_STEPS
     private var cache: Map<String, FloatArray>? = null
 
     fun gates(): Map<String, FloatArray> {

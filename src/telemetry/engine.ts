@@ -37,8 +37,11 @@ import { Barometer } from 'expo-sensors';
 import { phoneTopology, Topology } from './topology';
 import { ChannelMeta, channelMeta, Setup } from './sources';
 import { importSoloTrips } from '../wear/soloImport';
-import { onCarBt, onSoloTrip, onWatchEvent, sendToWatch, sendWake, setPhoneTopology, watchLastHeard } from '../wear/watchBridge';
+import { onCarBt, onGateProfile, onSoloTrip, onWatchEvent, onWatchLog, sendToWatch, sendWake, setPhoneTopology, watchLastHeard } from '../wear/watchBridge';
 import * as Haptics from 'expo-haptics';
+import { Vibration } from 'react-native';
+import { CueGate, rpmFresh, ShiftCue } from '../../packages/telemetry-core/src/coach';
+import { WristGearCheck } from '../../packages/telemetry-core/src/wristGear';
 import { buildDebriefInput, debriefTrip, spokenRecap } from '../ai/raceEngineer';
 import { dwellEvents } from '../ai/debriefMerger';
 import { blackBox, finishTripDiagnostics, flushTripDiagnostics } from './blackBox';
@@ -164,6 +167,8 @@ class TelemetryEngine {
   private peakBoost = 0;
   private gearT = new GearTracker();
   private shiftDet = new StandaloneShiftDetector();
+  /** wrist throw vs ratio gear (telemetry-core wristGear.ts) */
+  readonly wristGear = new WristGearCheck();
   private baro = new BaroGrade();
   private baroSub: { remove(): void } | null = null;
   private phoneTimer: ReturnType<typeof setInterval> | null = null;
@@ -240,6 +245,7 @@ class TelemetryEngine {
     await this.disconnect();
     if (kind === 'phone') return this.startPhone();
     await recoverOpenTrips().catch(() => undefined);
+    this.cueSid = Date.now().toString(36); this.cueSeq = 0;
     this.set({ ...initial, status: 'connecting', message: 'Connecting to adapter…' });
     this.kind = kind;
     try {
@@ -323,6 +329,7 @@ class TelemetryEngine {
     this.knockG = new KnockGuard();
     this.boostW = new BoostWatch();
     this.gearT = new GearTracker();
+    this.wristGear.reset();
     this.shiftDet = new StandaloneShiftDetector();
     this.baro = new BaroGrade();
     deactivateKeepAwake('zlink');
@@ -485,7 +492,8 @@ class TelemetryEngine {
     const phoneOnly = this.kind === 'phone';
     // speed alone can't tell gears apart: phone-only shows -- rather than guess (gearSelect.ts)
     const pick = selectGear(this.gearT, phoneOnly ? 'phone' : this.sim ? 'sim' : 'obd', rpm, speed, t, settings());
-    const gear = pick.gear;
+    this.wristGear.calibrated = !!settings().gateProfile && this.watchUp === true && !phoneOnly;
+    const gear = pick.known ? this.wristGear.filter(pick.gear, t) : pick.gear;
     if (pick.neutral !== this.state.neutral) this.set({ neutral: pick.neutral }, false);
     const s: Sample = { t, lat, lon, alt, heading, speed, rpm, throttle, boost, gear, gLat, gLon, gTot, intensity: 0, v: { ...v }, fresh: [...this.freshKeys] };
     this.freshKeys.clear();
@@ -659,8 +667,10 @@ class TelemetryEngine {
     if (al.cues.includes('warmup')) this.callout('Oil temp ready');
     // Shift light (shared state machine): phone cockpit strip, watch ring and the shift haptics, all from one place.
     // Off without real rpm (phone-only) and in Stealth.
-    const target = this.kind === 'phone' || mode === 'stealth' ? null : sh.target ?? coachTarget;
     const rpmAge = this.seenAt.rpm != null ? s.t - this.seenAt.rpm : undefined;
+    // stale rpm (adapter stopped answering it): no shift cues until a fresh reading (Coach shows "RPM signal lost")
+    const stale = !this.sim && !rpmFresh(rpmAge ?? null);
+    const target = this.kind === 'phone' || mode === 'stealth' || stale ? null : sh.target ?? coachTarget;
     const sl = this.sl.feed({ t: s.t, rpm: s.rpm, gear: s.gear, throttle: s.throttle, kph: s.speed, target, ageMs: rpmAge });
     if (this.sim) this.sim.shiftRpm = target != null && target >= 5000 ? target : 6600; // demo drives shift on the light (one in three late)
     this.set({ shiftLight: { ...sl, target }, ...(sl.log ? { lastShiftLight: sl.log } : {}) }, sl.event != null);
@@ -677,10 +687,17 @@ class TelemetryEngine {
       // logged into the trip: quality + cue→lock time (boost recovery for the same shift comes from the samples at trip end)
       addWatchEvent(this.state.tripId, sl.log.t, `sl:${sl.log.quality}:${sl.log.from}${sl.log.to}`, sl.log.cueToLockMs, sl.log.overRev ? 1 : 0).catch(() => undefined);
     }
+    // one timestamped shift event for every output: Coach colour (state), phone buzz, watch buzz
+    let cue: ShiftCue | null = null;
+    if (sl.event) {
+      cue = { sid: this.cueSid, seq: ++this.cueSeq, t: s.t, stage: sl.event, next: sl.nextGear };
+      this.lastCue = cue;
+      if (set.shiftHaptics !== 'watch' && this.coachOpen && mode !== 'stealth' && this.phoneGate.admit(cue, Date.now())) phoneShiftBuzz(cue.stage, set.haptics);
+    }
     if (!set.watch) return;
     // safety first: knock/heat beat a shift cue in the same frame
     if (al.cues.length) watchBuzz(al.cues[0]);
-    else if (sl.event) shiftLightCue(sl.event, sh.eff, sl.nextGear, sl.quality);
+    else if (cue && set.shiftHaptics !== 'phone') shiftLightCue(cue.stage, sh.eff, cue.next, sl.quality, cue);
     if (al.cooldownSec) cooldownPrompt(al.cooldownSec);
     sendFrame({
       rpm: v.rpm ?? null, gear: s.gear, kph: v.speed ?? null, oilC: v.oil ?? null, coolC: v.coolant ?? null, iatC: v.iat ?? null,
@@ -691,8 +708,22 @@ class TelemetryEngine {
   }
 
   get connectKind() { return this.kind; }
+
+  // ---- Coach tab ----
+  /** Session id + sequence for shift cues (the watch plays each once; see telemetry-core CueGate). */
+  private cueSid = Date.now().toString(36);
+  private cueSeq = 0;
+  private phoneGate = new CueGate();
+  lastCue: ShiftCue | null = null;
+  /** true while the Coach tab is on screen: phone shift buzz (Phone / Both) */
+  coachOpen = false;
+  /** ms since the last rpm reading, null = none this session */
+  rpmAgeMs(now = Date.now()): number | null {
+    if (this.sim) return this.state.sample ? Math.max(0, now - this.state.sample.t) : null;
+    return this.seenAt.rpm != null ? Math.max(0, now - this.seenAt.rpm) : null;
+  }
   /** Right-wrist shift throw seen by the watch: confirms phone-only shift detection. */
-  wristThrow(t: number) { this.shiftDet.wristThrow(t); }
+  wristThrow(t: number, gate?: string | null) { this.shiftDet.wristThrow(t); this.wristGear.wristThrow(t, gate); }
 
   /** Current hardware topology (phone view). */
   topology(now = Date.now()): Topology {
@@ -949,6 +980,15 @@ class TelemetryEngine {
   }
 }
 
+/** Phone buzz for a shift cue (Coach open, Phone / Both): one firm pulse to shift, a separate rapid pattern for over-rev. */
+function phoneShiftBuzz(stage: ShiftCue['stage'], enabled: boolean) {
+  if (!enabled) return;
+  try {
+    if (stage === 'shift') Vibration.vibrate(260);
+    else if (stage === 'overRev') Vibration.vibrate([0, 70, 50, 70, 50, 70, 50, 70]);
+  } catch {}
+}
+
 export const engine = new TelemetryEngine();
 
 // Watch hub: always listening; opening the watch app turns the watch link on by itself.
@@ -981,10 +1021,14 @@ onWatchEvent((path, m) => {
   const id = engine.state.tripId;
   const t = typeof m.t === 'number' ? m.t : Date.now();
   if (path === '/zlink/launch_arm') { engine.armLaunch(); return; }
-  if (path === '/zlink/wrist_shift') { engine.wristThrow(Date.now()); if (id != null) addWatchEvent(id, t, 'wristShift', m.ms ?? null, m.smooth ?? null).catch(() => undefined); }
+  if (path === '/zlink/wrist_shift') { engine.wristThrow(Date.now(), typeof m.gate === 'string' ? m.gate : null); if (id != null) addWatchEvent(id, t, 'wristShift', m.ms ?? null, m.smooth ?? null).catch(() => undefined); }
   if (path === '/zlink/habit' && m.kind === 'shifterRest' && id != null) addWatchEvent(id, t, 'shifterRest').catch(() => undefined);
   if (path === '/zlink/habit' && m.kind === 'dwell' && id != null) for (const e of dwellEvents(t, m)) addWatchEvent(id, e.t, e.kind, e.ms).catch(() => undefined);
 });
+// shifter calibration from the watch: kept on the phone so the gear cross-check knows it is calibrated
+onGateProfile((g) => setSettings({ gateProfile: Object.keys(g.gates ?? {}).length ? g : null }));
+// watch session log (activity/service/link/cue lines) goes into this trip's black box
+onWatchLog((lines) => { for (const l of lines.slice(-20)) blackBox.event('watchLife', `[watch ${l.kind}] ${l.text}`, l.t); });
 // watch-only trips recorded while the phone was away
 onSoloTrip(() => { importSoloTrips().catch(() => undefined); });
 // Zero-touch trips: the car's Bluetooth connects → phone-only session (upgrades to OBD-II if the

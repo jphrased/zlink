@@ -20,3 +20,5 @@ export * from './llm';
 export * from './trends';
 export * from './askZ';
 export * from './diagnostics';
+export * from './coach';
+export * from './wristGear';

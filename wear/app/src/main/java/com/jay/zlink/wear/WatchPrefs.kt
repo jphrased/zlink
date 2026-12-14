@@ -8,7 +8,8 @@ object WatchPrefs {
     private var prefs: SharedPreferences? = null
     fun init(context: Context) { if (prefs == null) prefs = context.applicationContext.getSharedPreferences("zlink_watch", Context.MODE_PRIVATE) }
 
-    fun intensity(context: Context?): String { context?.let { init(it) }; return prefs?.getString("intensity", "medium") ?: "medium" }
+    /** Light / Medium / Strong for non-shift buzzes (shift cues always play at full strength). Default Strong since v1.0. */
+    fun intensity(context: Context?): String { context?.let { init(it) }; return prefs?.getString("intensity", "strong") ?: "strong" }
     fun setIntensity(v: String) = prefs?.edit()?.putString("intensity", v)?.apply()
 
     /** auto: unlock / go solo by itself. manual: stay on the gate until you choose. */
@@ -24,4 +25,12 @@ object WatchPrefs {
     /** Shift-light ring brightness: auto (night-dim 7 pm–7 am), full, night (dimmed, red instead of white flash). */
     fun ringBrightness(): String = prefs?.getString("ringBrightness", "auto") ?: "auto"
     fun setRingBrightness(v: String) = prefs?.edit()?.putString("ringBrightness", v)?.apply()
+
+    /** Shift buzz preset: standard (2 taps / 1 firm pulse), strong (double pulse / long pulse, default), triple. */
+    fun hapticPreset(): String = prefs?.getString("hapticPreset", "strong") ?: "strong"
+    fun setHapticPreset(v: String) { if (v in HapticWaves.PRESETS) prefs?.edit()?.putString("hapticPreset", v)?.apply() }
+
+    /** Keep the screen on while the drive cockpit is showing (FLAG_KEEP_SCREEN_ON; costs battery). */
+    fun keepScreenOn(): Boolean = prefs?.getBoolean("keepScreenOn", true) ?: true
+    fun setKeepScreenOn(v: Boolean) = prefs?.edit()?.putBoolean("keepScreenOn", v)?.apply()
 }

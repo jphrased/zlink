@@ -5,7 +5,11 @@ import android.content.pm.PackageManager
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.content.Intent
 import android.view.KeyEvent
+import android.view.WindowManager
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.launch
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
@@ -31,19 +35,34 @@ class MainActivity : ComponentActivity() {
 
     // Wrist down: the app stays on the always-on screen in a static low-power view; buzzes keep working.
     private val ambient = AmbientLifecycleObserver(this, object : AmbientLifecycleObserver.AmbientLifecycleCallback {
-        override fun onEnterAmbient(ambientDetails: AmbientLifecycleObserver.AmbientDetails) { LiveState.ambient.value = true }
-        override fun onExitAmbient() { LiveState.ambient.value = false }
+        override fun onEnterAmbient(ambientDetails: AmbientLifecycleObserver.AmbientDetails) { LiveState.ambient.value = true; SessionLog.add("screen", "wrist down: ambient (cues keep working)") }
+        override fun onExitAmbient() { LiveState.ambient.value = false; SessionLog.add("screen", "wrist up: interactive") }
         override fun onUpdateAmbient() = Unit
     })
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         lifecycle.addObserver(ambient)
+        SessionLog.add("activity", if (savedInstanceState == null) "opened" else "recreated (restored state)")
+        handleIntent(intent)
+        // Keep the screen on only while the live drive cockpit is showing (and the setting is on): the drive view
+        // never times out to the watch face mid-drive. Off on the gate, in settings, and when the drive ends.
+        lifecycleScope.launch {
+            vm.ui.collect { s ->
+                val want = s.unlocked && s.keepScreenOn
+                if (want != screenOn) {
+                    screenOn = want
+                    if (want) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                    SessionLog.add("screen", if (want) "keep-screen-on: on (drive cockpit)" else "keep-screen-on: off")
+                }
+            }
+        }
         setContent { ZLinkWatchApp(vm) { if (DirectObd.allowed(this@MainActivity)) vm.setDirectObd(true) else askBt.launch(DirectObd.PERMS) } }
     }
 
     override fun onStart() {
         super.onStart()
+        SessionLog.add("activity", "on screen")
         WatchPrefs.init(this)
         val granted = has(Manifest.permission.BODY_SENSORS)
         vm.locationAllowed = has(Manifest.permission.ACCESS_FINE_LOCATION)
@@ -59,11 +78,28 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun has(p: String) = ContextCompat.checkSelfPermission(this, p) == PackageManager.PERMISSION_GRANTED
+    private var screenOn = false
+
+    /** Re-opened from the Ongoing Activity / notification while running: same drive, maybe straight to calibration. */
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        SessionLog.add("activity", "brought back to the front")
+        handleIntent(intent)
+    }
+    private fun handleIntent(i: Intent?) { if (i?.getBooleanExtra(EXTRA_CALIBRATE, false) == true) vm.requestCalibration() }
 
     override fun onStop() {
+        SessionLog.add("activity", if (isFinishing) "closed (finishing)" else "left the screen (watch face / other app)")
         vm.onStop()
         super.onStop()
     }
+
+    override fun onDestroy() {
+        SessionLog.add("activity", if (isChangingConfigurations) "recreating" else "destroyed")
+        super.onDestroy()
+    }
+
+    companion object { const val EXTRA_CALIBRATE = "calibrate" }
 
     /**
      * Hands-free bookmark while driving:

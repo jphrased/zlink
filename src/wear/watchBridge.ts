@@ -37,6 +37,11 @@ export const PATHS = {
   ping: '/zlink/ping', // phone → watch: { id } (Garage health check; the watch echoes it)
   pong: '/zlink/pong', // watch → phone: { id }
   updateStatus: '/zlink/update_status', // watch → phone: { state, build, message } (watch app updates, see src/update)
+  hapticPreset: '/zlink/haptic_preset', // phone → watch: { preset } standard | strong | triple
+  hapticTest: '/zlink/haptic_test', // phone → watch: { preset } plays Get Ready then Shift Now (parked only)
+  calibrate: '/zlink/calibrate', // phone → watch: {} asks the watch to open Calibrate Shifter (notification)
+  gateProfile: '/zlink/gate_profile', // watch → phone: { at, confidence, gates: { N:[w,x,y,z], 1:…, R:…, WHEEL:… } }
+  watchLog: '/zlink/watch_log', // watch → phone: { lines: [{ t, kind, text }] } session log (activity, service, link, cues)
 } as const;
 
 /** The watch's shift-cue modes (chosen on the watch or in Garage). */
@@ -76,10 +81,17 @@ export const PATTERNS = {
   cooldownDone: { timings: [0, 80, 100, 80], amplitudes: [0, 160, 0, 160] },
   revMatch: { timings: [0, 40], amplitudes: [0, 160] },
   soft: { timings: [0, 30], amplitudes: [0, 90] },
-  // v0.9 shift light (ring + phone strip): Get Ready single tap, Shift double tap, Over-rev urgent buzz
-  slReady: { timings: [0, 40], amplitudes: [0, 170] },
-  slShift: { timings: [0, 60, 50, 60], amplitudes: [0, 255, 0, 255] },
+  // shift light (ring + Coach), v1.0 after the first in-car test (old cues were too short to feel over the wheel):
+  // Standard: Get Ready = two short taps, Shift Now = one longer firm pulse. Over-rev keeps its own rapid urgent buzz.
+  slReady: { timings: [0, 60, 80, 60], amplitudes: [0, 220, 0, 220] },
+  slShift: { timings: [0, 220], amplitudes: [0, 255] },
   slOver: { timings: [0, 30, 25, 30, 25, 30, 25, 30], amplitudes: [0, 255, 0, 255, 0, 255, 0, 255] },
+  // Strong preset (default): Jay's double pulse to get ready, a longer pulse to shift
+  slReadyStrong: { timings: [0, 120, 60, 120], amplitudes: [0, 255, 0, 255] },
+  slShiftStrong: { timings: [0, 350], amplitudes: [0, 255] },
+  // Triple preset (to try on the Watch Ultra): Jay's sustained triple pulse to shift
+  slShiftTriple: { timings: [0, 220, 50, 220, 50, 300], amplitudes: [0, 255, 0, 255, 0, 255] },
+  calibLock: { timings: [0, 80, 60, 160], amplitudes: [0, 200, 0, 255] },
 } satisfies Record<string, Pattern>;
 export type WatchCueKind = keyof typeof PATTERNS;
 
@@ -152,13 +164,48 @@ export function watchBuzz(kind: WatchCueKind) {
  * ready = single tap (not in Street, where the target is advice), shift = double tap (Street keeps its soft tick),
  * overRev = urgent buzz, post = colour only (quality tint), no buzz.
  */
-export function shiftLightCue(ev: 'ready' | 'shift' | 'overRev' | 'post', eff: string | null, next: number | null, q: string | null) {
-  const extra = { sl: ev, next, q };
+export type HapticPreset = 'standard' | 'strong' | 'triple';
+/** Shift-light cue kind for a preset (the watch maps the same way in HapticWaves.forPreset). */
+export function presetKind(kind: WatchCueKind, preset: HapticPreset): WatchCueKind {
+  if (preset === 'standard') return kind;
+  if (kind === 'slReady') return 'slReadyStrong';
+  if (kind === 'slShift') return preset === 'triple' ? 'slShiftTriple' : 'slShiftStrong';
+  return kind;
+}
+/**
+ * Shift-light cue to the watch. `meta` = the shared shift event (session id, sequence, phone time): the watch
+ * plays each once and drops duplicates and stale ones (telemetry-core CueGate / watch CueGate.kt).
+ */
+export function shiftLightCue(ev: 'ready' | 'shift' | 'overRev' | 'post', eff: string | null, next: number | null, q: string | null, meta?: { sid: string; seq: number; t: number }) {
+  const extra = { sl: ev, next, q, ...(meta ? { sid: meta.sid, seq: meta.seq, t: meta.t } : {}) };
   if (ev === 'post') return send(PATHS.cue, { kind: 'slPost', ...extra });
   const street = eff === 'street';
   const kind: WatchCueKind | null = ev === 'ready' ? (street ? null : 'slReady') : ev === 'shift' ? (street ? 'street' : 'slShift') : 'slOver';
   send(PATHS.cue, kind ? { kind, ...PATTERNS[kind], ...extra } : { kind: 'slStage', ...extra });
 }
+/** Garage → Watch haptics: the preset the watch uses for Get Ready / Shift Now. */
+export function sendHapticPreset(preset: HapticPreset) { send(PATHS.hapticPreset, { preset }); }
+/** Parked "Test on Watch": the watch plays Get Ready, then Shift Now, with this preset. */
+export async function testWatchHaptics(preset: HapticPreset): Promise<{ ok: boolean; msg: string }> {
+  if (!native) return { ok: false, msg: 'This phone build has no watch link.' };
+  if (!(await initWatch())) return { ok: false, msg: 'No watch connected to this phone (check the Galaxy Wearable app).' };
+  try { await native.sendMessage(PATHS.hapticTest, JSON.stringify({ preset, t: Date.now() })); return { ok: true, msg: `Sent "${preset}" to the watch: Get Ready, then Shift Now.` }; }
+  catch (e: any) { return { ok: false, msg: `Send failed: ${e?.message ?? e}` }; }
+}
+/** Phone → watch: open Calibrate Shifter (the watch shows a notification to tap). */
+export async function requestWatchCalibration(): Promise<{ ok: boolean; msg: string }> {
+  if (!native) return { ok: false, msg: 'This phone build has no watch link.' };
+  if (!(await initWatch())) return { ok: false, msg: 'No watch connected to this phone.' };
+  try { await native.sendMessage(PATHS.calibrate, JSON.stringify({ t: Date.now() })); return { ok: true, msg: 'Check the watch: tap the "Calibrate shifter" notification.' }; }
+  catch (e: any) { return { ok: false, msg: `Send failed: ${e?.message ?? e}` }; }
+}
+export type GateProfile = { at: number; confidence: number | null; gates: Record<string, number[]> };
+let gateHandler: ((g: GateProfile) => void) | null = null;
+/** The watch's saved shifter calibration (Calibrate Shifter), synced to the phone. */
+export function onGateProfile(fn: (g: GateProfile) => void) { gateHandler = fn; }
+let watchLogHandler: ((lines: { t: number; kind: string; text: string }[]) => void) | null = null;
+/** Watch session log (activity / service / link / cue lines) for the drive black box. */
+export function onWatchLog(fn: typeof watchLogHandler) { watchLogHandler = fn; }
 /** Bridge from the phone's cue dispatcher (cues.ts) for the cues the watch engine doesn't own. */
 export function watchCue(kind: CueKind) {
   const w = LEGACY_TO_WATCH[kind];
@@ -287,6 +334,12 @@ function handle(path: string, json: string, replay: boolean) {
     case '/zlink/solo_trip':
       soloHandler?.();
       break;
+    case PATHS.gateProfile:
+      if (m && typeof m.gates === 'object') gateHandler?.({ at: Number(m.at ?? Date.now()), confidence: m.confidence != null ? Number(m.confidence) : null, gates: m.gates });
+      return;
+    case PATHS.watchLog:
+      if (Array.isArray(m.lines)) watchLogHandler?.(m.lines.filter((l: any) => l && typeof l.t === 'number').map((l: any) => ({ t: l.t, kind: String(l.kind ?? 'watch'), text: String(l.text ?? '') })));
+      return;
     case PATHS.updateStatus:
       if (!replay || m.state === 'installed' || m.state === 'failed') updateStatusHandler?.({ state: String(m.state ?? ''), build: Number(m.build ?? -1), message: m.message ? String(m.message) : null });
       return;

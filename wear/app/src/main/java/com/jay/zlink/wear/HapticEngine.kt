@@ -16,8 +16,10 @@ import org.json.JSONObject
  *  - timings alternate off/on in ms, amplitudes 0–255 per segment
  *  - priority queue: a safety alert cuts off a shift tick; a lower-priority cue that arrives
  *    while a higher one is still playing is dropped (a stale shift cue is worse than none)
- *  - intensity scaling Light / Medium / Strong (set on the watch)
- *  - watches without amplitude control fall back to on/off timings
+ *  - intensity scaling Light / Medium / Strong (set on the watch) for everything except the shift cues, which
+ *    always play at full strength (preset Standard / Strong / Triple picks their pattern)
+ *  - shift cues from the phone pass CueGate first: each plays once, duplicates and stale ones are dropped
+ *  - watches without amplitude control fall back to on/off timings at the default strength
  */
 object HapticEngine {
     val WAVES: Map<String, Wave> get() = HapticWaves.WAVES
@@ -34,10 +36,24 @@ object HapticEngine {
         else -> "spiritedShift" // spirited, auto
     }
 
-    /** /zlink/cue { kind, timings?, amplitudes? }: built-in wave by kind, else the timings sent. */
+    /** Drops duplicate / out-of-order / stale shift cues (same rule as the phone). */
+    val gate = CueGate()
+
+    /**
+     * /zlink/cue { kind, timings?, amplitudes?, sl?, sid?, seq?, t? }: shift cues go through CueGate and the watch's
+     * haptic preset, then update the ring and play once. Built-in wave by kind, else the timings sent.
+     */
     fun playJson(context: Context, json: String) {
         val o = try { JSONObject(json) } catch (_: Exception) { return }
-        val kind = o.optString("kind", "cue")
+        val sent = o.optString("kind", "cue")
+        val now = System.currentTimeMillis()
+        val sid = o.optString("sid", "").ifEmpty { null }
+        val seq = if (o.has("seq")) o.optLong("seq") else -1L
+        val t = if (o.has("t")) o.optLong("t") else now
+        SessionLog.cueReceived(sent, if (sid != null) seq else null, if (o.has("t")) now - t else null, now)
+        if (!gate.admit(sid, seq, t, now)) { SessionLog.cueDropped(sent, gate.lastDrop ?: "?", now); return }
+        LiveState.onShiftCue(json)
+        val kind = HapticWaves.forPreset(sent, WatchPrefs.hapticPreset())
         val wave = WAVES[kind] ?: run {
             val t = o.optJSONArray("timings") ?: return
             val a = o.optJSONArray("amplitudes") ?: return
@@ -49,6 +65,16 @@ object HapticEngine {
 
     fun play(context: Context, kind: String) { WAVES[kind]?.let { play(context, kind, it) } }
 
+    /** A shift-light cue made on the watch (direct OBD, preview, haptic test): the preset applies. */
+    fun playShift(context: Context, kind: String) = play(context, HapticWaves.forPreset(kind, WatchPrefs.hapticPreset()))
+
+    /** Parked "Test on Watch": Get Ready, then Shift Now 0.9 s later, with the given preset. */
+    fun testPreset(context: Context, preset: String) {
+        val p = if (preset in HapticWaves.PRESETS) preset else "strong"
+        play(context, HapticWaves.forPreset("slReady", p))
+        main.postDelayed({ play(context, HapticWaves.forPreset("slShift", p)) }, 900)
+    }
+
     /** Plays a sequence (e.g. the launch tree) with gaps, on the main thread. */
     fun sequence(context: Context, steps: List<Pair<String, Long>>) {
         var at = 0L
@@ -57,13 +83,14 @@ object HapticEngine {
 
     @Synchronized private fun play(context: Context, kind: String, wave: Wave) {
         val now = System.currentTimeMillis()
-        if (!policy.admit(kind, wave, now)) return
+        if (!policy.admit(kind, wave, now)) { SessionLog.cueDropped(kind, "busy (higher-priority buzz playing)", now); return }
         LiveState.cue.value = kind to now
-        vibrate(context, wave)
+        SessionLog.cuePlayed(kind, now)
+        vibrate(context, wave, HapticWaves.fullStrength(kind))
     }
 
     private fun scaled(amps: IntArray): IntArray {
-        val k = when (WatchPrefs.intensity(null)) { "light" -> 0.55; "strong" -> 1.0; else -> 0.8 }
+        val k = when (WatchPrefs.intensity(null)) { "light" -> 0.55; "medium" -> 0.8; else -> 1.0 }
         // safety alerts are never scaled down below 80 %
         return IntArray(amps.size) { i -> if (amps[i] == 0) 0 else (amps[i] * k).toInt().coerceIn(1, 255) }
     }
@@ -72,10 +99,12 @@ object HapticEngine {
      * Android drops ordinary vibrations from apps that aren't on screen, which is exactly when
      * cues arrive. Alarm-class vibrations get through (Do Not Disturb / Bedtime can still mute them).
      */
-    private fun vibrate(context: Context, wave: Wave) {
+    private var amplitudeLogged = false
+    private fun vibrate(context: Context, wave: Wave, full: Boolean = false) {
         val v = vibrator(context)
+        if (!amplitudeLogged) { amplitudeLogged = true; SessionLog.add("haptics", if (v.hasAmplitudeControl()) "amplitude control: yes (0-255)" else "no amplitude control: on/off at default strength") }
         v.cancel() // preempt whatever was playing (we only get here if this one is at least as important)
-        val amps = if (wave.priority == Priority.SAFETY) IntArray(wave.amps.size) { i -> if (wave.amps[i] == 0) 0 else maxOf((wave.amps[i] * 0.8).toInt(), scaled(wave.amps)[i]) } else scaled(wave.amps)
+        val amps = if (full) wave.amps else if (wave.priority == Priority.SAFETY) IntArray(wave.amps.size) { i -> if (wave.amps[i] == 0) 0 else maxOf((wave.amps[i] * 0.8).toInt(), scaled(wave.amps)[i]) } else scaled(wave.amps)
         val effect = if (v.hasAmplitudeControl()) VibrationEffect.createWaveform(wave.timings, amps, -1)
         else VibrationEffect.createWaveform(wave.timings, -1)
         if (Build.VERSION.SDK_INT >= 33) {

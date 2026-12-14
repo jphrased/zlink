@@ -15,6 +15,8 @@
   "freshMs": 300,
   "goodMs": 700,
   "lateMs": 1200,
+  "staleMs": 1000,
+  "cueMaxAgeMs": 2500,
   "segmentsPhone": 12,
   "segmentsWatch": 24
 }

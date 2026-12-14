@@ -11,7 +11,7 @@ import { customChannels } from '../telemetry/custom';
 import { fmtAge } from '../telemetry/tripFilter';
 import { DriveMode, setSettings, useSettings } from '../telemetry/settings';
 import { REDLINE } from '../telemetry/simModel';
-import { useEngine } from './useEngine';
+import { useEngineSel } from './useEngine';
 import { isHeatSoak, KIND_LABEL, liveAlerts } from '../telemetry/alerts';
 import { raceShiftTarget } from '../telemetry/shiftCoach';
 import { ChannelSheet, confColor, SourceBadge } from './ChannelSheet';
@@ -24,7 +24,7 @@ const MODES: { key: DriveMode; label: string }[] = [
 ];
 
 export function StatusPill() {
-  const st = useEngine();
+  const st = useEngineSel((e) => ({ status: e.status, source: e.source, reconnecting: e.reconnecting }));
   const d = useS();
   const color = st.reconnecting ? C.accent : st.status === 'live' ? C.good : st.status === 'error' ? C.hot : st.status === 'connecting' ? C.accent : C.faint;
   const label = st.reconnecting ? 'RECONNECTING' : st.status === 'live' ? `LIVE · ${st.source || 'OBD'}` : st.status === 'connecting' ? 'CONNECTING' : st.status === 'error' ? 'ERROR' : 'OFFLINE';
@@ -37,7 +37,7 @@ export function StatusPill() {
 }
 
 function RecButton() {
-  const st = useEngine();
+  const st = useEngineSel((e) => ({ status: e.status, recording: e.recording, tripStartedAt: e.tripStartedAt }));
   const d = useS();
   const [, tick] = useState(0);
   useEffect(() => { const t = setInterval(() => tick((x) => x + 1), 1000); return () => clearInterval(t); }, []);
@@ -52,8 +52,20 @@ function RecButton() {
   );
 }
 
+/** Live tach: the only part of Live that redraws at the full engine rate (~30 fps). Everything else
+ *  on the screen (labels, tiles, alerts) is throttled to 5 Hz in Dashboard. */
+function LiveTach({ size, children }: { size: number; children: React.ReactNode }) {
+  const t = useEngineSel((e) => ({ rpm: e.sample?.rpm ?? 0, peak: e.peaks.rpm, rm: e.shiftHud.revMatch }));
+  return <Tach size={size} rpm={t.rpm} peak={t.peak} redline={REDLINE} band={t.rm ? { lo: t.rm.lo, hi: t.rm.hi, ok: t.rm.inWindow } : null}>{children}</Tach>;
+}
+function LiveShiftLights() {
+  const set = useSettings();
+  const t = useEngineSel((e) => ({ rpm: e.sample?.rpm ?? 0, gear: e.sample?.gear ?? 3 }));
+  return <ShiftLights rpm={t.rpm} shift={set.shiftTarget === 'limiter' ? REDLINE - 300 : raceShiftTarget(t.gear ?? 3, set)} />;
+}
+
 export function Dashboard({ goGarage, openCockpit }: { goGarage: () => void; openCockpit?: () => void }) {
-  const st = useEngine();
+  const st = useEngineSel((e) => e, 200); // numbers and tiles at ~5 Hz; tach + shift lights subscribe on their own
   const u = useUnits();
   const set = useSettings();
   const d = useS();
@@ -88,7 +100,7 @@ export function Dashboard({ goGarage, openCockpit }: { goGarage: () => void; ope
   return (
     <ScrollView style={{ flex: 1, backgroundColor: C.bg }} contentContainerStyle={{ padding: 14, paddingBottom: 40, alignItems: 'center' }}>
       <View style={{ width: W - 28 }}>
-        <ShiftLights rpm={s?.rpm ?? 0} shift={set.shiftTarget === 'limiter' ? REDLINE - 300 : raceShiftTarget(s?.gear ?? 3, set)} />
+        <LiveShiftLights />
         <View style={[d.header]}>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
             <Svg width={14} height={18} viewBox="0 0 16 20"><Path d="M10 1L2 11h5l-2 8 9-11H9z" fill={C.accent} /></Svg>
@@ -113,7 +125,7 @@ export function Dashboard({ goGarage, openCockpit }: { goGarage: () => void; ope
 
       <ChannelSheet channel={sheet} onClose={() => setSheet(null)} />
       <Pressable onPress={() => setSheet(noRpm ? 'speed' : 'rpm')} onLongPress={() => engine.resetPeaks()} style={{ marginTop: 6 }}>
-        <Tach size={W - 28} rpm={s?.rpm ?? 0} peak={pk.rpm} redline={REDLINE} band={st.shiftHud.revMatch ? { lo: st.shiftHud.revMatch.lo, hi: st.shiftHud.revMatch.hi, ok: st.shiftHud.revMatch.inWindow } : null}>
+        <LiveTach size={W - 28}>
           <Text style={d.speed}>{Math.round(speed)}</Text>
           <Text style={d.speedUnit}>{fmt.speedUnit(u).toUpperCase()}</Text>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, marginTop: 10 }}>
@@ -123,7 +135,7 @@ export function Dashboard({ goGarage, openCockpit }: { goGarage: () => void; ope
               <Text style={d.rpmL}>RPM</Text>
             </View>
           </View>
-        </Tach>
+        </LiveTach>
       </Pressable>
       {st.status === 'live' && <ShiftHud width={W - 28} />}
       {top && (
@@ -209,7 +221,7 @@ export function Dashboard({ goGarage, openCockpit }: { goGarage: () => void; ope
 
 /** Phone-only session (no OBD-II): estimated gear, shifts from the phone's own G, timers, grade, cabin sound. */
 function PhonePanel({ width }: { width: number }) {
-  const st = useEngine();
+  const st = useEngineSel((e) => e, 200);
   const u = useUnits();
   const d = useS();
   const p = st.phone!;
@@ -235,7 +247,7 @@ function PhonePanel({ width }: { width: number }) {
 }
 
 function DragPanel({ width }: { width: number }) {
-  const st = useEngine();
+  const st = useEngineSel((e) => e, 100); // drag timer at 10 Hz
   const u = useUnits();
   const set = useSettings();
   const d = useS();

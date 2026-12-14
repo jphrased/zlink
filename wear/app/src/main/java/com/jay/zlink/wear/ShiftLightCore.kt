@@ -31,6 +31,10 @@ object ShiftLightConfig {
     const val FRESH_MS = 300L
     const val GOOD_MS = 700L
     const val LATE_MS = 1200L
+    /** rpm older than this: coach shows "RPM signal lost" and no shift cue is sent or played */
+    const val STALE_MS = 1000L
+    /** a cue that arrives later than this after the phone sent it (queued over a reconnect) is dropped */
+    const val CUE_MAX_AGE_MS = 2500L
     const val SEGMENTS_PHONE = 12
     const val SEGMENTS_WATCH = 24
 }

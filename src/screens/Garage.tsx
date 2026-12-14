@@ -7,13 +7,13 @@ import { ConnectKind, engine } from '../telemetry/engine';
 import { setSettings, useSettings } from '../telemetry/settings';
 import { FoundDevice, requestBlePermissions, scan } from '../obd/ble';
 import { bondedDevices, ClassicDevice, classicPermissions } from '../obd/classic';
-import { useEngine } from './useEngine';
+import { useEngineSel } from './useEngine';
 import { AdvancedSection, AiSection, BaselineSection, DataSection, ModsSection } from './GarageAdvanced';
 import { UpdatesSection } from './Updates';
 import { ObdCautionCard, ReliabilitySection, ServicePlanner, TireSection } from './GarageReady';
 
 export function Garage({ onConnected }: { onConnected: () => void }) {
-  const st = useEngine();
+  const st = useEngineSel((e) => ({ status: e.status, source: e.source, adapter: e.adapter, hz: e.hz, message: e.message, supported: e.supported, imuLearned: e.imuLearned }));
   const set = useSettings();
   const g = useS();
   const [devices, setDevices] = useState<FoundDevice[]>([]);
