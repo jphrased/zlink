@@ -34,11 +34,40 @@ const fmtClock = (ms: number) => { const sec = Math.max(0, ms / 1000); return `$
 
 function useSnap(c: ReplayCursor) { return useSyncExternalStore(c.subscribe, c.get); }
 
-export function LandscapeReplay({ trip, samples, onClose, onPickTrip }: { trip: TripSummary; samples: Sample[]; onClose: () => void; onPickTrip?: (t: TripSummary) => void }) {
+/**
+ * Landscape lock for the replay. Held by the App shell (not by this screen) so switching trips from the
+ * Trips picker, which remounts the trip screen, never rotates the phone back to portrait in between.
+ */
+export function useLandscapeLock(on: boolean) {
   useEffect(() => {
+    if (!on) return;
     ScreenOrientation.lockAsync(ScreenOrientation.OrientationLock.LANDSCAPE).catch(() => undefined);
     return () => { ScreenOrientation.lockAsync(ScreenOrientation.OrientationLock.PORTRAIT_UP).catch(() => undefined); };
-  }, []);
+  }, [on]);
+}
+
+/** Full-screen landscape replay. `samples` null = still loading; fewer than 2 = nothing to replay (in-modal notice). */
+export function LandscapeReplay({ trip, samples, onClose, onPickTrip }: { trip: TripSummary; samples: Sample[] | null; onClose: () => void; onPickTrip?: (t: TripSummary) => void }) {
+  const accent = useAccent();
+  return (
+    <Modal visible animationType="none" supportedOrientations={['landscape', 'landscape-left', 'landscape-right']} onRequestClose={onClose} statusBarTranslucent>
+      <StatusBar hidden />
+      {samples && samples.length > 1 ? (
+        <ReplayBody trip={trip} samples={samples} onClose={onClose} onPickTrip={onPickTrip} />
+      ) : (
+        <View style={[s.root, { alignItems: 'center', justifyContent: 'center', gap: 10 }]}>
+          <Text style={[P.lab, { color: K.text, fontSize: 11 }]}>{samples ? 'THIS TRIP HAS NO SAMPLES TO REPLAY' : 'LOADING TRIP…'}</Text>
+          <View style={{ flexDirection: 'row', gap: 8 }}>
+            {samples && onPickTrip && <TripsPicker trip={trip} accent={accent} onPick={onPickTrip} />}
+            <Pressable onPress={onClose} style={s.railBtn} accessibilityLabel="Close landscape replay"><Text style={s.railBtnT}>CLOSE</Text></Pressable>
+          </View>
+        </View>
+      )}
+    </Modal>
+  );
+}
+
+function ReplayBody({ trip, samples, onClose, onPickTrip }: { trip: TripSummary; samples: Sample[]; onClose: () => void; onPickTrip?: (t: TripSummary) => void }) {
   const cursor = useMemo(() => new ReplayCursor(samples), [samples]);
   useReplayLifecycle(cursor, AppState);
   const set = useSettings();
@@ -68,8 +97,6 @@ export function LandscapeReplay({ trip, samples, onClose, onPickTrip }: { trip: 
 
   const stageOpts = [{ key: 'wireframe' as const, label: 'WIREFRAME' }, { key: 'map' as const, label: 'ROUTE MAP' }, ...(both ? [{ key: 'both' as const, label: 'BOTH' }] : [])];
   return (
-    <Modal visible animationType="fade" supportedOrientations={['landscape', 'landscape-left', 'landscape-right']} onRequestClose={onClose} statusBarTranslucent>
-      <StatusBar hidden />
       <View style={s.root}>
         <View style={s.rail}>
           <Text style={s.word}><Text style={{ color: accent }}>Z</Text>LINK</Text>
@@ -122,7 +149,6 @@ export function LandscapeReplay({ trip, samples, onClose, onPickTrip }: { trip: 
         <PlaybackBar cursor={cursor} samples={samples} windows={windows} gaps={gaps} range={range} accent={accent} loop={set.replayLoop}
           onLoop={() => setSettings({ replayLoop: !set.replayLoop })} onFit={() => setRange(null)} onShift={(w) => { setPinned(w.k); setInspector(true); cursor.pause(); seekT(w.tStart - 300); }} />
       </View>
-    </Modal>
   );
 }
 
@@ -329,7 +355,7 @@ const ReplayChartLanes = memo(function ReplayChartLanes({ cursor, samples, windo
         <CursorLine cursor={cursor} t0={samples[0].t} X={X} y1={2} y2={L.axis} color={accent} />
       </Svg>
       {/* lane labels */}
-      {[['RPM', 'OBD 0C', L.rpm], [gearKnown ? 'GEAR' : 'GEAR —', '≈ ratio', L.gear], [fmt.boostUnit(u).toUpperCase(), '≈ boost', L.boost], ['PEDAL', '≈ %', L.ped]].map(([a, b, l]: any) => (
+      {[['RPM', 'OBD 0C', L.rpm], [gearKnown ? 'GEAR' : 'GEAR —', '≈ ratio', L.gear], ['BOOST', '≈ −12…18 psi', L.boost], ['PEDAL', '≈ %', L.ped]].map(([a, b, l]: any) => (
         <View key={a} style={{ position: 'absolute', left: 2, top: l.y }} pointerEvents="none"><Text style={[P.lab, { fontSize: 7.5 }]}>{a}</Text><Text style={[P.note, { fontSize: 7 }]}>{b}</Text></View>
       ))}
       {/* callout lane: pills never sit on a trace */}

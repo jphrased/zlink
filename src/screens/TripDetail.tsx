@@ -147,7 +147,7 @@ export function TripDetail({ trip, back, landscape, setLandscape, openTrip }: { 
   const T = (c: number | null) => (c == null ? '--' : fmt.temp(c, u).toFixed(0));
   return (
     <>
-    {landscape && samples && samples.length > 1 && setLandscape && (
+    {landscape && setLandscape && (
       <LandscapeReplay trip={trip} samples={samples} onClose={() => setLandscape(false)} onPickTrip={openTrip} />
     )}
     <ScrollView ref={scroll} style={{ flex: 1, backgroundColor: C.bg }} contentContainerStyle={{ paddingBottom: 60 }}>
