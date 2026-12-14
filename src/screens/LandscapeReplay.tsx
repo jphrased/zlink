@@ -236,6 +236,7 @@ function Readouts({ cursor, samples, windows, gearKnown, accent, demo }: { curso
 
 function WireStage({ cursor, samples, windows, accent, w, h }: { cursor: ReplayCursor; samples: Sample[]; windows: ShiftWindow[]; accent: string; w: number; h: number }) {
   const snap = useSnap(cursor);
+  const view = useSettings().stageView;
   const t = samples[0].t + snap.ms;
   const smp = samples[snap.idx];
   const sh = activeShift(t, windows);
@@ -243,8 +244,8 @@ function WireStage({ cursor, samples, windows, accent, w, h }: { cursor: ReplayC
   const fx = { drive: !!sh && !stale, intake: !stale && smp.boost > 5 ? smp.boost / 110 : 0, wheels: !stale && smp.speed > 3, engine: false };
   return (
     <View style={{ flex: 1 }}>
-      <RZ34Stage width={w} height={h} accent={accent} fx={fx} dim={stale} />
-      <Text style={[P.lab, { position: 'absolute', left: 8, top: 6 }]}>WIREFRAME · REAR ¾ · STABLE</Text>
+      <RZ34Stage width={w} height={h} accent={accent} fx={fx} dim={stale} view={view} />
+      <Text style={[P.lab, { position: 'absolute', left: 8, top: 6 }]}>RZ34 · REAR ¾ · STABLE</Text>
       {sh && <Text style={[P.lab, { position: 'absolute', left: 8, bottom: 6, color: accent, fontFamily: F.head }]}>DRIVETRAIN · {sh.from} → {sh.to}</Text>}
       {stale && <Text style={[P.lab, { position: 'absolute', right: 8, bottom: 6, color: SEM.warn }]}>NO DATA · STAGE HELD</Text>}
     </View>

@@ -3,15 +3,15 @@ import { StyleSheet } from 'react-native';
 import { useSettings } from '../telemetry/settings';
 
 const NIGHT = {
-  bg: '#07090C', // deep obsidian
-  panel: 'rgba(17,22,30,0.85)', // glass slate
+  bg: '#0A0B0C', // near-black (same as the landscape cockpit)
+  panel: '#121315', // matte graphite
   panel2: 'rgba(255,255,255,0.06)',
-  line: 'rgba(255,255,255,0.08)',
-  highlight: 'rgba(255,255,255,0.06)', // inner top edge on cards
-  text: '#EEF1F6',
-  dim: 'rgba(255,255,255,0.55)',
-  faint: 'rgba(255,255,255,0.32)',
-  accent: '#F5B800', // Ikazuchi yellow: active modes, RPM, primary controls
+  line: 'rgba(255,255,255,0.07)',
+  highlight: 'rgba(255,255,255,0.05)', // inner top edge on cards
+  text: '#EDEEF0',
+  dim: 'rgba(255,255,255,0.58)',
+  faint: 'rgba(255,255,255,0.34)',
+  accent: '#F5C400', // Z-Yellow: active mode, RPM sweep, primary controls
   accent2: '#00E5FF', // turbo cyan: boost
   good: '#00E676', // emerald: throttle, optimal grip
   warn: '#F5B800',

@@ -94,6 +94,8 @@ export type Settings = {
   accent: 'zYellow' | 'nismoRed' | 'cyan' | 'amber' | 'white';
   /** Landscape cockpit centre: lightweight RZ34 wireframe, or the plain stage (no drawing) */
   cockpitStage: 'wireframe' | 'static';
+  /** Landscape cockpit / replay car: shaded rear-¾ RZ34 (default) or the wireframe mesh */
+  stageView: 'shaded' | 'wireframe';
   /** Landscape replay centre stage */
   replayStage: 'wireframe' | 'map' | 'both';
 };
@@ -125,7 +127,7 @@ const DEFAULTS: Settings = {
   updates: UPDATE_DEFAULTS,
   replayBasemap: 'street', replayView: 'overview', replayLoop: false,
   shiftHaptics: 'watch', coachBright: 'auto', coachBoost: true, watchHaptic: 'strong', gateProfile: null,
-  accent: 'zYellow', cockpitStage: 'wireframe', replayStage: 'both',
+  accent: 'zYellow', cockpitStage: 'wireframe', stageView: 'shaded', replayStage: 'both',
 };
 
 let current: Settings = DEFAULTS;

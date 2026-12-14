@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View } from 'react-native';
 import Svg, { Path } from 'react-native-svg';
-import { BarMeter, Button, Chips, GCircle, GearBadge, Icon, SectionTitle, ShiftLights, Tile } from '../ui/components';
+import { Button, Chips, GCircle, GearBadge, Icon, IconName, SectionTitle, ShiftLights } from '../ui/components';
 import { BoostGauge, Tach } from '../ui/gauges';
 import { cycleSmodeOverride, ShiftHud, Stealth } from './LiveWidgets';
 import { C, F, RADIUS, themed } from '../ui/theme';
@@ -9,12 +9,12 @@ import { fmt, useUnits } from '../ui/units';
 import { engine } from '../telemetry/engine';
 import { customChannels } from '../telemetry/custom';
 import { fmtAge } from '../telemetry/tripFilter';
-import { DriveMode, setSettings, useSettings } from '../telemetry/settings';
+import { DriveMode, setSettings, settings, useSettings } from '../telemetry/settings';
 import { REDLINE } from '../telemetry/simModel';
 import { useEngineSel } from './useEngine';
 import { isHeatSoak, KIND_LABEL, liveAlerts } from '../telemetry/alerts';
 import { raceShiftTarget } from '../telemetry/shiftCoach';
-import { ChannelSheet, confColor, SourceBadge } from './ChannelSheet';
+import { ChannelSheet } from './ChannelSheet';
 import { dragPreflight, factoryLaunchControl } from '../telemetry/dragPreflight';
 import type { RunResult } from '../telemetry/runs';
 import { listMods, ModEntry } from '../db/trips';
@@ -23,15 +23,29 @@ const MODES: { key: DriveMode; label: string }[] = [
   { key: 'daily', label: 'DAILY' }, { key: 'backroad', label: 'BACKROAD' }, { key: 'circuit', label: 'CIRCUIT' }, { key: 'drag', label: 'DRAG' },
 ];
 
+/** Short connection label shared by portrait Live and the landscape cockpit. */
+export function connLabel(st: { status: string; source: string; reconnecting: boolean }, kind: typeof engine.connectKind): { text: string; tone: 'good' | 'warn' | 'off' | 'bad' | 'sim' } {
+  if (st.reconnecting) return { text: 'RECONNECTING', tone: 'warn' };
+  if (st.status === 'connecting') return { text: 'CONNECTING', tone: 'warn' };
+  if (st.status === 'error') return { text: 'NOT CONNECTED', tone: 'bad' };
+  if (st.status !== 'live') return { text: 'OFFLINE', tone: 'off' };
+  if (kind === 'sim') return { text: 'DEMO · SIMULATED', tone: 'sim' };
+  if (kind === 'phone') return { text: 'PHONE SENSORS', tone: 'warn' };
+  const name = (st.source || 'OBD').replace(/\s*\(.*\)$/, '').replace(/^OBDLink\s*/i, '').trim() || 'OBD';
+  return { text: name.slice(0, 10).toUpperCase(), tone: 'good' };
+}
+
 export function StatusPill() {
-  const st = useEngineSel((e) => ({ status: e.status, source: e.source, reconnecting: e.reconnecting }));
+  const st = useEngineSel((e) => ({ status: e.status, source: e.source, reconnecting: e.reconnecting, hr: e.hr }));
   const d = useS();
-  const color = st.reconnecting ? C.accent : st.status === 'live' ? C.good : st.status === 'error' ? C.hot : st.status === 'connecting' ? C.accent : C.faint;
-  const label = st.reconnecting ? 'RECONNECTING' : st.status === 'live' ? `LIVE · ${st.source || 'OBD'}` : st.status === 'connecting' ? 'CONNECTING' : st.status === 'error' ? 'ERROR' : 'OFFLINE';
+  const l = connLabel(st, engine.connectKind);
+  const color = l.tone === 'good' ? C.good : l.tone === 'warn' ? C.accent : l.tone === 'bad' ? C.hot : l.tone === 'sim' ? C.violet : C.faint;
+  const label = l.tone === 'sim' ? 'DEMO' : l.text;
   return (
-    <View style={[d.pill, { borderColor: color }]}>
+    <View style={[d.pill, { borderColor: l.tone === 'off' ? C.line : color + '88' }]} accessibilityLabel={`Connection: ${l.text}${st.hr != null ? ', watch linked' : ''}`}>
       <View style={[d.dot, { backgroundColor: color }]} />
-      <Text style={[d.pillText, { color }]} numberOfLines={1}>{label}</Text>
+      <Text style={[d.pillText, { color: l.tone === 'off' ? C.dim : color }]} numberOfLines={1}>{label}</Text>
+      {st.hr != null && <Text style={[d.pillText, { color: C.accent2 }]}>· ⌚</Text>}
     </View>
   );
 }
@@ -45,9 +59,9 @@ function RecButton() {
   const secs = st.tripStartedAt ? Math.floor((Date.now() - st.tripStartedAt) / 1000) : 0;
   const mmss = `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, '0')}`;
   return (
-    <Pressable onPress={() => (st.recording ? engine.stopTrip(true) : engine.startTrip())} style={[d.rec, st.recording && { borderColor: C.hot, backgroundColor: 'rgba(255,42,60,0.12)', shadowColor: C.hot, shadowOpacity: 0.8, shadowRadius: 10, elevation: 6 }]}>
-      <View style={[d.recDot, st.recording ? { backgroundColor: C.hot, shadowColor: C.hot, shadowOpacity: 1, shadowRadius: 6 } : { backgroundColor: 'transparent', borderWidth: 2, borderColor: C.dim }]} />
-      <Text style={[d.recText, st.recording && { color: C.hot }]}>{st.recording ? `REC ${mmss}` : 'REC'}</Text>
+    <Pressable onPress={() => (st.recording ? engine.stopTrip(true) : engine.startTrip())} hitSlop={8} style={d.rec} accessibilityLabel={st.recording ? `Recording ${mmss}, tap to stop` : 'Not recording, tap to record'}>
+      <View style={[d.recDot, st.recording ? { backgroundColor: C.hot } : { backgroundColor: 'transparent', borderWidth: 1.5, borderColor: C.dim }]} />
+      <Text style={[d.recText, st.recording && { color: C.text }]}>{st.recording ? mmss : 'REC'}</Text>
     </Pressable>
   );
 }
@@ -55,7 +69,7 @@ function RecButton() {
 /** Live tach: the only part of Live that redraws at the full engine rate (~30 fps). Everything else
  *  on the screen (labels, tiles, alerts) is throttled to 5 Hz in Dashboard. */
 function LiveTach({ size, children }: { size: number; children: React.ReactNode }) {
-  const t = useEngineSel((e) => ({ rpm: e.sample?.rpm ?? 0, peak: e.peaks.rpm, rm: e.shiftHud.revMatch }));
+  const t = useEngineSel((e) => ({ rpm: e.sample && engine.connectKind !== 'phone' ? e.sample.rpm : null, peak: e.peaks.rpm, rm: e.shiftHud.revMatch }));
   return <Tach size={size} rpm={t.rpm} peak={t.peak} redline={REDLINE} band={t.rm ? { lo: t.rm.lo, hi: t.rm.hi, ok: t.rm.inWindow } : null}>{children}</Tach>;
 }
 function LiveShiftLights() {
@@ -64,25 +78,92 @@ function LiveShiftLights() {
   return <ShiftLights rpm={t.rpm} shift={set.shiftTarget === 'limiter' ? REDLINE - 300 : raceShiftTarget(t.gear ?? 3, set)} />;
 }
 
+/** "Connect to your Z": reconnect the last adapter straight away, or pick one in Garage the first time. */
+export function connectToZ(goGarage: () => void) {
+  const last = settings().lastAdapter;
+  if (last) engine.connect(last).catch(() => undefined); else goGarage();
+}
+
+/** One compact panel while no adapter is connected: primary Connect, secondary phone sensors. */
+function ConnectPanel({ width, goGarage }: { width: number; goGarage: () => void }) {
+  const st = useEngineSel((e) => ({ status: e.status, message: e.message }), 300);
+  const set = useSettings();
+  const d = useS();
+  const busy = st.status === 'connecting';
+  const title = busy ? 'Connecting to your Z…' : st.status === 'error' ? 'Couldn’t reach the adapter' : 'Adapter disconnected';
+  const sub = busy || st.status === 'error' ? st.message : set.lastAdapter ? 'Reconnects to the adapter you used last.' : 'Plug in the OBD-II adapter and turn the ignition on.';
+  return (
+    <View style={[d.conn, { width }]}>
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+        <View style={d.connIcon}><Icon name="plug" size={18} color={C.dim} /></View>
+        <View style={{ flex: 1 }}>
+          <Text style={d.connTitle}>{title}</Text>
+          {!!sub && <Text style={d.connSub} numberOfLines={2}>{sub}</Text>}
+        </View>
+      </View>
+      {!busy && (
+        <View style={{ flexDirection: 'row', gap: 8, marginTop: 12 }}>
+          <Pressable onPress={() => connectToZ(goGarage)} style={({ pressed }) => [d.connBtn, { opacity: pressed ? 0.75 : 1 }]} accessibilityRole="button">
+            <Text style={d.connBtnT}>CONNECT TO YOUR Z</Text>
+          </Pressable>
+          <Pressable onPress={() => engine.connect('phone')} style={({ pressed }) => [d.connBtn2, { opacity: pressed ? 0.75 : 1 }]} accessibilityRole="button">
+            <Text style={d.connBtn2T}>Use phone sensors</Text>
+          </Pressable>
+        </View>
+      )}
+    </View>
+  );
+}
+
+type Vital = { key: string; icon: IconName; label: string; value: string | null; unit?: string; color?: string; sub?: string; subColor?: string; sheet?: string };
+
+/** Six vitals in one 3 × 2 panel with hairline dividers. Unavailable readings show an em dash. */
+function Vitals({ items, width, onOpen }: { items: Vital[]; width: number; onOpen: (k: string) => void }) {
+  const d = useS();
+  const rows = [items.slice(0, 3), items.slice(3, 6)];
+  return (
+    <View style={[d.vitals, { width }]}>
+      {rows.map((r, ri) => (
+        <View key={ri} style={[{ flexDirection: 'row' }, ri > 0 && { borderTopWidth: 1, borderTopColor: C.line }]}>
+          {r.map((it, ci) => (
+            <Pressable key={it.key} onPress={() => it.sheet && onOpen(it.sheet)} style={[d.vCell, ci > 0 && { borderLeftWidth: 1, borderLeftColor: C.line }]} accessibilityLabel={`${it.label} ${it.value ?? 'unavailable'} ${it.unit ?? ''}`}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
+                <Icon name={it.icon} size={12} color={C.accent} />
+                <Text style={d.vLabel} numberOfLines={1}>{it.label}</Text>
+              </View>
+              <Text style={[d.vValue, it.value == null && { color: C.faint }, it.color && it.value != null ? { color: it.color } : null]} numberOfLines={1} adjustsFontSizeToFit>
+                {it.value ?? '—'}{it.value != null && it.unit ? <Text style={d.vUnit}> {it.unit}</Text> : null}
+              </Text>
+              {it.sub ? <Text style={[d.vSub, it.subColor ? { color: it.subColor } : null]} numberOfLines={1}>{it.sub}</Text> : null}
+            </Pressable>
+          ))}
+        </View>
+      ))}
+    </View>
+  );
+}
+
 export function Dashboard({ goGarage, openCockpit }: { goGarage: () => void; openCockpit?: () => void }) {
   const st = useEngineSel((e) => e, 200); // numbers and tiles at ~5 Hz; tach + shift lights subscribe on their own
   const u = useUnits();
   const set = useSettings();
   const d = useS();
   const { width } = useWindowDimensions();
-  const s = st.sample;
+  const live = st.status === 'live';
+  const s = live ? st.sample : null;
   const v = s?.v ?? {};
   const pk = st.peaks;
   const W = Math.min(width, 520);
+  const IW = W - 28;
   const [sheet, setSheet] = useState<string | null>(null);
   const [alertIdx, setAlertIdx] = useState(0);
   const [peek, setPeek] = useState(false);
-  const noRpm = engine.connectKind === 'phone';
-  const speed = s ? fmt.speed(s.speed, u) : 0;
-  const boost = s ? fmt.boost(s.boost, u) : 0;
+  const phoneOnly = engine.connectKind === 'phone';
+  const noRpm = phoneOnly || !s;
+  const hasMap = !!s && !phoneOnly && v.map != null;
+  const boost = hasMap ? fmt.boost(s!.boost, u) : null;
   const trail = st.history.slice(-30).map((h) => ({ gLat: h.gLat, gLon: h.gLon }));
-  const t = (key: string, conv: (x: number) => number, dp = 0) => (v[key] != null ? conv(v[key]).toFixed(dp) : '--');
-  const pkT = (key: string, conv: (x: number) => number) => (pk[key] != null ? `PEAK ${conv(pk[key]).toFixed(0)}` : undefined);
+  const t = (key: string, conv: (x: number) => number, dp = 0) => (s && v[key] != null ? conv(v[key]).toFixed(dp) : null);
 
   // Thermal guardrails and other alerts (rules in telemetry/alerts.ts, shared with the tests)
   const oil = v.oil, cool = v.coolant;
@@ -96,27 +177,46 @@ export function Dashboard({ goGarage, openCockpit }: { goGarage: () => void; ope
   const ranked = alerts; // already sorted most serious first
   const top = ranked.length ? ranked[alertIdx % ranked.length] : null;
   const mode = (m: DriveMode) => { setSettings({ driveMode: m }); engine.setSimDrag(m === 'drag'); };
+  const half = (IW - 10) / 2;
+
+  const vital = (k: string): Vital => {
+    switch (k) {
+      case 'oil': return { key: k, icon: 'oil', label: 'OIL', sheet: 'oil', value: t('oil', (x) => fmt.temp(x, u)), unit: fmt.tempUnit(u), color: oilState === 'hot' ? C.hot : oilState === 'cold' ? C.cold : undefined, sub: oilState === 'cold' ? 'WARMING UP' : undefined, subColor: C.accent };
+      case 'coolant': return { key: k, icon: 'coolant', label: 'COOLANT', sheet: 'coolant', value: t('coolant', (x) => fmt.temp(x, u)), unit: fmt.tempUnit(u), color: (cool ?? 0) > set.coolantHotC ? C.hot : undefined };
+      case 'cat': return { key: k, icon: 'air', label: 'INTAKE', sheet: 'iat', value: t('iat', (x) => fmt.temp(x, u)), unit: fmt.tempUnit(u), color: catHot ? C.hot : undefined, sub: catHot ? 'HEAT SOAK' : undefined, subColor: C.hot };
+      case 'timing': return { key: k, icon: 'spark', label: 'TIMING', sheet: 'timing', value: t('timing', (x) => x, 1), unit: '°' };
+      case 'battery': return { key: k, icon: 'battery', label: 'BATTERY', sheet: 'voltage', value: t('voltage', (x) => x, 1), unit: 'V', color: v.voltage != null && v.voltage < 12 ? C.hot : undefined };
+      case 'push': return { key: k, icon: 'trophy', label: 'PUSH', sheet: 'intensity', value: s ? Math.round(s.intensity * 100).toString() : null, unit: '%' };
+      default: {
+        // a channel promoted from the Data tab: value, or the last good value and its age when it goes quiet
+        const ch = customChannels().find((c) => c.key === k);
+        const lg = live ? engine.lastGood(k) : null;
+        const stale = lg != null && lg.ageMs > 3000;
+        return { key: k, icon: 'boost', label: (ch?.name ?? k).toUpperCase(), value: lg ? lg.v.toFixed(Math.abs(lg.v) < 100 ? 1 : 0) : null, unit: ch?.unit, color: stale ? C.dim : undefined,
+          sub: !ch ? 'NO CODE YET' : stale ? `LAST GOOD ${fmtAge(lg!.ageMs).toUpperCase()}` : undefined };
+      }
+    }
+  };
 
   return (
-    <ScrollView style={{ flex: 1, backgroundColor: C.bg }} contentContainerStyle={{ padding: 14, paddingBottom: 40, alignItems: 'center' }}>
-      <View style={{ width: W - 28 }}>
-        <LiveShiftLights />
+    <ScrollView style={{ flex: 1, backgroundColor: C.bg }} contentContainerStyle={{ padding: 14, paddingTop: 8, paddingBottom: 32, alignItems: 'center' }}>
+      <View style={{ width: IW }}>
+        {live && <LiveShiftLights />}
         <View style={[d.header]}>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-            <Svg width={14} height={18} viewBox="0 0 16 20"><Path d="M10 1L2 11h5l-2 8 9-11H9z" fill={C.accent} /></Svg>
+            <Svg width={13} height={17} viewBox="0 0 16 20"><Path d="M10 1L2 11h5l-2 8 9-11H9z" fill={C.accent} /></Svg>
             <Text style={d.brand}>ZLink</Text>
           </View>
           <View style={{ flexDirection: 'row', gap: 8, alignItems: 'center', flexShrink: 1 }}>
             <RecButton />
             {openCockpit && (
-              <Pressable onPress={openCockpit} hitSlop={8} style={d.stealthBtn} accessibilityLabel="Landscape cockpit">
-                <Svg width={16} height={14} viewBox="0 0 24 20"><Path d="M2 4h20v12H2zM6 8h4M14 8h4M6 12h12" stroke={C.accent} strokeWidth={2} fill="none" strokeLinejoin="round" /></Svg>
+              <Pressable onPress={openCockpit} hitSlop={8} style={d.iconBtn} accessibilityLabel="Landscape cockpit">
+                <Svg width={16} height={14} viewBox="0 0 24 20"><Path d="M2 4h20v12H2zM6 8h4M14 8h4M6 12h12" stroke={C.dim} strokeWidth={2} fill="none" strokeLinejoin="round" /></Svg>
               </Pressable>
             )}
-            <Pressable onPress={() => setSettings({ stealth: true })} hitSlop={8} style={d.stealthBtn}>
+            <Pressable onPress={() => setSettings({ stealth: true })} hitSlop={8} style={d.iconBtn} accessibilityLabel="Stealth mode">
               <Svg width={14} height={14} viewBox="0 0 24 24"><Path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z" stroke={C.dim} strokeWidth={2} fill="none" strokeLinejoin="round" /></Svg>
             </Pressable>
-            <SourceBadge />
             <StatusPill />
           </View>
         </View>
@@ -124,26 +224,26 @@ export function Dashboard({ goGarage, openCockpit }: { goGarage: () => void; ope
       </View>
 
       <ChannelSheet channel={sheet} onClose={() => setSheet(null)} />
-      <Pressable onPress={() => setSheet(noRpm ? 'speed' : 'rpm')} onLongPress={() => engine.resetPeaks()} style={{ marginTop: 6 }}>
-        <LiveTach size={W - 28}>
-          <Text style={d.speed}>{Math.round(speed)}</Text>
+      <Pressable onPress={() => setSheet(phoneOnly ? 'speed' : 'rpm')} onLongPress={() => engine.resetPeaks()} style={{ marginTop: 4 }} accessibilityLabel="Tachometer, tap for details">
+        <LiveTach size={Math.round(IW * 0.9)}>
+          <Text style={[d.speed, !s && d.dash]}>{s ? Math.round(fmt.speed(s.speed, u)) : '—'}</Text>
           <Text style={d.speedUnit}>{fmt.speedUnit(u).toUpperCase()}</Text>
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, marginTop: 10 }}>
-            <Pressable onPress={() => setSheet('gear')} onLongPress={cycleSmodeOverride} delayLongPress={450}><GearBadge gear={s?.gear} size={50} unknown={noRpm} /></Pressable>
-            <View>
-              <Text style={[d.rpm, (s?.rpm ?? 0) > REDLINE - 300 && { color: C.hot }]}>{Math.round(s?.rpm ?? 0).toLocaleString()}</Text>
+          <View style={d.gearRpm}>
+            <Pressable onPress={() => setSheet('gear')} onLongPress={cycleSmodeOverride} delayLongPress={450}><GearBadge gear={s?.gear} size={44} unknown={noRpm} /></Pressable>
+            <View style={{ minWidth: 86 }}>
+              <Text style={[d.rpm, noRpm && { color: C.faint }, !noRpm && (s?.rpm ?? 0) > REDLINE - 300 && { color: C.hot }]}>{noRpm ? '—' : Math.round(s!.rpm).toLocaleString()}</Text>
               <Text style={d.rpmL}>RPM</Text>
             </View>
           </View>
         </LiveTach>
       </Pressable>
-      {st.status === 'live' && <ShiftHud width={W - 28} />}
+      {live && <ShiftHud width={IW} quiet />}
       {top && (
-        <Pressable onPress={() => setAlertIdx((i) => i + 1)} style={[d.alert, { width: W - 28, borderColor: top.color, backgroundColor: top.color + '1F', shadowColor: top.color }]}>
-          <Svg width={18} height={18} viewBox="0 0 24 24"><Path d="M12 3L2 21h20zM12 10v5M12 18h.01" stroke={top.color} strokeWidth={2.2} fill="none" strokeLinecap="round" strokeLinejoin="round" /></Svg>
+        <Pressable onPress={() => setAlertIdx((i) => i + 1)} style={[d.alert, { width: IW, borderColor: top.color + 'AA', backgroundColor: top.color + '14' }]}>
+          <Svg width={16} height={16} viewBox="0 0 24 24"><Path d="M12 3L2 21h20zM12 10v5M12 18h.01" stroke={top.color} strokeWidth={2.2} fill="none" strokeLinecap="round" strokeLinejoin="round" /></Svg>
           <View style={{ flex: 1 }}>
             <Text style={[d.kindTag, { color: top.color }]}>{KIND_LABEL[top.kind]}</Text>
-            <Text style={{ color: top.color, fontFamily: F.label, fontSize: 13 }}>{top.text}</Text>
+            <Text style={{ color: C.text, fontFamily: F.label, fontSize: 12.5 }}>{top.text}</Text>
           </View>
           {ranked.length > 1 && (
             <Pressable onPress={() => setPeek((p) => !p)} hitSlop={10} style={[d.peekBtn, { borderColor: top.color }]}>
@@ -153,7 +253,7 @@ export function Dashboard({ goGarage, openCockpit }: { goGarage: () => void; ope
         </Pressable>
       )}
       {top && peek && ranked.length > 1 && (
-        <View style={[d.drawer, { width: W - 28 }]}>
+        <View style={[d.drawer, { width: IW }]}>
           {ranked.filter((a) => a !== top).map((a, i) => (
             <View key={i} style={d.drawerRow}>
               <View style={[d.drawerDot, { backgroundColor: a.color }]} />
@@ -166,55 +266,26 @@ export function Dashboard({ goGarage, openCockpit }: { goGarage: () => void; ope
         </View>
       )}
 
-      {st.status !== 'live' && (
-        <View style={[d.cta, { width: W - 28 }]}>
-          <Text style={d.ctaTitle}>{st.status === 'connecting' || st.status === 'error' ? st.message : 'Not connected'}</Text>
-          {st.status !== 'connecting' && <Button title="CONNECT TO YOUR Z" onPress={goGarage} style={{ marginTop: 12, alignSelf: 'stretch' }} />}
-          {st.status !== 'connecting' && <Button title="PHONE ONLY (NO ADAPTER)" kind="ghost" onPress={() => engine.connect('phone')} style={{ marginTop: 8, alignSelf: 'stretch' }} />}
-        </View>
-      )}
+      {!live && <ConnectPanel width={IW} goGarage={goGarage} />}
 
-
-      {st.phone && <PhonePanel width={W - 28} />}
-      {set.driveMode === 'drag' ? <DragPanel width={W - 28} /> : (
+      {st.phone && live && <PhonePanel width={IW} />}
+      {set.driveMode === 'drag' && live ? <DragPanel width={IW} /> : (
         <>
-          <View style={[d.row, { width: W - 28 }]}>
-            <Pressable style={d.card} onPress={() => setSheet('boost')}>
-              <Text style={d.cardLabel}>TURBO BOOST</Text>
-              <BoostGauge size={(W - 28 - 12) / 2 - 24} value={boost} min={u === 'imperial' ? -15 : -1} max={u === 'imperial' ? 20 : 1.4} unit={fmt.boostUnit(u)} digits={u === 'imperial' ? 1 : 2} peak={pk.boost != null ? fmt.boost(pk.boost, u) : undefined} />
+          <View style={[d.row, { width: IW }]}>
+            <Pressable style={[d.card, { width: half }]} onPress={() => setSheet('boost')} accessibilityLabel="Boost, tap for details">
+              <Text style={d.cardLabel}>BOOST</Text>
+              <BoostGauge size={half - 26} value={boost} min={u === 'imperial' ? -15 : -1} max={u === 'imperial' ? 20 : 1.4} unit={fmt.boostUnit(u)} digits={u === 'imperial' ? 1 : 2} peak={hasMap && pk.boost != null ? fmt.boost(pk.boost, u) : undefined} />
             </Pressable>
-            <Pressable style={d.card} onPress={() => setSheet('gLat')}>
+            <Pressable style={[d.card, { width: half }]} onPress={() => setSheet('gLat')} accessibilityLabel="G-force, tap for details">
               <Text style={d.cardLabel}>G-FORCE</Text>
-              <GCircle size={(W - 28 - 12) / 2 - 24} gLat={s?.gLat ?? 0} gLon={s?.gLon ?? 0} trail={trail} peak={pk.gTot} />
-              <Text style={d.gText}>{(s?.gTot ?? 0).toFixed(2)}<Text style={d.gUnit}> g</Text></Text>
+              <GCircle size={half - 58} gLat={s?.gLat ?? 0} gLon={s?.gLon ?? 0} trail={trail} peak={s ? pk.gTot : undefined} none={!s} />
+              <Text style={[d.gText, !s && { color: C.faint }]}>{s ? s.gTot.toFixed(2) : '—'}<Text style={d.gUnit}>{s ? ' g' : ''}</Text></Text>
             </Pressable>
           </View>
-
-          <View style={[d.grid, { width: W - 28 }]}>
-            {set.liveTiles.map((k) => {
-              switch (k) {
-                case 'oil': return <Tile key={k} style={d.cell} icon="temp" label="Oil temp" onPress={() => setSheet('oil')} confColor={st.status === 'live' ? confColor('oil') : undefined} value={t('oil', (x) => fmt.temp(x, u))} unit={fmt.tempUnit(u)} warn={oilState === 'hot'}
-                  color={oilState === 'cold' ? '#4FC3F7' : undefined} sub={oilState === 'cold' ? 'WARMING UP' : pkT('oil', (x) => fmt.temp(x, u))} subColor={oilState === 'cold' ? C.accent : undefined} />;
-                case 'coolant': return <Tile key={k} style={d.cell} icon="temp" label="Coolant" onPress={() => setSheet('coolant')} confColor={st.status === 'live' ? confColor('coolant') : undefined} value={t('coolant', (x) => fmt.temp(x, u))} unit={fmt.tempUnit(u)} warn={(cool ?? 0) > set.coolantHotC} sub={pkT('coolant', (x) => fmt.temp(x, u))} />;
-                case 'cat': return <Tile key={k} style={d.cell} icon="boost" label="Charge air" onPress={() => setSheet('iat')} confColor={st.status === 'live' ? confColor('iat') : undefined} value={t('iat', (x) => fmt.temp(x, u))} unit={fmt.tempUnit(u)} warn={catHot} sub={catHot ? 'HEAT SOAK' : pkT('iat', (x) => fmt.temp(x, u))} />;
-                case 'timing': return <Tile key={k} style={d.cell} icon="speed" label="Ign. timing" onPress={() => setSheet('timing')} confColor={st.status === 'live' ? confColor('timing') : undefined} value={t('timing', (x) => x, 1)} unit="°" />;
-                case 'battery': return <Tile key={k} style={d.cell} icon="rpm" label="Battery" onPress={() => setSheet('voltage')} confColor={st.status === 'live' ? confColor('voltage') : undefined} value={t('voltage', (x) => x, 1)} unit="V" warn={v.voltage != null && v.voltage < 12} />;
-                case 'push': return <Tile key={k} style={d.cell} icon="g" label="Push score" onPress={() => setSheet('intensity')} confColor={st.status === 'live' ? confColor('intensity') : undefined} value={s ? Math.round(s.intensity * 100).toString() : '--'} unit="%" color={C.accent} />;
-                default: {
-                  // a channel promoted from the Data tab: value, or the last good value and its age when it goes quiet
-                  const ch = customChannels().find((c) => c.key === k);
-                  const lg = engine.lastGood(k);
-                  const stale = lg != null && lg.ageMs > 3000;
-                  return <Tile key={k} style={d.cell} icon="boost" label={ch?.name ?? k} value={lg ? lg.v.toFixed(Math.abs(lg.v) < 100 ? 1 : 0) : '--'} unit={ch?.unit} color={stale ? C.dim : undefined}
-                    sub={!ch ? 'NO CODE YET' : stale ? `LAST GOOD ${fmtAge(lg!.ageMs).toUpperCase()}` : set.verifiedSensors.includes(k) ? 'VERIFIED' : 'UNVERIFIED'} />;
-                }
-              }
-            })}
-          </View>
+          <Vitals width={IW} items={set.liveTiles.slice(0, 6).map(vital)} onOpen={setSheet} />
         </>
       )}
-      {set.driveMode !== 'drag' && <Text style={d.note}>Tap any gauge or tile to see where its number comes from. Long-press the tach to reset peaks. Engine health and tires are on the Data tab.</Text>}
-      {st.status === 'live' && st.imuLearned < 0.5 && <Text style={d.note}>G-sensor is learning which way the phone faces. Drive normally for a minute.</Text>}
+      {live && st.imuLearned < 0.5 && <Text style={d.note}>G-sensor is learning which way the phone faces. Drive normally for a minute.</Text>}
     </ScrollView>
   );
 }
@@ -317,43 +388,50 @@ function DragPanel({ width }: { width: number }) {
 }
 
 const useS = themed(() => StyleSheet.create({
-  header: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginVertical: 10 },
-  brand: { color: C.accent, fontSize: 24, fontFamily: F.headItalic, letterSpacing: 0.5, textShadowColor: 'rgba(245,184,0,0.5)', textShadowRadius: 10 },
-  pill: { flexDirection: 'row', alignItems: 'center', borderWidth: 1, borderRadius: 999, paddingHorizontal: 10, paddingVertical: 5, gap: 6, flexShrink: 1, backgroundColor: C.panel },
+  header: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginTop: 6, marginBottom: 8 },
+  brand: { color: C.accent, fontSize: 22, fontFamily: F.headItalic, letterSpacing: 0.5 },
+  pill: { flexDirection: 'row', alignItems: 'center', borderWidth: 1, borderRadius: 999, paddingHorizontal: 10, height: 28, gap: 6, flexShrink: 1, backgroundColor: C.panel },
   dot: { width: 7, height: 7, borderRadius: 4 },
-  pillText: { fontSize: 10, fontFamily: F.label, letterSpacing: 1.2, flexShrink: 1 },
-  rec: { flexDirection: 'row', alignItems: 'center', gap: 6, borderWidth: 1, borderColor: C.line, borderRadius: 999, paddingHorizontal: 10, paddingVertical: 5 },
-  stealthBtn: { width: 28, height: 28, borderRadius: 14, borderWidth: 1, borderColor: C.line, alignItems: 'center', justifyContent: 'center' },
-  recDot: { width: 10, height: 10, borderRadius: 5 },
-  recText: { color: C.dim, fontFamily: F.mono, fontSize: 11, letterSpacing: 1, fontVariant: ['tabular-nums'] },
-  speed: { color: C.text, fontSize: 96, fontFamily: F.head, fontVariant: ['tabular-nums'], lineHeight: 104, letterSpacing: -2, textShadowColor: 'rgba(255,255,255,0.25)', textShadowRadius: 18 },
-  speedUnit: { color: C.dim, fontSize: 11, fontFamily: F.head, letterSpacing: 4, marginTop: -6 },
-  rpm: { color: C.accent, fontSize: 24, fontFamily: F.mono, fontVariant: ['tabular-nums'], textShadowColor: 'rgba(245,184,0,0.5)', textShadowRadius: 8 },
-  rpmL: { color: C.dim, fontSize: 11, fontFamily: F.label, letterSpacing: 1.2 },
+  pillText: { fontSize: 10.5, fontFamily: F.head, letterSpacing: 1.1, flexShrink: 1 },
+  rec: { flexDirection: 'row', alignItems: 'center', gap: 5, height: 28, paddingHorizontal: 9, borderRadius: 999, borderWidth: 1, borderColor: C.line, backgroundColor: C.panel },
+  iconBtn: { width: 30, height: 30, borderRadius: 15, borderWidth: 1, borderColor: C.line, backgroundColor: C.panel, alignItems: 'center', justifyContent: 'center' },
+  recDot: { width: 8, height: 8, borderRadius: 4 },
+  recText: { color: C.dim, fontFamily: F.mono, fontSize: 11, letterSpacing: 0.5, fontVariant: ['tabular-nums'] },
+  speed: { color: C.text, fontSize: 88, fontFamily: F.head, fontVariant: ['tabular-nums'], lineHeight: 94, letterSpacing: -1 },
+  dash: { color: C.faint, fontFamily: F.mono, fontSize: 56, lineHeight: 94 },
+  speedUnit: { color: C.dim, fontSize: 11, fontFamily: F.head, letterSpacing: 4, marginTop: -4 },
+  gearRpm: { flexDirection: 'row', alignItems: 'center', gap: 12, marginTop: 12 },
+  rpm: { color: C.text, fontSize: 24, fontFamily: F.mono, fontVariant: ['tabular-nums'], lineHeight: 28 },
+  rpmL: { color: C.dim, fontSize: 10, fontFamily: F.label, letterSpacing: 1.4 },
   gUnit: { color: C.dim, fontSize: 12, fontFamily: F.monoMed },
-  bars: { backgroundColor: C.panel, borderRadius: RADIUS, borderWidth: 1, borderColor: C.line, borderTopColor: 'rgba(255,255,255,0.14)', paddingHorizontal: 14, paddingVertical: 10, marginTop: 12 },
-  throttleBar: { width: 120, height: 4, backgroundColor: C.panel2, borderRadius: 2, marginTop: 8, overflow: 'hidden' },
-  throttleFill: { height: 4, backgroundColor: C.good },
-  cta: { backgroundColor: C.panel, borderRadius: RADIUS, borderWidth: 1, borderColor: C.line, borderTopColor: 'rgba(255,255,255,0.14)', padding: 16, marginTop: -10, marginBottom: 6 },
-  ctaTitle: { color: C.text, fontSize: 14, fontFamily: F.label, textAlign: 'center' },
-  alert: { flexDirection: 'row', alignItems: 'center', gap: 10, borderWidth: 1.5, borderRadius: 12, padding: 12, marginTop: 12, shadowOpacity: 0.5, shadowRadius: 12, elevation: 4 },
-  kindTag: { fontFamily: F.label, fontSize: 9, letterSpacing: 1, opacity: 0.85, marginBottom: 1 },
+  conn: { backgroundColor: C.panel, borderRadius: RADIUS, borderWidth: 1, borderColor: C.line, padding: 14, marginTop: 2, marginBottom: 10 },
+  connIcon: { width: 36, height: 36, borderRadius: 10, borderWidth: 1, borderColor: C.line, alignItems: 'center', justifyContent: 'center' },
+  connTitle: { color: C.text, fontFamily: F.label, fontSize: 14 },
+  connSub: { color: C.dim, fontFamily: F.label, fontSize: 11.5, marginTop: 1 },
+  connBtn: { flex: 1.35, minHeight: 46, borderRadius: 10, backgroundColor: C.accent, alignItems: 'center', justifyContent: 'center' },
+  connBtnT: { color: '#0A0B0C', fontFamily: F.head, fontSize: 13, letterSpacing: 1 },
+  connBtn2: { flex: 1, minHeight: 46, borderRadius: 10, borderWidth: 1, borderColor: C.line, alignItems: 'center', justifyContent: 'center' },
+  connBtn2T: { color: C.text, fontFamily: F.label, fontSize: 13 },
+  alert: { flexDirection: 'row', alignItems: 'center', gap: 10, borderWidth: 1, borderRadius: 12, padding: 10, marginBottom: 10 },
+  kindTag: { fontFamily: F.label, fontSize: 9, letterSpacing: 1, opacity: 0.9, marginBottom: 1 },
   preflight: { backgroundColor: C.panel, borderWidth: 1, borderRadius: 12, padding: 10, marginTop: 10 },
   timerName: { color: C.faint, fontFamily: F.label, fontSize: 9, letterSpacing: 1.4, marginBottom: 2 },
   input: { flex: 1, color: C.text, fontFamily: F.mono, fontSize: 13, borderWidth: 1, borderColor: C.line, borderRadius: 10, paddingHorizontal: 10, paddingVertical: 6 },
   peekBtn: { borderWidth: 1, borderRadius: 8, paddingHorizontal: 7, paddingVertical: 3 },
-  drawer: { backgroundColor: C.panel, borderWidth: 1, borderColor: C.line, borderRadius: 12, padding: 10, marginTop: 6, gap: 8 },
+  drawer: { backgroundColor: C.panel, borderWidth: 1, borderColor: C.line, borderRadius: 12, padding: 10, marginTop: -4, marginBottom: 10, gap: 8 },
   drawerRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 8 },
   drawerDot: { width: 8, height: 8, borderRadius: 4, marginTop: 4 },
-  row: { flexDirection: 'row', gap: 12, marginTop: 4 },
-  card: { flex: 1, backgroundColor: C.panel, borderRadius: RADIUS, borderWidth: 1, borderColor: C.line, borderTopColor: 'rgba(255,255,255,0.14)', padding: 12, alignItems: 'center' },
-  cardLabel: { color: C.dim, fontSize: 9, fontFamily: F.head, letterSpacing: 2, alignSelf: 'flex-start', marginBottom: 4 },
-  mid: { color: C.accent2, fontSize: 26, fontFamily: F.mono, fontVariant: ['tabular-nums'], textShadowColor: C.accent2, textShadowRadius: 10 },
-  midUnit: { color: C.dim, fontSize: 10, fontFamily: F.label },
-  gText: { color: C.text, fontFamily: F.mono, fontSize: 20, marginTop: 4, fontVariant: ['tabular-nums'] },
+  row: { flexDirection: 'row', gap: 10 },
+  card: { backgroundColor: C.panel, borderRadius: RADIUS, borderWidth: 1, borderColor: C.line, paddingHorizontal: 10, paddingTop: 10, paddingBottom: 8, alignItems: 'center', justifyContent: 'space-between' },
+  cardLabel: { color: C.dim, fontSize: 9.5, fontFamily: F.head, letterSpacing: 1.8, alignSelf: 'flex-start', marginBottom: 2 },
+  gText: { color: C.text, fontFamily: F.mono, fontSize: 18, marginTop: 2, fontVariant: ['tabular-nums'] },
   gSub: { color: C.dim, fontSize: 10, fontFamily: F.monoMed, marginTop: 2, fontVariant: ['tabular-nums'] },
-  grid: { flexDirection: 'row', flexWrap: 'wrap', gap: 10, marginTop: 12 },
-  cell: { width: '31.5%' },
+  vitals: { backgroundColor: C.panel, borderRadius: RADIUS, borderWidth: 1, borderColor: C.line, marginTop: 10, overflow: 'hidden' },
+  vCell: { flex: 1, paddingHorizontal: 12, paddingVertical: 9, minWidth: 0, minHeight: 60 },
+  vLabel: { color: C.dim, fontSize: 9.5, fontFamily: F.label, letterSpacing: 1.2, flexShrink: 1 },
+  vValue: { color: C.text, fontSize: 19, fontFamily: F.mono, fontVariant: ['tabular-nums'], marginTop: 4 },
+  vUnit: { color: C.dim, fontSize: 11, fontFamily: F.monoMed },
+  vSub: { color: C.dim, fontSize: 8.5, fontFamily: F.label, letterSpacing: 1, marginTop: 1 },
   note: { color: C.faint, fontSize: 11, fontFamily: F.label, marginTop: 12, textAlign: 'center' },
   dragCard: { borderWidth: 1.5, borderRadius: RADIUS + 4, padding: 18, alignItems: 'center', backgroundColor: C.panel, marginTop: 4 },
   dragStatus: { fontFamily: F.head, letterSpacing: 1.8, fontSize: 12 },

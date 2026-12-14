@@ -168,3 +168,30 @@ describe('RZ34 wireframe + accents', () => {
     expect(ACCENTS.map((a) => a.color)).not.toContain(SEM.crit);
   });
 });
+
+import { ART_ORDER, artFit, artStyle, proj, rz34Art } from '../src/cockpit/rz34Art';
+describe('RZ34 shaded stage art', () => {
+  test('every layer builds as path data', () => {
+    const a = rz34Art();
+    for (const k of ART_ORDER) expect(a[k]).toMatch(/^M[-\d.]/);
+  });
+  test('rear ¾ view: rear face is closer (bigger) than the nose, far side sits right and higher', () => {
+    const nose = proj(0, 1) , rear = proj(1, 1);
+    expect(rear[0]).toBeGreaterThan(nose[0]);
+    expect(proj(1, 0)[1] - proj(1, 1)[1]).toBeGreaterThan(proj(0, 0)[1] - proj(0, 1)[1]);
+    expect(proj(1, 0.5, 1)[0]).toBeGreaterThan(proj(1, 0.5, 0)[0]);
+  });
+  test('x-ray highlights are invisible at rest and lit only by events', () => {
+    const rest = artStyle({ drive: false, intake: 0, engine: false }, '#F5C400');
+    expect(rest.xDrive?.strokeOpacity).toBe(0);
+    expect(rest.xIntake?.strokeOpacity).toBe(0);
+    const shift = artStyle({ drive: true, intake: 0, engine: false }, '#F5C400');
+    expect(shift.xDrive?.strokeOpacity).toBeGreaterThan(0.5);
+    expect(shift.xDrive?.stroke).toBe('#F5C400');
+  });
+  test('fits a landscape stage without distortion', () => {
+    const f = artFit(330, 320);
+    expect(f.k).toBeGreaterThan(0);
+    expect(f.k * 604).toBeLessThanOrEqual(330);
+  });
+});

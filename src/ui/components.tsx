@@ -69,14 +69,14 @@ export function ArcGauge(props: {
 }
 
 /** Friction circle: 0.5 / 1.0 / 1.5 g rings, axis labels, comet trail and peak-hold ring. */
-export function GCircle({ size, gLat, gLon, trail, maxG = 1.5, peak }: { size: number; gLat: number; gLon: number; trail: { gLat: number; gLon: number }[]; maxG?: number; peak?: number }) {
+export function GCircle({ size, gLat, gLon, trail, maxG = 1.5, peak, none }: { size: number; gLat: number; gLon: number; trail: { gLat: number; gLon: number }[]; maxG?: number; peak?: number; none?: boolean }) {
   const c = size / 2, r = c - 16;
   const pos = (lat: number, lon: number) => ({ x: c + (Math.max(-maxG, Math.min(maxG, lat)) / maxG) * r, y: c - (Math.max(-maxG, Math.min(maxG, lon)) / maxG) * r });
   const p = pos(gLat, gLon);
   const g = Math.hypot(gLat, gLon);
   const dot = heat(g / 1.1);
   const n = trail.length;
-  const lbl = { fill: C.faint, fontSize: 8, fontFamily: F.label, textAnchor: 'middle' as const };
+  const lbl = { fill: C.dim, fontSize: 8.5, fontFamily: F.label, textAnchor: 'middle' as const };
   return (
     <Svg width={size} height={size}>
       <Defs>
@@ -89,7 +89,7 @@ export function GCircle({ size, gLat, gLon, trail, maxG = 1.5, peak }: { size: n
       {[0.5, 1.0, 1.5].map((k) => (
         <G key={k}>
           <Circle cx={c} cy={c} r={(k / maxG) * r} stroke={k === 1 ? 'rgba(255,255,255,0.16)' : C.line} strokeWidth={1} strokeDasharray={k === 1 ? undefined : '2 4'} fill="none" />
-          <SvgText x={c + 3} y={c - (k / maxG) * r - 2} fill={C.faint} fontSize={7} fontFamily={F.monoMed}>{k.toFixed(1)}</SvgText>
+          {k < maxG && <SvgText x={c + (k / maxG) * r * 0.71 + 2} y={c - (k / maxG) * r * 0.71 - 2} fill={C.faint} fontSize={7} fontFamily={F.monoMed}>{k.toFixed(1)}</SvgText>}
         </G>
       ))}
       {peak != null && peak > 0.05 && <Circle cx={c} cy={c} r={Math.min(1, peak / maxG) * r} stroke={C.hot} strokeOpacity={0.7} strokeDasharray="3 4" strokeWidth={1.5} fill="none" />}
@@ -99,16 +99,15 @@ export function GCircle({ size, gLat, gLon, trail, maxG = 1.5, peak }: { size: n
       <SvgText {...lbl} x={c} y={size - 3}>BRAKE</SvgText>
       <SvgText {...lbl} x={7} y={c + 3}>L</SvgText>
       <SvgText {...lbl} x={size - 7} y={c + 3}>R</SvgText>
-      {trail.map((t, i) => {
+      {!none && trail.map((t, i) => {
         if (i === 0) return null;
         const a = pos(trail[i - 1].gLat, trail[i - 1].gLon), b2 = pos(t.gLat, t.gLon);
         const f = i / n; // comet: thin and faint at the tail, bright at the head
         return <Line key={i} x1={a.x} y1={a.y} x2={b2.x} y2={b2.y} stroke={C.accent2} strokeOpacity={0.08 + f * 0.6} strokeWidth={0.8 + f * 2.2} strokeLinecap="round" />;
       })}
-      <Circle cx={p.x} cy={p.y} r={16} fill={dot} fillOpacity={0.14} />
-      <Circle cx={p.x} cy={p.y} r={11} stroke={dot} strokeOpacity={0.45} strokeWidth={2} fill="none" />
-      <Circle cx={p.x} cy={p.y} r={6.5} fill={dot} />
-      <Circle cx={p.x} cy={p.y} r={2.2} fill="#fff" />
+      {!none && <Circle cx={p.x} cy={p.y} r={9} stroke={dot} strokeOpacity={0.4} strokeWidth={1.5} fill="none" />}
+      {!none && <Circle cx={p.x} cy={p.y} r={5} fill={dot} />}
+      {!none && <Circle cx={p.x} cy={p.y} r={1.8} fill="#fff" />}
     </Svg>
   );
 }
@@ -151,13 +150,13 @@ export function RouteSilhouette({ shape, width, height, color = C.accent }: { sh
   );
 }
 
-/** Glowing 6MT gear badge. */
+/** 6MT gear badge: thin accent edge, no halo. `unknown` (no engine rpm, or no data at all) shows an em dash; N only when rpm and speed say neutral. */
 export function GearBadge({ gear, size = 64, unknown }: { gear: number | null | undefined; size?: number; unknown?: boolean }) {
-  // unknown: no engine rpm (phone-only) — show -- rather than guess a gear from speed
   const g = gearLabel({ gear, known: !unknown });
+  const off = g === '--';
   return (
-    <View style={{ width: size, height: size, borderRadius: 12, borderWidth: 1.5, borderColor: C.accent, backgroundColor: 'rgba(245,184,0,0.10)', alignItems: 'center', justifyContent: 'center', shadowColor: C.accent, shadowOpacity: 0.8, shadowRadius: 12, elevation: 8 }}>
-      <Text style={{ color: C.accent, fontFamily: F.mono, fontSize: size * 0.55, lineHeight: size * 0.7, textShadowColor: C.accent, textShadowRadius: 10 }}>{g}</Text>
+    <View style={{ width: size, height: size, borderRadius: 10, borderWidth: 1, borderColor: off ? C.line : C.accent, backgroundColor: off ? C.panel2 : 'rgba(245,196,0,0.08)', alignItems: 'center', justifyContent: 'center' }}>
+      <Text style={{ color: off ? C.faint : C.accent, fontFamily: F.mono, fontSize: size * 0.52, lineHeight: size * 0.66 }}>{off ? '—' : g}</Text>
       <Text style={{ color: C.dim, fontFamily: F.label, fontSize: 7, letterSpacing: 1.5, marginTop: -2 }}>GEAR</Text>
     </View>
   );
@@ -253,15 +252,16 @@ export function ShiftLights({ rpm, start = 3500, shift = 6500, leds = 18 }: { rp
   );
 }
 
-/** Small selectable chip row. */
+/** Compact selectable chip row: equal widths, yellow for the active option, graphite for the rest. */
 export function Chips<T extends string>({ value, options, onChange }: { value: T; options: { key: T; label: string }[]; onChange: (k: T) => void }) {
   return (
-    <View style={{ flexDirection: 'row', gap: 6, flexWrap: 'wrap' }}>
+    <View style={{ flexDirection: 'row', gap: 6 }}>
       {options.map((o) => {
         const on = o.key === value;
         return (
-          <Pressable key={o.key} onPress={() => onChange(o.key)} style={{ paddingHorizontal: 12, paddingVertical: 7, borderRadius: 999, borderWidth: 1, borderColor: on ? C.accent : C.line, backgroundColor: on ? C.accent : C.panel2, shadowColor: C.accent, shadowOpacity: on ? 0.7 : 0, shadowRadius: 10, elevation: on ? 6 : 0 }}>
-            <Text style={{ color: on ? '#000' : C.dim, fontFamily: F.head, letterSpacing: 1, fontSize: 12 }}>{o.label}</Text>
+          <Pressable key={o.key} onPress={() => onChange(o.key)} accessibilityRole="button" accessibilityState={{ selected: on }}
+            style={{ flex: 1, minHeight: 34, alignItems: 'center', justifyContent: 'center', borderRadius: 8, borderWidth: 1, borderColor: on ? C.accent : C.line, backgroundColor: on ? C.accent : C.panel }}>
+            <Text style={{ color: on ? '#0A0B0C' : C.dim, fontFamily: F.head, letterSpacing: 1, fontSize: 11.5 }} numberOfLines={1}>{o.label}</Text>
           </Pressable>
         );
       })}
@@ -270,7 +270,7 @@ export function Chips<T extends string>({ value, options, onChange }: { value: T
 }
 
 /** Small stroke icons for tiles and buttons. */
-export type IconName = 'dist' | 'speed' | 'time' | 'g' | 'boost' | 'temp' | 'rpm' | 'elev' | 'flag' | 'play' | 'pause' | 'back' | 'fwd' | 'peak';
+export type IconName = 'dist' | 'speed' | 'time' | 'g' | 'boost' | 'temp' | 'rpm' | 'elev' | 'flag' | 'play' | 'pause' | 'back' | 'fwd' | 'peak' | 'oil' | 'coolant' | 'air' | 'spark' | 'battery' | 'trophy' | 'plug';
 const ICONS: Record<IconName, string> = {
   dist: 'M4 18c4-10 12-2 16-12M4 18h2M18 6h2',
   speed: 'M4 16a8 8 0 1 1 16 0M12 16l4-5',
@@ -286,6 +286,13 @@ const ICONS: Record<IconName, string> = {
   back: 'M18 6v12L9 12zM7 6v12',
   fwd: 'M6 6v12l9-6zM17 6v12',
   peak: 'M4 18l5-8 4 4 7-10',
+  oil: 'M3 11h10l3-2.5 5 1.5-4.5 5.5H6a3 3 0 0 1-3-3zM7 11V8h4v3M20.5 15.5v1.5',
+  coolant: 'M12 3v9M9.5 5.5H12M9.5 8.5H12M10 12.5a3 3 0 1 0 4 0V3M3 20c2-1.4 4-1.4 6 0s4 1.4 6 0 4-1.4 6 0',
+  air: 'M3 8h10a3 3 0 1 0-3-3M3 12h15a3 3 0 1 1-3 3M3 16h7',
+  spark: 'M12 2v3M9 5h6v5H9zM10 10v4h4v-4M12 14v3M8.5 21l3.5-4 3.5 4',
+  battery: 'M3 7h18v12H3zM7 4.5V7M17 4.5V7M6.5 13h4M15 11v4M13 13h4',
+  trophy: 'M8 4h8v5a4 4 0 0 1-8 0zM8 6H5a3 3 0 0 0 3 4M16 6h3a3 3 0 0 1-3 4M12 13v4M8.5 20h7',
+  plug: 'M3 8h18v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM7 11h.01M10.5 11h.01M14 11h.01M17.5 11h.01M8.5 14h.01M12 14h.01M15.5 14h.01M8 17v3M16 17v3',
 };
 export function Icon({ name, size = 16, color = C.text }: { name: IconName; size?: number; color?: string }) {
   const fill = name === 'play' || name === 'back' || name === 'fwd' ? color : 'none';
