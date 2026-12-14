@@ -703,6 +703,8 @@ class TelemetryEngine {
       rpm: v.rpm ?? null, gear: s.gear, kph: v.speed ?? null, oilC: v.oil ?? null, coolC: v.coolant ?? null, iatC: v.iat ?? null,
       boostKpa: v.map != null ? s.boost : null, peakBoostKpa: v.map != null ? this.peakBoost : null,
       target, pre: target != null ? target - SHIFT_LIGHT.readyRpm : null, eff: sh.eff, mode, drive: set.driveMode, push: Math.round(s.intensity * 100), imp: set.units === 'imperial', topo: this.topology(s.t), sim: this.sim != null,
+      // Watch 1.1: RPM STALE vs LINK LOST, and the age of the verified temperature channels (critical face needs a fresh reading)
+      rpmStale: stale, coolAge: this.ageOf('coolant', s.t), oilAge: this.ageOf('oil', s.t),
       sl: sl.stage, slFill: Math.round(sl.fill * 100) / 100, slNext: sl.nextGear, slQ: sl.quality,
     }, s.t, sl.stage !== 'off');
   }
@@ -952,6 +954,9 @@ class TelemetryEngine {
     }
     return r;
   }
+
+  /** ms since a channel's last reading (null = none yet), for the watch frame */
+  private ageOf(key: string, t: number): number | null { const at = this.seenAt[key]; return at == null ? null : Math.max(0, Math.round(t - at)); }
 
   /** Last value a channel reported and how long ago (for "last good value + age" when it goes quiet). */
   lastGood(key: string): { v: number; ageMs: number } | null {

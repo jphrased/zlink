@@ -41,4 +41,18 @@ object WatchPrefs {
     /** Recap of the last drive, shown on the parked view. */
     fun recapJson(): String? = prefs?.getString("recap", null)
     fun setRecapJson(v: String?) = prefs?.edit()?.putString("recap", v)?.apply()
+
+    /** Bookmarks pressed while the phone link was down (JSON array of bookmark bodies), sent when frames return. */
+    @Synchronized fun addPendingBookmark(body: String) {
+        val a = try { org.json.JSONArray(prefs?.getString("pendingBookmarks", null) ?: "[]") } catch (_: Exception) { org.json.JSONArray() }
+        if (a.length() < 100) a.put(body)
+        prefs?.edit()?.putString("pendingBookmarks", a.toString())?.commit() // commit: the cockpit says SAVED ON WATCH only after this
+    }
+    /** Takes (and clears) the pending bookmarks, once, whichever PhoneLink asks first. */
+    @Synchronized fun takePendingBookmarks(): List<String> {
+        val raw = prefs?.getString("pendingBookmarks", null) ?: return emptyList()
+        prefs?.edit()?.remove("pendingBookmarks")?.commit()
+        return try { val a = org.json.JSONArray(raw); List(a.length()) { a.getString(it) } } catch (_: Exception) { emptyList() }
+    }
+    fun hasPendingBookmarks(): Boolean = prefs?.contains("pendingBookmarks") == true
 }

@@ -13,21 +13,25 @@ import kotlin.math.roundToInt
  *   IDLE       ring = rpm sweep (dim), gear, rpm
  *   APPROACH   ring fills toward the shift target (white), "1,200 TO SHIFT"
  *   READY      whole ring amber, "300 RPM"
- *   SHIFT      whole ring steady white (thick, high contrast), "↑ 4TH" in the centre. No flashing.
- *   OVER_REV   whole ring steady red, "↑ 4TH", "OVER-REV"
- *   POST       ring tinted by shift quality for a second, "ON THE LIGHT"
- *   LINK_LOST  ring dimmed, "LINK LOST", shift cues suspended until fresh telemetry returns
- *   CRITICAL   oil pressure / knock / engine heat: steady red ring and its own label, above everything else
+ *   SHIFT      whole ring solid Z-Yellow (thick), white "↑ 4TH" in the centre. No flashing.
+ *   OVER_REV   whole ring steady red, "OVER-REV" label, "↑ 4TH" (verified rpm past the limit)
+ *   POST       ring tinted by shift quality for a second: "ON TARGET" when the phone judged it, else "SHIFT CONFIRMED"
+ *   RPM_STALE  phone connected but its rpm reading went stale: ring dimmed, "RPM STALE", shift cues paused
+ *   LINK_LOST  frames stopped: ring dimmed, "LINK LOST", shift cues suspended until fresh telemetry returns
+ *   CRITICAL   COOLANT TEMP / OIL TEMP from a fresh verified reading over its configured limit: steady red ring
+ *
+ * The green link dot means fresh data the shift cues can use: green = live and rpm fresh, amber = connected
+ * but rpm stale, red = link lost.
  */
 object CockpitRules {
     /** frames come at ~4 Hz (10 Hz while the light is lit): six missed frames = link lost */
     const val LINK_LOST_MS = 1_500L
     /** no frames this long (and no session end) = the drive is over (same as the background service rule) */
     const val DRIVE_END_MS = 120_000L
-    /** a critical alert keeps its own state this long after the cue */
-    const val CRITICAL_SHOW_MS = 8_000L
     /** bookmark confirmation on the cockpit */
     const val BOOKMARK_SHOW_MS = 1_500L
+    /** "SAVED ON WATCH · PENDING SYNC" stays a little longer: it is read after the link dropped */
+    const val BOOKMARK_PENDING_SHOW_MS = 3_000L
 
     enum class Link { NONE, LIVE, LOST }
 
@@ -45,21 +49,60 @@ object CockpitRules {
     /** Shift cues (not safety alerts) that must wait for fresh telemetry while the link is lost. */
     fun isShiftCue(kind: String) = kind.startsWith("sl") || kind == "street" || kind == "spiritedPre" || kind == "spiritedShift" || kind == "track" || kind == "revMatch"
 
-    fun isCritical(kind: String) = kind == "critical" || kind == "knock" || kind == "heat"
-
     /**
-     * Should a cue that passed CueGate play? Safety alerts always; shift cues only while frames are fresh.
-     * framesExpected = something on the watch is listening for frames (cockpit open, linked service, demo).
-     * When nothing listens there is no way to know, and CueGate's age check is the only guard.
+     * Should a cue that passed CueGate play? Safety alerts always; shift cues only while frames are fresh and the
+     * phone's rpm reading is fresh. framesExpected = something on the watch is listening for frames (cockpit open,
+     * linked service, demo). When nothing listens there is no way to know, and CueGate's age check is the only guard.
      */
-    fun admitCue(kind: String, link: Link, framesExpected: Boolean): Boolean =
-        !(isShiftCue(kind) && framesExpected && link == Link.LOST)
-
-    fun criticalLabel(kind: String) = when (kind) { "critical" -> "OIL PRESSURE"; "knock" -> "KNOCK"; "heat" -> "ENGINE HOT"; else -> kind.uppercase(Locale.US) }
+    fun admitCue(kind: String, link: Link, framesExpected: Boolean, rpmStale: Boolean = false): Boolean =
+        !(isShiftCue(kind) && framesExpected && (link == Link.LOST || (link == Link.LIVE && rpmStale)))
 }
 
+/** A condition that takes over the face: label on top, reading under the gear. */
+data class CriticalAlert(val label: String, val value: String)
+
+/**
+ * The critical face, decided on the watch from the frame itself, not from a cue. Only channels verified on the
+ * RZ34 (first drive 2026-12-13: PID 05 coolant, PID 5C oil temp) with a reading younger than FRESH_MS and over a
+ * configured limit; unverified channels (oil pressure) and estimates (knock) still buzz but never take over the face.
+ * Over-rev is its own state (OVER_REV), driven by the same verified rpm as the shift light.
+ * Limits mirror src/wear/watchCoach.ts (OIL_HOT_C 245 °F, COOL_HOT_C 225 °F); clears CLEAR_C below the limit.
+ */
+class CriticalWatch {
+    private var coolOn = false
+    private var oilOn = false
+
+    fun update(link: CockpitRules.Link, f: TelemetryFrame?): CriticalAlert? {
+        if (f == null || link != CockpitRules.Link.LIVE) return null
+        coolOn = latch(coolOn, f.coolC, f.coolAge, COOLANT_C)
+        oilOn = latch(oilOn, f.oilC, f.oilAge, OIL_C)
+        return when {
+            oilOn -> CriticalAlert("OIL TEMP", temp(f.oilC!!, f.imperial))
+            coolOn -> CriticalAlert("COOLANT TEMP", temp(f.coolC!!, f.imperial))
+            else -> null
+        }
+    }
+
+    private fun latch(on: Boolean, c: Double?, age: Long?, limit: Double): Boolean {
+        if (c == null || age == null || age > FRESH_MS) return false
+        return if (on) c > limit - CLEAR_C else c >= limit
+    }
+
+    companion object {
+        const val COOLANT_C = 107.2 // 225 °F
+        const val OIL_C = 118.3 // 245 °F
+        const val CLEAR_C = 3.0
+        /** temperatures are read in the slow loop (a few seconds apart); older than this is not "fresh" */
+        const val FRESH_MS = 15_000L
+        fun temp(c: Double, imperial: Boolean) = if (imperial) "${(c * 9 / 5 + 32).roundToInt()}°F" else "${c.roundToInt()}°C"
+    }
+}
+
+/** What the cockpit says about the last bookmark. */
+enum class BookmarkMark { NONE, SENT, PENDING }
+
 enum class Tone { WHITE, DIM, FAINT, YELLOW, AMBER, RED, GREEN, TEAL, ORANGE, CYAN }
-enum class CockpitState { IDLE, APPROACH, READY, SHIFT, OVER_REV, POST, LINK_LOST, CRITICAL }
+enum class CockpitState { IDLE, APPROACH, READY, SHIFT, OVER_REV, POST, RPM_STALE, LINK_LOST, CRITICAL }
 
 data class CockpitIn(
     val link: CockpitRules.Link,
@@ -72,9 +115,11 @@ data class CockpitIn(
     val fill: Double,
     val next: Int?,
     val quality: String?,
-    /** active critical alert kind (already filtered to the last CRITICAL_SHOW_MS), or null */
-    val critical: String?,
-    val bookmarked: Boolean = false,
+    /** critical condition from CriticalWatch, or null */
+    val critical: CriticalAlert?,
+    val bookmark: BookmarkMark = BookmarkMark.NONE,
+    /** phone connected, rpm reading stale */
+    val rpmStale: Boolean = false,
 )
 
 data class CockpitView(
@@ -117,21 +162,23 @@ object CockpitCore {
 
     fun view(i: CockpitIn): CockpitView {
         val n = SEGMENTS
-        val linkTone = when (i.link) { CockpitRules.Link.LIVE -> Tone.GREEN; CockpitRules.Link.LOST -> Tone.RED; else -> Tone.DIM }
+        val linkTone = when (i.link) { CockpitRules.Link.LIVE -> if (i.rpmStale) Tone.AMBER else Tone.GREEN; CockpitRules.Link.LOST -> Tone.RED; else -> Tone.DIM }
         val badge = if (i.demo) "DEMO" else null
         val gear = gearLabel(i.gear)
         val rpm = rpmText(i.rpm)
-        val bm = if (i.bookmarked) "BOOKMARKED" else null
+        val bm = when (i.bookmark) { BookmarkMark.SENT -> "BOOKMARKED"; BookmarkMark.PENDING -> "SAVED ON WATCH · PENDING SYNC"; else -> null }
         fun v(state: CockpitState, lit: Int, tone: Tone, alpha: Float = 1f, thick: Boolean = false, center: String = gear, centerTone: Tone = Tone.WHITE,
               prompt: Boolean = false, sub: String = rpm, subTone: Tone = Tone.DIM, label: String? = bm, labelTone: Tone = Tone.YELLOW) =
-            CockpitView(state, n, lit, tone, alpha, thick, center, centerTone, prompt, if (i.ambient && state != CockpitState.LINK_LOST && state != CockpitState.CRITICAL) "" else sub, subTone, label, labelTone, linkTone, badge)
+            CockpitView(state, n, lit, tone, alpha, thick, center, centerTone, prompt, if (i.ambient && state != CockpitState.LINK_LOST && state != CockpitState.RPM_STALE && state != CockpitState.CRITICAL) "" else sub, subTone, label, labelTone, linkTone, badge)
 
-        if (i.link == CockpitRules.Link.LOST) return v(CockpitState.LINK_LOST, n, Tone.FAINT, 0.25f, center = "—", centerTone = Tone.DIM, sub = "LINK LOST", subTone = Tone.RED, label = "SHIFT CUES PAUSED", labelTone = Tone.DIM)
-        i.critical?.let { k -> return v(CockpitState.CRITICAL, n, Tone.RED, thick = true, label = CockpitRules.criticalLabel(k), labelTone = Tone.RED, subTone = Tone.WHITE) }
+        if (i.link == CockpitRules.Link.LOST) return v(CockpitState.LINK_LOST, n, Tone.FAINT, 0.25f, center = "—", centerTone = Tone.DIM, sub = "LINK LOST", subTone = Tone.RED,
+            label = bm ?: "SHIFT CUES PAUSED", labelTone = if (bm != null) Tone.YELLOW else Tone.DIM)
+        i.critical?.let { c -> return v(CockpitState.CRITICAL, n, Tone.RED, thick = true, sub = c.value, label = c.label, labelTone = Tone.RED, subTone = Tone.WHITE) }
+        if (i.rpmStale) return v(CockpitState.RPM_STALE, n, Tone.FAINT, 0.25f, sub = "RPM STALE", subTone = Tone.AMBER, label = bm ?: "SHIFT CUES PAUSED", labelTone = if (bm != null) Tone.YELLOW else Tone.DIM)
         val prompt = ShiftLightCore.prompt(i.next).ifEmpty { "SHIFT" }
         return when (i.stage) {
-            ShiftStage.SHIFT -> v(CockpitState.SHIFT, n, Tone.WHITE, thick = true, center = prompt, prompt = true, sub = "SHIFT NOW", subTone = Tone.WHITE)
-            ShiftStage.OVER_REV -> v(CockpitState.OVER_REV, n, Tone.RED, thick = true, center = prompt, prompt = true, sub = "OVER-REV", subTone = Tone.RED)
+            ShiftStage.SHIFT -> v(CockpitState.SHIFT, n, Tone.YELLOW, thick = true, center = prompt, prompt = true, sub = "SHIFT NOW", subTone = Tone.WHITE)
+            ShiftStage.OVER_REV -> v(CockpitState.OVER_REV, n, Tone.RED, thick = true, center = prompt, prompt = true, sub = rpm, subTone = Tone.WHITE, label = "OVER-REV", labelTone = Tone.RED)
             ShiftStage.READY -> v(CockpitState.READY, n, Tone.AMBER, sub = "${toGo(i.rpm, i.target) ?: 0} RPM", subTone = Tone.AMBER)
             ShiftStage.APPROACH -> v(CockpitState.APPROACH, max(rpmSegments(i.rpm, i.target), 1), Tone.WHITE,
                 sub = toGo(i.rpm, i.target)?.let { "${String.format(Locale.US, "%,d", it)} TO SHIFT" } ?: rpm, subTone = Tone.WHITE)
@@ -140,7 +187,8 @@ object CockpitCore {
         }
     }
 
-    fun qualityText(q: String?): String = when (q) { "good" -> "ON THE LIGHT"; "ok" -> "A LITTLE LATE"; "late" -> "LATE SHIFT"; "early" -> "SHORT SHIFT"; else -> "" }
+    /** "ON TARGET" only when the phone judged the shift against the target; a bare gear change is "SHIFT CONFIRMED". */
+    fun qualityText(q: String?): String = when (q) { "good" -> "ON TARGET"; "ok" -> "A LITTLE LATE"; "late" -> "LATE SHIFT"; "early" -> "SHORT SHIFT"; else -> "SHIFT CONFIRMED" }
     fun qualityTone(q: String?) = when (q) { "good" -> Tone.TEAL; "ok" -> Tone.YELLOW; "late" -> Tone.ORANGE; "early" -> Tone.CYAN; else -> Tone.TEAL }
 }
 

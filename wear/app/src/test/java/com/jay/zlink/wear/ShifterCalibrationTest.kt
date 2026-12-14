@@ -218,4 +218,23 @@ class ShifterCalibrationTest {
         assertEquals(ShifterProfile.SCHEMA, p!!.toJson().getInt("schema"))
         p.gears.forEach { (k, g) -> assertEquals(k, ShifterClassifier.classify(p, g.mean).gear) }
     }
+
+    // ---- review wording (Jay, 1.1): X / Y gates reliable, plain language, numbers behind a tap ----
+    @Test fun reviewScoreCountsOnlyTheGatesTestedInThisReview() {
+        val rows = listOf(
+            CalibRow("N", "ok", 1.0, null, null, null),
+            CalibRow("1", "ok", 1.2, "2", 20.0, 400), CalibRow("2", "ok", 1.0, "1", 20.0, 380),
+            CalibRow("3", "ambiguous", 1.1, "4", 3.2, 410), CalibRow("4", "ambiguous", 1.3, "3", 3.2, 420),
+            CalibRow("5", "notRepeatable", 7.5, "6", 15.0, 500), CalibRow("6", "ok", 1.0, "5", 15.0, 450),
+            CalibRow("WHEEL", "ok", 1.0, null, null, null),
+        )
+        assertEquals("full round: 6 gates, Neutral and wheel are not gates", 3 to 6, CalibReview.score(rows, rows.map { it.key }.toSet()))
+        assertEquals("after Redo Flagged of 3 4 5 + 2", 1 to 4, CalibReview.score(rows, setOf("2", "3", "4", "5")))
+        assertEquals("1 / 4 GATES RELIABLE", CalibReview.scoreText(1 to 4))
+        assertEquals("3RD · TOO SIMILAR TO 4TH", CalibReview.plain(rows[3]))
+        assertEquals("5TH · TRY AGAIN", CalibReview.plain(rows[5]))
+        assertNull(CalibReview.plain(rows[1]))
+        val d = CalibReview.details(rows[3])
+        assertTrue(d, d.contains("1.1°") && d.contains("4TH 3.2° away") && d.contains("410 ms"))
+    }
 }

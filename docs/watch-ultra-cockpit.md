@@ -11,17 +11,28 @@ Issue, launch timer, modes, thermal, settings, Stop Demo).
 | cruise | dim rpm sweep, full at the shift target | gear, rpm |
 | approach | fills white toward the target | `1,200 TO SHIFT` |
 | ready | whole ring amber | `300 RPM` |
-| shift now | steady thick white ring (no flashing) | `↑ 4TH`, `SHIFT NOW` |
-| over-rev | steady red | `↑ 4TH`, `OVER-REV` |
-| post-shift | quality tint for ~1 s | `ON THE LIGHT` / `LATE SHIFT` … |
-| link lost | dimmed | `LINK LOST`, `SHIFT CUES PAUSED` (no shift buzz until fresh frames) |
-| critical | steady red | `OIL PRESSURE` / `KNOCK` / `ENGINE HOT` (beats every shift state for 8 s) |
+| shift now | solid thick Z-Yellow ring (no flashing), longer pulse | white `↑ 4TH`, `SHIFT NOW` |
+| over-rev | steady red | `OVER-REV`, `↑ 4TH`, rpm |
+| post-shift | quality tint for ~1 s | `ON TARGET` (phone judged it) / `LATE SHIFT` … / `SHIFT CONFIRMED` (gear change only) |
+| rpm stale | dimmed, amber link dot | gear, `RPM STALE`, `SHIFT CUES PAUSED` (phone connected, rpm reading old) |
+| link lost | dimmed, red link dot | `LINK LOST`, `SHIFT CUES PAUSED` (no shift buzz until fresh frames; expired cues dropped) |
+| critical | steady red | `COOLANT TEMP` / `OIL TEMP` and the reading |
+
+Link dot: green = fresh data the shift cues can use, amber = connected but rpm stale, red = link lost.
+
+The critical face comes only from verified RZ34 channels (coolant PID 05, oil temp PID 5C) with a reading younger
+than 15 s over its limit (coolant 225 °F, oil 245 °F, same as the phone's heat alert; clears 3 °C below).
+Over-rev is its own state from the verified rpm. Oil pressure (not verified on the RZ34) and estimated knock still
+buzz but never take over the face. Older phone builds don't send reading ages, so they never show it.
+
+Bookmark: a light 18 ms tap (lighter and shorter than every shift pattern) and `BOOKMARKED`. If the link is down
+the watch stores it and shows `SAVED ON WATCH · PENDING SYNC`; it goes to the phone when frames return.
 
 Wrist down (ambient): thin ring outline and the gear only. Raising the wrist brings back the live state of the
 same drive. Demo sessions show `DEMO` next to the link dot.
 
-**Parked view**: last-drive recap (duration, shifts, one timestamped best shift, wrist agreement), Demo Drive,
-Test Haptics (Standard / Strong; Ready, Shift Now, Urgent), Calibrate Shifter, ring theme.
+**Parked view**: last-drive recap (duration, shifts, one timestamped best shift, wrist agreement), Test Haptics
+(Standard / Strong; Ready, Shift Now, Urgent), Calibrate Shifter directly under it, Demo Drive, ring theme.
 
 ## Acceptance test (installed build on the Watch Ultra)
 
@@ -44,8 +55,10 @@ build once it is on `latest`.
 
 Neutral → 1st … 6th → Reverse (optional, SKIP) → hand on wheel (optional, SKIP), then the whole round again.
 Each gear: start in Neutral, tap GO, shift, rest the hand on the knob ~1.5 s. A capture fails (RETRY) if the hand
-moves during the hold or the watch has no orientation data. The review lists every gear as RELIABLE or UNKNOWN
-(didn't repeat, or looks like another gear); REDO FLAGGED redoes only those. The old profile stays in use until
+moves during the hold or the watch has no orientation data. The review heads with `X / Y GATES RELIABLE` (Y = the
+gates tested in that review: 6 after a full round, 4 after redoing 4) and says each flagged gear plainly
+(`3RD · TOO SIMILAR TO 4TH`, `5TH · TRY AGAIN`); tap a gear for its angle and timing. REDO FLAGGED goes straight
+through only those gears, two passes. The old profile stays in use until
 SAVE PROFILE; CANCEL keeps it. Review Saved Profile → tap a gear to recalibrate only that gear; Reset Profile.
 
 Saved as schema-2 profile (`packages/telemetry-core/src/shifterProfile.ts`), versioned, for the 2025 Z Performance

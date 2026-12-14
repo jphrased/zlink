@@ -385,6 +385,36 @@ object CalibReview {
         return out
     }
 
+    /** Gears (1–6, R) are the gates; Neutral is the reference and the wheel pose is not a gate. */
+    fun isGate(key: String) = key != "N" && key != "WHEEL"
+
+    /**
+     * "X / Y GATES RELIABLE": Y counts the gates tested in this review (all of them after a full calibration, only
+     * the redone ones after Redo Flagged or a single-gear redo), X how many of those came out reliable.
+     */
+    fun score(rows: List<CalibRow>, tested: Set<String>): Pair<Int, Int> {
+        val t = rows.filter { isGate(it.key) && it.key in tested }
+        return t.count { it.reliable } to t.size
+    }
+    fun scoreText(score: Pair<Int, Int>) = "${score.first} / ${score.second} GATES RELIABLE"
+
+    private fun gearName(k: String) = when (k) { "N" -> "NEUTRAL"; "R" -> "REVERSE"; "WHEEL" -> "WHEEL"; else -> ShiftLightCore.ordinal(k.toInt()) }
+
+    /** Plain-language flag under a gate ("3RD · TOO SIMILAR TO 4TH", "5TH · TRY AGAIN"); null when it is reliable. */
+    fun plain(r: CalibRow): String? = when (r.status) {
+        "ok" -> null
+        "ambiguous" -> "${gearName(r.key)} · TOO SIMILAR TO ${r.nearest?.let { gearName(it) } ?: "ANOTHER GEAR"}"
+        else -> "${gearName(r.key)} · TRY AGAIN"
+    }
+
+    /** Angle and timing, shown only when the row is tapped. */
+    fun details(r: CalibRow): String = buildString {
+        r.repeatDeg?.let { append("pass 1 vs 2: ${"%.1f".format(it)}°") }
+        if (r.nearest != null && r.sepDeg != null) { if (isNotEmpty()) append(" · "); append("${gearName(r.nearest)} ${"%.1f".format(r.sepDeg)}° away") }
+        r.throwMs?.let { if (isNotEmpty()) append(" · "); append("throw ${it} ms") }
+        if (isEmpty()) append("no detail recorded")
+    }
+
     /** "Reliable: 1st 2nd 5th 6th · Unknown between 3rd and 4th" for the summary line and the black box. */
     fun summary(p: ShifterProfile): String {
         val rows = rows(p).filter { it.key != "N" }

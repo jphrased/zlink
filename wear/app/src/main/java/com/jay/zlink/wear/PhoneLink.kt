@@ -26,7 +26,7 @@ class PhoneLink(private val context: Context) {
 
     private val listener = MessageClient.OnMessageReceivedListener { e ->
         when (e.path) {
-            "/zlink/telemetry_frame" -> onFrame(e.data)
+            "/zlink/telemetry_frame" -> { onFrame(e.data); if (WatchPrefs.hasPendingBookmarks()) flushPendingBookmarks() }
             "/zlink/launch_result" -> { LiveState.heard(); LiveState.launch.value = LaunchState.fromJson(String(e.data, Charsets.UTF_8)) }
         }
     }
@@ -75,11 +75,31 @@ class PhoneLink(private val context: Context) {
      * Bookmark: t is in the phone's clock (BookmarkClock corrects only a real clock difference, not latency) so it
      * lands on the same moment in phone and Studio replay; watchT and skew are kept for checking that.
      */
-    fun bookmark() {
+    /**
+     * Returns true when it went to the phone now (link live), false when the link was down and the watch stored it
+     * (SAVED ON WATCH · PENDING SYNC). Stored ones go out with `late` when frames come back; a send that fails while
+     * the link looked live is stored the same way.
+     */
+    fun bookmark(): Boolean {
         LiveState.bookmarks.value += 1
         val now = System.currentTimeMillis()
         val c = LiveState.bookmarkClock
-        send("/zlink/bookmark_event", JSONObject().put("t", c.phoneTime(now)).put("watchT", now).put("skew", c.skewMs ?: JSONObject.NULL))
+        val body = JSONObject().put("t", c.phoneTime(now)).put("watchT", now).put("skew", c.skewMs ?: JSONObject.NULL)
+        if (LiveState.link(now) != CockpitRules.Link.LIVE) {
+            WatchPrefs.addPendingBookmark(body.toString())
+            SessionLog.add("bookmark", "saved on watch, pending sync", now)
+            return false
+        }
+        send("/zlink/bookmark_event", body) { WatchPrefs.addPendingBookmark(body.toString()) }
+        return true
+    }
+
+    private fun flushPendingBookmarks() {
+        val items = WatchPrefs.takePendingBookmarks()
+        if (items.isEmpty()) return
+        SessionLog.add("bookmark", "${items.size} pending bookmark(s) sent to the phone", System.currentTimeMillis())
+        items.forEach { raw -> val b = try { JSONObject(raw) } catch (_: Exception) { return@forEach }; send("/zlink/bookmark_event", b.put("late", true)) { WatchPrefs.addPendingBookmark(raw) } }
+        LiveState.bookmarkPending.value = false
     }
 
     /** Drive black box: "something felt off". The phone stamps rpm / gear / boost and keeps the raw adapter log around it. */
@@ -167,11 +187,11 @@ class PhoneLink(private val context: Context) {
             .addOnFailureListener { LiveState.phoneName.value = null; LiveState.phoneChecked.value = true }
     }
 
-    fun send(path: String, body: JSONObject) {
+    fun send(path: String, body: JSONObject, onFail: (() -> Unit)? = null) {
         val id = target
-        if (id == null) { discover { send(path, body) }; return }
+        if (id == null) { discover { send(path, body, onFail) }; return }
         messages.sendMessage(id, path, body.toString().toByteArray(Charsets.UTF_8))
-            .addOnFailureListener { target = null }
+            .addOnFailureListener { target = null; onFail?.invoke() }
     }
 
     companion object {
