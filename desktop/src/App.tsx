@@ -47,6 +47,9 @@ function alignB(A: Trip, B: Trip, ia: number | null, ib: number | null): Trip {
   return { ...B, sec: B.sec.map((x) => x - ds), km: B.km.map((x) => x - dk) };
 }
 
+const tripLabel = (e: { bundle: { trip: { startedAt: number; mode: string; title: string | null }; tripUuid: string } }) =>
+  `${new Date(e.bundle.trip.startedAt).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })} · ${e.bundle.trip.title ?? e.bundle.trip.mode}`;
+
 export function App() {
   const lib = useLibrary();
   const [aId, setA] = useState<string | null>(null);
@@ -59,6 +62,8 @@ export function App() {
   const [pullSel, setPullSel] = useState<[number, number]>([0, 0]);
   const [toast, setToast] = useState<string | null>(null);
   const [pinnedK, setPinnedK] = useState<number | null>(null);
+  const [sideOpen, setSideOpen] = useState<boolean>(prefs.get('sidebar', true));
+  useEffect(() => prefs.set('sidebar', sideOpen), [sideOpen]);
 
   const say = useCallback((m: string) => { setToast(m); setTimeout(() => setToast((t) => (t === m ? null : t)), 6000); }, []);
   useEffect(() => { startLibrary(); }, []);
@@ -174,9 +179,19 @@ export function App() {
     <div className="app">
       <header>
         <div className="brand"><span className="z">Z</span>LINK <b>STUDIO</b></div>
+        <button className="mini ghost sbtoggle" onClick={() => setSideOpen(!sideOpen)} title={sideOpen ? 'Hide Trips & Sync' : 'Show Trips & Sync'}>{sideOpen ? '⟨' : '☰'}</button>
         <nav className="tabs">
-          {([['replay', 'Replay'], ['report', 'Engineer Report'], ['workbench', 'Workbench'], ['ab', 'Setup A/B · Dyno'], ['lab', 'Mode 22 Lab']] as [Tab, string][]).map(([k, l]) => <button key={k} className={tab === k ? 'on' : ''} onClick={() => setTab(k)}>{l}{k === 'report' && eA && lib.companions[eA.id]?.reportText ? ' •' : ''}</button>)}
+          {([['replay', 'Replay'], ['report', 'Engineer Report'], ['workbench', 'Workbench']] as [Tab, string][]).map(([k, l]) => <button key={k} className={tab === k ? 'on' : ''} onClick={() => setTab(k)}>{l}{k === 'report' && eA && lib.companions[eA.id]?.reportText ? ' •' : ''}</button>)}
+          <select className={`moretabs ${tab === 'ab' || tab === 'lab' ? 'on' : ''}`} value={tab === 'ab' || tab === 'lab' ? tab : ''} onChange={(e) => e.target.value && setTab(e.target.value as Tab)} title="More tools">
+            <option value="">More ▾</option><option value="ab">Setup A/B · Dyno</option><option value="lab">Mode 22 Lab</option>
+          </select>
         </nav>
+        {lib.entries.length > 0 && (
+          <select className="trippick" value={aId ?? ''} onChange={(e) => { const id = e.target.value; setA(id); if (id === bId) setB(null); }} title="Open trip">
+            {lib.entries.filter((e) => !isDemo(e)).length > 0 && <optgroup label="Trips">{lib.entries.filter((e) => !isDemo(e)).map((e) => <option key={e.id} value={e.id}>{tripLabel(e)}</option>)}</optgroup>}
+            {lib.entries.some(isDemo) && <optgroup label="Sample trips · simulated">{lib.entries.filter(isDemo).map((e) => <option key={e.id} value={e.id}>{tripLabel(e)}</option>)}</optgroup>}
+          </select>
+        )}
         {tab === 'workbench' && (
           <div className="controls">
             <div className="seg">{(Object.keys(PRESETS) as Preset[]).map((k) => <button key={k} className={preset === k ? 'on' : ''} onClick={() => { setPreset(k); if (k === 'compare' && xMode === 'time') setX('rpm'); }}>{PRESETS[k].label}</button>)}</div>
@@ -190,7 +205,7 @@ export function App() {
         </div>
       </header>
       <main>
-        <Sidebar a={aId} b={bId} pickA={(id) => { setA(id); if (id === bId) setB(null); }} pickB={setB} onImported={(id) => { if (id) { setA(id); setTab('replay'); } }} />
+        {sideOpen && <Sidebar a={aId} b={bId} pickA={(id) => { setA(id); if (id === bId) setB(null); }} pickB={setB} onImported={(id) => { if (id) { setA(id); setTab('replay'); } }} />}
         <section className="center">
           {!A ? <NoTrip /> : tab === 'replay' ? (
             <Replay tr={A} idx={cursor ?? 0} elapsedMs={cs.elapsed} playing={cs.playing} seekIdx={seekIdx} pinnedK={pinnedK} setPinnedK={setPinnedK} />

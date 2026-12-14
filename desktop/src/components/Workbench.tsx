@@ -112,8 +112,8 @@ export function Workbench(p: Props) {
       g.strokeStyle = GRID; g.lineWidth = 1;
       for (let q = 0; q <= 2; q++) { const yy = Math.round(y0 + 4 + (q * (laneH - 8)) / 2) + 0.5; g.beginPath(); g.moveTo(LEFT, yy); g.lineTo(LEFT + plotW, yy); g.stroke(); }
       g.fillStyle = INK2; g.textAlign = 'right';
-      g.fillText(fmt(hi, ln.digits ?? 0), LEFT + plotW - 4, y0 + 13);
-      g.fillText(fmt(lo, ln.digits ?? 0), LEFT + plotW - 4, y0 + laneH - 6);
+      g.fillText(`${fmt(hi, ln.digits ?? 0)} ${ln.unit}`.trim(), LEFT + plotW - 4, y0 + 13);
+      g.fillText(`${fmt(lo, ln.digits ?? 0)} ${ln.unit}`.trim(), LEFT + plotW - 4, y0 + laneH - 6);
 
       g.save(); g.beginPath(); g.rect(LEFT, y0, plotW, laneH); g.clip();
       // gaps (time/distance only), from trip A

@@ -4,13 +4,14 @@
  *
  * Honest drawing: the route breaks at recording gaps and missing fixes (never bridged); the marker sits on
  * the last real fix (no interpolation). If tiles fail (offline, blocked), the route and marker stay visible
- * on the dark background and a note says the basemap is unavailable. No GPS → says so; charts still work.
+ * on the dark background and the stage header shows "Basemap unavailable". No GPS → says so; charts still work.
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import type { Trip } from '../analysis';
 import { CURSOR } from '../channels';
+import { fmtU, type Units } from '../units';
 
 type Base = 'dark' | 'satellite';
 type ColorBy = 'speed' | 'boost';
@@ -27,7 +28,7 @@ export function hasGps(tr: Trip) {
   return !!lat && !!lon && lat.some((v) => v != null);
 }
 
-export function ReplayMap({ tr, idx, onSeek }: { tr: Trip; idx: number; onSeek: (i: number) => void }) {
+export function ReplayMap({ tr, idx, onSeek, units = 'us', onTiles }: { tr: Trip; idx: number; onSeek: (i: number) => void; units?: Units; onTiles?: (failed: boolean) => void }) {
   const el = useRef<HTMLDivElement>(null);
   const map = useRef<L.Map | null>(null);
   const tiles = useRef<L.TileLayer | null>(null);
@@ -38,6 +39,7 @@ export function ReplayMap({ tr, idx, onSeek }: { tr: Trip; idx: number; onSeek: 
   const [follow, setFollow] = useState(true);
   const [tileFail, setTileFail] = useState(false);
   const gps = hasGps(tr);
+  useEffect(() => onTiles?.(tileFail), [tileFail, onTiles]);
   const lat = tr.b.columns.lat, lon = tr.b.columns.lon;
 
   // one map per mount
@@ -140,26 +142,28 @@ export function ReplayMap({ tr, idx, onSeek }: { tr: Trip; idx: number; onSeek: 
     );
   }
   return (
-    <div className="rmap">
+    <div className={`rmap base-${base}`}>
       <div ref={el} className="leaflet-host" />
       <div className="mapctl">
-        <div className="seg">
+        <div className="gpill" title="Basemap">
+          <span className="gl">View</span>
           <button className={base === 'dark' ? 'on' : ''} onClick={() => setBase('dark')}>Street</button>
           <button className={base === 'satellite' ? 'on' : ''} onClick={() => setBase('satellite')}>Satellite</button>
         </div>
-        <div className="seg">
+        <div className="gpill" title="Route colour and camera">
+          <span className="gl">Trace</span>
           <button className={colorBy === 'speed' ? 'on' : ''} onClick={() => setColorBy('speed')}>Speed</button>
           <button className={colorBy === 'boost' ? 'on' : ''} onClick={() => setColorBy('boost')}>Boost</button>
+          <i className="sep" />
+          <button className={follow ? 'on' : ''} onClick={() => { setFollow(!follow); if (!follow && fix) map.current?.panTo(fix.ll); }} title="Keep the car in view while playing (pauses when you pan)">Follow</button>
+          <button onClick={() => { setFollow(true); if (fix) map.current?.setView(fix.ll, Math.max(map.current.getZoom(), 15)); }} title="Recenter on the car">⌖</button>
         </div>
-        <button className={follow ? 'on' : ''} onClick={() => { setFollow(!follow); if (!follow && fix) map.current?.panTo(fix.ll); }} title="Keep the car in view while playing">Follow Car</button>
-        <button onClick={() => { setFollow(true); if (fix) map.current?.setView(fix.ll, Math.max(map.current.getZoom(), 15)); }} title="Center on the car">⌖ Recenter</button>
       </div>
       <div className="mapkey">
-        <span>{colorBy === 'speed' ? `${Math.round(range.lo * 0.621371)} mph` : `${(range.lo * 0.145038).toFixed(0)} psi`}</span>
+        <span>{fmtU(units, colorBy === 'speed' ? 'speed' : 'boost', range.lo)}</span>
         <i className="ramp2" style={{ background: `linear-gradient(90deg, ${RAMP.join(',')})` }} />
-        <span>{colorBy === 'speed' ? `${Math.round(range.hi * 0.621371)} mph` : `${(range.hi * 0.145038).toFixed(0)} psi`}</span>
+        <span>{fmtU(units, colorBy === 'speed' ? 'speed' : 'boost', range.hi)}</span>
       </div>
-      {tileFail && <div className="mapnote">Map tiles unavailable (offline?). Route and car marker still shown.</div>}
     </div>
   );
 }
