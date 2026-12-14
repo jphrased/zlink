@@ -1,0 +1,27 @@
+name: Map probe
+# Loads the phone's Trip Replay map page in headless Chromium with the real network and checks that the street
+# map (OpenFreeMap) and satellite (keyless Esri) draw tiles, plus the tile hosts ZLink Studio uses. Advisory:
+# not part of the auto-merge gate (a tile host outage shouldn't block unrelated PRs). Screenshots in the artifact.
+on:
+  pull_request:
+    paths: ['src/map/**', 'src/screens/ReplayMap.tsx', 'desktop/src/components/ReplayMap.tsx', 'desktop/src-tauri/tauri.conf.json', 'scripts/map-probe.cjs', 'scripts/vendor-maplibre.mjs', '.github/workflows/map-probe.yml']
+  workflow_dispatch:
+  schedule:
+    - cron: '17 9 * * 1'
+permissions:
+  contents: read
+jobs:
+  probe:
+    name: Maps load with no key
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+      - run: npm i --no-save --no-audit --no-fund playwright@1.63.0 && npx playwright install --with-deps chromium
+      - run: node scripts/map-probe.cjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: map-probe, path: map-probe/, if-no-files-found: ignore }

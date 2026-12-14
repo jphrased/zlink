@@ -73,7 +73,7 @@ export type Settings = {
   /** In-app updates from the GitHub release (Garage → App updates). */
   updates: UpdateSettings;
   // v1.0 · real-world test build
-  /** Trip Replay map: OpenFreeMap street map (no key) or Esri satellite (needs your ArcGIS token). */
+  /** Trip Replay map: OpenFreeMap street map (no key) or Esri satellite (keyless; uses your ArcGIS token if one is saved). */
   replayBasemap: 'street' | 'satellite';
   /** Trip Replay camera: whole route, follow the car (flat), or 3D chase (heading-up, ~55° pitch). */
   replayView: 'overview' | 'follow' | 'chase';

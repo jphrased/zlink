@@ -8,7 +8,7 @@
 | Bluetooth LE | react-native-ble-plx | OBDLink CX and other BLE adapters |
 | Bluetooth Classic | react-native-bluetooth-classic | OBDLink MX+ (SPP serial) |
 | Storage | expo-sqlite | Every trip and sample on the phone, no account or cloud |
-| Map | Leaflet with CARTO dark tiles in a WebView | No API key needed; Mapbox planned |
+| Map | MapLibre GL (bundled) in a WebView: OpenFreeMap street map, Esri satellite | No API key needed |
 | Charts and gauges | react-native-svg | Smooth 30 fps gauges and stacked charts |
 | Fonts | Chakra Petch (labels), JetBrains Mono (numbers) | OEM cockpit look with tabular digits |
 | Watch link | Local Expo module (Kotlin) + Google Play services Wearable (messages, capabilities, channels) | Phone and watch talk over the existing Bluetooth link, even with ZLink in the background |
