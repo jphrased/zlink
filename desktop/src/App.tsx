@@ -226,8 +226,9 @@ export function App() {
           toggle={() => act((c) => c.toggle())} replay={() => act((c) => { c.seek(0); c.play(); })} seek={(ms) => act((c) => c.seek(ms))}
           setRate={(r) => act((c) => c.setRate(r))} setLoop={(on) => act((c) => c.setLoop(on))}
           shifts={shiftTicks} onShift={(dir) => {
-            const now = cs.elapsed, list = shiftTicks;
-            const tgt = dir > 0 ? list.find((x) => x.ms > now + 250) : [...list].reverse().find((x) => x.ms < now - 1500);
+            // step from the pinned shift when there is one; otherwise look past the 1.5 s pre-roll so ▶ never lands on the same shift
+            const list = shiftTicks, now = cs.elapsed, at = pinnedK != null ? list.findIndex((x) => x.k === pinnedK) : -1;
+            const tgt = at >= 0 ? list[at + dir] : dir > 0 ? list.find((x) => x.ms > now + 1750) : [...list].reverse().find((x) => x.ms < now);
             if (tgt) { setPinnedK(tgt.k); act((c) => c.seek(Math.max(0, tgt.ms - 1500))); }
           }}
           label={`${new Date(eA.bundle.trip.startedAt).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })} · ${eA.bundle.trip.mode} · ${eA.bundle.tripUuid.slice(0, 8)}`} demo={isDemo(eA)} />

@@ -18,7 +18,7 @@ import type { Trip } from '../analysis';
 import { COLORS, type Lane } from '../channels';
 import { inGap, readingAt, fmtClock } from '../playback';
 import { prefs } from '../platform';
-import { activeShift, canShowBoth, focusRange, gearView, RPM_SCALE_MAX, rpmStrip } from '@core/cockpit/replayModel';
+import { activeShift, canShowBoth, focusRange, gearView, idxAtTime, RPM_SCALE_MAX, rpmStrip } from '@core/cockpit/replayModel';
 import { boostText, gearKnown, studioShifts, type StudioShift } from '../shifts';
 import { hasGps, ReplayMap } from './ReplayMap';
 import { RZ34Stage } from './RZ34Stage';
@@ -199,12 +199,7 @@ export function Replay({ tr, idx, elapsedMs, playing, seekIdx, pinnedK, setPinne
   );
 }
 
-function indexBefore(tr: Trip, t: number) {
-  let lo = 0, hi = tr.s.length - 1;
-  if (hi < 0 || t <= tr.s[0].t) return 0;
-  while (lo < hi) { const m = (lo + hi + 1) >> 1; if (tr.s[m].t <= t) lo = m; else hi = m - 1; }
-  return lo;
-}
+const indexBefore = (tr: Trip, t: number) => idxAtTime(tr.s, t);
 
 /* ------------------------------------------------------------------ instruments (left column) */
 
