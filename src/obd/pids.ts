@@ -12,9 +12,11 @@ export type PidDef = {
   name: string;
   unit: string;
   bytes: number;
-  /** 'fast' = polled every cycle, 'slow' = round-robin */
-  rate: 'fast' | 'slow';
+  /** 'fast' = polled every cycle, 'medium' = one every few cycles, 'slow' = round-robin */
+  rate: 'fast' | 'medium' | 'slow';
   decode: (b: number[]) => number;
+  /** more values packed in the same reply (e.g. PID 68 carries two intake temp sensors) */
+  extra?: (b: number[]) => Record<string, number>;
   min?: number;
   max?: number;
 };
@@ -66,9 +68,9 @@ export const PIDS: PidDef[] = [
   { pid: 0x5c, key: 'oil', name: 'Engine oil temp', unit: '°C', bytes: 1, rate: 'slow', decode: temp, min: -40, max: 150 },
   { pid: 0x5e, key: 'fuelRate', name: 'Fuel rate', unit: 'L/h', bytes: 2, rate: 'slow', decode: (b) => u16(b) / 20 },
   { pid: 0x61, key: 'torqueDemand', name: 'Driver demand torque', unit: '%', bytes: 1, rate: 'slow', decode: (b) => b[0] - 125 },
-  { pid: 0x62, key: 'torqueActual', name: 'Actual engine torque', unit: '%', bytes: 1, rate: 'fast', decode: (b) => b[0] - 125 },
+  { pid: 0x62, key: 'torqueActual', name: 'Actual engine torque', unit: '%', bytes: 1, rate: 'medium', decode: (b) => b[0] - 125 },
   // Turbo / charge-air PIDs from SAE J1979 (2006+). The RZ34 may not report them; discovery decides.
-  { pid: 0x68, key: 'iatSensor', name: 'Intake air temp (sensor 1)', unit: '°C', bytes: 7, rate: 'slow', decode: (b) => b[1] - 40 },
+  { pid: 0x68, key: 'iatSensor', name: 'Intake air temp (sensor 1)', unit: '°C', bytes: 7, rate: 'slow', decode: (b) => b[1] - 40, extra: (b): Record<string, number> => ((b[0] & 2) && b.length > 2 ? { iatSensor2: b[2] - 40 } : {}) },
   { pid: 0x72, key: 'wgdc', name: 'Wastegate A commanded', unit: '%', bytes: 5, rate: 'slow', decode: (b) => (b[1] * 100) / 255, min: 0, max: 100 },
   { pid: 0x74, key: 'turboRpm', name: 'Turbo A speed', unit: 'rpm', bytes: 5, rate: 'slow', decode: (b) => (b[1] * 256 + b[2]) * 10 },
   { pid: 0x75, key: 'compOut', name: 'Compressor outlet temp', unit: '°C', bytes: 7, rate: 'slow', decode: (b) => b[2] - 40 },

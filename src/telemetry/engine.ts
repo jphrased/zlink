@@ -11,7 +11,7 @@ import { Sample, intensityOf } from './types';
 import { setSettings, settings } from './settings';
 import { RunResult, RunTracker } from './runs';
 import { customChannels, evalFormula } from './custom';
-import { BoostWatch, HeatSoakPredictor, icEfficiency, isWheelSlot, KnockGuard, ShiftEvent, ShiftHud, ShiftTracker, turboCooldownSec, warmupEta, wheelSlip } from './derived';
+import { BoostWatch, HeatSoakPredictor, icEfficiency, isWheelSlot, KnockGuard, PedalScale, ShiftEvent, ShiftHud, ShiftTracker, turboCooldownSec, warmupEta, wheelSlip } from './derived';
 import { recordDtcScan } from '../db/trips';
 import { notifyCaution } from './phoneNative';
 import { ParkedCheck, parkedVerdict } from './parked';
@@ -210,6 +210,10 @@ class TelemetryEngine {
   private lastSpeed: { t: number; v: number } | null = null;
   private gLonObd = 0;
   private zeroRpmSince: number | null = null;
+  private ecuSilentSince: number | null = null;
+  private pedal = new PedalScale();
+  private tripModeMs = new Map<string, number>();
+  private tripModeAt = 0;
   private manualStop = false;
   private runs = new RunTracker();
   private lastNotify = 0;
@@ -338,17 +342,30 @@ class TelemetryEngine {
     // Custom Mode 22 channels: about once a second.
     const fast = this.state.supported.filter((p) => p.rate === 'fast');
     const slow = this.state.supported.filter((p) => p.rate === 'slow');
-    let slowIdx = 0, customIdx = 0, wheelIdx = 0, failures = 0, lastCustom = 0, lastWheel = 0;
-    let cycles = 0, cycleT0 = Date.now();
+    // Medium (e.g. actual torque): one every third cycle. A 7th "fast" PID would cost a whole extra request per cycle
+    // because the adapter batches at most 6 (first drive: 5.2 Hz with torque every cycle).
+    const medium = this.state.supported.filter((p) => p.rate === 'medium');
+    let slowIdx = 0, mediumIdx = 0, customIdx = 0, wheelIdx = 0, failures = 0, lastCustom = 0, lastWheel = 0, cycleN = 0;
+    let cycles = 0, cycleT0 = Date.now(), lastCycleEnd: number | null = null;
     while (this.running && this.elm) {
-      if (this.paused) { await new Promise((r) => setTimeout(r, 100)); continue; }
+      if (this.paused) { await new Promise((r) => setTimeout(r, 100)); lastCycleEnd = null; continue; }
+      const cStart = Date.now();
+      // Black box: the loop itself stalled between cycles (JS thread busy, app paused by Android)
+      if (lastCycleEnd != null && cStart - lastCycleEnd > 1000 && this.kind !== 'sim') {
+        blackBox.event('note', `Poll loop paused ${((cStart - lastCycleEnd) / 1000).toFixed(1)} s between cycles (app busy or paused by Android, not the adapter)`, lastCycleEnd);
+      }
       try {
         const fr = await this.elm.readMany(fast);
         Object.assign(this.values, fr); this.mark(fr);
+        // the ECU stops answering a few seconds after the engine is switched off
+        if (fast.length && !Object.keys(fr).length) this.ecuSilentSince ??= cStart; else this.ecuSilentSince = null;
+        if (medium.length && cycleN++ % 3 === 0) {
+          const r = await this.elm.readAll(medium[mediumIdx++ % medium.length]);
+          Object.assign(this.values, r); this.mark(r);
+        }
         if (slow.length) {
-          const p = slow[slowIdx++ % slow.length];
-          const v = await this.elm.read(p);
-          if (v != null) { this.values[p.key] = v; this.mark({ [p.key]: v }); }
+          const r = await this.elm.readAll(slow[slowIdx++ % slow.length]);
+          Object.assign(this.values, r); this.mark(r);
         }
         // Polling budget: wheel-speed DIDs (ws_*) run at 10 Hz each, in Drag mode ONLY, so the other
         // modes keep the whole bus for RPM / boost / throttle. Other Mode 22 channels share ~1 query/s.
@@ -379,7 +396,7 @@ class TelemetryEngine {
         // Two misses in a row usually means the Bluetooth link dropped (bumps, interference).
         // Reconnect in the background; the trip stays open and simply has a short gap.
         if (++failures >= 2 && this.kind !== 'sim') {
-          if (await this.reconnect()) { failures = 0; continue; }
+          if (await this.reconnect()) { failures = 0; lastCycleEnd = null; continue; }
           await this.disconnect(false);
           this.set({ status: 'error', message: 'Lost connection to the car.' });
           return;
@@ -387,6 +404,12 @@ class TelemetryEngine {
       }
       cycles++;
       const now = Date.now();
+      // Black box: one cycle took far longer than usual. Keep the raw adapter lines so the slow command shows.
+      if (now - cStart > 1500 && this.kind !== 'sim') {
+        blackBox.event('note', `Slow poll cycle: ${((now - cStart) / 1000).toFixed(1)} s for one round of requests`, cStart);
+        blackBox.snapshot(`slow poll cycle (${((now - cStart) / 1000).toFixed(1)} s)`, now, true);
+      }
+      lastCycleEnd = now;
       if (now - cycleT0 > 2000) { const hz = (cycles * 1000) / (now - cycleT0); blackBox.pollHz = Math.round(hz * 10) / 10; this.set({ hz }, false); cycles = 0; cycleT0 = now; }
       this.emit(now);
       if (this.sim) await new Promise((r) => setTimeout(r, 15));
@@ -436,7 +459,9 @@ class TelemetryEngine {
   private emitSample(t: number) {
     const v = this.sim ? Object.assign(this.values, this.sim.extras()) : this.values;
     const speed = v.speed ?? 0, rpm = v.rpm ?? 0;
-    const throttle = v.pedal ?? v.throttle ?? 0;
+    // PID 49 isn't 0–100 on every car (RZ34: 12.9% foot off, 91% floored): scale it to the real pedal travel
+    const throttle = v.pedal != null ? (this.sim ? v.pedal : this.pedal.feed(v.pedal)) : v.throttle ?? 0;
+    if (!this.sim && this.kind !== 'phone') blackBox.engineOff = rpm < 1; // NO DATA with the engine off is expected, not a fault
     const boost = v.map != null ? v.map - (v.baro ?? 101.3) : 0;
     if (this.lastSpeed && t > this.lastSpeed.t) {
       const a = ((speed - this.lastSpeed.v) / 3.6) / ((t - this.lastSpeed.t) / 1000) / 9.81;
@@ -478,7 +503,9 @@ class TelemetryEngine {
     const ic = icEfficiency(v, boost, set.iatLocation);
     if (ic) s.v.icEff = ic.eff;
     const knock = this.knockG.feed(s);
-    if (knock >= 0.5) s.v.knockRet = knock;
+    // measured knock (a Mode 22 knock channel) is recorded as knockRet; the timing-based guess as knockEst, so trip
+    // stats never count a guess as a knock event
+    if (knock >= 0.5) s.v[this.knockG.estimated ? 'knockEst' : 'knockRet'] = knock;
     const taper = this.boostW.feed(s);
     const shift = this.shiftT.feed(s, set, set.driveMode);
     const soak = this.soakP.feed(s, set);
@@ -542,6 +569,9 @@ class TelemetryEngine {
     if (!this.state.recording && set.autoRecord && !this.manualStop && (phoneOnly ? s.speed > 15 : s.rpm > 400)) await this.startTrip(this.sessionOrigin === 'car_bt' ? 'car_bt_connect' : phoneOnly ? 'speed_threshold' : 'engine_start');
     if (!this.state.recording || this.state.tripId == null) return;
     this.buffer.push(s);
+    // time spent in each drive mode: a trip is filed under the mode it was mostly driven in
+    if (this.tripModeAt && s.t > this.tripModeAt) this.tripModeMs.set(set.driveMode, (this.tripModeMs.get(set.driveMode) ?? 0) + Math.min(5000, s.t - this.tripModeAt));
+    this.tripModeAt = s.t;
     if (s.t - this.lastFlush > 2000) {
       this.lastFlush = s.t;
       const batch = this.buffer;
@@ -557,7 +587,9 @@ class TelemetryEngine {
     }
     if (s.rpm < 1) this.zeroRpmSince ??= s.t;
     else this.zeroRpmSince = null;
-    if (this.zeroRpmSince && s.t - this.zeroRpmSince > 15000) await this.stopTrip(false, 'engine_off');
+    // Engine off: rpm 0 for 15 s, or sooner once the ECU has gone quiet (it stops answering ~2 s after key-off).
+    // While the engine is off the ECU's NO DATA replies are expected, not adapter faults.
+    if (this.zeroRpmSince && (s.t - this.zeroRpmSince > 15000 || (this.ecuSilentSince != null && s.t - this.ecuSilentSince > 3000))) await this.stopTrip(false, 'engine_off');
   }
 
   private lastDiagFlush = 0;
@@ -577,6 +609,7 @@ class TelemetryEngine {
     if (settings().weather) this.weatherFor = id;
     this.lastFlush = t;
     this.zeroRpmSince = null;
+    this.tripModeMs = new Map(); this.tripModeAt = 0;
     this.set({ tripId: id });
   }
 
@@ -597,7 +630,8 @@ class TelemetryEngine {
     const restingV = this.restingV;
     this.restingV = null; // one resting reading per connect: it belongs to the first trip
     const endedAt = Date.now();
-    const summary = await finishTrip(id, endedAt, settings().driveMode, this.tripKind, { restingV }).catch(() => null);
+    const mode = [...this.tripModeMs.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? settings().driveMode;
+    const summary = await finishTrip(id, endedAt, mode, this.tripKind, { restingV }).catch(() => null);
     await finishTripDiagnostics(id, startedAt ?? endedAt, endedAt); // before the Drive upload below picks it up
     this.zeroRpmSince = null;
     if (summary && !summary.short) {
@@ -630,9 +664,10 @@ class TelemetryEngine {
     const sl = this.sl.feed({ t: s.t, rpm: s.rpm, gear: s.gear, throttle: s.throttle, kph: s.speed, target, ageMs: rpmAge });
     if (this.sim) this.sim.shiftRpm = target != null && target >= 5000 ? target : 6600; // demo drives shift on the light (one in three late)
     this.set({ shiftLight: { ...sl, target }, ...(sl.log ? { lastShiftLight: sl.log } : {}) }, sl.event != null);
-    // Drive black box: a shift the light should have called but didn't (car reached the target rpm, no cue),
+    // Drive black box: a shift the light should have called but didn't (the rpm reading reached the target, no cue;
+    // shifting below the target is the driver's choice, not a missed cue),
     // or a cue fired while the watch was enabled but unreachable
-    if (sl.log && target != null && sl.log.cueAt == null && sl.log.peakRpm >= sl.log.target - 150 && this.kind !== 'sim') {
+    if (sl.log && target != null && sl.log.cueAt == null && sl.log.peakRpm >= sl.log.target && this.kind !== 'sim') {
       blackBox.event('shiftCueMissed', `${sl.log.from}→${sl.log.to} at ${sl.log.peakRpm} rpm: no SHIFT cue (target ${sl.log.target}; rpm reading ${rpmAge != null ? `${Math.round(rpmAge)} ms old` : 'age unknown'}, loop ${this.state.hz.toFixed(1)} Hz)`, s.t);
     }
     if (sl.event === 'shift' && set.watch && this.watchUp === false && mode !== 'stealth') {

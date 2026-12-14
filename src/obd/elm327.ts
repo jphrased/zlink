@@ -127,7 +127,7 @@ export class Elm327 {
       const m = parseMulti(r);
       for (const d of group) {
         const b = m.get(d.pid);
-        if (b && b.length >= d.bytes) out[d.key] = d.decode(b);
+        if (b && b.length >= d.bytes) { out[d.key] = d.decode(b); if (d.extra) Object.assign(out, d.extra(b)); }
       }
     }
     return out;
@@ -172,6 +172,13 @@ export class Elm327 {
     const b = await this.query(def.pid);
     if (!b || b.length < def.bytes) return null;
     return def.decode(b);
+  }
+
+  /** One PID with any extra values packed in the same reply ({} when it didn't answer). */
+  async readAll(def: PidDef): Promise<Record<string, number>> {
+    const b = await this.query(def.pid);
+    if (!b || b.length < def.bytes) return {};
+    return { [def.key]: def.decode(b), ...(def.extra ? def.extra(b) : {}) };
   }
 
   async readDtcs(): Promise<string[]> { return this.readCodes('03'); }
