@@ -1,23 +1,39 @@
 # ZLink Studio (desktop)
 
 Windows app for looking at ZLink trips on a big screen. It reads the `.zlink-trip` files the phone uploads to
-Google Drive (through Google Drive for Desktop) and never changes them.
+Google Drive (through Google Drive for Desktop, or Studio's own Google sign-in) and never changes them.
+Sync setup and troubleshooting: [studio-sync.md](studio-sync.md).
 
 **Install**: download `ZLink-Studio-Setup.exe` from the repo's **studio-latest** release and run it. It isn't
 code-signed, so Windows SmartScreen asks once: **More info → Run anyway**. It installs for your user only.
 
 ![Workbench](img/studio-workbench.png)
 
-## Inbox (left)
-- Finds `G:\My Drive\ZLink\trips` (or wherever Drive for Desktop put My Drive) and checks it every 10 s.
-  **Change** lets you paste another folder.
-- You can also drop `.zlink-trip` files anywhere on the window.
-- Every file is checked (format, schema version, column lengths, SHA-256) before it is shown. A file that is still
-  syncing fails the check and is retried. Problems are listed under **Not imported**.
-- Good files are copied into Studio's own cache, so trips stay available offline and after you delete them from Drive.
-- Same trip, newer revision (you edited tags or a debrief arrived): the newer one replaces the old. Same revision but
-  different content: both are kept and the copy is marked **CONFLICT**.
-- **+ B** picks a second trip for Compare and Setup A/B. Demo trips (simulated) load on first launch.
+## Trips & Sync (left)
+- **Sync Now** checks every source right away; auto-sync does the same every 10 s (Drive folder) / 60 s (Google
+  Drive). The panel says when it last checked, where it looked, and what changed ("1 trip imported · Report attached ·
+  CSV available", "Up to date", or the exact error).
+- Sources: the Google Drive for Desktop folder (`G:\My Drive\ZLink\trips` and other usual places, every path it
+  checked is listed), and **Connect Google Drive** (Studio's own sign-in, finds `My Drive/ZLink/trips` by itself).
+- **Import Trip File** (or drop files on the window) uses the same checks. You can pick the `-report.md` and `.csv` too.
+- One trip per trip id inside the bundle: syncing twice, both sources and a manual import still give one row.
+  The `-report.md` (Engineer Report) and `.csv` attach to their trip, even when they arrive later.
+- Every file is checked (format, schema, columns, SHA-256). A broken or half-synced file is listed under
+  **Not imported**, retried on the next sync, never replaces the last good copy and never blocks other files.
+- Good files and reports are cached on the PC: trips open offline after a restart.
+- **Try Demo** loads simulated sample trips, badged **DEMO**. They no longer load by themselves.
+
+## Replay
+![Replay](img/studio-replay-demo.png)
+- Map (dark street or satellite) with the route coloured by speed or boost, the car marker, **Follow Car** and
+  **Recenter**. Without tiles (offline) the route and marker still draw. No GPS in the trip: "No GPS recorded".
+- Charts and the **At cursor** readout (speed, gear, RPM, boost, pedal, oil, coolant, intake air) follow the
+  same clock. Slow temps show how old their last reading is; inside a recording gap everything says NO DATA.
+- Bottom bar: Play/Pause, 1×/2×/4×, scrubber (gaps hatched), elapsed/total, Loop; **Replay** at the end.
+  Keys: Space = play/pause, ←/→ = 5 s, Shift+←/→ = 30 s. Clicking the chart or the route seeks.
+- **Engineer Report** tab: the phone's report; yellow times jump the replay to that moment.
+
+![Gap](img/studio-replay-gap.png)
 
 ## Workbench
 - Presets: **Driving** (speed, rpm, throttle, gear, long/lat G), **Engine** (rpm, throttle, boost, gear, charge air,
@@ -62,5 +78,4 @@ code-signed, so Windows SmartScreen asks once: **More info → Run anyway**. It 
   custom channel. Verify it against a gauge before trusting alerts.
 
 ## What it doesn't do yet
-- Sign in to Google Drive directly (it uses Drive for Desktop's folder). That needs a separate Desktop OAuth client later.
-- Map tiles (the route draws on a plain background, fully offline).
+- Satellite and street tiles need internet; cached trips, charts and the route outline work offline.

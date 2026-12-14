@@ -1,33 +1,43 @@
 /**
- * Landscape ZLink Cockpit: the in-car view (instead of Android Auto projection, which stays a separate experiment).
- * Built around the 2025 Z's factory gauges: the center triple pods already show boost, turbo speed and voltage,
- * so this screen gives its space to what the car doesn't show well:
- *   - top: shift-light strip (telemetry-core ShiftLight, the same state machine as the watch ring):
- *     green fill → amber "300 RPM TO SHIFT" (+ seconds, only when the climb is steady and the rpm fresh)
- *     → red/white flash "↑ 4TH" → clears the moment the new gear locks (shift quality logged to the trip)
- *   - Oil temp, Coolant temp, Verified Charge-Air temp, ONE alert banner, a connection/rate pill (adapter + measured Hz)
- *   - Bookmark as the big touch target, drive-mode chips
- *   - parked only: Rev-match coaching override, last trip's Push Score, best drag result and AI debrief
- *   - turbo cool-down as an advisory after qualifying boost drives
+ * Landscape ZLink Cockpit (live). Original digital instrument panel for the RZ34, sized for the Galaxy S25
+ * in landscape (~780 × 360 dp): left 28 % instruments, centre 47 % RZ34 stage, right 25 % context panel.
+ *
+ *  - Top rail: wordmark, car, data source + measured rate, watch link, drive mode, REC, Coach, exit.
+ *  - Left (fixed on every tab): speed and gear side by side, the linear RPM strip with the shift-target
+ *    marker and the ShiftLight cue (same state machine as the watch ring), oil / coolant / intake-or-charge-air,
+ *    one advisory slot.
+ *  - Centre: the RZ34 wireframe (stable camera). A shift lights the drivetrain, boost lights the intake,
+ *    speed lights the wheels. Demo inputs are labelled; stale or missing inputs dim the stage.
+ *  - Right: Drive / Shifts / Thermals, and Diagnostics (raw OBD responses) while parked.
+ *  - Mark Issue and Bookmark (drive black box) stay one tap away.
+ *
+ * Each region subscribes to only the engine slice it shows (useEngineSel), so the stage and the panel
+ * don't re-render with every sample; shift cue state is read at full rate.
  */
 import React, { useEffect, useState } from 'react';
 import { Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import * as ScreenOrientation from 'expo-screen-orientation';
 import { StatusBar } from 'expo-status-bar';
-import { C, F, pushColor, pushLabel } from '../ui/theme';
+import { F } from '../ui/theme';
 import { fmt, useUnits } from '../ui/units';
-import { connectionPill, engine } from '../telemetry/engine';
-import { useEngine } from './useEngine';
+import { connectionPill, engine, EngineState } from '../telemetry/engine';
+import { useEngineSel } from './useEngine';
 import { DriveMode, setSettings, useSettings } from '../telemetry/settings';
 import { isHeatSoak, KIND_LABEL, liveAlerts } from '../telemetry/alerts';
-import { litSegments, SHIFT_LIGHT, shiftPrompt } from '../../packages/telemetry-core/src/shiftLight';
+import { shiftPrompt } from '../../packages/telemetry-core/src/shiftLight';
 import { cycleSmodeOverride } from './LiveWidgets';
+import { K, SEM, useAccent } from '../cockpit/accent';
+import { keyAge, valueState, ValueState } from '../cockpit/replayModel';
+import { AccentPicker, Chip, Row, RpmStrip, Seg, SpeedGear, Tile, x as P } from './cockpit/parts';
+import { RZ34Stage } from './cockpit/RZ34Stage';
+import type { Sample } from '../telemetry/types';
 
 const MODES: { key: DriveMode; label: string }[] = [
   { key: 'daily', label: 'DAILY' }, { key: 'backroad', label: 'BACKROAD' }, { key: 'circuit', label: 'CIRCUIT' }, { key: 'drag', label: 'DRAG' },
 ];
+type Tab = 'drive' | 'shifts' | 'thermals' | 'diag';
 const QUALITY: Record<string, { label: string; color: string }> = {
-  good: { label: 'ON THE LIGHT', color: '#2DD4BF' }, ok: { label: 'A LITTLE LATE', color: '#F5B800' }, late: { label: 'LATE SHIFT', color: '#FF6A3D' }, early: { label: 'SHORT SHIFT', color: '#22D3EE' },
+  good: { label: 'ON THE LIGHT', color: SEM.approach }, ok: { label: 'A LITTLE LATE', color: SEM.warn }, late: { label: 'LATE SHIFT', color: SEM.crit }, early: { label: 'SHORT SHIFT', color: '#22D3EE' },
 };
 
 /** Lock to landscape while mounted (the rest of ZLink stays portrait). */
@@ -38,194 +48,234 @@ function useLandscape() {
   }, []);
 }
 
-/** 90 ms flash clock for the shift / over-rev states (only ticks while one is showing). */
-function useFlash(on: boolean) {
-  const [, tick] = useState(0);
-  useEffect(() => { if (!on) return; const t = setInterval(() => tick((x) => x + 1), 90); return () => clearInterval(t); }, [on]);
-  return on && Math.floor(Date.now() / 90) % 2 === 0;
-}
+const kindOf = () => engine.connectKind;
+const isSim = () => kindOf() === 'sim';
+const isPhone = () => kindOf() === 'phone';
 
-export function ShiftStrip({ height = 54 }: { height?: number }) {
-  const st = useEngine();
-  const sl = st.shiftLight;
-  const u = useUnits();
-  const lit = sl.stage === 'approach' ? litSegments(sl.fill, SHIFT_LIGHT.segmentsPhone) : sl.stage === 'off' || sl.stage === 'post' ? 0 : SHIFT_LIGHT.segmentsPhone;
-  const hot = sl.stage === 'shift' || sl.stage === 'overRev';
-  const flash = useFlash(hot);
-  const col = sl.stage === 'approach' ? C.good : sl.stage === 'ready' ? '#F5B800' : sl.stage === 'shift' ? (flash ? '#FFFFFF' : C.hot) : sl.stage === 'overRev' ? (flash ? C.hot : '#5A0A12') : 'transparent';
-  let label = '';
-  if (sl.stage === 'ready') label = `${(sl.rpmToShift ?? 0).toLocaleString()} RPM TO SHIFT${sl.secToShift != null ? ` · ${sl.secToShift.toFixed(1)} s` : ''}`;
-  else if (sl.stage === 'shift') label = shiftPrompt(sl.nextGear) || 'SHIFT';
-  else if (sl.stage === 'overRev') label = `OVER-REV ${shiftPrompt(sl.nextGear)}`;
-  else if (sl.stage === 'approach' && sl.target) label = `SHIFT AT ${sl.target.toLocaleString()}`;
-  void u;
-  return (
-    <View style={{ height, flexDirection: 'row', gap: 5, alignSelf: 'stretch' }}>
-      {Array.from({ length: SHIFT_LIGHT.segmentsPhone }, (_, i) => {
-        // fill from both ends toward the middle, like a race shift light
-        const k = Math.min(i, SHIFT_LIGHT.segmentsPhone - 1 - i) * 2;
-        const on = k < lit;
-        return <View key={i} style={{ flex: 1, borderRadius: 6, backgroundColor: on ? col : 'rgba(255,255,255,0.06)', shadowColor: col, shadowOpacity: on ? 0.9 : 0, shadowRadius: 10, elevation: on ? 6 : 0 }} />;
-      })}
-      {!!label && (
-        <View pointerEvents="none" style={[StyleSheet.absoluteFill, { alignItems: 'center', justifyContent: 'center' }]}>
-          <Text style={{ fontFamily: F.head, fontSize: hot ? height * 0.72 : height * 0.36, letterSpacing: 2, color: hot ? (flash && sl.stage === 'shift' ? C.hot : '#FFFFFF') : sl.stage === 'ready' ? '#000' : C.text, textShadowColor: '#000', textShadowRadius: hot ? 0 : 6 }}>{label}</Text>
-        </View>
-      )}
-    </View>
-  );
+/** Age of a PID key in the live history (ms since its last fresh reading), null when absent. */
+function liveAge(hist: Sample[], key: string): number | null {
+  if (!hist.length) return null;
+  return keyAge(hist, hist.length - 1, key, 40);
 }
+const st8 = (present: boolean, age: number | null | undefined, derived = false): ValueState => valueState({ present, ageMs: age, derived, demo: isSim(), staleMs: 3000 });
 
-function Vital({ label, value, unit, color, sub, width }: { label: string; value: string; unit: string; color: string; sub?: string; width: number }) {
-  return (
-    <View style={[s.vital, { width }]}>
-      <Text style={s.vLabel}>{label}</Text>
-      <View style={{ flexDirection: 'row', alignItems: 'flex-end', gap: 4 }}>
-        <Text style={[s.vValue, { color }]}>{value}</Text>
-        <Text style={s.vUnit}>{unit}</Text>
-      </View>
-      {!!sub && <Text style={[s.vSub, { color: sub.startsWith('UNVERIFIED') ? C.faint : C.dim }]}>{sub}</Text>}
-    </View>
-  );
-}
-
-export function Cockpit({ exit }: { exit: () => void }) {
+export function Cockpit({ exit, openCoach }: { exit: () => void; openCoach?: () => void }) {
   useLandscape();
-  const st = useEngine();
-  const set = useSettings();
-  const u = useUnits();
-  const { width } = useWindowDimensions();
-  const [flashBm, setFlashBm] = useState(0);
-  const [flashMark, setFlashMark] = useState(0);
-  const smp = st.sample;
-  const v = smp?.v ?? {};
-  const parked = !smp || smp.speed < 1;
-  const pill = connectionPill(st, engine.connectKind);
-  const pillColor = pill.tone === 'good' ? C.good : pill.tone === 'warn' ? C.accent : C.faint;
-
-  const temp = (c: number | undefined) => (c == null ? '--' : Math.round(fmt.temp(c, u)).toString());
-  const oilColor = v.oil == null ? C.dim : v.oil < set.oilWarmC ? C.cold : v.oil > set.oilHotC ? C.hot : C.text;
-  const coolColor = v.coolant == null ? C.dim : v.coolant > set.coolantHotC ? C.hot : C.text;
-  const catKey = v.cact != null ? 'cact' : 'iat';
-  const cat = v.cact ?? v.iat;
-  const catVerified = set.verifiedSensors.includes(catKey) || engine.connectKind === 'sim';
-  const catColor = cat == null ? C.dim : isHeatSoak(v, set) ? C.hot : C.text;
-
-  const alerts = liveAlerts({ v, rpm: smp?.rpm ?? null, speed: smp?.speed ?? null, warmupSec: st.warmupSec, cooldownSec: st.cooldownSec, knockRetard: st.knock.retard, soak: st.soak, opc: st.opc, reconnecting: st.reconnecting, now: Date.now(), mil: st.mil, dtcCount: st.dtcs?.length ?? 0, verified: engine.connectKind === 'sim' ? undefined : set.verifiedSensors }, set, u);
-  const top = alerts[0];
-  const LEVEL = { crit: C.hot, knock: C.violet, warn: C.accent, info: C.accent2 } as const;
-  const q = st.lastShiftLight && Date.now() - st.lastShiftLight.t < 2500 ? QUALITY[st.lastShiftLight.quality] : null;
-
-  const bookmark = () => { engine.bookmark(Date.now()); setFlashBm(Date.now()); };
-  const markIssue = () => { engine.markIssue('cockpit', Date.now()); setFlashMark(Date.now()); };
-  const tileW = Math.max(150, (width - 48 - 230) / 3);
-  const lt = st.lastTrip;
-
+  const { width, height } = useWindowDimensions();
+  const accent = useAccent();
+  const [tab, setTab] = useState<Tab>('drive');
+  const leftW = Math.max(200, Math.round(width * 0.28));
+  const rightW = Math.max(180, Math.round(width * 0.25));
+  const centerW = width - leftW - rightW;
+  const railH = 34;
   return (
     <View style={s.root}>
       <StatusBar hidden />
-      <ShiftStrip />
-      <View style={s.row}>
-        {/* gear + speed (the Z shows these too; kept small) */}
-        <View style={s.gearBox}>
-          <Text style={s.gear}>{engine.connectKind === 'phone' ? '--' : smp?.gear ?? 'N'}</Text>
-          <Text style={s.small}>{Math.round(smp?.rpm ?? 0).toLocaleString()} RPM · {Math.round(fmt.speed(smp?.speed ?? 0, u))} {fmt.speedUnit(u).toUpperCase()}</Text>
-          {q && <Text style={[s.quality, { color: q.color }]}>{q.label}</Text>}
-        </View>
-        <Vital width={tileW} label="OIL TEMP" value={temp(v.oil)} unit={fmt.tempUnit(u)} color={oilColor} sub={v.oil != null && v.oil < set.oilWarmC ? 'WARMING UP' : undefined} />
-        <Vital width={tileW} label="COOLANT" value={temp(v.coolant)} unit={fmt.tempUnit(u)} color={coolColor} />
-        <Vital width={tileW} label="CHARGE AIR" value={temp(cat)} unit={fmt.tempUnit(u)} color={catColor} sub={cat == null ? undefined : catVerified ? 'VERIFIED' : 'UNVERIFIED · Data → Verify Sensors'} />
-      </View>
-
-      <View style={[s.row, { alignItems: 'stretch' }]}>
-        <View style={{ flex: 1, gap: 8 }}>
-          {top ? (
-            <View style={[s.alert, { borderColor: LEVEL[top.level], backgroundColor: LEVEL[top.level] + '1F' }]}>
-              <Text style={[s.kind, { color: LEVEL[top.level] }]}>{KIND_LABEL[top.kind]}{alerts.length > 1 ? `  +${alerts.length - 1}` : ''}</Text>
-              <Text style={{ color: LEVEL[top.level], fontFamily: F.label, fontSize: 16 }} numberOfLines={2}>{top.text}</Text>
-            </View>
-          ) : st.cooldownSec > 0 ? (
-            <View style={[s.alert, { borderColor: C.accent2, backgroundColor: C.accent2 + '1F' }]}>
-              <Text style={[s.kind, { color: C.accent2 }]}>ZLINK ADVISORY</Text>
-              <Text style={{ color: C.accent2, fontFamily: F.label, fontSize: 16 }}>Turbo cool-down: idle about {st.cooldownSec} s before switching off</Text>
-            </View>
-          ) : (
-            <View style={[s.alert, { borderColor: C.line }]}><Text style={{ color: C.faint, fontFamily: F.label, fontSize: 14 }}>No alerts</Text></View>
-          )}
-          <View style={{ flexDirection: 'row', gap: 6, flexWrap: 'wrap' }}>
-            {MODES.map((m) => {
-              const on = set.driveMode === m.key;
-              return (
-                <Pressable key={m.key} onPress={() => { setSettings({ driveMode: m.key }); engine.setSimDrag(m.key === 'drag'); }} style={[s.chip, on && { backgroundColor: C.accent, borderColor: C.accent }]}>
-                  <Text style={{ color: on ? '#000' : C.dim, fontFamily: F.head, letterSpacing: 1, fontSize: 14 }}>{m.label}</Text>
-                </Pressable>
-              );
-            })}
-            <View style={[s.pill, { borderColor: pillColor }]}>
-              <View style={[s.dot, { backgroundColor: pillColor }]} />
-              <Text style={{ color: pillColor, fontFamily: F.mono, fontSize: 12 }} numberOfLines={1}>{pill.label}</Text>
-            </View>
-          </View>
-        </View>
-        <View style={{ width: 230, gap: 8 }}>
-          {/* drive black box: one big, eyes-free target; rpm / gear / boost + the raw adapter log are kept with it */}
-          <Pressable onPress={markIssue} accessibilityLabel="Mark issue" style={({ pressed }) => [s.mark, (pressed || Date.now() - flashMark < 800) && { backgroundColor: '#FF2A3C' }]}>
-            <Text style={[s.markText, Date.now() - flashMark < 800 && { color: '#000' }]}>MARK ISSUE</Text>
-            <Text style={[s.small, Date.now() - flashMark < 800 && { color: '#000' }]}>{Date.now() - flashMark < 800 ? 'logged' : 'something felt off'}</Text>
-          </Pressable>
-          <Pressable onPress={bookmark} style={({ pressed }) => [s.bookmark, (pressed || Date.now() - flashBm < 600) && { backgroundColor: C.accent }]}>
-            <Text style={[s.bmText, Date.now() - flashBm < 600 && { color: '#000' }]}>BOOKMARK</Text>
-            <Text style={[s.small, Date.now() - flashBm < 600 && { color: '#000' }]}>{st.recording ? 'mark this moment' : 'not recording'}</Text>
-          </Pressable>
+      <TopRail accent={accent} exit={exit} openCoach={openCoach} />
+      <View style={{ flex: 1, flexDirection: 'row' }}>
+        <View style={[s.left, { width: leftW }]}><Instruments accent={accent} /></View>
+        <View style={{ width: centerW }}><Stage accent={accent} tab={tab} w={centerW} h={height - railH} /></View>
+        <View style={[s.right, { width: rightW }]}>
+          <Context accent={accent} tab={tab} setTab={setTab} />
         </View>
       </View>
+    </View>
+  );
+}
 
-      {parked && (
-        <View style={[s.row, { alignItems: 'stretch' }]}>
-          <Pressable onPress={cycleSmodeOverride} style={s.parkCard}>
-            <Text style={s.kind}>REV-MATCH COACHING (PARKED)</Text>
-            <Text style={{ color: C.text, fontFamily: F.label, fontSize: 14 }}>SynchroRev: {set.smodeOverride === 'auto' ? 'from the car (auto)' : set.smodeOverride === 'on' ? 'ON (hide blip cues)' : 'OFF (show blip cues)'}</Text>
-            <Text style={s.small}>Tap to change. Only while parked.</Text>
-          </Pressable>
-          {lt && (
-            <View style={[s.parkCard, { flex: 2 }]}>
-              <Text style={s.kind}>LAST TRIP</Text>
-              <View style={{ flexDirection: 'row', gap: 16, alignItems: 'baseline' }}>
-                <Text style={{ fontFamily: F.mono, fontSize: 26, color: pushColor(lt.pushScore) }}>{lt.pushScore}</Text>
-                <Text style={[s.small, { color: pushColor(lt.pushScore) }]}>PUSH · {pushLabel(lt.pushScore)}</Text>
-                {lt.best && <Text style={{ fontFamily: F.mono, fontSize: 16, color: C.text }}>{lt.best.kind} {lt.best.seconds.toFixed(2)} s</Text>}
-              </View>
-              <Text style={{ color: C.dim, fontSize: 12 }} numberOfLines={3}>{lt.debrief ? lt.debrief : 'Race engineer debrief is being written…'}</Text>
-            </View>
-          )}
+function TopRail({ accent, exit, openCoach }: { accent: string; exit: () => void; openCoach?: () => void }) {
+  const r = useEngineSel((e) => ({ status: e.status, source: e.source, hz: e.hz, reconnecting: e.reconnecting, recording: e.recording, hr: e.hr }), 500);
+  const set = useSettings();
+  const pill = connectionPill(r, kindOf());
+  const pc = pill.tone === 'good' ? SEM.ok : pill.tone === 'warn' ? SEM.warn : K.faint;
+  const nextMode = () => { const i = MODES.findIndex((m) => m.key === set.driveMode); const m = MODES[(i + 1) % MODES.length].key; setSettings({ driveMode: m }); engine.setSimDrag(m === 'drag'); };
+  return (
+    <View style={s.rail}>
+      <Text style={s.word}><Text style={{ color: accent }}>Z</Text>LINK</Text>
+      <Text style={P.lab}>RZ34 · 2025 NISSAN Z</Text>
+      <View style={{ flex: 1 }} />
+      <View style={[s.railChip, { borderColor: K.line2 }]} accessibilityLabel={`Data source ${pill.label}`}>
+        <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: pc }} />
+        <Text style={[P.chipT, { color: K.text }]} numberOfLines={1}>{isSim() ? 'DEMO DRIVE · SIMULATED' : isPhone() ? 'PHONE SENSORS ONLY' : `LIVE OBD · ${pill.label}`}</Text>
+      </View>
+      {r.hr != null && <View style={[s.railChip, { borderColor: K.line2 }]}><Text style={[P.chipT, { color: K.text }]}>WATCH · ♥ {Math.round(r.hr)}</Text></View>}
+      {r.recording && <View style={[s.railChip, { borderColor: SEM.crit }]}><View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: SEM.crit }} /><Text style={[P.chipT, { color: SEM.crit }]}>REC</Text></View>}
+      <Pressable onPress={nextMode} hitSlop={6} style={[s.railChip, { borderColor: accent }]} accessibilityLabel="Drive mode, tap to change">
+        <Text style={[P.chipT, { color: accent, fontFamily: F.head }]}>{(MODES.find((m) => m.key === set.driveMode)?.label ?? 'DAILY')}</Text>
+      </Pressable>
+      {openCoach && (
+        <Pressable onPress={openCoach} style={[s.railBtn, { backgroundColor: accent }]} accessibilityLabel="Open Coach">
+          <Text style={{ color: K.ink, fontFamily: F.head, fontSize: 11, letterSpacing: 1 }}>COACH ›</Text>
+        </Pressable>
+      )}
+      <Pressable onPress={exit} hitSlop={8} style={s.railBtn} accessibilityLabel="Exit cockpit"><Text style={{ color: K.sub, fontFamily: F.head, fontSize: 11 }}>✕</Text></Pressable>
+    </View>
+  );
+}
+
+function Instruments({ accent }: { accent: string }) {
+  const u = useUnits();
+  const set = useSettings();
+  // numbers at 5 Hz; shift-light stage at full rate (never late)
+  const n = useEngineSel((e) => ({ smp: e.sample, hist: e.history, status: e.status, rec: e.reconnecting, neutral: e.neutral }), 200);
+  const sl = useEngineSel((e) => ({ stage: e.shiftLight.stage, target: e.shiftLight.target, next: e.shiftLight.nextGear, toShift: e.shiftLight.rpmToShift, rpm: e.sample?.rpm ?? null, last: e.lastShiftLight }), 0);
+  const adv = useEngineSel((e) => advisory(e, set, u), 500);
+  const smp = n.smp, v = smp?.v ?? {};
+  const live = n.status === 'live' && !n.rec;
+  const temp = (c: number | undefined) => (c == null ? '' : Math.round(fmt.temp(c, u)).toString());
+  const gear = isPhone() || smp?.gear == null ? '—' : String(smp.gear);
+  const target = sl.target ?? set.dashShiftRpm;
+  const catKey = v.cact != null && set.verifiedSensors.includes('cact') ? 'cact' : 'iat';
+  const cue = sl.stage === 'ready' ? { t: `${(sl.toShift ?? 0).toLocaleString()} RPM TO SHIFT`, c: SEM.warn } : sl.stage === 'shift' ? { t: shiftPrompt(sl.next) || 'SHIFT', c: SEM.crit } : sl.stage === 'overRev' ? { t: `OVER-REV ${shiftPrompt(sl.next)}`, c: SEM.crit } : sl.stage === 'approach' ? { t: `SHIFT AT ${target.toLocaleString()}`, c: SEM.approach } : null;
+  const q = sl.last && Date.now() - sl.last.t < 2500 ? QUALITY[sl.last.quality] : null;
+  return (
+    <View style={{ flex: 1, gap: 7 }}>
+      <SpeedGear speed={smp ? String(Math.round(fmt.speed(smp.speed, u))) : '—'} unit={fmt.speedUnit(u)} source={isPhone() ? 'GPS' : isSim() ? 'SIM' : 'OBD 0D'} gear={gear} gearSub={isPhone() ? 'NO GEAR SIGNAL' : n.neutral ? 'NO RATIO MATCH' : '≈ RATIO'} accent={accent} dim={!live} />
+      <View>
+        <RpmStrip rpm={sl.rpm} target={target} accent={accent} dim={!live} />
+        <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'baseline', marginTop: 3 }}>
+          <Text style={[P.num, { fontSize: 17 }]}>{sl.rpm == null ? '—' : Math.round(sl.rpm).toLocaleString()} <Text style={P.lab}>RPM</Text></Text>
+          {cue ? <Text style={[P.lab, { color: cue.c, fontFamily: F.head }]} numberOfLines={1}>{cue.t}</Text> : q ? <Text style={[P.lab, { color: q.color, fontFamily: F.head }]}>{q.label}</Text> : <Text style={P.lab}>│ SHIFT {target.toLocaleString()}</Text>}
+        </View>
+      </View>
+      <View style={{ flexDirection: 'row', gap: 5 }}>
+        <Tile label="OIL" value={temp(v.oil)} unit={fmt.tempUnit(u)} state={st8(v.oil != null, liveAge(n.hist, 'oil'))} note={v.oil == null ? undefined : 'OBD 5C'} />
+        <Tile label="COOLANT" value={temp(v.coolant)} unit={fmt.tempUnit(u)} state={st8(v.coolant != null, liveAge(n.hist, 'coolant'))} note={v.coolant == null ? undefined : 'OBD 05'} />
+        <Tile label={catKey === 'cact' ? 'CHARGE AIR' : 'INTAKE AIR'} value={temp(v[catKey])} unit={fmt.tempUnit(u)} state={st8(v[catKey] != null, liveAge(n.hist, catKey))} note={v[catKey] == null ? undefined : catKey === 'cact' ? 'VERIFIED' : v.iatSensor != null ? 'OBD 0168 S1' : 'OBD 0F'} />
+      </View>
+      <View style={[s.adv, { borderColor: adv.color + '66', backgroundColor: adv.color + '14' }]} accessibilityLabel={`${adv.kind}: ${adv.text}`}>
+        <Text style={[P.lab, { color: adv.color, fontFamily: F.head }]}>{adv.icon} {adv.kind}</Text>
+        <Text style={{ color: K.text, fontFamily: F.label, fontSize: 11 }} numberOfLines={2}>{adv.text}</Text>
+      </View>
+    </View>
+  );
+}
+
+function advisory(e: EngineState, set: ReturnType<typeof useSettings>, u: ReturnType<typeof useUnits>) {
+  const smp = e.sample, v = smp?.v ?? {};
+  const alerts = liveAlerts({ v, rpm: smp?.rpm ?? null, speed: smp?.speed ?? null, warmupSec: e.warmupSec, cooldownSec: e.cooldownSec, knockRetard: e.knock.retard, soak: e.soak, opc: e.opc, reconnecting: e.reconnecting, now: Date.now(), mil: e.mil, dtcCount: e.dtcs?.length ?? 0, verified: isSim() ? undefined : set.verifiedSensors }, set, u);
+  const top = alerts[0];
+  if (top) {
+    const color = top.level === 'crit' ? SEM.crit : top.level === 'warn' || top.level === 'knock' ? SEM.warn : SEM.boost;
+    return { kind: KIND_LABEL[top.kind] + (alerts.length > 1 ? ` +${alerts.length - 1}` : ''), text: top.text, color, icon: top.level === 'crit' ? '⚠' : '!' };
+  }
+  if (e.cooldownSec > 0) return { kind: 'ZLINK ADVISORY', text: `Turbo cool-down: idle about ${e.cooldownSec} s`, color: SEM.boost, icon: 'i' };
+  if (v.oil != null && v.oil >= set.oilWarmC) return { kind: 'STATUS', text: 'Oil warm · full rev range open', color: SEM.ok, icon: '✓' };
+  if (v.oil != null) return { kind: 'STATUS', text: 'Oil warming · keep revs moderate', color: SEM.warn, icon: '!' };
+  return { kind: 'STATUS', text: e.status === 'live' ? 'No alerts' : 'Not connected', color: K.faint, icon: '·' };
+}
+
+function Stage({ accent, tab, w, h }: { accent: string; tab: Tab; w: number; h: number }) {
+  const set = useSettings();
+  const u = useUnits();
+  const f = useEngineSel((e) => {
+    const smp = e.sample;
+    const boostFresh = !!smp && (!smp.fresh || smp.fresh.includes('map') || smp.fresh.includes('boost'));
+    return {
+      live: e.status === 'live' && !e.reconnecting,
+      shift: e.shiftLight.stage === 'shift' || e.shiftLight.stage === 'post' || (!!e.lastShiftLight && Date.now() - e.lastShiftLight.t < 900),
+      boost: smp && boostFresh ? Math.round(smp.boost) : null,
+      speed: smp ? Math.round(smp.speed) : 0,
+      cue: e.shiftLight.stage === 'shift' || e.shiftLight.stage === 'overRev' ? shiftPrompt(e.shiftLight.nextGear) || 'SHIFT' : null,
+    };
+  }, 120);
+  const fx = { drive: f.shift, intake: f.boost != null && f.boost > 5 ? f.boost / 110 : 0, wheels: tab === 'drive' && f.speed > 3, engine: tab === 'thermals' };
+  const stageH = h - 8;
+  return (
+    <View style={{ flex: 1 }}>
+      <RZ34Stage width={w} height={stageH} accent={accent} fx={fx} dim={!f.live} staticOnly={set.cockpitStage === 'static'} />
+      <Text style={[P.lab, { position: 'absolute', left: 10, top: 8 }]}>STABLE CAMERA · REAR ¾</Text>
+      {isSim() && <View style={{ position: 'absolute', right: 10, top: 6 }}><Chip text="SIMULATED INPUTS" accent={accent} color={SEM.warn} /></View>}
+      {!f.live && <Text style={[P.lab, { position: 'absolute', alignSelf: 'center', top: stageH / 2 + 50, color: SEM.warn }]}>NO FRESH DATA · STAGE HELD</Text>}
+      {f.cue && (
+        <View pointerEvents="none" style={[s.cue, { borderColor: SEM.crit }]}>
+          <Text style={{ color: '#fff', fontFamily: F.head, fontSize: 34, letterSpacing: 2 }}>{f.cue}</Text>
         </View>
       )}
-      <Pressable onPress={exit} hitSlop={12} style={s.exit}><Text style={{ color: C.dim, fontFamily: F.head, fontSize: 12, letterSpacing: 1 }}>✕ EXIT COCKPIT</Text></Pressable>
+      <View style={{ position: 'absolute', left: 10, bottom: 10, flexDirection: 'row', gap: 5, flexWrap: 'wrap', maxWidth: w - 130 }}>
+        <Chip text="SHIFT" on={fx.drive} accent={accent} />
+        <Chip text={f.boost == null ? 'BOOST —' : `BOOST ${fmt.boost(f.boost, u).toFixed(1)} ${fmt.boostUnit(u)}`} on={fx.intake > 0} accent={accent} />
+        <Chip text={`WHEELS · ${Math.round(fmt.speed(f.speed, u))}`} on={fx.wheels} accent={accent} />
+      </View>
+      <View style={{ position: 'absolute', right: 10, bottom: 6, flexDirection: 'row', gap: 6 }}>
+        <Pressable style={P.iconBtn} onPress={() => setSettings({ cockpitStage: set.cockpitStage === 'static' ? 'wireframe' : 'static' })} accessibilityLabel={set.cockpitStage === 'static' ? 'Show wireframe' : 'Static stage'}>
+          <Text style={{ color: K.sub, fontFamily: F.head, fontSize: 10 }}>{set.cockpitStage === 'static' ? '3D' : '2D'}</Text>
+        </Pressable>
+        <AccentPicker accent={accent} />
+      </View>
+    </View>
+  );
+}
+
+function Context({ accent, tab, setTab }: { accent: string; tab: Tab; setTab: (t: Tab) => void }) {
+  const u = useUnits();
+  const set = useSettings();
+  const c = useEngineSel((e) => ({ smp: e.sample, hist: e.history, last: e.lastShiftLight, rev: e.shiftHud.revMatch, target: e.shiftLight.target, stage: e.shiftLight.stage, imu: e.imuLearned, hz: e.hz, adapter: e.adapter, drops: e.dropouts, supported: e.supported.length, dtcs: e.dtcs?.length ?? null, lastTrip: e.lastTrip, recording: e.recording, knock: e.knock }), 250);
+  const [flash, setFlash] = useState<{ k: string; t: number } | null>(null);
+  const smp = c.smp, v = smp?.v ?? {};
+  const parked = !smp || smp.speed < 1;
+  useEffect(() => { if (!parked && tab === 'diag') setTab('drive'); }, [parked, tab]);
+  const age = (k: string) => liveAge(c.hist, k);
+  const temp = (k: string) => (v[k] == null ? '' : Math.round(fmt.temp(v[k], u)).toString());
+  const tabs: { key: Tab; label: string }[] = [{ key: 'drive', label: 'DRIVE' }, { key: 'shifts', label: 'SHIFTS' }, { key: 'thermals', label: 'THERM' }, ...(parked ? [{ key: 'diag' as Tab, label: 'DIAG' }] : [])];
+  const rows = (() => {
+    if (tab === 'drive') return [
+      <Row key="b" label="BOOST" value={smp ? fmt.boost(smp.boost, u).toFixed(1) : ''} unit={fmt.boostUnit(u)} tag="MAP 0B − baro 33" state={st8(!!smp && !isPhone(), age('map'), true)} />,
+      <Row key="p" label="PEDAL" value={v.pedal != null ? Math.round(smp!.throttle).toString() : smp ? Math.round(smp.throttle).toString() : ''} unit="%" tag={v.pedal != null ? 'PID 49, RZ34 scaled' : 'throttle plate'} state={st8(!!smp && !isPhone(), age('pedal'), true)} />,
+      <Row key="lg" label="LONG G" value={smp ? (smp.gLon >= 0 ? '+' : '') + smp.gLon.toFixed(2) : ''} unit="g" tag={c.imu > 0 ? 'phone IMU · calibrated' : 'phone IMU · learning'} state={st8(!!smp, null, true)} />,
+      <Row key="la" label="LAT G" value={smp ? Math.abs(smp.gLat).toFixed(2) : ''} unit="g" tag="phone IMU" state={st8(!!smp, null, true)} />,
+      <Row key="k" label="KNOCK RETARD" value={c.knock.estimated ? '' : c.knock.retard.toFixed(1)} unit="°" tag={c.knock.estimated ? 'not measured on this car' : 'measured'} state={c.knock.estimated ? 'unavailable' : 'measured'} />,
+    ];
+    if (tab === 'shifts') return [
+      <Row key="cue" label="SHIFT CUE" value={c.stage === 'off' ? 'OFF' : c.stage.toUpperCase()} tag={`target ${(c.target ?? set.dashShiftRpm).toLocaleString()} rpm`} state={smp ? 'measured' : 'unavailable'} />,
+      <Row key="last" label="LAST SHIFT" value={c.last ? `${c.last.from}→${c.last.to}` : ''} tag={c.last ? `${c.last.cueToLockMs != null ? `cue→lock ${c.last.cueToLockMs} ms · ` : ''}${c.last.quality}` : 'none yet'} state={c.last ? 'derived' : 'unavailable'} />,
+      <Row key="rm" label={c.rev ? `REV-MATCH → ${c.rev.gear}` : 'REV-MATCH'} value={c.rev ? Math.round(c.rev.rpm).toLocaleString() : ''} unit="rpm" tag={c.rev ? (c.rev.inWindow ? 'in the window' : `blip to ${Math.round(c.rev.lo).toLocaleString()}–${Math.round(c.rev.hi).toLocaleString()}`) : 'shown while braking for a downshift'} state={c.rev ? 'derived' : 'unavailable'} />,
+      <Row key="peak" label="PEAK RPM" value={c.last ? c.last.peakRpm.toLocaleString() : ''} tag="before last shift" state={c.last ? 'measured' : 'unavailable'} />,
+      <Row key="slip" label="CLUTCH SLIP" value="" tag="no verified signal" state="unavailable" />,
+    ];
+    if (tab === 'thermals') return [
+      <Row key="o" label="OIL" value={temp('oil')} unit={fmt.tempUnit(u)} tag="OBD 5C" state={st8(v.oil != null, age('oil'))} />,
+      <Row key="c" label="COOLANT" value={temp('coolant')} unit={fmt.tempUnit(u)} tag="OBD 05" state={st8(v.coolant != null, age('coolant'))} />,
+      <Row key="i" label="INTAKE AIR" value={temp('iat')} unit={fmt.tempUnit(u)} tag={v.iatSensor != null ? 'OBD 0168 sensor 1' : 'OBD 0F'} state={st8(v.iat != null, age('iat'))} />,
+      <Row key="i2" label="INTAKE SENSOR 2" value={temp('iatSensor2')} unit={fmt.tempUnit(u)} tag="0168 S2 · identity unverified" tagColor={SEM.warn} state={st8(v.iatSensor2 != null, age('iatSensor2'))} />,
+      <Row key="t" label="TURBO SPEED" value={v.turboRpm != null ? `${Math.round(v.turboRpm / 1000)}k` : ''} unit="rpm" tag="OBD 74" state={st8(v.turboRpm != null, age('turboRpm'))} />,
+      <Row key="cat" label="CAT B1" value={temp('catTemp1')} unit={fmt.tempUnit(u)} tag="OBD 3C" state={st8(v.catTemp1 != null, age('catTemp1'))} />,
+    ];
+    return [
+      <Row key="src" label="OBD RESPONSES" value={c.hz > 0 ? c.hz.toFixed(1) : ''} unit="Hz" tag={c.adapter || 'no adapter'} state={c.hz > 0 ? 'measured' : 'unavailable'} />,
+      <Row key="pid" label="PIDS ANSWERED" value={c.supported ? String(c.supported) : ''} tag={`${c.drops} reconnect${c.drops === 1 ? '' : 's'} this session`} state={c.supported ? 'measured' : 'unavailable'} />,
+      <Row key="dtc" label="STORED DTCS" value={c.dtcs == null ? '' : String(c.dtcs)} tag="Mode 03" state={c.dtcs == null ? 'unavailable' : 'measured'} />,
+      <Pressable key="sm" onPress={cycleSmodeOverride}><Row label="SYNCHROREV (PARKED)" value={set.smodeOverride.toUpperCase()} tag="tap to change" state="measured" /></Pressable>,
+      ...(c.lastTrip ? [<Row key="lt" label="LAST TRIP PUSH" value={String(c.lastTrip.pushScore)} tag={c.lastTrip.best ? `${c.lastTrip.best.kind} ${c.lastTrip.best.seconds.toFixed(2)} s` : 'push score'} state="derived" />] : []),
+    ];
+  })();
+  const hit = (k: string) => flash && flash.k === k && Date.now() - flash.t < 800;
+  return (
+    <View style={{ flex: 1, gap: 4 }}>
+      <Seg value={tab} options={tabs} onChange={setTab} accent={accent} size="s" />
+      <View style={{ flex: 1, overflow: 'hidden' }}>{rows}</View>
+      <View style={{ flexDirection: 'row', gap: 6 }}>
+        <Pressable onPress={() => { engine.markIssue('cockpit', Date.now()); setFlash({ k: 'm', t: Date.now() }); }} style={[s.bb, { borderColor: SEM.crit }, hit('m') && { backgroundColor: SEM.crit }]} accessibilityLabel="Mark issue">
+          <Text style={[s.bbT, { color: hit('m') ? K.ink : SEM.crit }]}>{hit('m') ? 'LOGGED' : 'MARK ISSUE'}</Text>
+        </Pressable>
+        <Pressable onPress={() => { engine.bookmark(Date.now()); setFlash({ k: 'b', t: Date.now() }); }} style={[s.bb, { borderColor: accent }, hit('b') && { backgroundColor: accent }]} accessibilityLabel="Bookmark">
+          <Text style={[s.bbT, { color: hit('b') ? K.ink : accent }]}>{c.recording ? 'BOOKMARK' : 'NOT REC'}</Text>
+        </Pressable>
+      </View>
     </View>
   );
 }
 
 const s = StyleSheet.create({
-  root: { flex: 1, backgroundColor: '#07090C', paddingHorizontal: 16, paddingTop: 10, paddingBottom: 8, gap: 10 },
-  row: { flexDirection: 'row', gap: 10, alignItems: 'center' },
-  gearBox: { width: 210, alignItems: 'flex-start' },
-  gear: { color: C.text, fontFamily: F.mono, fontSize: 64, lineHeight: 70 },
-  small: { color: C.dim, fontFamily: F.monoMed, fontSize: 11 },
-  quality: { fontFamily: F.head, fontSize: 13, letterSpacing: 1, marginTop: 2 },
-  vital: { backgroundColor: 'rgba(17,22,30,0.85)', borderRadius: 14, borderWidth: 1, borderColor: 'rgba(255,255,255,0.08)', paddingHorizontal: 14, paddingVertical: 10 },
-  vLabel: { color: 'rgba(255,255,255,0.55)', fontFamily: F.label, fontSize: 12, letterSpacing: 1.5 },
-  vValue: { fontFamily: F.mono, fontSize: 44, lineHeight: 50 },
-  vUnit: { color: 'rgba(255,255,255,0.55)', fontFamily: F.monoMed, fontSize: 14, marginBottom: 8 },
-  vSub: { fontFamily: F.label, fontSize: 10, letterSpacing: 1 },
-  alert: { borderWidth: 1.5, borderRadius: 14, paddingHorizontal: 14, paddingVertical: 8, minHeight: 58, justifyContent: 'center' },
-  kind: { color: 'rgba(255,255,255,0.55)', fontFamily: F.label, fontSize: 10, letterSpacing: 1.5 },
-  chip: { paddingHorizontal: 16, paddingVertical: 10, borderRadius: 999, borderWidth: 1, borderColor: 'rgba(255,255,255,0.08)', backgroundColor: 'rgba(255,255,255,0.06)' },
-  pill: { flexDirection: 'row', alignItems: 'center', gap: 6, borderWidth: 1, borderRadius: 999, paddingHorizontal: 12, paddingVertical: 8, marginLeft: 'auto' },
-  dot: { width: 8, height: 8, borderRadius: 4 },
-  bookmark: { width: 230, borderRadius: 18, borderWidth: 2, borderColor: '#F5B800', alignItems: 'center', justifyContent: 'center', paddingVertical: 8 },
-  bmText: { color: '#F5B800', fontFamily: F.head, fontSize: 20, letterSpacing: 2 },
-  mark: { width: 230, flex: 1, minHeight: 64, borderRadius: 18, borderWidth: 2, borderColor: '#FF2A3C', alignItems: 'center', justifyContent: 'center', paddingVertical: 10 },
-  markText: { color: '#FF2A3C', fontFamily: F.head, fontSize: 26, letterSpacing: 2 },
-  parkCard: { flex: 1, backgroundColor: 'rgba(17,22,30,0.85)', borderRadius: 14, borderWidth: 1, borderColor: 'rgba(255,255,255,0.08)', padding: 10, gap: 3 },
-  exit: { position: 'absolute', right: 16, bottom: 6 },
+  root: { flex: 1, backgroundColor: K.bg },
+  rail: { height: 34, flexDirection: 'row', alignItems: 'center', gap: 8, paddingLeft: 40, paddingRight: 16, borderBottomWidth: 1, borderBottomColor: K.line, backgroundColor: K.rail },
+  word: { color: K.text, fontFamily: F.head, fontSize: 15, letterSpacing: 2.5 },
+  railChip: { flexDirection: 'row', alignItems: 'center', gap: 5, borderWidth: 1, borderRadius: 4, paddingHorizontal: 7, height: 24, maxWidth: 220 },
+  railBtn: { height: 26, minWidth: 34, paddingHorizontal: 10, borderRadius: 4, alignItems: 'center', justifyContent: 'center' },
+  left: { paddingLeft: 34, paddingRight: 10, paddingVertical: 8, borderRightWidth: 1, borderRightColor: '#1A1C1F' },
+  right: { paddingLeft: 8, paddingRight: 18, paddingVertical: 6, borderLeftWidth: 1, borderLeftColor: '#1A1C1F' },
+  adv: { borderWidth: 1, borderRadius: 6, paddingHorizontal: 8, paddingVertical: 5 },
+  cue: { position: 'absolute', top: 30, alignSelf: 'center', borderWidth: 2, borderRadius: 10, paddingHorizontal: 18, paddingVertical: 4, backgroundColor: 'rgba(255,77,79,0.25)' },
+  bb: { flex: 1, minHeight: 44, borderWidth: 1.5, borderRadius: 8, alignItems: 'center', justifyContent: 'center' },
+  bbT: { fontFamily: F.head, fontSize: 10.5, letterSpacing: 1 },
 });

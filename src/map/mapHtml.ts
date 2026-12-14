@@ -79,12 +79,14 @@ function onMsg(e){var m;try{m=typeof e.data==='string'?JSON.parse(e.data):e.data
   camera()}
  if(m.type==='view'){var was=view.follow||view.chase;view={follow:!!m.follow,chase:!!m.chase};if(!view.follow&&!view.chase&&was){suspended=false;map.easeTo({pitch:0,bearing:0,duration:300})}else{suspended=false;bearingS=null;camera()}}
  if(m.type==='recenter'){suspended=false;bearingS=null;if(view.follow||view.chase)camera();else fit()}}
+// dark street style: lift road lines a step so streets read on a phone in a car (major roads brighter than minor)
+function roadContrast(){if(cfg.basemap!=='street'||cfg.day)return;try{(map.getStyle().layers||[]).forEach(function(l){if(l.type!=='line'||ours(l.id)||!/road|street|highway|transport|bridge|tunnel/i.test(l.id))return;map.setPaintProperty(l.id,'line-color',/major|motorway|trunk|primary|highway/i.test(l.id)?'#56606E':'#3A424C')})}catch(e){}}
 function armStyleTimer(){clearTimeout(styleTimer);styleTimer=setTimeout(function(){if(!map.isStyleLoaded())failBasemap('Map style did not load in 10 s (offline or blocked)')},10000)}
 function start(){
  try{map=new maplibregl.Map({container:'m',style:styleFor(),attributionControl:{compact:true},center:[-118.24,34.05],zoom:12,maxPitch:70,fadeDuration:0})}
  catch(err){send({type:'fatal',msg:'WebGL map could not start: '+(err&&err.message||err)});return}
  armStyleTimer();satAttribution();
- map.on('style.load',function(){clearTimeout(styleTimer);addLayers();if(map.getLayer('route-line'))map.setPaintProperty('route-line','line-color',colorExpr());if(!ready){ready=true;send({type:'ready'})}else if(!basemapFailed)send({type:'basemap',ok:true})});
+ map.on('style.load',function(){clearTimeout(styleTimer);roadContrast();addLayers();if(map.getLayer('route-line'))map.setPaintProperty('route-line','line-color',colorExpr());if(!ready){ready=true;send({type:'ready'})}else if(!basemapFailed)send({type:'basemap',ok:true})});
  map.on('error',function(ev){var id=ev&&ev.sourceId;if(ours(id)||id==='ends')return;var msg=(ev&&ev.error&&ev.error.message)||'map error';
   if(!map.isStyleLoaded()||id)failBasemap(/Failed to fetch|NetworkError|network/i.test(msg)?'Map tiles could not load (offline?)':msg)});
  ['dragstart','rotatestart','pitchstart','zoomstart'].forEach(function(n){map.on(n,function(ev){if(ev&&ev.originalEvent&&(view.follow||view.chase)&&!suspended){suspended=true;send({type:'userMoved'})}})});

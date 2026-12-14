@@ -3,6 +3,7 @@ import { linkMarkers } from '../telemetry/linkMarkers';
 import { ActivityIndicator, Alert, AppState, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { ReplayCursor } from '../replay/playback';
 import { ReplayMap } from './ReplayMap';
+import { LandscapeReplay } from './LandscapeReplay';
 import { fmtT, ReplayChart, ReplayClock, ReplayControls, ReplayEndNote, ReplayGauges, useReplayLifecycle } from './ReplayViews';
 import { deleteTrip, getSamples, getTripEvents, listTrips, reviewShift, TripEvent, TripSummary } from '../db/trips';
 import { Corner, matchCorners } from '../telemetry/corners';
@@ -34,7 +35,7 @@ const REASON: Record<string, string> = {
   park_timeout: 'parked 5 minutes', bt_disconnect: "car's Bluetooth disconnected (90 s)", disconnect: 'adapter or app disconnected', crash_recovery: 'closed after an app crash',
 };
 
-export function TripDetail({ trip, back }: { trip: TripSummary; back: () => void }) {
+export function TripDetail({ trip, back, landscape, setLandscape, openTrip }: { trip: TripSummary; back: () => void; landscape?: boolean; setLandscape?: (on: boolean) => void; openTrip?: (t: TripSummary) => void }) {
   const u = useUnits();
   const set = useSettings();
   const theme = set.theme;
@@ -145,6 +146,10 @@ export function TripDetail({ trip, back }: { trip: TripSummary; back: () => void
   const W = width - 32;
   const T = (c: number | null) => (c == null ? '--' : fmt.temp(c, u).toFixed(0));
   return (
+    <>
+    {landscape && setLandscape && (
+      <LandscapeReplay trip={trip} samples={samples} onClose={() => setLandscape(false)} onPickTrip={openTrip} />
+    )}
     <ScrollView ref={scroll} style={{ flex: 1, backgroundColor: C.bg }} contentContainerStyle={{ paddingBottom: 60 }}>
       <View style={x.top}>
         <Pressable onPress={back} hitSlop={12}><Text style={x.back}>‹ TRIPS</Text></Pressable>
@@ -179,6 +184,11 @@ export function TripDetail({ trip, back }: { trip: TripSummary; back: () => void
           <View onLayout={(e) => { playbackY.current = e.nativeEvent.layout.y; }} />
           <SectionTitle>PLAYBACK</SectionTitle>
           {cursor && <ReplayClock cursor={cursor} />}
+          {setLandscape && samples.length > 1 && (
+            <Pressable onPress={() => { cursor?.pause(); setLandscape(true); }} style={[x.rate, { alignSelf: 'flex-start', marginVertical: 6, borderColor: C.accent, height: 40, paddingHorizontal: 12 }]} accessibilityLabel="Open landscape replay">
+              <Text style={[x.rateT, { color: C.accent }]}>⤢ LANDSCAPE REPLAY</Text>
+            </Pressable>
+          )}
           {focus && (
             <Pressable onPress={() => setFocus(null)} style={{ alignSelf: 'flex-start', marginBottom: 6 }}>
               <Text style={{ color: C.accent, fontFamily: F.label, fontSize: 11, letterSpacing: 1 }}>FOCUSED: {focus.channels.join(' · ').toUpperCase()}   ✕ CLEAR</Text>
@@ -364,6 +374,7 @@ export function TripDetail({ trip, back }: { trip: TripSummary; back: () => void
       )}
       {samples && <TimeInRange samples={samples} metric={hist} onClose={() => setHist(null)} onJump={(a, b, f) => showWindow(a, b, [f, 'rpm', 'throttle'].filter((k, i, arr) => arr.indexOf(k) === i))} />}
     </ScrollView>
+    </>
   );
 }
 

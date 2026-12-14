@@ -15,6 +15,7 @@ import { Trips } from './src/screens/Trips';
 import { TripDetail } from './src/screens/TripDetail';
 import { Garage } from './src/screens/Garage';
 import { Cockpit } from './src/screens/Cockpit';
+import { useLandscapeLock } from './src/screens/LandscapeReplay';
 import { Coach } from './src/screens/Coach';
 import { TripSummary } from './src/db/trips';
 import { applyTheme, C, F, themed } from './src/ui/theme';
@@ -47,8 +48,10 @@ function Shell({ theme }: { theme: 'night' | 'day' }) {
   const st = useS();
   const [trip, setTrip] = useState<TripSummary | null>(null);
   const [cockpit, setCockpit] = useState(false);
-  useEffect(() => { startUpdater(AppState); }, []); // checks GitHub now and whenever ZLink comes back to the front
-  if (cockpit) return <Cockpit exit={() => setCockpit(false)} />;
+  const [landscape, setLandscape] = useState(false); // trip replay in the landscape cockpit layout
+  useEffect(() => { startUpdater(AppState); }, []);
+  useLandscapeLock(landscape && !!trip && !cockpit); // checks GitHub now and whenever ZLink comes back to the front
+  if (cockpit) return <Cockpit exit={() => setCockpit(false)} openCoach={() => { setCockpit(false); setTrip(null); setTab('coach'); }} />;
   return (
     <SafeAreaProvider>
       <StatusBar style={theme === 'day' ? 'dark' : 'light'} />
@@ -56,7 +59,7 @@ function Shell({ theme }: { theme: 'night' | 'day' }) {
         <UpdateBanner />
         <View style={{ flex: 1 }}>
           {trip ? (
-            <TripDetail trip={trip} back={() => setTrip(null)} />
+            <TripDetail key={trip.id} trip={trip} back={() => { setLandscape(false); setTrip(null); }} landscape={landscape} setLandscape={setLandscape} openTrip={setTrip} />
           ) : tab === 'live' ? (
             <Dashboard goGarage={() => setTab('garage')} openCockpit={() => setCockpit(true)} />
           ) : tab === 'coach' ? (
