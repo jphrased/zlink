@@ -4,10 +4,10 @@
  * boost recovery, rev-match and the event score come only from recorded samples.
  */
 import { describe, expect, test } from '@jest/globals';
-import {
+import { tachSegments,
   activeShift, boostRecovery, canShowBoth, focusRange, gearView, idxAtTime, keyAge, recordingGaps, revMatch, rpmStrip, RPM_SCALE_MAX, shiftScore, shiftWindows, valueState,
 } from '../src/cockpit/replayModel';
-import { rz34Paths } from '../src/cockpit/rz34Mesh';
+import { rz34Paths, STAGE_ORDER, stageStyle } from '../src/cockpit/rz34Mesh';
 import { ACCENTS, accentColor, SEM } from '../src/cockpit/accent';
 import { rpmAt } from '../packages/telemetry-core/src/gearRatio';
 import type { Sample } from '../src/telemetry/types';
@@ -123,15 +123,44 @@ describe('data honesty', () => {
   });
 });
 
+describe('tapered tach', () => {
+  test('linear fill, ramp into the target, red past it', () => {
+    const t = tachSegments(3500, 42, 6200);
+    expect(t.filter((x) => x.lit).length).toBe(21); // 3,500 of 7,000 = half
+    expect(t[0].zone).toBe('normal');
+    const near = t.filter((x) => x.zone === 'near');
+    expect(near[0].ramp).toBeLessThan(near[near.length - 1].ramp);
+    expect(t[41].zone).toBe('over');
+    expect(tachSegments(null, 42, 6200).some((x) => x.lit)).toBe(false);
+  });
+});
+
 describe('RZ34 wireframe + accents', () => {
-  test('the mesh projects inside the box and has every layer', () => {
+  test('the sculpted stage projects inside the box and has every layer', () => {
     const W = 367, H = 300, p = rz34Paths(W, H);
-    for (const k of ['near', 'far', 'wheel', 'dlo', 'light', 'lampfill', 'drive', 'intake', 'fill0', 'grid0'] as const) expect(p[k].length).toBeGreaterThan(10);
-    const nums = (p.near + p.far + p.wheel).match(/-?\d+(\.\d+)?/g)!.map(Number);
+    for (const k of STAGE_ORDER) expect(p[k].length).toBeGreaterThan(10);
+    const nums = (p.shell + p.sil + p.tire).match(/-?\d+(\.\d+)?/g)!.map(Number);
     const xs = nums.filter((_, i) => i % 2 === 0), ys = nums.filter((_, i) => i % 2 === 1);
     expect(Math.min(...xs)).toBeGreaterThanOrEqual(0); expect(Math.max(...xs)).toBeLessThanOrEqual(W);
     expect(Math.min(...ys)).toBeGreaterThanOrEqual(0); expect(Math.max(...ys)).toBeLessThanOrEqual(H);
     expect(rz34Paths(W, H)).toEqual(p); // deterministic, safe to memoise
+  });
+  test('back faces are culled: the shell is one visible side, not a see-through cage', () => {
+    const p = rz34Paths(600, 400);
+    // every shell quad is also in exactly one shade layer (same count of closed polygons)
+    const n = (d: string) => (d.match(/Z/g) ?? []).length;
+    expect(n(p.shell)).toBe(n(p.shade0) + n(p.shade1) + n(p.shade2) + n(p.shade3) + n(p.shade4));
+    expect(n(p.shell)).toBeGreaterThan(100);
+  });
+  test('accents light only on their own evidence', () => {
+    const rest = stageStyle({ drive: false, intake: 0, wheels: false, engine: false }, '#F5C400');
+    const live = stageStyle({ drive: true, intake: 1, wheels: true, engine: true }, '#F5C400');
+    expect(rest.drive!.strokeOpacity!).toBeLessThan(0.1);
+    expect(live.drive!.strokeOpacity).toBe(1);
+    expect(rest.intake!.strokeOpacity!).toBeLessThan(0.1);
+    expect(live.intake!.strokeOpacity!).toBeGreaterThan(0.9);
+    expect(rest.rim!.stroke).not.toBe('#F5C400');
+    expect(rest.lampfill!.fill).toBe(live.lampfill!.fill); // tail lamps are always the semantic red
   });
   test('five accents, Z-Yellow default; semantic colours are not accents', () => {
     expect(ACCENTS.map((a) => a.label)).toEqual(['Z-Yellow', 'NISMO Red', 'Electric Cyan', 'Amber', 'White']);

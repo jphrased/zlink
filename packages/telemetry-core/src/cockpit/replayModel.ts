@@ -21,6 +21,22 @@ export function rpmStrip(rpm: number | null, n: number, target: number, max = RP
   return { segs, targetFrac: Math.min(1, target / max), fillFrac: Math.min(1, r / max) };
 }
 
+export type TachSeg = { lit: boolean; zone: 'normal' | 'near' | 'over'; ramp: number };
+/**
+ * Tapered tach (phone + Studio): n segments linear over 0…max. `near` = the last 1,500 rpm before the shift
+ * target, with `ramp` 0→1 across it so the colour eases into the target; `over` = past the target.
+ */
+export function tachSegments(rpm: number | null, n: number, target: number, max = RPM_SCALE_MAX, nearSpan = 1500): TachSeg[] {
+  const r = rpm == null || !isFinite(rpm) ? 0 : Math.max(0, rpm);
+  const out: TachSeg[] = [];
+  for (let i = 0; i < n; i++) {
+    const mid = ((i + 0.5) * max) / n;
+    const zone = mid > target ? 'over' : mid > target - nearSpan ? 'near' : 'normal';
+    out.push({ lit: r > 0 && mid <= r, zone, ramp: zone === 'near' ? Math.max(0, Math.min(1, (mid - (target - nearSpan)) / nearSpan)) : zone === 'over' ? 1 : 0 });
+  }
+  return out;
+}
+
 /** Shift windows on the trip timeline: [start, lock] in ms epoch. ShiftLog.idx is the sample where the new gear locked. */
 export type ShiftLike = { idx: number; from: number; to: number; ms?: number; mismatchPct?: number; slip?: boolean; quality?: string };
 export type ShiftWindow = ShiftLike & { k: number; tStart: number; tLock: number };
