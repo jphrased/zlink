@@ -4,7 +4,7 @@
  * drawn on a plain background), and the WebGL map unable to start (falls back to the SVG RouteSketch).
  */
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, Text, View, ViewStyle } from 'react-native';
 import { WebView } from 'react-native-webview';
 import Svg, { Circle, G, Path, Polyline } from 'react-native-svg';
 import { mapHtml } from '../map/mapHtml';
@@ -21,9 +21,11 @@ const Web = WebView as unknown as React.ComponentType<any>;
 
 export type MapPin = { idx: number; label: string; color: string };
 
-export function ReplayMap({ samples, cursor, heatMode, pins, corners, onPin }: {
+export function ReplayMap({ samples, cursor, heatMode, pins, corners, onPin, bare, boxStyle }: {
   samples: Sample[] | null; cursor: ReplayCursor | null; heatMode: HeatMode; pins: MapPin[];
   corners: { idx: number; n: number; lat: number; lon: number }[]; onPin: (idx: number) => void;
+  /** landscape replay: no built-in basemap/camera bar or legend (the host draws Follow Car / Satellite) */
+  bare?: boolean; boxStyle?: ViewStyle;
 }) {
   const x = useS();
   const set = useSettings();
@@ -83,10 +85,10 @@ export function ReplayMap({ samples, cursor, heatMode, pins, corners, onPin }: {
     else if (m.type === 'userMoved') setMoved(true);
   };
 
-  if (!samples) return <View style={x.box}><View style={x.center}><Text style={x.dim}>Loading trip…</Text></View></View>;
+  if (!samples) return <View style={[x.box, boxStyle]}><View style={x.center}><Text style={x.dim}>Loading trip…</Text></View></View>;
   if (route?.state === 'none' || route?.state === 'invalid') {
     return (
-      <View style={[x.box, { height: 120 }]}>
+      <View style={[x.box, { height: 120 }, boxStyle]}>
         <View style={x.center}>
           <Text style={x.title}>{route.state === 'none' ? 'NO GPS ON THIS TRIP' : 'GPS NOT USABLE'}</Text>
           <Text style={x.dim}>{route.reason}</Text>
@@ -101,7 +103,7 @@ export function ReplayMap({ samples, cursor, heatMode, pins, corners, onPin }: {
     setSettings({ replayBasemap: b });
   };
   return (
-    <View style={x.box}>
+    <View style={[x.box, boxStyle]}>
       {status === 'fatal' ? (
         <RouteSketch samples={samples} cursor={cursor} heatMode={heatMode} note={fatal} />
       ) : (
@@ -110,7 +112,7 @@ export function ReplayMap({ samples, cursor, heatMode, pins, corners, onPin }: {
           onRenderProcessGone={() => { setFatal('Map view crashed'); setStatus('fatal'); }} />
       )}
       {status === 'loading' && <View style={[x.center, StyleSheet.absoluteFill, { backgroundColor: 'rgba(7,9,12,0.6)' }]} pointerEvents="none"><Text style={x.dim}>Loading map…</Text></View>}
-      {status !== 'fatal' && (
+      {status !== 'fatal' && !bare && (
         <View style={x.bar}>
           <Seg on={!satellite} label="STREET" onPress={() => pickBase('street')} />
           <Seg on={satellite} label="SAT" onPress={() => pickBase('satellite')} />
@@ -124,7 +126,7 @@ export function ReplayMap({ samples, cursor, heatMode, pins, corners, onPin }: {
         <Pressable style={x.recenter} onPress={() => { setMoved(false); post({ type: 'recenter' }); }}><Text style={x.recenterT}>◎ RECENTER</Text></Pressable>
       )}
       {(basemap || hint) && <View style={x.warn} pointerEvents="none"><Text style={x.warnT}>{hint ?? `${basemap}. Route still shown.`}</Text></View>}
-      <Legend mode={heatMode} />
+      {!bare && <Legend mode={heatMode} />}
     </View>
   );
 }

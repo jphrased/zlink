@@ -89,6 +89,13 @@ export type Settings = {
   watchHaptic: 'standard' | 'strong' | 'triple';
   /** shifter calibration synced from the watch (null = not calibrated): gates N/1-6/R as wrist pose */
   gateProfile: { at: number; confidence: number | null; gates: Record<string, number[]> } | null;
+  // v1.1 · landscape cockpit / replay redesign
+  /** Accent colour of the landscape cockpit and replay (warning and shift-cue colours stay fixed). */
+  accent: 'zYellow' | 'nismoRed' | 'cyan' | 'amber' | 'white';
+  /** Landscape cockpit centre: lightweight RZ34 wireframe, or the plain stage (no drawing) */
+  cockpitStage: 'wireframe' | 'static';
+  /** Landscape replay centre stage */
+  replayStage: 'wireframe' | 'map' | 'both';
 };
 export type UpdateSettings = {
   auto: boolean; // check every time ZLink opens
@@ -118,6 +125,7 @@ const DEFAULTS: Settings = {
   updates: UPDATE_DEFAULTS,
   replayBasemap: 'street', replayView: 'overview', replayLoop: false,
   shiftHaptics: 'watch', coachBright: 'auto', coachBoost: true, watchHaptic: 'strong', gateProfile: null,
+  accent: 'zYellow', cockpitStage: 'wireframe', replayStage: 'both',
 };
 
 let current: Settings = DEFAULTS;
