@@ -72,6 +72,23 @@ export type Settings = {
   drive: DriveSyncSettings;
   /** In-app updates from the GitHub release (Garage → App updates). */
   updates: UpdateSettings;
+  // v1.0 · real-world test build
+  /** Trip Replay map: OpenFreeMap street map (no key) or Esri satellite (needs your ArcGIS token). */
+  replayBasemap: 'street' | 'satellite';
+  /** Trip Replay camera: whole route, follow the car (flat), or 3D chase (heading-up, ~55° pitch). */
+  replayView: 'overview' | 'follow' | 'chase';
+  /** Trip Replay: start over at the end instead of stopping. */
+  replayLoop: boolean;
+  /** Where the Get Ready / Shift Now buzz plays: phone (while Coach is open), watch, or both. */
+  shiftHaptics: 'phone' | 'watch' | 'both';
+  /** Coach tab brightness: auto follows the app theme. Night = dimmer colours. */
+  coachBright: 'auto' | 'day' | 'night';
+  /** Coach shows boost under rpm. */
+  coachBoost: boolean;
+  /** Watch shift-buzz preset (sent to the watch; the watch can also change it). */
+  watchHaptic: 'standard' | 'strong' | 'triple';
+  /** shifter calibration synced from the watch (null = not calibrated): gates N/1-6/R as wrist pose */
+  gateProfile: { at: number; confidence: number | null; gates: Record<string, number[]> } | null;
 };
 export type UpdateSettings = {
   auto: boolean; // check every time ZLink opens
@@ -99,6 +116,8 @@ const DEFAULTS: Settings = {
   liveTiles: ['oil', 'coolant', 'cat', 'timing', 'battery', 'push'], serviceSchedule: 'normal', lastFuel: { aki: 93, ethanolPct: 0 }, obdCautionSeen: false, parkedCheck: true, verifiedSensors: [],
   drive: DRIVE_DEFAULTS,
   updates: UPDATE_DEFAULTS,
+  replayBasemap: 'street', replayView: 'overview', replayLoop: false,
+  shiftHaptics: 'watch', coachBright: 'auto', coachBoost: true, watchHaptic: 'strong', gateProfile: null,
 };
 
 let current: Settings = DEFAULTS;

@@ -6,7 +6,7 @@ import { fmt, useUnits } from '../ui/units';
 import { settings, useSettings } from '../telemetry/settings';
 import { tireBand } from '../telemetry/derived';
 import { setSettings } from '../telemetry/settings';
-import { useEngine } from './useEngine';
+import { useEngineSel } from './useEngine';
 
 const ORD = ['', '1ST', '2ND', '3RD', '4TH', '5TH', '6TH', '7TH', '8TH', '9TH'];
 const Q_COLOR = { smooth: '#00E676', ok: '#F5B800', rough: '#FF2A3C' } as const;
@@ -23,7 +23,7 @@ export function cycleSmodeOverride() {
 
 /** Shift timing guide under the tach: SHIFT cue, rev-match target, or the last shift's grade. */
 export function ShiftHud({ width }: { width: number }) {
-  const st = useEngine();
+  const st = useEngineSel((e) => e, 100);
   const u = useUnits();
   const x = useS();
   const h = st.shiftHud;
@@ -60,7 +60,7 @@ export function ShiftHud({ width }: { width: number }) {
 
 /** VR30DDTT health: intercooler efficiency, Knock Guard, wastegate duty, boost taper. */
 export function HealthCard({ width }: { width: number }) {
-  const st = useEngine();
+  const st = useEngineSel((e) => e, 100);
   const u = useUnits();
   const x = useS();
   const v = st.sample?.v ?? {};
@@ -93,7 +93,7 @@ function Cell({ l, v, c, sub }: { l: string; v: string; c: string; sub: string }
 
 /** Four-corner TPMS dashboard: pressure and air temp per tire, coloured cold / optimal / hot / overheated. */
 export function TireCard({ width }: { width: number }) {
-  const st = useEngine();
+  const st = useEngineSel((e) => e, 100);
   const u = useUnits();
   const set = useSettings();
   const x = useS();
@@ -133,7 +133,7 @@ export function TireCard({ width }: { width: number }) {
 
 /** Stealth mode: near-black screen, big dim speed and gear only. OLED pixels stay off; the UI redraws 4×/s. */
 export function Stealth({ alerts }: { alerts: { text: string; color: string }[] }) {
-  const st = useEngine();
+  const st = useEngineSel((e) => e, 100);
   const u = useUnits();
   const x = useS();
   const s = st.sample;

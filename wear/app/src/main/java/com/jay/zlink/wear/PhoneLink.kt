@@ -84,7 +84,22 @@ class PhoneLink(private val context: Context) {
         send("/zlink/launch_arm", JSONObject().put("t", System.currentTimeMillis()))
     }
 
-    fun wristShift(t: Long, ms: Long, smooth: Int) = send("/zlink/wrist_shift", JSONObject().put("t", t).put("ms", ms).put("smooth", smooth))
+    fun wristShift(t: Long, ms: Long, smooth: Int, gate: String? = null) = send("/zlink/wrist_shift", JSONObject().put("t", t).put("ms", ms).put("smooth", smooth).apply { if (gate != null) put("gate", gate) })
+
+    /** Calibrate Shifter result (N, 1–6, R, WHEEL quaternions) so the phone can cross-check gears. Empty = cleared. */
+    fun sendGateProfile(g: Map<String, FloatArray>, confidence: Int?) {
+        val gates = JSONObject()
+        g.forEach { (k, q) -> gates.put(k, org.json.JSONArray(q.map { it.toDouble() })) }
+        send("/zlink/gate_profile", JSONObject().put("at", System.currentTimeMillis()).put("confidence", confidence ?: JSONObject.NULL).put("gates", gates))
+    }
+
+    /** Watch session log lines for the phone's drive black box. */
+    fun sendLog(lines: List<LogLine>) {
+        if (lines.isEmpty()) return
+        val arr = org.json.JSONArray()
+        lines.forEach { arr.put(JSONObject().put("t", it.t).put("kind", it.kind).put("text", it.text)) }
+        send("/zlink/watch_log", JSONObject().put("lines", arr))
+    }
     fun habit(kind: String, t: Long) = send("/zlink/habit", JSONObject().put("kind", kind).put("t", t))
     /** v0.8: shifter / wheel / other hand time since the last send (ms), on the habit path. */
     fun dwell(t: Long, d: LongArray) = send("/zlink/habit", JSONObject().put("kind", "dwell").put("t", t).put("shifter", d[0]).put("wheel", d[1]).put("other", d[2]))

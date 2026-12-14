@@ -38,8 +38,8 @@ describe('identity', () => {
 });
 
 // [path, direction, wakes the receiver from the background?]
-const WATCH_TO_PHONE = ['/zlink/handshake', '/zlink/set_shift_mode', '/zlink/bookmark_event', '/zlink/driver_biometrics', '/zlink/launch_arm', '/zlink/wrist_shift', '/zlink/habit', '/zlink/update_status', '/zlink/mark_issue'];
-const PHONE_TO_WATCH_BG = ['/zlink/cue', '/zlink/cooldown_prompt', '/zlink/session', '/zlink/handshake_ack', '/zlink/solo_trip_ack', '/zlink/wake_session', '/zlink/launch_result', '/zlink/ping'];
+const WATCH_TO_PHONE = ['/zlink/handshake', '/zlink/set_shift_mode', '/zlink/bookmark_event', '/zlink/driver_biometrics', '/zlink/launch_arm', '/zlink/wrist_shift', '/zlink/habit', '/zlink/update_status', '/zlink/mark_issue', '/zlink/gate_profile', '/zlink/watch_log'];
+const PHONE_TO_WATCH_BG = ['/zlink/cue', '/zlink/cooldown_prompt', '/zlink/session', '/zlink/handshake_ack', '/zlink/solo_trip_ack', '/zlink/wake_session', '/zlink/launch_result', '/zlink/ping', '/zlink/haptic_preset', '/zlink/haptic_test', '/zlink/calibrate'];
 const PHONE_TO_WATCH_FG = ['/zlink/telemetry_frame']; // 4 Hz, only to the open watch screen (never wakes it)
 
 describe('message paths', () => {

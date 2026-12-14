@@ -25,4 +25,20 @@ object WakeNotice {
             .build()
         try { nm.notify(5, n) } catch (_: SecurityException) {}
     }
+
+    /** Phone → "Calibrate shifter": one tap opens the watch straight on Calibrate Shifter. */
+    fun showCalibrate(c: Context) {
+        val nm = c.getSystemService(NotificationManager::class.java)
+        nm.createNotificationChannel(NotificationChannel("wake", "Drive started", NotificationManager.IMPORTANCE_HIGH))
+        val i = Intent(c, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP).putExtra(MainActivity.EXTRA_CALIBRATE, true)
+        val pi = PendingIntent.getActivity(c, 4, i, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        val n = Notification.Builder(c, "wake")
+            .setContentTitle("Calibrate shifter")
+            .setContentText("Parked? Tap to start (N, 1–6, R, wheel)")
+            .setSmallIcon(R.drawable.ic_launcher)
+            .setContentIntent(pi).setAutoCancel(true)
+            .setTimeoutAfter(300_000)
+            .build()
+        try { nm.notify(6, n) } catch (_: SecurityException) {}
+    }
 }

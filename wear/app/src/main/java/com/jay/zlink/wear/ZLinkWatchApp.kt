@@ -64,6 +64,8 @@ fun ZLinkWatchApp(vm: ZLinkWatchViewModel, enableDirectObd: () -> Unit = {}) {
     val s by vm.ui.collectAsStateWithLifecycle()
     Box(Modifier.fillMaxSize().background(Black)) {
         val nav = rememberSwipeDismissableNavController()
+        // the phone (or the "Calibrate shifter" notification) asked for calibration
+        androidx.compose.runtime.LaunchedEffect(s.openCalib) { if (s.openCalib > 0L) nav.navigate("calib") }
         when {
             s.ambient -> AmbientView(s)
             else -> SwipeDismissableNavHost(navController = nav, startDestination = "home") {
@@ -75,8 +77,9 @@ fun ZLinkWatchApp(vm: ZLinkWatchViewModel, enableDirectObd: () -> Unit = {}) {
                     }
                 }
                 composable("thermal") { ThermalScreen(s) }
-                composable("settings") { SettingsScreen(s, vm, { nav.navigate("calib") }, enableDirectObd) }
+                composable("settings") { SettingsScreen(s, vm, { nav.navigate("calib") }, enableDirectObd, { nav.navigate("log") }) }
                 composable("calib") { CalibrationScreen(s, vm) }
+                composable("log") { SessionLogScreen(s) }
             }
         }
         if (s.cooldownLeftSec > 0 && !s.ambient) CooldownOverlay(s) { vm.dismissCooldown() }
@@ -209,7 +212,7 @@ private fun SoloScreen(s: WatchUi, vm: ZLinkWatchViewModel, openSettings: () -> 
 }
 
 @Composable
-private fun SettingsScreen(s: WatchUi, vm: ZLinkWatchViewModel, openCalib: () -> Unit, enableDirectObd: () -> Unit) {
+private fun SettingsScreen(s: WatchUi, vm: ZLinkWatchViewModel, openCalib: () -> Unit, enableDirectObd: () -> Unit, openLog: () -> Unit) {
     val list = rememberScalingLazyListState()
     Scaffold(positionIndicator = { PositionIndicator(scalingLazyListState = list) }) {
         ScalingLazyColumn(state = list, modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -218,11 +221,23 @@ private fun SettingsScreen(s: WatchUi, vm: ZLinkWatchViewModel, openCalib: () ->
             item { ModeCard("AUTO", s.linkMode == "auto") { vm.setLinkMode("auto") } }
             item { ModeCard("MANUAL", s.linkMode == "manual") { vm.setLinkMode("manual") } }
             item { Text("Auto: unlocks with the phone, or goes solo after 5 s without it. Manual: stays on the gate until you choose.", color = Dim, fontSize = 9.sp, textAlign = TextAlign.Center) }
-            item { StatusLine("Haptic strength", Dim) }
+            item { StatusLine("Shift buzz", Dim) }
+            items(3) { i ->
+                val (v, d) = listOf("standard" to "2 taps · 1 firm pulse", "strong" to "double pulse · long pulse", "triple" to "double pulse · triple pulse")[i]
+                ModeCard("${v.uppercase()}  ·  $d", s.hapticPreset == v) { vm.setHapticPreset(v) }
+            }
+            val moving = (s.frame?.kph ?: 0.0) > 3.0
+            item { BigButton("TEST ON WATCH", if (moving) "parked only" else "Get Ready, then Shift Now", if (moving) Dim else Amber) { if (!moving) vm.testPreset() } }
+            item { Text("Shift cues always play at full strength. Over-rev keeps its own rapid buzz.", color = Dim, fontSize = 9.sp, textAlign = TextAlign.Center) }
+            item { StatusLine("Other buzzes", Dim) }
             items(3) { i -> val v = listOf("light", "medium", "strong")[i]; ModeCard(v.uppercase(), s.intensity == v) { vm.setIntensity(v) } }
             item { Text("Heat, knock and oil-pressure alerts never drop below 80 %.", color = Dim, fontSize = 9.sp, textAlign = TextAlign.Center) }
+            item { StatusLine("Drive screen", Dim) }
+            item { ModeCard(if (s.keepScreenOn) "KEEP SCREEN ON: ON" else "KEEP SCREEN ON: OFF", s.keepScreenOn) { vm.setKeepScreenOn(!s.keepScreenOn) } }
+            item { Text("On: the drive cockpit never dims or times out (uses more battery). Off: wrist down dims it; cues still buzz and the drive stays open.", color = Dim, fontSize = 9.sp, textAlign = TextAlign.Center) }
+            item { BigButton("SESSION LOG", s.lastCueOut?.let { "last cue played: $it" } ?: "activity, service, link, cues", Cyan, openLog) }
             item { StatusLine("Shift hand (right wrist)", Dim) }
-            item { BigButton("GATE CALIBRATION", if (s.gatesCalibrated) "confidence ${s.calibConfidence ?: 0}% · tap to redo" else "not set · every clean throw counts", Amber, openCalib) }
+            item { BigButton("CALIBRATE SHIFTER", if (s.gatesCalibrated) "confidence ${s.calibConfidence ?: 0}% · tap to redo" else "not set · every clean throw counts", Amber, openCalib) }
             s.calibWarn?.let { w -> item { StatusLine("LOW CONFIDENCE: $w", Red) } }
             if (s.gatesCalibrated) item { BigButton("CLEAR CALIBRATION", null, Dim) { vm.clearCalibration() } }
             s.calibNote?.let { n -> item { StatusLine(n, Green) } }
@@ -351,10 +366,10 @@ private fun CalibrationScreen(s: WatchUi, vm: ZLinkWatchViewModel) {
     androidx.compose.runtime.DisposableEffect(Unit) { onDispose { if (vm.ui.value.calibStep >= 0) vm.stopCalibration() } }
     Scaffold(positionIndicator = { PositionIndicator(scalingLazyListState = list) }) {
         ScalingLazyColumn(state = list, modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-            item { Text("GATE CALIBRATION", color = Amber, fontSize = 13.sp, fontWeight = FontWeight.Bold, fontFamily = Mono) }
+            item { Text("CALIBRATE SHIFTER", color = Amber, fontSize = 13.sp, fontWeight = FontWeight.Bold, fontFamily = Mono) }
             if (s.calibStep < 0) {
-                item { Text("Parked, engine off, seated as you drive. Put your hand where it rests at each spot, tap CAPTURE and hold still 1.5 s. Wheel, then gears 1 to 6, then R.", color = Dim, fontSize = 10.sp, textAlign = TextAlign.Center) }
-                item { BigButton("START", "8 positions", Green) { vm.startCalibration() } }
+                item { Text("Parked, engine off, clutch in, seated as you drive. Rest your hand on the shift knob in each gate, tap CAPTURE and hold still 1.5 s: N, 1 to 6, R, then your hand on the wheel. A buzz confirms each one.", color = Dim, fontSize = 10.sp, textAlign = TextAlign.Center) }
+                item { BigButton("START", "${GateCalibration.STEPS.size} positions", Green) { vm.startCalibration() } }
                 s.calibNote?.let { n -> item { StatusLine(n, if (s.calibWarn != null) Amber else Green) } }
                 s.calibWarn?.let { w -> item { StatusLine(w, Red) } }
             } else {
@@ -362,13 +377,32 @@ private fun CalibrationScreen(s: WatchUi, vm: ZLinkWatchViewModel) {
                 item {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Text("${s.calibStep + 1} / ${GateCalibration.STEPS.size}", color = Dim, fontSize = 10.sp, fontFamily = Mono)
-                        Text(if (key == "WHEEL") "HAND ON WHEEL" else "HAND ON $key", color = Color.White, fontSize = if (key == "WHEEL") 18.sp else 40.sp, fontWeight = FontWeight.Bold, fontFamily = Mono)
+                        Text(when (key) { "WHEEL" -> "HAND ON WHEEL"; "N" -> "NEUTRAL"; "R" -> "REVERSE"; else -> key }, color = Color.White, fontSize = if (key == "WHEEL" || key == "N" || key == "R") 18.sp else 40.sp, fontWeight = FontWeight.Bold, fontFamily = Mono)
                     }
                 }
                 item { BigButton(if (s.calibCapturing) "HOLD STILL…" else "CAPTURE", if (s.calibCapturing) "1.5 s" else "then move to the next spot", if (s.calibCapturing) Amber else Green) { vm.captureStep() } }
                 s.calibNote?.let { n -> item { StatusLine(n, Red) } }
                 item { BigButton("CANCEL", null, Dim) { vm.stopCalibration() } }
             }
+        }
+    }
+}
+
+@Composable
+private fun SessionLogScreen(s: WatchUi) {
+    val list = rememberScalingLazyListState()
+    val fmt = java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.US)
+    Scaffold(positionIndicator = { PositionIndicator(scalingLazyListState = list) }) {
+        ScalingLazyColumn(state = list, modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            item { Text("SESSION LOG", color = Amber, fontSize = 13.sp, fontWeight = FontWeight.Bold, fontFamily = Mono) }
+            item { StatusLine("Cue in: ${s.lastCueIn ?: "none yet"}", Dim) }
+            item { StatusLine("Cue played: ${s.lastCueOut ?: "none yet"}", Dim) }
+            if (s.log.isEmpty()) item { StatusLine("Nothing logged yet", Dim) }
+            items(s.log.size) { i ->
+                val l = s.log[s.log.size - 1 - i]
+                Text("${fmt.format(java.util.Date(l.t))} ${l.kind}: ${l.text}", color = if (l.kind == "cueDrop") Amber else Color.White, fontSize = 9.sp, fontFamily = Mono, modifier = Modifier.padding(vertical = 1.dp))
+            }
+            item { Text("Also sent to the phone: it shows in the trip's black-box report.", color = Dim, fontSize = 9.sp, textAlign = TextAlign.Center) }
         }
     }
 }

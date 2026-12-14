@@ -15,15 +15,17 @@ import { Trips } from './src/screens/Trips';
 import { TripDetail } from './src/screens/TripDetail';
 import { Garage } from './src/screens/Garage';
 import { Cockpit } from './src/screens/Cockpit';
+import { Coach } from './src/screens/Coach';
 import { TripSummary } from './src/db/trips';
 import { applyTheme, C, F, themed } from './src/ui/theme';
 import { useSettings } from './src/telemetry/settings';
 import { UpdateBanner } from './src/screens/Updates';
 import { startUpdater } from './src/update/updater';
 
-type Tab = 'live' | 'data' | 'trips' | 'garage';
+type Tab = 'live' | 'coach' | 'data' | 'trips' | 'garage';
 const TABS: { key: Tab; label: string; icon: string }[] = [
   { key: 'live', label: 'LIVE', icon: 'M4 16a8 8 0 0 1 16 0M12 16l4-5' },
+  { key: 'coach', label: 'COACH', icon: 'M12 20V5M6 11l6-6 6 6' },
   { key: 'data', label: 'DATA', icon: 'M5 6h14M5 12h14M5 18h9' },
   { key: 'trips', label: 'TRIPS', icon: 'M4 18c4-10 12-2 16-12M4 18h.01M20 6h.01' },
   { key: 'garage', label: 'GARAGE', icon: 'M3 11l9-6 9 6v9H3zM8 20v-5h8v5' },
@@ -57,6 +59,8 @@ function Shell({ theme }: { theme: 'night' | 'day' }) {
             <TripDetail trip={trip} back={() => setTrip(null)} />
           ) : tab === 'live' ? (
             <Dashboard goGarage={() => setTab('garage')} openCockpit={() => setCockpit(true)} />
+          ) : tab === 'coach' ? (
+            <Coach />
           ) : tab === 'data' ? (
             <AllData />
           ) : tab === 'trips' ? (

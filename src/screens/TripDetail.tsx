@@ -1,16 +1,17 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { linkMarkers } from '../telemetry/linkMarkers';
-import { ActivityIndicator, Alert, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
-import { WebView } from 'react-native-webview';
-import { MAP_HTML } from '../map/mapHtml';
+import { ActivityIndicator, Alert, AppState, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import { ReplayCursor } from '../replay/playback';
+import { ReplayMap } from './ReplayMap';
+import { fmtT, ReplayChart, ReplayClock, ReplayControls, ReplayEndNote, ReplayGauges, useReplayLifecycle } from './ReplayViews';
 import { deleteTrip, getSamples, getTripEvents, listTrips, reviewShift, TripEvent, TripSummary } from '../db/trips';
 import { Corner, matchCorners } from '../telemetry/corners';
 import { exportCsv, exportGpx } from '../db/export';
-import { HeatMode, heatValue, Sample } from '../telemetry/types';
-import { useSettings } from '../telemetry/settings';
-import { BarMeter, Button, Chips, GCircle, GearBadge, Icon, PushRing, SectionTitle, Tile } from '../ui/components';
-import { Channel, MultiChart } from '../ui/MultiChart';
-import { C, F, heat, pushColor, pushLabel, RADIUS, themed } from '../ui/theme';
+import { HeatMode, Sample } from '../telemetry/types';
+import { setSettings, useSettings } from '../telemetry/settings';
+import { BarMeter, Button, Chips, Icon, PushRing, SectionTitle, Tile } from '../ui/components';
+import { Channel } from '../ui/MultiChart';
+import { C, F, pushColor, pushLabel, RADIUS, themed } from '../ui/theme';
 import { fmt, useUnits } from '../ui/units';
 import { DebriefCard, DynoCard } from './TripExtras';
 import { TimeInRange } from './TimeInRange';
@@ -18,18 +19,14 @@ import { MetricKey } from '../telemetry/histogram';
 import { weatherBadge } from '../telemetry/weather';
 import type { EngineerInsight } from '../db/trips';
 
-// react-native-webview's class typings clash with React 19 types; runtime is fine.
-const Web = WebView as unknown as React.ComponentType<any>;
-const RATES = [0.5, 1, 2, 4];
 const HEAT: { key: HeatMode; label: string }[] = [
-  { key: 'aggression', label: 'Throttle + boost' }, { key: 'grip', label: 'G-force' }, { key: 'speed', label: 'Speed' }, { key: 'gear', label: 'Gear' },
+  { key: 'aggression', label: 'Throttle + boost' }, { key: 'speed', label: 'Speed' }, { key: 'boost', label: 'Boost' }, { key: 'grip', label: 'G-force' }, { key: 'gear', label: 'Gear' },
 ];
 const EVENT_COLOR: Record<TripEvent['kind'], string> = { topSpeed: '#F5B800', peakBoost: '#00E5FF', hardBrake: '#FF2A3C', peakLateral: '#B57BFF', hardPull: '#00E676' };
 const ZOOMS = [1, 4, 16];
 const TABS = [{ key: 'driving' as const, label: 'DRIVING' }, { key: 'engine' as const, label: 'ENGINE' }, { key: 'data' as const, label: 'DATA' }];
 type Disagreement = { kind: 'wristOnly' | 'obdOnly'; t: number; idx: number; ms: number | null; label: string; review: 'confirmed' | 'dismissed' | null };
 const Q = { smooth: '#00E676', ok: '#F5B800', rough: '#FF2A3C' } as const;
-const fmtT = (ms: number) => { const sec = Math.max(0, (ms || 0) / 1000); return `${Math.floor(sec / 60)}:${String(Math.floor(sec % 60)).padStart(2, '0')}`; };
 
 const REASON: Record<string, string> = {
   manual_rec: 'you pressed REC', engine_start: 'engine started (rpm above 400)', speed_threshold: 'moving above 10 mph (no adapter)',
@@ -39,24 +36,23 @@ const REASON: Record<string, string> = {
 
 export function TripDetail({ trip, back }: { trip: TripSummary; back: () => void }) {
   const u = useUnits();
-  const theme = useSettings().theme;
+  const set = useSettings();
+  const theme = set.theme;
   const x = useS();
   const { width } = useWindowDimensions();
   const [samples, setSamples] = useState<Sample[] | null>(null);
-  const [idx, setIdx] = useState(0);
-  const [playing, setPlaying] = useState(false);
-  const [rate, setRate] = useState(2);
   const [heatMode, setHeatMode] = useState<HeatMode>('aggression');
   const [zoom, setZoom] = useState(1);
-  const web = useRef<any>(null);
   const scroll = useRef<any>(null);
   const playbackY = useRef(0);
   const [focus, setFocus] = useState<{ channels: string[]; range: [number, number] } | null>(null);
   const [hist, setHist] = useState<MetricKey | null>(null);
   const [tab, setTab] = useState<'driving' | 'engine' | 'data' | 'analyze'>('driving');
-  const mapReady = useRef(false);
 
   useEffect(() => { getSamples(trip.id).then(setSamples); }, [trip.id]);
+  // one playback clock for charts, gauges, event markers and the map (src/replay/playback.ts)
+  const cursor = useMemo(() => (samples && samples.length ? new ReplayCursor(samples) : null), [samples]);
+  useReplayLifecycle(cursor, AppState);
   const [tev, setTev] = useState<{ id: number; t: number; kind: string; ms: number | null; score: number | null }[]>([]);
   useEffect(() => { getTripEvents(trip.id).then(setTev).catch(() => undefined); }, [trip.id]);
   // OBD-II link drops / reconnects (stored events) plus any recording gap > 2 s (older trips)
@@ -83,31 +79,6 @@ export function TripDetail({ trip, back }: { trip: TripSummary; back: () => void
     await reviewShift(trip.id, g.t, g.kind, r).catch(() => undefined);
     setTev(await getTripEvents(trip.id));
   };
-  const post = (o: object) => web.current?.postMessage(JSON.stringify(o));
-  const hasGps = useMemo(() => (samples ?? []).some((s) => s.lat != null), [samples]);
-
-  const sendMap = () => {
-    if (!samples) return;
-    post({ type: 'theme', day: theme === 'day' });
-    const gps = samples.map((s, i) => ({ s, i })).filter((p) => p.s.lat != null && p.s.lon != null);
-    const step = Math.max(1, Math.floor(gps.length / 2000));
-    const pts: number[][] = [];
-    for (let i = 0; i < gps.length; i += step) {
-      const seg = gps.slice(i, i + step).map((p) => p.s);
-      const mx = (m: HeatMode) => Math.max(...seg.map((s) => heatValue(s, m)));
-      pts.push([gps[i].s.lat!, gps[i].s.lon!, mx('aggression'), mx('grip'), mx('speed'), heatValue(gps[i].s, 'gear')]);
-    }
-    post({ type: 'track', points: pts });
-    post({ type: 'mode', i: HEAT.findIndex((h) => h.key === heatMode) });
-    post({ type: 'corners', corners: (trip.corners ?? []).map((c) => ({ lat: c.lat, lon: c.lon, n: c.n, idx: c.apexIdx })) });
-    post({
-      type: 'pins',
-      pins: [
-        ...trip.events.filter((e) => samples[e.idx]?.lat != null).map((e) => ({ lat: samples[e.idx].lat, lon: samples[e.idx].lon, label: pinLabel(e), idx: e.idx, color: EVENT_COLOR[e.kind] })),
-        ...linkMarks.filter((m) => samples[m.idx]?.lat != null).map((m) => ({ lat: samples[m.idx].lat, lon: samples[m.idx].lon, label: '⚡ ' + m.label, idx: m.idx, color: m.color })),
-      ],
-    });
-  };
   const pinLabel = (e: TripEvent) => {
     switch (e.kind) {
       case 'topSpeed': return `${fmt.speed(e.value, u).toFixed(0)} ${fmt.speedUnit(u)}`;
@@ -117,39 +88,6 @@ export function TripDetail({ trip, back }: { trip: TripSummary; back: () => void
       case 'hardPull': return `+${e.value.toFixed(2)} g`;
     }
   };
-  useEffect(() => { if (mapReady.current) sendMap(); }, [samples, theme, u, linkMarks]);
-  useEffect(() => { post({ type: 'mode', i: HEAT.findIndex((h) => h.key === heatMode) }); }, [heatMode]);
-
-  // Playback clock
-  useEffect(() => {
-    if (!playing || !samples) return;
-    const tick = 40;
-    const h = setInterval(() => {
-      setIdx((i) => {
-        const target = samples[i].t + tick * rate;
-        let j = i;
-        while (j < samples.length - 1 && samples[j + 1].t <= target) j++;
-        if (j >= samples.length - 1) setPlaying(false);
-        return j;
-      });
-    }, tick);
-    return () => clearInterval(h);
-  }, [playing, rate, samples]);
-
-  const cur = samples?.[idx];
-  useEffect(() => {
-    if (!samples || cur?.lat == null) return;
-    const trail: number[][] = [];
-    for (let j = idx; j >= 0 && cur.t - samples[j].t < 15000; j -= 2) if (samples[j].lat != null) trail.unshift([samples[j].lat!, samples[j].lon!]);
-    post({ type: 'cursor', lat: cur.lat, lon: cur.lon, heading: cur.heading ?? 0, trail, follow: playing });
-  }, [cur, playing]);
-
-  // Zoom window around the cursor
-  const n = samples?.length ?? 0;
-  const winLen = Math.max(20, Math.floor(n / zoom));
-  const from = Math.max(0, Math.min(n - winLen, idx - Math.floor(winLen / 2)));
-  const to = Math.min(n, from + winLen);
-
   const extraKeys = (focus?.channels ?? []).filter((k) => k === 'gLat' || k === 'cat' || k === 'oil').join(',');
   const channels: Channel[] = useMemo(() => {
     const base: Channel[] = [
@@ -173,22 +111,29 @@ export function TripDetail({ trip, back }: { trip: TripSummary; back: () => void
     const len = Math.max(1, b - a);
     setZoom(len < (samples.length / 16) * 0.6 ? 16 : 4);
     const mid = Math.round((a + b) / 2);
-    setPlaying(false);
-    setIdx(mid);
+    cursor?.pause();
+    cursor?.seekIdx(mid);
     setFocus({ channels: chans, range: [a, b] });
     scroll.current?.scrollTo({ y: Math.max(0, playbackY.current - 12), animated: true });
-    const p = samples[mid];
-    if (p?.lat != null) post({ type: 'cursor', lat: p.lat, lon: p.lon, heading: p.heading ?? 0, trail: [], follow: true });
   };
   const idxAt = (t: number) => { if (!samples) return 0; let lo = 0, hi = samples.length - 1; while (lo < hi) { const m = (lo + hi) >> 1; if (samples[m].t < t) lo = m + 1; else hi = m; } return lo; };
   const showMoment = (ins: EngineerInsight) => showWindow(idxAt(ins.startTimeMs), idxAt(ins.endTimeMs), ins.focusChannels);
 
   const jump = (dir: 1 | -1) => {
+    const idx = cursor?.get().idx ?? 0;
     const ev = trip.events.map((e) => e.idx).sort((a, b) => a - b);
     const next = dir > 0 ? ev.find((i) => i > idx + 2) : [...ev].reverse().find((i) => i < idx - 2);
-    if (next != null) { setPlaying(false); setIdx(next); }
+    if (next != null) cursor?.seekIdx(next); // keeps playing if it was
   };
-  const seek = (i: number) => { setPlaying(false); setIdx(i); };
+  /** Tapping a row (shift, corner, run, marker) jumps there and pauses, so the moment stays on screen. */
+  const seek = (i: number) => { cursor?.pause(); cursor?.seekIdx(i); };
+  const nearEvent = (idx: number) => { const e = trip.events.find((ev) => Math.abs(ev.idx - idx) < 3); return e ? { color: EVENT_COLOR[e.kind], text: `${e.label}: ${pinLabel(e)}` } : null; };
+  const chartEvents = useMemo(() => [...trip.events.map((e) => ({ idx: e.idx, color: EVENT_COLOR[e.kind] })), ...linkMarks.map((m) => ({ idx: m.idx, toIdx: m.toIdx, color: m.color, strong: true }))], [trip.events, linkMarks]);
+  const mapPins = useMemo(() => [
+    ...trip.events.map((e) => ({ idx: e.idx, label: pinLabel(e), color: EVENT_COLOR[e.kind] })),
+    ...linkMarks.map((m) => ({ idx: m.idx, label: '⚡ ' + m.label, color: m.color })),
+  ], [trip.events, linkMarks, u]);
+  const mapCorners = useMemo(() => (trip.corners ?? []).map((c) => ({ lat: c.lat, lon: c.lon, n: c.n, idx: c.apexIdx })), [trip.corners]);
 
   const confirmDelete = () =>
     Alert.alert('Delete trip?', 'This cannot be undone.', [
@@ -197,8 +142,6 @@ export function TripDetail({ trip, back }: { trip: TripSummary; back: () => void
     ]);
 
   const d = new Date(trip.startedAt);
-  const elapsed = cur && samples ? (cur.t - samples[0].t) / 1000 : 0;
-  const nearEvent = trip.events.find((e) => Math.abs(e.idx - idx) < 3);
   const W = width - 32;
   const T = (c: number | null) => (c == null ? '--' : fmt.temp(c, u).toFixed(0));
   return (
@@ -225,77 +168,26 @@ export function TripDetail({ trip, back }: { trip: TripSummary; back: () => void
       <View style={{ paddingHorizontal: 16, marginTop: 12 }}>
         <Chips value={heatMode} options={HEAT} onChange={setHeatMode} />
       </View>
-      <View style={x.map}>
-        {hasGps ? (
-          <Web ref={web} source={{ html: MAP_HTML }} originWhitelist={['*']} style={{ backgroundColor: C.bg }}
-            onLoadEnd={() => { mapReady.current = true; sendMap(); }}
-            onMessage={(e: any) => { try { const m = JSON.parse(e.nativeEvent.data); if (m.type === 'pin') seek(m.idx); } catch {} }} />
-        ) : (
-          <View style={x.noMap}><Text style={{ color: C.dim }}>{samples ? 'No GPS in this trip' : ''}</Text></View>
-        )}
-        <View style={x.legend}>
-          <Text style={x.legendT}>{heatMode === 'gear' ? '1ST' : 'LOW'}</Text>
-          {[0, 0.25, 0.5, 0.75, 1].map((k) => <View key={k} style={[x.legendSw, { backgroundColor: heatMode === 'gear' ? ['#4D8DFF', '#35E08A', '#FFD21A', '#FF781E', '#FF2846'][k * 4] : heat(k) }]} />)}
-          <Text style={x.legendT}>{heatMode === 'gear' ? '6TH' : 'HIGH'}</Text>
-        </View>
-      </View>
+      <ReplayMap samples={samples} cursor={cursor} heatMode={heatMode} pins={mapPins} corners={mapCorners} onPin={seek} />
 
       {!samples ? <ActivityIndicator color={C.accent} style={{ marginTop: 30 }} /> : (
         <View style={{ paddingHorizontal: 16 }}>
-          {/* Pane 2: G-G + readouts */}
-          {cur && (
-            <View style={{ flexDirection: 'row', gap: 10, marginTop: 12 }}>
-              <View style={x.gcard}>
-                <Text style={x.cardT}>G-FORCE</Text>
-                <GCircle size={W * 0.46} gLat={cur.gLat} gLon={cur.gLon} trail={samples.slice(Math.max(0, idx - 40), idx + 1)} peak={trip.maxG} />
-                <View style={{ flexDirection: 'row', gap: 10, marginTop: 2 }}>
-                  <Text style={x.gRead}><Text style={x.gLbl}>LAT </Text>{cur.gLat.toFixed(2)}</Text>
-                  <Text style={x.gRead}><Text style={x.gLbl}>LON </Text>{cur.gLon.toFixed(2)}</Text>
-                  <Text style={[x.gRead, { color: heat(cur.gTot / 1.1) }]}>{cur.gTot.toFixed(2)}g</Text>
-                </View>
-              </View>
-              <View style={[x.gcard, { flex: 1, alignItems: 'stretch' }]}>
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 6 }}>
-                  <GearBadge gear={cur.gear} size={54} unknown={trip.source === 'phone' || trip.source === 'watch'} />
-                  <View style={{ flex: 1 }}>
-                    <Text style={[x.big, { color: cur.rpm > 6500 ? C.hot : C.accent }]}>{Math.round(cur.rpm).toLocaleString()}</Text>
-                    <Text style={x.gLbl}>RPM</Text>
-                    <Text style={x.big}>{fmt.speed(cur.speed, u).toFixed(0)}</Text>
-                    <Text style={x.gLbl}>{fmt.speedUnit(u).toUpperCase()}</Text>
-                  </View>
-                </View>
-                <BarMeter label="THROTTLE" value={cur.throttle} max={100} color={C.good} text={`${cur.throttle.toFixed(0)}%`} />
-                <BarMeter label="BOOST" value={Math.max(0, cur.boost)} max={20} color={C.accent2} text={`${fmt.boost(cur.boost, u).toFixed(1)} ${fmt.boostUnit(u)}`} />
-                <BarMeter label="BRAKE G" value={Math.max(0, -cur.gLon)} max={1.2} color={C.hot} text={Math.max(0, -cur.gLon).toFixed(2)} />
-              </View>
-            </View>
-          )}
-          {nearEvent && <Text style={[x.eventTag, { color: EVENT_COLOR[nearEvent.kind] }]}>● {nearEvent.label}: {pinLabel(nearEvent)}</Text>}
+          {/* Pane 2: G-G + readouts (follow the shared cursor) */}
+          {cursor && <ReplayGauges cursor={cursor} samples={samples} width={W} peakG={trip.maxG} unknownGear={trip.source === 'phone' || trip.source === 'watch'} nearEvent={nearEvent} />}
 
           {/* Pane 3: multi-channel graph */}
           <View onLayout={(e) => { playbackY.current = e.nativeEvent.layout.y; }} />
-          <SectionTitle>PLAYBACK · {Math.floor(elapsed / 60)}:{String(Math.floor(elapsed % 60)).padStart(2, '0')}</SectionTitle>
+          <SectionTitle>PLAYBACK</SectionTitle>
+          {cursor && <ReplayClock cursor={cursor} />}
           {focus && (
             <Pressable onPress={() => setFocus(null)} style={{ alignSelf: 'flex-start', marginBottom: 6 }}>
               <Text style={{ color: C.accent, fontFamily: F.label, fontSize: 11, letterSpacing: 1 }}>FOCUSED: {focus.channels.join(' · ').toUpperCase()}   ✕ CLEAR</Text>
             </Pressable>
           )}
-          <MultiChart samples={samples} channels={channels} from={from} to={to} idx={idx} width={W} onSeek={seek} highlight={focus?.channels} range={focus?.range}
-            events={[...trip.events.map((e) => ({ idx: e.idx, color: EVENT_COLOR[e.kind] })), ...linkMarks.map((m) => ({ idx: m.idx, toIdx: m.toIdx, color: m.color, strong: true }))]} />
+          {cursor && <ReplayChart cursor={cursor} samples={samples} channels={channels} zoom={zoom} width={W} highlight={focus?.channels} range={focus?.range} events={chartEvents} />}
           {linkMarks.length > 0 && <Text style={{ color: C.dim, fontSize: 11, marginTop: 4 }}>⚡ {linkMarks.length} OBD-II link marker{linkMarks.length > 1 ? 's' : ''}: {linkMarks.slice(0, 3).map((m) => m.label).join(' · ')}{linkMarks.length > 3 ? ' …' : ''}</Text>}
-          <View style={x.controls}>
-            <Pressable onPress={() => jump(-1)} style={x.ctl}><Icon name="back" size={16} color={C.text} /></Pressable>
-            <Pressable onPress={() => { if (idx >= samples.length - 1) setIdx(0); setPlaying(!playing); }} style={[x.ctl, x.play]}>
-              <Icon name={playing ? 'pause' : 'play'} size={20} color="#000" />
-            </Pressable>
-            <Pressable onPress={() => jump(1)} style={x.ctl}><Icon name="fwd" size={16} color={C.text} /></Pressable>
-            <View style={{ flex: 1 }} />
-            {RATES.map((r) => (
-              <Pressable key={r} onPress={() => setRate(r)} style={[x.rate, rate === r && { borderColor: C.accent }]}>
-                <Text style={[x.rateT, rate === r && { color: C.accent }]}>{r}×</Text>
-              </Pressable>
-            ))}
-          </View>
+          {cursor && <ReplayControls cursor={cursor} onJump={jump} loop={set.replayLoop} setLoop={(on) => setSettings({ replayLoop: on })} />}
+          {cursor && <ReplayEndNote cursor={cursor} />}
           <View style={[x.controls, { marginTop: 8 }]}>
             <Text style={{ color: C.dim, fontSize: 11, fontFamily: F.label, letterSpacing: 1.5 }}>ZOOM</Text>
             {ZOOMS.map((z) => (
