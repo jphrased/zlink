@@ -21,6 +21,7 @@ import { TripSummary } from './src/db/trips';
 import { applyTheme, C, F, themed } from './src/ui/theme';
 import { useSettings } from './src/telemetry/settings';
 import { UpdateBanner } from './src/screens/Updates';
+import { RecordingBanner } from './src/screens/RecordingBanner';
 import { startUpdater } from './src/update/updater';
 
 type Tab = 'live' | 'coach' | 'data' | 'trips' | 'garage';
@@ -57,6 +58,7 @@ function Shell({ theme }: { theme: 'night' | 'day' }) {
       <StatusBar style={theme === 'day' ? 'dark' : 'light'} />
       <SafeAreaView style={{ flex: 1, backgroundColor: C.bg }} edges={['top', 'bottom']}>
         <UpdateBanner />
+        <RecordingBanner />
         <View style={{ flex: 1 }}>
           {trip ? (
             <TripDetail key={trip.id} trip={trip} back={() => { setLandscape(false); setTrip(null); }} landscape={landscape} setLandscape={setLandscape} openTrip={setTrip} />

@@ -17,7 +17,7 @@ import { requireOptionalNativeModule } from 'expo';
 import { Directory, File, Paths } from 'expo-file-system';
 import { buildTripBundle, BundleEvent, BUNDLE_EXT, canonicalJson, TripBundle, uuidV4 } from '../../packages/telemetry-core/src/bundle';
 import { sha256 } from '../../packages/telemetry-core/src/sha256';
-import { getDebrief, getInsights, getSamples, getTripDiagnosticsJson, getTripEvents, listHexCaptures, listMods, listTrips, rawDb, TripSummary } from '../db/trips';
+import { clearDrivePending, getDebrief, getInsights, getSamples, getTripDiagnosticsJson, getTripEvents, listHexCaptures, listMods, listTrips, rawDb, tripsPendingDrive, TripSummary } from '../db/trips';
 import { listService } from '../db/garage';
 import { buildProfile } from '../telemetry/baseline';
 import { customChannels } from '../telemetry/custom';
@@ -202,11 +202,30 @@ export async function applyResults(): Promise<number> {
   return arr.length;
 }
 
-/** Called by the engine when a trip is finalized. */
-export function onTripFinished(tripId: number) {
+/**
+ * Called once a trip is durably finalized (phone recording or watch import). Queues it when automatic sync is on,
+ * through the same manifest checks as Sync Now (no duplicate upload), then clears the trip's pending hand-off flag.
+ * If the app dies before that, catchUpDrive() at next start finds the flag and does it then.
+ */
+export async function onTripFinished(tripId: number): Promise<'queued' | 'unchanged' | 'missing' | 'off' | 'error'> {
   const c = cfg();
-  if (!native || !c.enabled || !c.auto) return;
-  (async () => { await applyResults(); await queueTrip(tripId); await queueDocs(); })().catch(() => undefined);
+  try {
+    if (!native || !c.enabled || !c.auto) { await clearDrivePending(tripId); return 'off'; }
+    await applyResults();
+    const r = await queueTrip(tripId);
+    await clearDrivePending(tripId);
+    await queueDocs().catch(() => undefined);
+    return r;
+  } catch {
+    return 'error'; // flag stays set: retried by catchUpDrive()
+  }
+}
+
+/** App start: hand any finalized trip that never reached the Drive queue (crash between the two) to it now. */
+export async function catchUpDrive(): Promise<number> {
+  let n = 0;
+  for (const id of await tripsPendingDrive()) if ((await onTripFinished(id)) === 'queued') n++;
+  return n;
 }
 
 /** Garage → Sync Now: queue every finished trip not yet up (or edited since), plus the docs, and start right away. */
