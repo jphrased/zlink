@@ -90,7 +90,7 @@ class PhoneLink(private val context: Context) {
             SessionLog.add("bookmark", "saved on watch, pending sync", now)
             return false
         }
-        send(BOOKMARK, body) { WatchPrefs.addPendingBookmark(body.toString()) }
+        send("/zlink/bookmark_event", body) { WatchPrefs.addPendingBookmark(body.toString()) }
         return true
     }
 
@@ -98,7 +98,7 @@ class PhoneLink(private val context: Context) {
         val items = WatchPrefs.takePendingBookmarks()
         if (items.isEmpty()) return
         SessionLog.add("bookmark", "${items.size} pending bookmark(s) sent to the phone", System.currentTimeMillis())
-        items.forEach { raw -> val b = try { JSONObject(raw) } catch (_: Exception) { return@forEach }; send(BOOKMARK, b.put("late", true)) { WatchPrefs.addPendingBookmark(raw) } }
+        items.forEach { raw -> val b = try { JSONObject(raw) } catch (_: Exception) { return@forEach }; send("/zlink/bookmark_event", b.put("late", true)) { WatchPrefs.addPendingBookmark(raw) } }
         LiveState.bookmarkPending.value = false
     }
 
@@ -196,7 +196,6 @@ class PhoneLink(private val context: Context) {
 
     companion object {
         const val VERSION = "0.8.0"
-        const val BOOKMARK = "/zlink/bookmark_event"
         fun onFrame(data: ByteArray) {
             LiveState.heard()
             TelemetryFrame.parse(String(data, Charsets.UTF_8))?.let {
