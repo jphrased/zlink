@@ -15,7 +15,8 @@ export function RpmStrip({ rpm, target, accent, n = 40, height = 14, dim }: { rp
   const segs = tachSegments(rpm, n, target);
   const hold = useRef<{ t: number; v: number }[]>([]);
   const now = Date.now();
-  if (rpm != null && rpm > 0) hold.current.push({ t: now, v: rpm });
+  if (rpm == null) hold.current = []; // no engine data: no peak marker either
+  else if (rpm > 0) hold.current.push({ t: now, v: rpm });
   while (hold.current.length && now - hold.current[0].t > 2000) hold.current.shift();
   const peak = hold.current.reduce((m, x) => Math.max(m, x.v), 0);
   const frac = (r: number) => `${(Math.min(RPM_SCALE_MAX, Math.max(0, r)) / RPM_SCALE_MAX) * 100}%` as const;
@@ -60,13 +61,53 @@ export function SpeedGear({ speed, unit, source, gear, gearSub, gearSmall, accen
 }
 
 const STATE_TEXT: Record<ValueState, string> = { measured: '', derived: '≈ ', stale: 'STALE ', unavailable: '', demo: 'SIM ' };
+/** Landscape cockpit instrument: speed and gear side by side with a hairline between them, values in the
+ *  same tabular face as portrait Live. Positions never move with connection state (em dashes stand in). */
+export function Instrument({ speed, unit, gear, gearSub, accent, fill, children }: { speed: string | null; unit: string; gear: string | null; gearSub?: string; accent: string; fill?: boolean; children?: React.ReactNode }) {
+  return (
+    <View style={[x.inst, fill && { flex: 1, justifyContent: 'center' }]}>
+      <View style={{ flexDirection: 'row', alignItems: 'stretch' }}>
+        <View style={{ flex: 1 }}>
+          <Text style={x.lab}>SPEED</Text>
+          <Text style={[x.big, speed == null && x.bigOff]} numberOfLines={1} adjustsFontSizeToFit>{speed ?? '—'}</Text>
+          <Text style={x.lab}>{unit.toUpperCase()}</Text>
+        </View>
+        <View style={{ width: 1, backgroundColor: K.line2, marginVertical: 4, marginHorizontal: 12 }} />
+        <View style={{ width: 70 }} accessibilityLabel={`Gear ${gear ?? 'unknown'}`}>
+          <Text style={x.lab}>GEAR</Text>
+          <Text style={[x.big, { color: accent }, gear == null && x.bigOff]} numberOfLines={1}>{gear ?? '—'}</Text>
+          <Text style={x.lab} numberOfLines={1}>{gearSub ?? ' '}</Text>
+        </View>
+      </View>
+      {children}
+    </View>
+  );
+}
+
+/** Oil / coolant / intake in one strip with hairline dividers (fixed widths: 3-digit temps and labels fit). */
+export function TempStrip({ items }: { items: { label: string; value: string | null; unit: string; warn?: boolean; note?: string }[] }) {
+  return (
+    <View style={x.temps}>
+      {items.map((it, i) => (
+        <View key={it.label} style={[{ flex: 1, paddingHorizontal: 10, paddingVertical: 8, minWidth: 0 }, i > 0 && { borderLeftWidth: 1, borderLeftColor: K.line }]}>
+          <Text style={x.lab} numberOfLines={1}>{it.label}</Text>
+          <Text style={[x.num, { fontSize: 18, marginTop: 2, color: it.value == null ? K.faint : it.warn ? SEM.crit : K.text }]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75}>
+            {it.value ?? '—'}{it.value != null ? <Text style={{ fontSize: 9, color: K.sub }}> {it.unit}</Text> : null}
+          </Text>
+          {it.note ? <Text style={[x.note, { color: SEM.warn }]} numberOfLines={1}>{it.note}</Text> : null}
+        </View>
+      ))}
+    </View>
+  );
+}
+
 /** A small readout tile; its data state is shown in words, not only in colour. */
 export function Tile({ label, value, unit, state, note, style }: { label: string; value: string; unit?: string; state: ValueState; note?: string; style?: ViewStyle }) {
   const off = state === 'unavailable';
   return (
     <View style={[x.tile, style, { opacity: state === 'stale' ? 0.5 : 1 }]}>
-      <Text style={x.lab} numberOfLines={1}>{label}</Text>
-      <Text style={[x.num, { fontSize: 19, color: off ? K.faint : K.text }]} numberOfLines={1}>{off ? '—' : value}{!off && unit ? <Text style={{ fontSize: 10, color: K.sub }}> {unit}</Text> : null}</Text>
+      <Text style={x.lab} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8}>{label}</Text>
+      <Text style={[x.num, { fontSize: 19, color: off ? K.faint : K.text }]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.7}>{off ? '—' : value}{!off && unit ? <Text style={{ fontSize: 9, color: K.sub }}> {unit}</Text> : null}</Text>
       {(note || state !== 'measured') && <Text style={[x.note, state === 'demo' && { color: SEM.warn }]} numberOfLines={1}>{STATE_TEXT[state]}{note ?? (off ? 'no verified signal' : '')}</Text>}
     </View>
   );
@@ -98,8 +139,8 @@ export function Seg<T extends string | number>({ value, options, onChange, accen
         const on = o.key === value;
         return (
           <Pressable key={String(o.key)} onPress={() => onChange(o.key)} accessibilityRole="button" accessibilityState={{ selected: on }}
-            style={[x.segB, size === 's' && { paddingHorizontal: 8, minHeight: 30 }, on && { backgroundColor: accent }]}>
-            <Text style={[x.segT, on && { color: K.ink }]}>{o.label}</Text>
+            style={[x.segB, size === 's' && { paddingHorizontal: 6, minHeight: 34 }, on && { backgroundColor: accent }]}>
+            <Text style={[x.segT, size === 's' && { letterSpacing: 0.6 }, on && { color: K.ink }]} numberOfLines={1}>{o.label}</Text>
           </Pressable>
         );
       })}
@@ -138,6 +179,10 @@ export function AccentPicker({ accent, up = true }: { accent: string; up?: boole
 }
 
 export const x = StyleSheet.create({
+  inst: { backgroundColor: K.panel, borderRadius: 12, borderWidth: 1, borderColor: K.line, paddingHorizontal: 12, paddingTop: 10, paddingBottom: 8 },
+  big: { color: K.text, fontFamily: F.head, fontSize: 72, lineHeight: 78, fontVariant: ['tabular-nums'] },
+  bigOff: { color: K.faint, fontFamily: F.mono, fontSize: 34 },
+  temps: { flexDirection: 'row', backgroundColor: K.panel, borderRadius: 12, borderWidth: 1, borderColor: K.line },
   lab: { color: K.sub, fontFamily: F.label, fontSize: 8.5, letterSpacing: 1.1 },
   note: { color: K.faint, fontFamily: F.label, fontSize: 8, letterSpacing: 0.3 },
   num: { color: K.text, fontFamily: F.mono, fontVariant: ['tabular-nums'] },

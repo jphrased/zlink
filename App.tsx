@@ -51,7 +51,7 @@ function Shell({ theme }: { theme: 'night' | 'day' }) {
   const [landscape, setLandscape] = useState(false); // trip replay in the landscape cockpit layout
   useEffect(() => { startUpdater(AppState); }, []);
   useLandscapeLock(landscape && !!trip && !cockpit); // checks GitHub now and whenever ZLink comes back to the front
-  if (cockpit) return <Cockpit exit={() => setCockpit(false)} openCoach={() => { setCockpit(false); setTrip(null); setTab('coach'); }} />;
+  if (cockpit) return <SafeAreaProvider><Cockpit exit={() => setCockpit(false)} openCoach={() => { setCockpit(false); setTrip(null); setTab('coach'); }} goGarage={() => { setCockpit(false); setTrip(null); setTab('garage'); }} /></SafeAreaProvider>;
   return (
     <SafeAreaProvider>
       <StatusBar style={theme === 'day' ? 'dark' : 'light'} />

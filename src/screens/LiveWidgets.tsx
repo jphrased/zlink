@@ -22,7 +22,7 @@ export function cycleSmodeOverride() {
 }
 
 /** Shift timing guide under the tach: SHIFT cue, rev-match target, or the last shift's grade. */
-export function ShiftHud({ width }: { width: number }) {
+export function ShiftHud({ width, quiet }: { width: number; quiet?: boolean }) {
   const st = useEngineSel((e) => e, 100);
   const u = useUnits();
   const x = useS();
@@ -47,9 +47,10 @@ export function ShiftHud({ width }: { width: number }) {
         <Text style={{ color: C.dim, fontFamily: F.monoMed }}>  {h.last.mismatchPct.toFixed(0)}% off</Text>
       </Text>
     );
-  } else if (h.belowBlipSpeed && !h.smode) {
+  } else if (h.belowBlipSpeed && !h.smode && !quiet) {
     main = <Text style={[x.hudMain, { color: C.faint, textShadowColor: 'transparent', fontSize: 11 }]}>NO BLIP TARGET BELOW {u === 'imperial' ? `${Math.round(set.blipMinKmh / 1.609)} MPH` : `${Math.round(set.blipMinKmh)} KM/H`}</Text>;
-  } else main = <Text style={[x.hudMain, { color: C.faint, textShadowColor: 'transparent', fontSize: 12 }]}>SHIFT GUIDE READY</Text>;
+  } else if (quiet) return null; // nothing to say: give the space back to the gauges
+  else main = <Text style={[x.hudMain, { color: C.faint, textShadowColor: 'transparent', fontSize: 12 }]}>SHIFT GUIDE READY</Text>;
   return (
     <Pressable onLongPress={cycleSmodeOverride} delayLongPress={450} style={[x.hud, { width }, h.upshift && { borderColor: C.good }, !!h.revMatch && { borderColor: h.revMatch.inWindow ? C.good : C.accent2 }]}>
       <View style={{ flex: 1 }}>{main}</View>
