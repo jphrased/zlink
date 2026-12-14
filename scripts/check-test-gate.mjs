@@ -20,6 +20,8 @@ const REQUIRED_JEST = [
   'test/studioask.test.ts', // Studio chat context has no GPS; citations land on the trace
   'test/diagnostics.test.ts', // drive black box: report + bundle have no GPS; Drive gets <trip>-report.md
   'test/firstdrive.test.ts', // first real RZ34 drive: pedal scaling, PID 68, knock guess, engine-off NO DATA
+  'test/studio-sync.test.ts', // Studio: one trip per UUID across sync/import, companions, bad files don't block
+  'test/studio-playback.test.ts', // Studio replay clock: pause/seek/rate/end/loop, no interpolation through gaps
 ];
 const REQUIRED_JUNIT = [
   'com.jay.zlink.wear.BridgeContractTest',

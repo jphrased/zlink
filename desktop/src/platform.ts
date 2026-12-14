@@ -3,7 +3,11 @@
  * in a plain browser (dev, screenshots) the same UI runs on demo fixtures plus drag-and-drop files.
  * OAuth (direct Drive API sign-in) is deliberately not here yet: it plugs in as another inbox source later.
  */
-export type InboxFile = { path: string; name: string; size: number; modified_ms: number };
+export type InboxFile = { path: string; name: string; size: number; modified_ms: number; kind?: 'bundle' | 'report' | 'csv'; online_only?: boolean };
+export type Probe = { checked: string[]; found: string[]; drive_desktop_installed: boolean | null };
+export type DriveStatus = { configured: boolean; builtin: boolean; connected: boolean; email: string | null; scope: 'file' | 'readonly' | null };
+export type DriveFile = { id: string; name: string; mimeType: string; size: number; modifiedTime: string; md5: string };
+export type DriveListing = { account: string | null; folders: { id: string; label: string }[]; files: DriveFile[] };
 
 export const isTauri = () => typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
 
@@ -13,9 +17,23 @@ async function invoke<T>(cmd: string, args?: Record<string, unknown>): Promise<T
 }
 
 export const native = {
-  inboxCandidates: () => (isTauri() ? invoke<string[]>('inbox_candidates') : Promise.resolve([])),
+  inboxProbe: () => (isTauri() ? invoke<Probe>('inbox_probe') : Promise.resolve<Probe>({ checked: [], found: [], drive_desktop_installed: null })),
   scanFolder: (dir: string) => invoke<InboxFile[]>('scan_folder', { dir }),
   readBundle: (path: string) => invoke<string>('read_bundle', { path }),
+  readReport: (path: string) => invoke<string>('read_report', { path }),
+  /** copies a companion CSV from the inbox folder to Downloads */
+  exportCopy: (path: string) => invoke<string>('export_copy', { path }),
+  driveStatus: () => (isTauri() ? invoke<DriveStatus>('drive_status') : Promise.resolve<DriveStatus>({ configured: false, builtin: false, connected: false, email: null, scope: null })),
+  driveSetClient: (clientId: string, clientSecret: string) => invoke<void>('drive_set_client', { clientId, clientSecret }),
+  driveConnect: (readonly: boolean) => invoke<DriveStatus>('drive_connect', { readonly }),
+  driveDisconnect: () => invoke<void>('drive_disconnect'),
+  driveList: (folderId: string | null) => invoke<DriveListing>('drive_list', { folderId }),
+  driveDownload: (id: string) => invoke<string>('drive_download', { id }),
+  async onDriveAuthUrl(cb: (url: string) => void): Promise<() => void> {
+    if (!isTauri()) return () => undefined;
+    const { listen } = await import('@tauri-apps/api/event');
+    return listen<string>('drive-auth-url', (e) => cb(e.payload));
+  },
   cacheList: () => (isTauri() ? invoke<InboxFile[]>('cache_list') : Promise.resolve([])),
   cacheRead: (name: string) => invoke<string>('cache_read', { name }),
   cachePut: (name: string, text: string) => (isTauri() ? invoke<void>('cache_put', { name, text }) : Promise.resolve()),
@@ -34,7 +52,7 @@ export const native = {
   async exportFile(name: string, text: string): Promise<string> {
     if (isTauri()) return invoke<string>('export_file', { name, text });
     const a = document.createElement('a');
-    a.href = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
+    a.href = URL.createObjectURL(new Blob([text], { type: name.endsWith('.csv') ? 'text/csv' : name.endsWith('.md') ? 'text/markdown' : 'application/json' }));
     a.download = name; a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 5000);
     return `Downloads/${name}`;

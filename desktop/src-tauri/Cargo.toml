@@ -1,6 +1,6 @@
 [package]
 name = "zlink-studio"
-version = "0.10.0"
+version = "0.11.0"
 description = "ZLink Studio: trip inbox and analysis workbench for ZLink"
 edition = "2021"
 rust-version = "1.80"
@@ -22,6 +22,8 @@ ureq = { version = "2", default-features = false, features = ["native-tls"] }
 native-tls = "0.2"
 url = "2"
 sha2 = "0.10"
+# Google sign-in (gdrive.rs): PKCE verifier + state from the OS RNG
+getrandom = "0.2"
 
 # the GitHub update token lives in Windows Credential Manager
 [target.'cfg(windows)'.dependencies]
