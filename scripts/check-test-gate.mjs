@@ -25,6 +25,7 @@ const REQUIRED_JEST = [
   'test/replay.test.ts', // Trip Replay Play regression (real 5.2 Hz timing), shared cursor, route checks
   'test/coach.test.ts', // Coach view, stale rpm, one cue per transition, CueGate TS == Kotlin, wrist gear cross-check
   'test/cockpit.test.ts', // landscape cockpit/replay: one gear answer per timestamp, linear RPM strip, honest shift analysis
+  'test/studio-replay.test.ts', // Studio Replay shifts: same gear answer / rev-match / boost recovery as the phone
 ];
 const REQUIRED_JUNIT = [
   'com.jay.zlink.wear.BridgeContractTest',

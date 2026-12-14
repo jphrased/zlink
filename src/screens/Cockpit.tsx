@@ -139,9 +139,9 @@ function Instruments({ accent }: { accent: string }) {
         </View>
       </View>
       <View style={{ flexDirection: 'row', gap: 5 }}>
-        <Tile label="OIL" value={temp(v.oil)} unit={fmt.tempUnit(u)} state={st8(v.oil != null, liveAge(n.hist, 'oil'))} note={v.oil == null ? undefined : 'OBD 5C'} />
-        <Tile label="COOLANT" value={temp(v.coolant)} unit={fmt.tempUnit(u)} state={st8(v.coolant != null, liveAge(n.hist, 'coolant'))} note={v.coolant == null ? undefined : 'OBD 05'} />
-        <Tile label={catKey === 'cact' ? 'CHARGE AIR' : 'INTAKE AIR'} value={temp(v[catKey])} unit={fmt.tempUnit(u)} state={st8(v[catKey] != null, liveAge(n.hist, catKey))} note={v[catKey] == null ? undefined : catKey === 'cact' ? 'VERIFIED' : v.iatSensor != null ? 'OBD 0168 S1' : 'OBD 0F'} />
+        <Tile label="OIL" value={temp(v.oil)} unit={fmt.tempUnit(u)} state={st8(v.oil != null, liveAge(n.hist, 'oil'))} />
+        <Tile label="COOLANT" value={temp(v.coolant)} unit={fmt.tempUnit(u)} state={st8(v.coolant != null, liveAge(n.hist, 'coolant'))} />
+        <Tile label={catKey === 'cact' ? 'CHARGE AIR' : 'INTAKE AIR'} value={temp(v[catKey])} unit={fmt.tempUnit(u)} state={st8(v[catKey] != null, liveAge(n.hist, catKey))} note={v[catKey] != null && catKey === 'cact' ? 'VERIFIED' : undefined} />
       </View>
       <View style={[s.adv, { borderColor: adv.color + '66', backgroundColor: adv.color + '14' }]} accessibilityLabel={`${adv.kind}: ${adv.text}`}>
         <Text style={[P.lab, { color: adv.color, fontFamily: F.head }]}>{adv.icon} {adv.kind}</Text>
@@ -160,8 +160,8 @@ function advisory(e: EngineState, set: ReturnType<typeof useSettings>, u: Return
     return { kind: KIND_LABEL[top.kind] + (alerts.length > 1 ? ` +${alerts.length - 1}` : ''), text: top.text, color, icon: top.level === 'crit' ? '⚠' : '!' };
   }
   if (e.cooldownSec > 0) return { kind: 'ZLINK ADVISORY', text: `Turbo cool-down: idle about ${e.cooldownSec} s`, color: SEM.boost, icon: 'i' };
-  if (v.oil != null && v.oil >= set.oilWarmC) return { kind: 'STATUS', text: 'Oil warm · full rev range open', color: SEM.ok, icon: '✓' };
-  if (v.oil != null) return { kind: 'STATUS', text: 'Oil warming · keep revs moderate', color: SEM.warn, icon: '!' };
+  if (v.oil != null && v.oil >= set.oilWarmC) return { kind: 'STATUS', text: `Oil warm · ${Math.round(fmt.temp(v.oil, u))}${fmt.tempUnit(u)} measured`, color: SEM.ok, icon: '✓' };
+  if (v.oil != null) return { kind: 'STATUS', text: `Oil cold · ${Math.round(fmt.temp(v.oil, u))}${fmt.tempUnit(u)}, warming up`, color: SEM.warn, icon: '!' };
   return { kind: 'STATUS', text: e.status === 'live' ? 'No alerts' : 'Not connected', color: K.faint, icon: '·' };
 }
 
@@ -220,17 +220,17 @@ function Context({ accent, tab, setTab }: { accent: string; tab: Tab; setTab: (t
   const tabs: { key: Tab; label: string }[] = [{ key: 'drive', label: 'DRIVE' }, { key: 'shifts', label: 'SHIFTS' }, { key: 'thermals', label: 'THERM' }, ...(parked ? [{ key: 'diag' as Tab, label: 'DIAG' }] : [])];
   const rows = (() => {
     if (tab === 'drive') return [
-      <Row key="b" label="BOOST" value={smp ? fmt.boost(smp.boost, u).toFixed(1) : ''} unit={fmt.boostUnit(u)} tag="MAP 0B − baro 33" state={st8(!!smp && !isPhone(), age('map'), true)} />,
-      <Row key="p" label="PEDAL" value={v.pedal != null ? Math.round(smp!.throttle).toString() : smp ? Math.round(smp.throttle).toString() : ''} unit="%" tag={v.pedal != null ? 'PID 49, RZ34 scaled' : 'throttle plate'} state={st8(!!smp && !isPhone(), age('pedal'), true)} />,
-      <Row key="lg" label="LONG G" value={smp ? (smp.gLon >= 0 ? '+' : '') + smp.gLon.toFixed(2) : ''} unit="g" tag={c.imu > 0 ? 'phone IMU · calibrated' : 'phone IMU · learning'} state={st8(!!smp, null, true)} />,
-      <Row key="la" label="LAT G" value={smp ? Math.abs(smp.gLat).toFixed(2) : ''} unit="g" tag="phone IMU" state={st8(!!smp, null, true)} />,
+      <Row key="b" label="BOOST" value={smp ? fmt.boost(smp.boost, u).toFixed(1) : ''} unit={fmt.boostUnit(u)} tag="MAP 0B − baro 33" state={st8(!!smp && !isPhone(), age('map'), true)} bar={smp ? smp.boost / 140 : null} accent={accent} />,
+      <Row key="p" label="PEDAL" value={v.pedal != null ? Math.round(smp!.throttle).toString() : smp ? Math.round(smp.throttle).toString() : ''} unit="%" tag={v.pedal != null ? 'PID 49, RZ34 scaled' : 'throttle plate'} state={st8(!!smp && !isPhone(), age('pedal'), true)} bar={smp ? smp.throttle / 100 : null} accent={accent} />,
+      <Row key="lg" label="LONG G" value={smp ? (smp.gLon >= 0 ? '+' : '') + smp.gLon.toFixed(2) : ''} unit="g" tag={c.imu > 0 ? 'phone IMU · calibrated' : 'phone IMU · learning'} state={st8(!!smp, null, true)} bar={smp ? Math.abs(smp.gLon) / 1.2 : null} accent={accent} />,
+      <Row key="la" label="LAT G" value={smp ? Math.abs(smp.gLat).toFixed(2) : ''} unit="g" tag="phone IMU" state={st8(!!smp, null, true)} bar={smp ? Math.abs(smp.gLat) / 1.2 : null} accent={accent} />,
       <Row key="k" label="KNOCK RETARD" value={c.knock.estimated ? '' : c.knock.retard.toFixed(1)} unit="°" tag={c.knock.estimated ? 'not measured on this car' : 'measured'} state={c.knock.estimated ? 'unavailable' : 'measured'} />,
     ];
     if (tab === 'shifts') return [
-      <Row key="cue" label="SHIFT CUE" value={c.stage === 'off' ? 'OFF' : c.stage.toUpperCase()} tag={`target ${(c.target ?? set.dashShiftRpm).toLocaleString()} rpm`} state={smp ? 'measured' : 'unavailable'} />,
-      <Row key="last" label="LAST SHIFT" value={c.last ? `${c.last.from}→${c.last.to}` : ''} tag={c.last ? `${c.last.cueToLockMs != null ? `cue→lock ${c.last.cueToLockMs} ms · ` : ''}${c.last.quality}` : 'none yet'} state={c.last ? 'derived' : 'unavailable'} />,
-      <Row key="rm" label={c.rev ? `REV-MATCH → ${c.rev.gear}` : 'REV-MATCH'} value={c.rev ? Math.round(c.rev.rpm).toLocaleString() : ''} unit="rpm" tag={c.rev ? (c.rev.inWindow ? 'in the window' : `blip to ${Math.round(c.rev.lo).toLocaleString()}–${Math.round(c.rev.hi).toLocaleString()}`) : 'shown while braking for a downshift'} state={c.rev ? 'derived' : 'unavailable'} />,
-      <Row key="peak" label="PEAK RPM" value={c.last ? c.last.peakRpm.toLocaleString() : ''} tag="before last shift" state={c.last ? 'measured' : 'unavailable'} />,
+      <Row key="cue" label="SHIFT CUE" value={c.stage === 'off' ? 'OFF' : c.stage.toUpperCase()} tag={`target ${(c.target ?? set.dashShiftRpm).toLocaleString()} rpm`} state={smp ? 'measured' : 'unavailable'} detail />,
+      <Row key="last" label="LAST SHIFT" value={c.last ? `${c.last.from}→${c.last.to}` : ''} tag={c.last ? `${c.last.cueToLockMs != null ? `cue→lock ${c.last.cueToLockMs} ms · ` : ''}${c.last.quality}` : 'none yet'} state={c.last ? 'derived' : 'unavailable'} detail />,
+      <Row key="rm" label={c.rev ? `REV-MATCH → ${c.rev.gear}` : 'REV-MATCH'} value={c.rev ? Math.round(c.rev.rpm).toLocaleString() : ''} unit="rpm" tag={c.rev ? (c.rev.inWindow ? 'in the window' : `blip to ${Math.round(c.rev.lo).toLocaleString()}–${Math.round(c.rev.hi).toLocaleString()}`) : 'shown while braking for a downshift'} state={c.rev ? 'derived' : 'unavailable'} detail />,
+      <Row key="peak" label="PEAK RPM" value={c.last ? c.last.peakRpm.toLocaleString() : ''} tag="before last shift" state={c.last ? 'measured' : 'unavailable'} detail />,
       <Row key="slip" label="CLUTCH SLIP" value="" tag="no verified signal" state="unavailable" />,
     ];
     if (tab === 'thermals') return [
@@ -242,10 +242,14 @@ function Context({ accent, tab, setTab }: { accent: string; tab: Tab; setTab: (t
       <Row key="cat" label="CAT B1" value={temp('catTemp1')} unit={fmt.tempUnit(u)} tag="OBD 3C" state={st8(v.catTemp1 != null, age('catTemp1'))} />,
     ];
     return [
-      <Row key="src" label="OBD RESPONSES" value={c.hz > 0 ? c.hz.toFixed(1) : ''} unit="Hz" tag={c.adapter || 'no adapter'} state={c.hz > 0 ? 'measured' : 'unavailable'} />,
-      <Row key="pid" label="PIDS ANSWERED" value={c.supported ? String(c.supported) : ''} tag={`${c.drops} reconnect${c.drops === 1 ? '' : 's'} this session`} state={c.supported ? 'measured' : 'unavailable'} />,
-      <Row key="dtc" label="STORED DTCS" value={c.dtcs == null ? '' : String(c.dtcs)} tag="Mode 03" state={c.dtcs == null ? 'unavailable' : 'measured'} />,
-      <Pressable key="sm" onPress={cycleSmodeOverride}><Row label="SYNCHROREV (PARKED)" value={set.smodeOverride.toUpperCase()} tag="tap to change" state="measured" /></Pressable>,
+      <Row key="pb" label="BOOST SOURCE" value="" tag="MAP 0B − baro 33 (gauge)" state="measured" detail />,
+      <Row key="pp" label="PEDAL SOURCE" value="" tag={v.pedal != null ? 'PID 49, rescaled for the RZ34' : 'throttle plate PID 11'} state="measured" detail />,
+      <Row key="pg" label="G SOURCE" value="" tag={c.imu > 0 ? 'phone IMU, calibrated to the car' : 'phone IMU, still learning mount'} state="measured" detail />,
+      <Row key="pt" label="TEMPS" value="" tag={`oil 5C · coolant 05 · intake ${v.iatSensor != null ? '0168 S1' : '0F'}`} state="measured" detail />,
+      <Row key="src" label="OBD RESPONSES" value={c.hz > 0 ? c.hz.toFixed(1) : ''} unit="Hz" tag={c.adapter || 'no adapter'} state={c.hz > 0 ? 'measured' : 'unavailable'} detail />,
+      <Row key="pid" label="PIDS ANSWERED" value={c.supported ? String(c.supported) : ''} tag={`${c.drops} reconnect${c.drops === 1 ? '' : 's'} this session`} state={c.supported ? 'measured' : 'unavailable'} detail />,
+      <Row key="dtc" label="STORED DTCS" value={c.dtcs == null ? '' : String(c.dtcs)} tag="Mode 03" state={c.dtcs == null ? 'unavailable' : 'measured'} detail />,
+      <Pressable key="sm" onPress={cycleSmodeOverride}><Row label="SYNCHROREV (PARKED)" value={set.smodeOverride.toUpperCase()} tag="tap to change" state="measured" detail /></Pressable>,
       ...(c.lastTrip ? [<Row key="lt" label="LAST TRIP PUSH" value={String(c.lastTrip.pushScore)} tag={c.lastTrip.best ? `${c.lastTrip.best.kind} ${c.lastTrip.best.seconds.toFixed(2)} s` : 'push score'} state="derived" />] : []),
     ];
   })();

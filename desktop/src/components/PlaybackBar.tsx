@@ -8,9 +8,12 @@ type Props = {
   gaps: { from: number; to: number }[]; // ms from start, drawn on the scrubber
   toggle: () => void; replay: () => void; seek: (ms: number) => void; setRate: (r: number) => void; setLoop: (on: boolean) => void;
   label: string; demo: boolean;
+  /** shift lock times (ms from start): ticks on the scrubber, ◀ ▶ jump between them */
+  shifts?: { k: number; ms: number; label: string; bad?: boolean }[];
+  onShift?: (dir: -1 | 1) => void;
 };
 
-export function PlaybackBar({ cs, gaps, toggle, replay, seek, setRate, setLoop, label, demo }: Props) {
+export function PlaybackBar({ cs, gaps, toggle, replay, seek, setRate, setLoop, label, demo, shifts = [], onShift }: Props) {
   const track = useRef<HTMLDivElement>(null);
   const dragging = useRef(false);
   const at = (clientX: number) => {
@@ -20,9 +23,11 @@ export function PlaybackBar({ cs, gaps, toggle, replay, seek, setRate, setLoop, 
   const pct = cs.duration > 0 ? (cs.elapsed / cs.duration) * 100 : 0;
   return (
     <div className="playbar">
+      {onShift && <button className="mini" onClick={() => onShift(-1)} disabled={!shifts.length} title="Previous shift">◀ Shift</button>}
       {cs.ended && !cs.loop
         ? <button className="play" onClick={replay} title="Play again from the start (Space)">↺ Replay</button>
         : <button className="play" onClick={toggle} title="Play / Pause (Space)">{cs.playing ? '❚❚ Pause' : '▶ Play'}</button>}
+      {onShift && <button className="mini" onClick={() => onShift(1)} disabled={!shifts.length} title="Next shift">Shift ▶</button>}
       <div className="seg">{[1, 2, 4].map((r) => <button key={r} className={cs.rate === r ? 'on' : ''} onClick={() => setRate(r)}>{r}×</button>)}</div>
       <span className="mono time">{fmtClock(cs.elapsed)}</span>
       <div className="track" ref={track}
@@ -32,6 +37,7 @@ export function PlaybackBar({ cs, gaps, toggle, replay, seek, setRate, setLoop, 
         role="slider" aria-label="Playback position" aria-valuemin={0} aria-valuemax={cs.duration} aria-valuenow={cs.elapsed}>
         <div className="rail" />
         {gaps.map((g, i) => <div key={i} className="gapmark" style={{ left: `${(g.from / cs.duration) * 100}%`, width: `${Math.max(0.3, ((g.to - g.from) / cs.duration) * 100)}%` }} title="Recording gap" />)}
+ {cs.duration > 0 && shifts.map((x) => <div key={x.k} className={`stick ${x.bad ? 'bad' : ''}`} style={{ left: `${(x.ms / cs.duration) * 100}%` }} title={`Shift ${x.label}`} />)}
         <div className="fill" style={{ width: `${pct}%` }} />
         <div className="knob" style={{ left: `${pct}%` }} />
       </div>

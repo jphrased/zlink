@@ -9,6 +9,7 @@ import { Findings } from './components/Findings';
 import { AskTrip } from './components/AskTrip';
 import { Sidebar, ago } from './components/Sidebar';
 import { Replay } from './components/Replay';
+import { studioShifts } from './shifts';
 import { ReportView } from './components/ReportView';
 import { PlaybackBar } from './components/PlaybackBar';
 import { Inspector } from './components/Inspector';
@@ -46,6 +47,9 @@ function alignB(A: Trip, B: Trip, ia: number | null, ib: number | null): Trip {
   return { ...B, sec: B.sec.map((x) => x - ds), km: B.km.map((x) => x - dk) };
 }
 
+const tripLabel = (e: { bundle: { trip: { startedAt: number; mode: string; title: string | null }; tripUuid: string } }) =>
+  `${new Date(e.bundle.trip.startedAt).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })} · ${e.bundle.trip.title ?? e.bundle.trip.mode}`;
+
 export function App() {
   const lib = useLibrary();
   const [aId, setA] = useState<string | null>(null);
@@ -57,6 +61,9 @@ export function App() {
   const [insp, setInsp] = useState(prefs.get('inspector', true));
   const [pullSel, setPullSel] = useState<[number, number]>([0, 0]);
   const [toast, setToast] = useState<string | null>(null);
+  const [pinnedK, setPinnedK] = useState<number | null>(null);
+  const [sideOpen, setSideOpen] = useState<boolean>(prefs.get('sidebar', true));
+  useEffect(() => prefs.set('sidebar', sideOpen), [sideOpen]);
 
   const say = useCallback((m: string) => { setToast(m); setTimeout(() => setToast((t) => (t === m ? null : t)), 6000); }, []);
   useEffect(() => { startLibrary(); }, []);
@@ -133,6 +140,8 @@ export function App() {
     return () => window.removeEventListener('keydown', onKey);
   }, [A, tab, act]);
   useEffect(() => setPullSel([0, 0]), [aId, bId]);
+  useEffect(() => setPinnedK(null), [aId]);
+  const shiftTicks = useMemo(() => (A ? studioShifts(A).map((w) => ({ k: w.k, ms: w.tLock - A.t0, label: `${w.from}→${w.to}`, bad: w.boost.state === 'notReached' })) : []), [A]);
 
   const compare = preset === 'compare' && !!Bt;
   const pa = A?.pullsRaw[pullSel[0]] ?? null, pb = Bt?.pullsRaw[pullSel[1]] ?? null;
@@ -170,9 +179,19 @@ export function App() {
     <div className="app">
       <header>
         <div className="brand"><span className="z">Z</span>LINK <b>STUDIO</b></div>
+        <button className="mini ghost sbtoggle" onClick={() => setSideOpen(!sideOpen)} title={sideOpen ? 'Hide Trips & Sync' : 'Show Trips & Sync'}>{sideOpen ? '⟨' : '☰'}</button>
         <nav className="tabs">
-          {([['replay', 'Replay'], ['report', 'Engineer Report'], ['workbench', 'Workbench'], ['ab', 'Setup A/B · Dyno'], ['lab', 'Mode 22 Lab']] as [Tab, string][]).map(([k, l]) => <button key={k} className={tab === k ? 'on' : ''} onClick={() => setTab(k)}>{l}{k === 'report' && eA && lib.companions[eA.id]?.reportText ? ' •' : ''}</button>)}
+          {([['replay', 'Replay'], ['report', 'Engineer Report'], ['workbench', 'Workbench']] as [Tab, string][]).map(([k, l]) => <button key={k} className={tab === k ? 'on' : ''} onClick={() => setTab(k)}>{l}{k === 'report' && eA && lib.companions[eA.id]?.reportText ? ' •' : ''}</button>)}
+          <select className={`moretabs ${tab === 'ab' || tab === 'lab' ? 'on' : ''}`} value={tab === 'ab' || tab === 'lab' ? tab : ''} onChange={(e) => e.target.value && setTab(e.target.value as Tab)} title="More tools">
+            <option value="">More ▾</option><option value="ab">Setup A/B · Dyno</option><option value="lab">Mode 22 Lab</option>
+          </select>
         </nav>
+        {lib.entries.length > 0 && (
+          <select className="trippick" value={aId ?? ''} onChange={(e) => { const id = e.target.value; setA(id); if (id === bId) setB(null); }} title="Open trip">
+            {lib.entries.filter((e) => !isDemo(e)).length > 0 && <optgroup label="Trips">{lib.entries.filter((e) => !isDemo(e)).map((e) => <option key={e.id} value={e.id}>{tripLabel(e)}</option>)}</optgroup>}
+            {lib.entries.some(isDemo) && <optgroup label="Sample trips · simulated">{lib.entries.filter(isDemo).map((e) => <option key={e.id} value={e.id}>{tripLabel(e)}</option>)}</optgroup>}
+          </select>
+        )}
         {tab === 'workbench' && (
           <div className="controls">
             <div className="seg">{(Object.keys(PRESETS) as Preset[]).map((k) => <button key={k} className={preset === k ? 'on' : ''} onClick={() => { setPreset(k); if (k === 'compare' && xMode === 'time') setX('rpm'); }}>{PRESETS[k].label}</button>)}</div>
@@ -186,10 +205,10 @@ export function App() {
         </div>
       </header>
       <main>
-        <Sidebar a={aId} b={bId} pickA={(id) => { setA(id); if (id === bId) setB(null); }} pickB={setB} onImported={(id) => { if (id) { setA(id); setTab('replay'); } }} />
+        {sideOpen && <Sidebar a={aId} b={bId} pickA={(id) => { setA(id); if (id === bId) setB(null); }} pickB={setB} onImported={(id) => { if (id) { setA(id); setTab('replay'); } }} />}
         <section className="center">
           {!A ? <NoTrip /> : tab === 'replay' ? (
-            <Replay tr={A} idx={cursor ?? 0} elapsedMs={cs.elapsed} playing={cs.playing} seekIdx={seekIdx} />
+            <Replay tr={A} idx={cursor ?? 0} elapsedMs={cs.elapsed} playing={cs.playing} seekIdx={seekIdx} pinnedK={pinnedK} setPinnedK={setPinnedK} />
           ) : tab === 'report' ? (
             <ReportView b={A.b} comp={eA ? lib.companions[eA.id] : undefined} durationS={(durMs + (A.t0 - A.b.trip.startedAt)) / 1000} onSeek={seekReport} />
           ) : tab === 'workbench' ? (
@@ -221,6 +240,12 @@ export function App() {
         <PlaybackBar cs={cs} gaps={A.gaps.map((g) => ({ from: g.fromT - A.t0, to: g.toT - A.t0 }))}
           toggle={() => act((c) => c.toggle())} replay={() => act((c) => { c.seek(0); c.play(); })} seek={(ms) => act((c) => c.seek(ms))}
           setRate={(r) => act((c) => c.setRate(r))} setLoop={(on) => act((c) => c.setLoop(on))}
+          shifts={shiftTicks} onShift={(dir) => {
+            // step from the pinned shift when there is one; otherwise look past the 1.5 s pre-roll so ▶ never lands on the same shift
+            const list = shiftTicks, now = cs.elapsed, at = pinnedK != null ? list.findIndex((x) => x.k === pinnedK) : -1;
+            const tgt = at >= 0 ? list[at + dir] : dir > 0 ? list.find((x) => x.ms > now + 1750) : [...list].reverse().find((x) => x.ms < now);
+            if (tgt) { setPinnedK(tgt.k); act((c) => c.seek(Math.max(0, tgt.ms - 1500))); }
+          }}
           label={`${new Date(eA.bundle.trip.startedAt).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })} · ${eA.bundle.trip.mode} · ${eA.bundle.tripUuid.slice(0, 8)}`} demo={isDemo(eA)} />
       )}
       {toast && <div className="toast">{toast}</div>}
