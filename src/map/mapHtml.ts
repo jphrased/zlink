@@ -7,9 +7,10 @@
  * Basemaps (terms checked 2026-12-14):
  *  - Street (default): OpenFreeMap "dark" / "positron" vector styles, free, no key, OpenStreetMap data
  *    (attribution comes from the style and stays visible). No bulk/offline caching is done.
- *  - Satellite (optional): Esri World Imagery through ArcGIS Location Platform static basemap tiles. Esri
- *    requires an access token (free account, 2M tiles/month free) and "Powered by Esri" + the service's
- *    copyright text, which this page shows. Off until a token is pasted in Garage.
+ *  - Satellite: Esri World Imagery. With no token it uses the keyless World_Imagery MapServer tiles (the same
+ *    source ZLink Studio uses); with an ArcGIS token pasted in Garage → Maps it uses the ArcGIS Location
+ *    Platform static basemap tiles instead. Either way "Powered by Esri" + imagery credits stay visible.
+ *    (Build 97 refused to show satellite at all without a token; that was the wrong default.)
  *  - Terrain: not wired (needs a real elevation source and testing on the S25).
  *
  * If the basemap fails, the route, pins and playback marker still draw on a plain dark background and the
@@ -24,12 +25,15 @@ import { MAPLIBRE_CSS, MAPLIBRE_JS } from './vendor/maplibre.generated';
 
 export const STREET_STYLE = { night: 'https://tiles.openfreemap.org/styles/dark', day: 'https://tiles.openfreemap.org/styles/positron' };
 export const ESRI_IMAGERY = 'https://static-map-tiles-api.arcgis.com/arcgis/rest/services/static-basemap-tiles-service/v1/arcgis/imagery/static';
+export const ESRI_IMAGERY_KEYLESS = 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}';
 
 const PAGE = String.raw`
 <div id="m"></div><div id="v"></div><script>
 var RN=window.ReactNativeWebView;function send(o){try{(RN||window.parent).postMessage(JSON.stringify(o),'*')}catch(e){}}
-window.onerror=function(m){send({type:'fatal',msg:String(m)})};
-var STREET=${JSON.stringify(STREET_STYLE)},ESRI=${JSON.stringify(ESRI_IMAGERY)};
+// only fatal while the map can't exist yet (MapLibre script or WebGL failed): a stray error after that (a bad
+// tile, a worker hiccup) must never swap the live map for the route sketch
+window.onerror=function(m){if(!map)send({type:'fatal',msg:String(m)});else send({type:'log',msg:String(m)})};
+var STREET=${JSON.stringify(STREET_STYLE)},ESRI=${JSON.stringify(ESRI_IMAGERY)},ESRI_FREE=${JSON.stringify(ESRI_IMAGERY_KEYLESS)};
 var map=null,cfg={basemap:'street',day:false,token:null},route=null,mode=0,pins=[],corners=[],markers=[],car=null,carEl=null,cur=null,trail=[];
 var view={follow:false,chase:false},suspended=false,bearingS=null,basemapFailed=false,ready=false,styleTimer=null;
 var HEAT=['interpolate',['linear'],null,0,'#00E676',0.33,'#F5B800',0.66,'#FF781E',1,'#FF2A3C'];
@@ -37,7 +41,8 @@ var GEAR=['step',null,'#4D8DFF',0.1,'#00E5FF',0.3,'#00E676',0.5,'#F5B800',0.7,'#
 function colorExpr(){var k=['get','v'+mode];var e=JSON.parse(JSON.stringify(mode===4?GEAR:HEAT));if(mode===4)e[1]=k;else e[2]=k;return e}
 function blank(){return{version:8,sources:{},layers:[{id:'bg',type:'background',paint:{'background-color':cfg.day?'#E9ECF0':'#0B0F14'}}]}}
 function styleFor(){
- if(cfg.basemap==='satellite'&&cfg.token)return{version:8,sources:{sat:{type:'raster',tiles:[ESRI+'/tile/{z}/{y}/{x}?token='+encodeURIComponent(cfg.token)],tileSize:512,maxzoom:19,attribution:'Powered by Esri'}},layers:[{id:'bg',type:'background',paint:{'background-color':'#0B0F14'}},{id:'sat',type:'raster',source:'sat',paint:{'raster-saturation':-0.15,'raster-brightness-max':0.85}}]};
+ if(cfg.basemap==='satellite'){var src=cfg.token?{type:'raster',tiles:[ESRI+'/tile/{z}/{y}/{x}?token='+encodeURIComponent(cfg.token)],tileSize:512,maxzoom:19,attribution:'Powered by Esri'}:{type:'raster',tiles:[ESRI_FREE],tileSize:256,maxzoom:19,attribution:'Powered by Esri | Imagery © Esri, Maxar, Earthstar Geographics'};
+  return{version:8,sources:{sat:src},layers:[{id:'bg',type:'background',paint:{'background-color':'#0B0F14'}},{id:'sat',type:'raster',source:'sat',paint:{'raster-saturation':-0.15,'raster-brightness-max':0.85}}]}}
  return cfg.day?STREET.day:STREET.night}
 function ours(id){return id&&/^(route|trail|start|end)/.test(id)}
 function failBasemap(msg){if(basemapFailed)return;basemapFailed=true;send({type:'basemap',ok:false,msg:msg});
@@ -81,7 +86,7 @@ function onMsg(e){var m;try{m=typeof e.data==='string'?JSON.parse(e.data):e.data
  if(m.type==='recenter'){suspended=false;bearingS=null;if(view.follow||view.chase)camera();else fit()}}
 // dark street style: lift road lines a step so streets read on a phone in a car (major roads brighter than minor)
 function roadContrast(){if(cfg.basemap!=='street'||cfg.day)return;try{(map.getStyle().layers||[]).forEach(function(l){if(l.type!=='line'||ours(l.id)||!/road|street|highway|transport|bridge|tunnel/i.test(l.id))return;map.setPaintProperty(l.id,'line-color',/major|motorway|trunk|primary|highway/i.test(l.id)?'#56606E':'#3A424C')})}catch(e){}}
-function armStyleTimer(){clearTimeout(styleTimer);styleTimer=setTimeout(function(){if(!map.isStyleLoaded())failBasemap('Map style did not load in 10 s (offline or blocked)')},10000)}
+function armStyleTimer(){clearTimeout(styleTimer);styleTimer=setTimeout(function(){if(!map.isStyleLoaded())failBasemap('Map style did not load in 15 s (offline or blocked)')},15000)}
 function start(){
  try{map=new maplibregl.Map({container:'m',style:styleFor(),attributionControl:{compact:true},center:[-118.24,34.05],zoom:12,maxPitch:70,fadeDuration:0})}
  catch(err){send({type:'fatal',msg:'WebGL map could not start: '+(err&&err.message||err)});return}

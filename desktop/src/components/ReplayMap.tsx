@@ -1,5 +1,6 @@
 /**
- * Replay map (Leaflet): dark street basemap (CARTO) or satellite (Esri World Imagery), the GPS route coloured
+ * Replay map (Leaflet): dark street basemap (OpenFreeMap vector style drawn by MapLibre inside Leaflet, no key)
+ * or satellite (Esri World Imagery), the GPS route coloured
  * by speed or boost, a Z-yellow car marker on the playback clock, Follow Car + Recenter, click the route to seek.
  *
  * Honest drawing: the route breaks at recording gaps and missing fixes (never bridged); the marker sits on
@@ -9,16 +10,18 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
+import 'maplibre-gl/dist/maplibre-gl.css';
+import { maplibreGL } from '@maplibre/maplibre-gl-leaflet';
 import type { Trip } from '../analysis';
 import { CURSOR } from '../channels';
 import { fmtU, type Units } from '../units';
 
 type Base = 'dark' | 'satellite';
 type ColorBy = 'speed' | 'boost';
-const TILES: Record<Base, { url: string; attribution: string; maxZoom: number; subdomains?: string }> = {
-  dark: { url: 'https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', attribution: '© OpenStreetMap contributors © CARTO', maxZoom: 20, subdomains: 'abcd' },
-  satellite: { url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', attribution: 'Imagery © Esri, Maxar, Earthstar Geographics', maxZoom: 19 },
-};
+// CARTO's dark_all tiles started returning an "API KEY REQUIRED" watermark (late 2026), so the street map is now
+// OpenFreeMap's dark vector style (free, no key, OpenStreetMap data; same source as the phone's replay map).
+export const STREET_STYLE = 'https://tiles.openfreemap.org/styles/dark';
+export const SAT_TILES = { url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', attribution: 'Powered by Esri | Imagery © Esri, Maxar, Earthstar Geographics', maxZoom: 19 };
 // sequential ramp, cool → hot (dataviz-checked order: low = dim teal, high = crimson); yellow stays the cursor
 const RAMP = ['#1f6f8b', '#2a9d8f', '#57c785', '#b7d36b', '#f0a04b', '#e76624', '#e5484d'];
 const BUCKETS = RAMP.length;
@@ -31,7 +34,7 @@ export function hasGps(tr: Trip) {
 export function ReplayMap({ tr, idx, onSeek, units = 'us', onTiles }: { tr: Trip; idx: number; onSeek: (i: number) => void; units?: Units; onTiles?: (failed: boolean) => void }) {
   const el = useRef<HTMLDivElement>(null);
   const map = useRef<L.Map | null>(null);
-  const tiles = useRef<L.TileLayer | null>(null);
+  const tiles = useRef<L.Layer | null>(null);
   const routeLayer = useRef<L.LayerGroup | null>(null);
   const marker = useRef<L.CircleMarker | null>(null);
   const [base, setBase] = useState<Base>(() => (localStorage.getItem('zlink.studio.mapBase') as Base) || 'dark');
@@ -63,15 +66,31 @@ export function ReplayMap({ tr, idx, onSeek, units = 'us', onTiles }: { tr: Trip
     const m = map.current; if (!m) return;
     localStorage.setItem('zlink.studio.mapBase', base);
     tiles.current?.remove();
-    const t = TILES[base];
     let ok = 0, bad = 0;
     setTileFail(false);
-    const layer = L.tileLayer(t.url, { attribution: t.attribution, maxZoom: t.maxZoom, subdomains: t.subdomains ?? 'abc', crossOrigin: false });
-    layer.on('tileload', () => { ok++; setTileFail(false); });
-    layer.on('tileerror', () => { bad++; if (bad >= 3 && ok === 0) setTileFail(true); });
-    layer.addTo(m);
-    layer.bringToBack();
-    tiles.current = layer;
+    const good = () => { ok++; setTileFail(false); };
+    const fail = () => { bad++; if (bad >= 3 && ok === 0) setTileFail(true); };
+    if (base === 'satellite') {
+      const layer = L.tileLayer(SAT_TILES.url, { attribution: SAT_TILES.attribution, maxZoom: SAT_TILES.maxZoom, crossOrigin: false });
+      layer.on('tileload', good);
+      layer.on('tileerror', fail);
+      layer.addTo(m);
+      layer.bringToBack();
+      tiles.current = layer;
+    } else {
+      const layer = maplibreGL({ style: STREET_STYLE, attributionControl: false });
+      layer.addTo(m);
+      const attr = '<a href="https://openfreemap.org" target="_blank">OpenFreeMap</a> © <a href="https://www.openstreetmap.org/copyright" target="_blank">OpenStreetMap</a>';
+      m.attributionControl?.addAttribution(attr);
+      const gl = layer.getMaplibreMap();
+      let loaded = false;
+      gl.on('load', () => { loaded = true; good(); });
+      // style or tiles failed before the first render: the route still draws on the dark background
+      gl.on('error', () => { if (!loaded) { bad = 3; fail(); } });
+      const timer = setTimeout(() => { if (!loaded) { bad = 3; fail(); } }, 15000);
+      tiles.current = layer;
+      return () => { clearTimeout(timer); m.attributionControl?.removeAttribution(attr); };
+    }
   }, [base, gps]);
 
   // route: runs of the same colour bucket, broken at gaps / missing fixes

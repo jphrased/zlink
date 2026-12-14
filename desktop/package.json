@@ -11,8 +11,10 @@
     "tauri": "tauri"
   },
   "dependencies": {
+    "@maplibre/maplibre-gl-leaflet": "^0.1.4",
     "@tauri-apps/api": "^2.13.0",
     "leaflet": "^1.9.4",
+    "maplibre-gl": "^5.24.1",
     "react": "19.3.0",
     "react-dom": "19.3.0"
   },

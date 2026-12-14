@@ -22,7 +22,7 @@
       }
     ],
     "security": {
-      "csp": "default-src 'self'; img-src 'self' data: blob: https://*.basemaps.cartocdn.com https://server.arcgisonline.com; style-src 'self' 'unsafe-inline'; font-src 'self'; connect-src 'self' ipc: http://ipc.localhost https://generativelanguage.googleapis.com https://api.openai.com"
+      "csp": "default-src 'self'; img-src 'self' data: blob: https://server.arcgisonline.com; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; font-src 'self'; connect-src 'self' ipc: http://ipc.localhost https://tiles.openfreemap.org https://generativelanguage.googleapis.com https://api.openai.com"
     }
   },
   "bundle": {

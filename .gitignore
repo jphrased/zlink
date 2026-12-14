@@ -29,3 +29,4 @@ keystore.properties
 __pycache__/
 *.pyc
 src/map/vendor/*.generated.ts
+map-probe/

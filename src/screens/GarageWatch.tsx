@@ -1,6 +1,6 @@
 /**
  * Garage: watch shift-buzz presets (+ parked Test on Watch), shifter calibration, Coach buzz routing, and the
- * optional ArcGIS token for satellite imagery in Trip Replay.
+ * optional ArcGIS token for the newer Esri satellite tiles (satellite works without one) in Trip Replay.
  */
 import React, { useEffect, useState } from 'react';
 import { StyleSheet, Text, TextInput, View } from 'react-native';
@@ -65,7 +65,7 @@ export function MapsSection() {
       <SectionTitle>MAPS</SectionTitle>
       <View style={g.card}>
         <Text style={g.label}>Satellite imagery (optional)</Text>
-        <Text style={g.hint}>Trip Replay uses a free dark street map (OpenFreeMap, OpenStreetMap data) with no key. Satellite uses Esri World Imagery, which needs an ArcGIS access token: make a free ArcGIS Location Platform account, create an API key with the "Basemap styles / static tiles" privilege, and paste it here. Kept in encrypted storage and sent only to Esri.</Text>
+        <Text style={g.hint}>Trip Replay uses a free dark street map (OpenFreeMap, OpenStreetMap data) with no key. Satellite uses Esri World Imagery and also works with no key. Optional: paste an ArcGIS access token (free ArcGIS Location Platform account, "Basemap styles / static tiles" privilege) to use Esri's newer tile service instead. Kept in encrypted storage and sent only to Esri.</Text>
         <View style={{ flexDirection: 'row', gap: 8, marginTop: 8 }}>
           <TextInput style={g.input} value={token} onChangeText={setToken} placeholder={saved ? 'token saved (paste to replace)' : 'ArcGIS access token'} placeholderTextColor={C.faint} autoCapitalize="none" autoCorrect={false} secureTextEntry />
           <Button small title="SAVE" onPress={async () => { await setMapToken(token); setSaved(!!token.trim()); setToken(''); }} />

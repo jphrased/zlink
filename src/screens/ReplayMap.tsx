@@ -35,11 +35,10 @@ export function ReplayMap({ samples, cursor, heatMode, pins, corners, onPin, bar
   const [basemap, setBasemap] = useState<string | null>(null); // basemap failure message
   const [moved, setMoved] = useState(false);
   const [token, setToken] = useState<string | null>(null);
-  const [hint, setHint] = useState<string | null>(null);
   useEffect(() => { const f = () => getMapToken().then(setToken); f(); return onMapToken(f); }, []);
   const route = useMemo(() => (samples ? checkRoute(samples) : null), [samples]);
   const points = route?.state === 'ok' ? route.points : null;
-  const satellite = set.replayBasemap === 'satellite' && !!token;
+  const satellite = set.replayBasemap === 'satellite'; // keyless Esri imagery unless a token is saved
   const view = set.replayView;
   const post = (o: object) => web.current?.postMessage(JSON.stringify(o));
 
@@ -98,10 +97,7 @@ export function ReplayMap({ samples, cursor, heatMode, pins, corners, onPin, bar
     );
   }
   const pick = (v: 'overview' | 'follow' | 'chase') => setSettings({ replayView: v });
-  const pickBase = (b: 'street' | 'satellite') => {
-    if (b === 'satellite' && !token) { setHint('Satellite needs a free ArcGIS token: Garage → Maps.'); setTimeout(() => setHint(null), 4000); return; }
-    setSettings({ replayBasemap: b });
-  };
+  const pickBase = (b: 'street' | 'satellite') => setSettings({ replayBasemap: b });
   return (
     <View style={[x.box, boxStyle]}>
       {status === 'fatal' ? (
@@ -125,7 +121,7 @@ export function ReplayMap({ samples, cursor, heatMode, pins, corners, onPin, bar
       {moved && view !== 'overview' && status === 'ready' && (
         <Pressable style={x.recenter} onPress={() => { setMoved(false); post({ type: 'recenter' }); }}><Text style={x.recenterT}>◎ RECENTER</Text></Pressable>
       )}
-      {(basemap || hint) && <View style={x.warn} pointerEvents="none"><Text style={x.warnT}>{hint ?? `${basemap}. Route still shown.`}</Text></View>}
+      {basemap && <View style={x.warn} pointerEvents="none"><Text style={x.warnT}>{`${basemap}. Route still shown.`}</Text></View>}
       {!bare && <Legend mode={heatMode} />}
     </View>
   );
