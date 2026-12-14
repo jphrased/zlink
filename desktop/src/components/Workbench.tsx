@@ -30,7 +30,8 @@ type Props = {
   scrub?: boolean;
 };
 
-const LEFT = 150, RIGHT = 14, TOP = 6, AXIS = 26, GAP = 6;
+export const LEFT = 150, RIGHT = 14;
+const TOP = 6, AXIS = 26, GAP = 6;
 const INK = '#e8ecf1', INK2 = '#8a94a3', GRID = 'rgba(255,255,255,0.06)', SURF = '#0d1117';
 
 function xOf(tr: Trip, i: number, mode: XMode) { return mode === 'time' ? tr.sec[i] : mode === 'distance' ? tr.km[i] : tr.s[i].rpm; }

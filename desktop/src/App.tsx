@@ -9,6 +9,7 @@ import { Findings } from './components/Findings';
 import { AskTrip } from './components/AskTrip';
 import { Sidebar, ago } from './components/Sidebar';
 import { Replay } from './components/Replay';
+import { studioShifts } from './shifts';
 import { ReportView } from './components/ReportView';
 import { PlaybackBar } from './components/PlaybackBar';
 import { Inspector } from './components/Inspector';
@@ -57,6 +58,7 @@ export function App() {
   const [insp, setInsp] = useState(prefs.get('inspector', true));
   const [pullSel, setPullSel] = useState<[number, number]>([0, 0]);
   const [toast, setToast] = useState<string | null>(null);
+  const [pinnedK, setPinnedK] = useState<number | null>(null);
 
   const say = useCallback((m: string) => { setToast(m); setTimeout(() => setToast((t) => (t === m ? null : t)), 6000); }, []);
   useEffect(() => { startLibrary(); }, []);
@@ -133,6 +135,8 @@ export function App() {
     return () => window.removeEventListener('keydown', onKey);
   }, [A, tab, act]);
   useEffect(() => setPullSel([0, 0]), [aId, bId]);
+  useEffect(() => setPinnedK(null), [aId]);
+  const shiftTicks = useMemo(() => (A ? studioShifts(A).map((w) => ({ k: w.k, ms: w.tLock - A.t0, label: `${w.from}→${w.to}`, bad: w.boost.state === 'notReached' })) : []), [A]);
 
   const compare = preset === 'compare' && !!Bt;
   const pa = A?.pullsRaw[pullSel[0]] ?? null, pb = Bt?.pullsRaw[pullSel[1]] ?? null;
@@ -189,7 +193,7 @@ export function App() {
         <Sidebar a={aId} b={bId} pickA={(id) => { setA(id); if (id === bId) setB(null); }} pickB={setB} onImported={(id) => { if (id) { setA(id); setTab('replay'); } }} />
         <section className="center">
           {!A ? <NoTrip /> : tab === 'replay' ? (
-            <Replay tr={A} idx={cursor ?? 0} elapsedMs={cs.elapsed} playing={cs.playing} seekIdx={seekIdx} />
+            <Replay tr={A} idx={cursor ?? 0} elapsedMs={cs.elapsed} playing={cs.playing} seekIdx={seekIdx} pinnedK={pinnedK} setPinnedK={setPinnedK} />
           ) : tab === 'report' ? (
             <ReportView b={A.b} comp={eA ? lib.companions[eA.id] : undefined} durationS={(durMs + (A.t0 - A.b.trip.startedAt)) / 1000} onSeek={seekReport} />
           ) : tab === 'workbench' ? (
@@ -221,6 +225,11 @@ export function App() {
         <PlaybackBar cs={cs} gaps={A.gaps.map((g) => ({ from: g.fromT - A.t0, to: g.toT - A.t0 }))}
           toggle={() => act((c) => c.toggle())} replay={() => act((c) => { c.seek(0); c.play(); })} seek={(ms) => act((c) => c.seek(ms))}
           setRate={(r) => act((c) => c.setRate(r))} setLoop={(on) => act((c) => c.setLoop(on))}
+          shifts={shiftTicks} onShift={(dir) => {
+            const now = cs.elapsed, list = shiftTicks;
+            const tgt = dir > 0 ? list.find((x) => x.ms > now + 250) : [...list].reverse().find((x) => x.ms < now - 1500);
+            if (tgt) { setPinnedK(tgt.k); act((c) => c.seek(Math.max(0, tgt.ms - 1500))); }
+          }}
           label={`${new Date(eA.bundle.trip.startedAt).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })} · ${eA.bundle.trip.mode} · ${eA.bundle.tripUuid.slice(0, 8)}`} demo={isDemo(eA)} />
       )}
       {toast && <div className="toast">{toast}</div>}
