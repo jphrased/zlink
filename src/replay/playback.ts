@@ -141,3 +141,34 @@ export class ReplayCursor {
   /** Screen left or app backgrounded: stop the clock and cancel the frame callback. */
   dispose() { this.pause(); this.ls.clear(); }
 }
+
+/**
+ * Portrait ⇄ landscape replay hand-off. Each layout has its own cursor, but only one ever runs: the layout being left
+ * pauses and saves its state here; the layout being opened takes it (once) and resumes from the same place, paused,
+ * with the same rate, loop setting and selected event. Keyed by trip, so a deliberate switch to another trip never
+ * inherits a position (it starts at that trip's beginning).
+ */
+export type ReplayState = { tripId: number; ms: number; rate: number; loop: boolean; selected: number | null };
+let pendingHandoff: ReplayState | null = null;
+export const replayHandoff = {
+  /** Pause `cursor` and remember where it was. */
+  leave(tripId: number, cursor: ReplayCursor | null, selected: number | null = null) {
+    if (!cursor) { pendingHandoff = null; return; }
+    cursor.pause();
+    const c = cursor.clock;
+    pendingHandoff = { tripId, ms: c.ms, rate: c.rate, loop: c.loop, selected };
+  },
+  /** Restore onto `cursor` (paused) if the saved state is for this trip. Returns it (for the selected event). */
+  enter(tripId: number, cursor: ReplayCursor | null): ReplayState | null {
+    const h = pendingHandoff;
+    if (!h || h.tripId !== tripId || !cursor) { if (h && h.tripId !== tripId) pendingHandoff = null; return null; }
+    pendingHandoff = null;
+    cursor.pause();
+    cursor.seekMs(h.ms);
+    cursor.setRate(h.rate);
+    cursor.setLoop(h.loop);
+    return h;
+  },
+  clear() { pendingHandoff = null; },
+  peek: () => pendingHandoff,
+};

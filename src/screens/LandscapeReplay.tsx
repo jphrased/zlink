@@ -12,7 +12,7 @@ import { AppState, Modal, PanResponder, Pressable, ScrollView, StyleSheet, Text,
 import * as ScreenOrientation from 'expo-screen-orientation';
 import { StatusBar } from 'expo-status-bar';
 import Svg, { Defs, G, Line, Path, Pattern, Rect } from 'react-native-svg';
-import { ReplayCursor, RATES } from '../replay/playback';
+import { ReplayCursor, RATES, replayHandoff } from '../replay/playback';
 import { listTrips, TripSummary } from '../db/trips';
 import { Sample } from '../telemetry/types';
 import { setSettings, useSettings } from '../telemetry/settings';
@@ -47,17 +47,18 @@ export function useLandscapeLock(on: boolean) {
 }
 
 /** Full-screen landscape replay. `samples` null = still loading; fewer than 2 = nothing to replay (in-modal notice). */
-export function LandscapeReplay({ trip, samples, onClose, onPickTrip }: { trip: TripSummary; samples: Sample[] | null; onClose: () => void; onPickTrip?: (t: TripSummary) => void }) {
+export function LandscapeReplay({ trip, samples, onClose, onPickTrip, failed = null, onRetry, selected = null }: { trip: TripSummary; samples: Sample[] | null; onClose: () => void; onPickTrip?: (t: TripSummary) => void; failed?: string | null; onRetry?: () => void; selected?: number | null }) {
   const accent = useAccent();
   return (
     <Modal visible animationType="none" supportedOrientations={['landscape', 'landscape-left', 'landscape-right']} onRequestClose={onClose} statusBarTranslucent>
       <StatusBar hidden />
       {samples && samples.length > 1 ? (
-        <ReplayBody trip={trip} samples={samples} onClose={onClose} onPickTrip={onPickTrip} />
+        <ReplayBody key={trip.id} trip={trip} samples={samples} onClose={onClose} onPickTrip={onPickTrip} selected={selected} />
       ) : (
         <View style={[s.root, { alignItems: 'center', justifyContent: 'center', gap: 10 }]}>
-          <Text style={[P.lab, { color: K.text, fontSize: 11 }]}>{samples ? 'THIS TRIP HAS NO SAMPLES TO REPLAY' : 'LOADING TRIP…'}</Text>
+          <Text style={[P.lab, { color: failed ? '#FF2A3C' : K.text, fontSize: 11 }]}>{failed ? `COULDN'T LOAD THIS TRIP: ${failed}` : samples ? (samples.length ? 'THIS TRIP HAS A SINGLE SAMPLE: NOTHING TO PLAY' : 'THIS TRIP HAS NO SAMPLES TO REPLAY') : 'LOADING TRIP…'}</Text>
           <View style={{ flexDirection: 'row', gap: 8 }}>
+            {failed && onRetry && <Pressable onPress={onRetry} style={s.railBtn} accessibilityLabel="Retry loading the trip"><Text style={s.railBtnT}>RETRY</Text></Pressable>}
             {samples && onPickTrip && <TripsPicker trip={trip} accent={accent} onPick={onPickTrip} />}
             <Pressable onPress={onClose} style={s.railBtn} accessibilityLabel="Close landscape replay"><Text style={s.railBtnT}>CLOSE</Text></Pressable>
           </View>
@@ -67,9 +68,12 @@ export function LandscapeReplay({ trip, samples, onClose, onPickTrip }: { trip: 
   );
 }
 
-function ReplayBody({ trip, samples, onClose, onPickTrip }: { trip: TripSummary; samples: Sample[]; onClose: () => void; onPickTrip?: (t: TripSummary) => void }) {
+function ReplayBody({ trip, samples, onClose, onPickTrip, selected }: { trip: TripSummary; samples: Sample[]; onClose: () => void; onPickTrip?: (t: TripSummary) => void; selected?: number | null }) {
   const cursor = useMemo(() => new ReplayCursor(samples), [samples]);
   useReplayLifecycle(cursor, AppState);
+  // portrait → landscape: same moment, rate, loop and selected shift; paused (a layout change never keeps playing)
+  const handed = useMemo(() => replayHandoff.enter(trip.id, cursor), [cursor, trip.id]);
+  const pinnedRef = React.useRef<number | null>(handed?.selected ?? selected ?? null);
   const set = useSettings();
   useEffect(() => { cursor.setLoop(set.replayLoop); }, [cursor, set.replayLoop]);
   const accent = useAccent();
@@ -79,7 +83,10 @@ function ReplayBody({ trip, samples, onClose, onPickTrip }: { trip: TripSummary;
   const gaps = useMemo(() => recordingGaps(samples), [samples]);
   const gearKnown = trip.source !== 'phone' && trip.source !== 'watch';
   const [range, setRange] = useState<Range | null>(null);
-  const [pinned, setPinned] = useState<number | null>(null); // shift k
+  const [pinned, setPinned] = useState<number | null>(pinnedRef.current); // shift k
+  pinnedRef.current = pinned;
+  // leaving landscape (Close, Android back, trip switch): hand the position back to portrait
+  useEffect(() => () => replayHandoff.leave(trip.id, cursor, pinnedRef.current), [cursor, trip.id]);
   const docked = width >= 900;
   const [inspector, setInspector] = useState(docked);
   const leftW = Math.round(width * 0.26);
