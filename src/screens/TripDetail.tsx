@@ -1,7 +1,8 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { linkMarkers } from '../telemetry/linkMarkers';
 import { ActivityIndicator, Alert, AppState, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
-import { ReplayCursor } from '../replay/playback';
+import { ReplayCursor, replayHandoff } from '../replay/playback';
+import { SampleLoader } from '../replay/sampleLoader';
 import { ReplayMap } from './ReplayMap';
 import { LandscapeReplay } from './LandscapeReplay';
 import { fmtT, ReplayChart, ReplayClock, ReplayControls, ReplayEndNote, ReplayGauges, useReplayLifecycle } from './ReplayViews';
@@ -17,6 +18,7 @@ import { fmt, useUnits } from '../ui/units';
 import { DebriefCard, DynoCard } from './TripExtras';
 import { TimeInRange } from './TimeInRange';
 import { MetricKey } from '../telemetry/histogram';
+import { chargeAirTemp, recordedIatLocation } from '../../packages/telemetry-core/src/chargeAir';
 import { weatherBadge } from '../telemetry/weather';
 import type { EngineerInsight } from '../db/trips';
 
@@ -41,7 +43,11 @@ export function TripDetail({ trip, back, landscape, setLandscape, openTrip }: { 
   const theme = set.theme;
   const x = useS();
   const { width } = useWindowDimensions();
-  const [samples, setSamples] = useState<Sample[] | null>(null);
+  // explicit load states: loading / loaded / single / empty / failed (Retry + Back), stale responses dropped
+  const loader = useMemo(() => new SampleLoader<Sample>(getSamples, trip.id), [trip.id]);
+  useEffect(() => { void loader.open(trip.id); return () => loader.dispose(); }, [loader, trip.id]);
+  const load = useSyncExternalStore(loader.subscribe, loader.get);
+  const samples: Sample[] | null = load.tripId === trip.id && 'samples' in load ? load.samples : null;
   const [heatMode, setHeatMode] = useState<HeatMode>('aggression');
   const [zoom, setZoom] = useState(1);
   const scroll = useRef<any>(null);
@@ -50,10 +56,12 @@ export function TripDetail({ trip, back, landscape, setLandscape, openTrip }: { 
   const [hist, setHist] = useState<MetricKey | null>(null);
   const [tab, setTab] = useState<'driving' | 'engine' | 'data' | 'analyze'>('driving');
 
-  useEffect(() => { getSamples(trip.id).then(setSamples); }, [trip.id]);
   // one playback clock for charts, gauges, event markers and the map (src/replay/playback.ts)
   const cursor = useMemo(() => (samples && samples.length ? new ReplayCursor(samples) : null), [samples]);
   useReplayLifecycle(cursor, AppState);
+  // landscape → portrait: continue from where landscape left off (paused, same rate / loop / selected event)
+  const selected = useRef<number | null>(null);
+  useEffect(() => { if (!landscape) { const h = replayHandoff.enter(trip.id, cursor); if (h) selected.current = h.selected; } }, [landscape, cursor, trip.id]);
   const [tev, setTev] = useState<{ id: number; t: number; kind: string; ms: number | null; score: number | null }[]>([]);
   useEffect(() => { getTripEvents(trip.id).then(setTev).catch(() => undefined); }, [trip.id]);
   // OBD-II link drops / reconnects (stored events) plus any recording gap > 2 s (older trips)
@@ -89,6 +97,7 @@ export function TripDetail({ trip, back, landscape, setLandscape, openTrip }: { 
       case 'hardPull': return `+${e.value.toFixed(2)} g`;
     }
   };
+  const iatLoc = recordedIatLocation(trip); // this trip's own sensor location, never today's Garage setting
   const extraKeys = (focus?.channels ?? []).filter((k) => k === 'gLat' || k === 'cat' || k === 'oil').join(',');
   const channels: Channel[] = useMemo(() => {
     const base: Channel[] = [
@@ -100,11 +109,12 @@ export function TripDetail({ trip, back, landscape, setLandscape, openTrip }: { 
     // extra lanes appear only when a moment / excursion focuses on them
     const extra: Record<string, Channel> = {
       gLat: { key: 'gLat', label: 'LAT G', color: C.violet, get: (s) => s.gLat, fmt: (v) => v.toFixed(2), min: -1.2, max: 1.2 },
-      cat: { key: 'cat', label: `CAT ${fmt.tempUnit(u)}`, color: '#FF7A1A', get: (s) => fmt.temp(s.v.cact ?? s.v.iat ?? 0, u), fmt: (v) => v.toFixed(0) },
-      oil: { key: 'oil', label: `OIL ${fmt.tempUnit(u)}`, color: C.hot, get: (s) => fmt.temp(s.v.oil ?? 0, u), fmt: (v) => v.toFixed(0) },
+      // charge air by the shared rule and THIS trip's recorded sensor location; a missing reading is a gap, not 0
+      cat: { key: 'cat', label: `CAT ${fmt.tempUnit(u)}`, color: '#FF7A1A', get: (s) => { const c = chargeAirTemp(s.v, iatLoc); return c == null ? null : fmt.temp(c, u); }, fmt: (v) => v.toFixed(0) },
+      oil: { key: 'oil', label: `OIL ${fmt.tempUnit(u)}`, color: C.hot, get: (s) => (s.v.oil == null ? null : fmt.temp(s.v.oil, u)), fmt: (v) => v.toFixed(0) },
     };
     return [...base, ...extraKeys.split(',').filter(Boolean).map((k) => extra[k])];
-  }, [u, theme, extraKeys]);
+  }, [u, theme, extraKeys, iatLoc]);
 
   /** "Show me this moment": scroll to playback, zoom 4× or 16× around the window, highlight lanes, pan the map. */
   const showWindow = (a: number, b: number, chans: string[]) => {
@@ -148,7 +158,7 @@ export function TripDetail({ trip, back, landscape, setLandscape, openTrip }: { 
   return (
     <>
     {landscape && setLandscape && (
-      <LandscapeReplay trip={trip} samples={samples} onClose={() => setLandscape(false)} onPickTrip={openTrip} />
+      <LandscapeReplay trip={trip} samples={samples} failed={load.status === 'failed' ? load.error : null} onRetry={() => void loader.retry()} onClose={() => setLandscape(false)} onPickTrip={(t) => { replayHandoff.clear(); openTrip?.(t); }} selected={selected.current} />
     )}
     <ScrollView ref={scroll} style={{ flex: 1, backgroundColor: C.bg }} contentContainerStyle={{ paddingBottom: 60 }}>
       <View style={x.top}>
@@ -175,7 +185,18 @@ export function TripDetail({ trip, back, landscape, setLandscape, openTrip }: { 
       </View>
       <ReplayMap samples={samples} cursor={cursor} heatMode={heatMode} pins={mapPins} corners={mapCorners} onPin={seek} />
 
-      {!samples ? <ActivityIndicator color={C.accent} style={{ marginTop: 30 }} /> : (
+      {load.status === 'failed' ? (
+        <View style={{ paddingHorizontal: 16, marginTop: 24, alignItems: 'flex-start', gap: 10 }} accessibilityRole="alert">
+          <Text style={{ color: C.hot, fontFamily: F.label, letterSpacing: 1 }}>COULDN'T LOAD THIS TRIP'S SAMPLES</Text>
+          <Text style={{ color: C.dim, fontSize: 12 }}>{load.error}. The trip itself is not affected.</Text>
+          <View style={{ flexDirection: 'row', gap: 8 }}>
+            <Button small title="RETRY" onPress={() => void loader.retry()} />
+            <Button small kind="ghost" title="BACK" onPress={back} />
+          </View>
+        </View>
+      ) : !samples ? <ActivityIndicator color={C.accent} style={{ marginTop: 30 }} /> : samples.length < 2 ? (
+        <Text style={{ color: C.dim, paddingHorizontal: 16, marginTop: 24 }}>{samples.length ? 'This trip has a single sample: nothing to play back.' : 'This trip has no samples to replay.'}</Text>
+      ) : (
         <View style={{ paddingHorizontal: 16 }}>
           {/* Pane 2: G-G + readouts (follow the shared cursor) */}
           {cursor && <ReplayGauges cursor={cursor} samples={samples} width={W} peakG={trip.maxG} unknownGear={trip.source === 'phone' || trip.source === 'watch'} nearEvent={nearEvent} />}
@@ -185,7 +206,7 @@ export function TripDetail({ trip, back, landscape, setLandscape, openTrip }: { 
           <SectionTitle>PLAYBACK</SectionTitle>
           {cursor && <ReplayClock cursor={cursor} />}
           {setLandscape && samples.length > 1 && (
-            <Pressable onPress={() => { cursor?.pause(); setLandscape(true); }} style={[x.rate, { alignSelf: 'flex-start', marginVertical: 6, borderColor: C.accent, height: 40, paddingHorizontal: 12 }]} accessibilityLabel="Open landscape replay">
+            <Pressable onPress={() => { replayHandoff.leave(trip.id, cursor, selected.current); setLandscape(true); }} style={[x.rate, { alignSelf: 'flex-start', marginVertical: 6, borderColor: C.accent, height: 40, paddingHorizontal: 12 }]} accessibilityLabel="Open landscape replay">
               <Text style={[x.rateT, { color: C.accent }]}>⤢ LANDSCAPE REPLAY</Text>
             </Pressable>
           )}
@@ -259,7 +280,14 @@ export function TripDetail({ trip, back, landscape, setLandscape, openTrip }: { 
           <View style={x.thermal}>
             <Therm onPress={() => setHist('oil')} l="OIL" v={T(trip.maxOil)} unit={fmt.tempUnit(u)} c={trip.maxOil == null ? C.faint : trip.maxOil > 130 ? C.hot : trip.maxOil > 115 ? C.accent : C.good} f={(trip.maxOil ?? 0) / 150} />
             <Therm onPress={() => setHist('coolant')} l="COOLANT" v={T(trip.maxCoolant)} unit={fmt.tempUnit(u)} c={trip.maxCoolant == null ? C.faint : trip.maxCoolant > 108 ? C.hot : trip.maxCoolant > 100 ? C.accent : C.good} f={(trip.maxCoolant ?? 0) / 120} />
-            <Therm onPress={() => setHist('cat')} l="CHARGE AIR" v={T(trip.maxCat)} unit={fmt.tempUnit(u)} c={trip.maxCat == null ? C.faint : trip.maxCat > 55 ? C.hot : trip.maxCat > 45 ? C.accent : C.accent2} f={(trip.maxCat ?? 0) / 70} />
+            {(() => {
+              // charge air only from a charge-air sensor; an older trip that didn't record its sensor location says so
+              const old = !trip.sensors;
+              const ca = trip.maxCat ?? null, it = trip.maxIntake ?? null;
+              const v = old ? ca : ca ?? it;
+              const l = old ? 'AIR TEMP · SENSOR ?' : ca != null ? 'CHARGE AIR' : it != null ? 'INTAKE AIR' : 'CHARGE AIR';
+              return <Therm onPress={() => setHist('cat')} l={l} v={T(v)} unit={fmt.tempUnit(u)} c={v == null ? C.faint : !old && ca == null ? C.accent2 : v > 55 ? C.hot : v > 45 ? C.accent : C.accent2} f={(v ?? 0) / 70} />;
+            })()}
           </View>
           {trip.health && (
             <>
@@ -372,7 +400,7 @@ export function TripDetail({ trip, back, landscape, setLandscape, openTrip }: { 
           </>}
         </View>
       )}
-      {samples && <TimeInRange samples={samples} metric={hist} onClose={() => setHist(null)} onJump={(a, b, f) => showWindow(a, b, [f, 'rpm', 'throttle'].filter((k, i, arr) => arr.indexOf(k) === i))} />}
+      {samples && <TimeInRange samples={samples} metric={hist} iatLocation={iatLoc} onClose={() => setHist(null)} onJump={(a, b, f) => showWindow(a, b, [f, 'rpm', 'throttle'].filter((k, i, arr) => arr.indexOf(k) === i))} />}
     </ScrollView>
     </>
   );

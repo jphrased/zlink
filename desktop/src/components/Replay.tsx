@@ -11,6 +11,7 @@
  * Honest values: every readout says measured / stale / not recorded / gap; PID provenance lives in tooltips
  * and the Diagnostics tab. A trip without GPS keeps the stage, lanes and charts.
  */
+import { useNarrow } from '../useNarrow';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { Trip } from '../analysis';
 import { COLORS, type Lane } from '../channels';
@@ -116,7 +117,13 @@ export function Replay({ tr: raw, idx, elapsedMs, playing, seekIdx, pinnedK, set
   const [ctx, setCtx] = useState<Ctx>(prefs.get('replayCtx', 'drive'));
   const [accentId, setAccentId] = useState<string>(prefs.get('accent', 'zYellow'));
   const [pickAccent, setPickAccent] = useState(false);
-  const [ctxOpen, setCtxOpen] = useState<boolean>(prefs.get('replayCtxOpen', true));
+  const [ctxPref, setCtxPref] = useState<boolean>(prefs.get('replayCtxOpen', true));
+  // narrow windows: the inspector overlays the stage, so it starts closed there and has its own state
+  const narrow = useNarrow();
+  const [ctxDrawer, setCtxDrawer] = useState(false);
+  useEffect(() => setCtxDrawer(false), [narrow]);
+  const ctxOpen = narrow ? ctxDrawer : ctxPref;
+  const setCtxOpen = (on: boolean) => (narrow ? setCtxDrawer(on) : setCtxPref(on));
   const [staticStage, setStaticStage] = useState<boolean>(prefs.get('stageStatic', false));
   const [expand, setExpand] = useState<Expand>('none');
   const [tileFail, setTileFail] = useState(false);
@@ -127,7 +134,7 @@ export function Replay({ tr: raw, idx, elapsedMs, playing, seekIdx, pinnedK, set
   useEffect(() => prefs.set('replayStage', stage), [stage]);
   useEffect(() => prefs.set('replayCtx', ctx), [ctx]);
   useEffect(() => prefs.set('accent', accentId), [accentId]);
-  useEffect(() => prefs.set('replayCtxOpen', ctxOpen), [ctxOpen]);
+  useEffect(() => prefs.set('replayCtxOpen', ctxPref), [ctxPref]);
   useEffect(() => prefs.set('stageStatic', staticStage), [staticStage]);
   useEffect(() => onExpandChange?.(expand), [expand, onExpandChange]);
   useEffect(() => { setCustom(null); setFocused(null); setTileFail(false); }, [raw]);
@@ -215,8 +222,9 @@ export function Replay({ tr: raw, idx, elapsedMs, playing, seekIdx, pinnedK, set
             {shown !== 'wireframe' && <ReplayMap tr={raw} idx={idx} onSeek={seekIdx} units={units} onTiles={setTileFail} />}
           </div>
         </div>
-        <div className={`cctx ${ctxOpen ? '' : 'closed'}`}>
-          <button className="ctxtoggle" onClick={() => setCtxOpen(!ctxOpen)} title={ctxOpen ? 'Collapse the inspector' : 'Open the inspector'}>{ctxOpen ? '›' : '‹'}</button>
+        <div className={`cctx ${ctxOpen ? '' : 'closed'} ${narrow ? 'narrow' : ''}`} role={narrow && ctxOpen ? 'dialog' : undefined} aria-label={narrow && ctxOpen ? 'Trip inspector' : undefined}
+          onKeyDown={narrow ? (e) => { if (e.key === 'Escape') { e.stopPropagation(); setCtxOpen(false); } } : undefined}>
+          <button className="ctxtoggle" onClick={() => setCtxOpen(!ctxOpen)} aria-expanded={ctxOpen} title={ctxOpen ? 'Collapse the inspector' : 'Open the inspector'}>{ctxOpen ? '›' : '‹'}<span className="ctxlbl">{ctxOpen ? 'CLOSE' : 'INSPECTOR'}</span></button>
           {ctxOpen && <>
             <div className="seg ctxtabs">
               {([['drive', 'Drive'], ['shifts', `Shifts${shifts.length ? ` ${shifts.length}` : ''}`], ['thermals', 'Thermals'], ['diag', 'Diagnostics']] as [Ctx, string][]).map(([k, l]) => <button key={k} className={ctx === k ? 'on' : ''} onClick={() => setCtx(k)}>{l}</button>)}

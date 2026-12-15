@@ -246,6 +246,8 @@ export type WatchFrame = {
   coolAge?: number | null; oilAge?: number | null;
   /** Garage critical limits (°C, watchTempLimits): the watch face turns red at the same reading as the phone */
   coolLimC?: number; oilLimC?: number;
+  /** charge-air warning limit (Garage catHotC); iatC is charge air only (null when PID 0F is pre-turbo) */
+  catLimC?: number;
   /** v0.9 shift light: stage, approach fill 0..1, gear to shift into, post-shift quality */
   sl?: string; slFill?: number; slNext?: number | null; slQ?: string | null;
 };
@@ -297,10 +299,13 @@ export function onCarBt(fn: (connected: boolean) => void) { carHandler = fn; }
 export function onSoloTrip(fn: () => void) { soloHandler = fn; setTimeout(fn, 3000); }
 export const soloInbox = () => native?.listSoloTrips?.() ?? [];
 export const readSoloTrip = (id: string) => native?.readSoloTrip?.(id) ?? null;
-export function finishSoloTrip(id: string) {
-  native?.deleteSoloTrip?.(id);
-  if (native) native.sendMessage('/zlink/solo_trip_ack', JSON.stringify({ id })).catch(() => undefined);
+/** Tell the watch it may delete its copy. true once the Data Layer accepted the message. */
+export async function ackSoloTrip(id: string): Promise<boolean> {
+  if (!native) return false;
+  try { await native.sendMessage('/zlink/solo_trip_ack', JSON.stringify({ id })); return true; } catch { return false; }
 }
+/** Remove the phone's inbox copy (only after a durable import + acknowledgement, or for a broken transfer). */
+export function deleteSoloInbox(id: string) { native?.deleteSoloTrip?.(id); }
 /** Tells the native side the current topology (included in the watch handshake reply). */
 export function setPhoneTopology(t: string) { native?.setTopology?.(t); }
 /** The engine registers this so watch bookmarks land in the active trip. */

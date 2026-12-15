@@ -1,0 +1,28 @@
+name: Studio UI probe
+# Builds ZLink Studio's web UI and drives it in headless Chromium on the simulated demo trips: Space on a focused
+# button never toggles playback, scrubber keys, pointer-cancel ends a drag, and no overflow / hidden playback
+# controls at 1440x900, 1024x768 and 800x600. Screenshots in the artifact.
+on:
+  pull_request:
+    paths: ['desktop/src/**', 'desktop/index.html', 'desktop/package.json', 'packages/telemetry-core/**', 'scripts/studio-ui-probe.cjs', '.github/workflows/studio-ui.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  probe:
+    name: Studio keyboard + narrow layouts
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with: { node-version: 22, cache: npm, cache-dependency-path: desktop/package-lock.json }
+      - run: npm ci
+        working-directory: desktop
+      - run: npx vite build
+        working-directory: desktop
+      - run: npm i --no-save --no-audit --no-fund playwright@1.63.0 && npx playwright install --with-deps chromium
+      - run: node scripts/studio-ui-probe.cjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: studio-ui-probe, path: studio-ui-probe/, if-no-files-found: ignore }

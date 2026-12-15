@@ -6,7 +6,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { isTauri, native } from '../platform';
 import {
-  connectDrive, disconnectDrive, getLibrary, importFiles, isDemo, loadDemos, refreshDrive, removeEntry, reprobe, setDriveFolderId, setInboxDir, syncNow, useLibrary, type Entry,
+  connectDrive, disconnectDrive, getLibrary, importFiles, isDemo, loadDemos, offlineRevision, refreshDrive, removeEntry, reprobe, retryUnsaved, setDriveFolderId, setInboxDir, syncNow, useLibrary, type Entry,
 } from '../library';
 
 export const ago = (t: number) => { const s = Math.max(0, Math.round((Date.now() - t) / 1000)); return s < 5 ? 'just now' : s < 60 ? `${s} s ago` : s < 3600 ? `${Math.round(s / 60)} min ago` : new Date(t).toLocaleString(); };
@@ -231,6 +231,12 @@ function TripRow({ e, isA, isB, pickA, pickB }: { e: Entry; isA: boolean; isB: b
         {!demo && <span className="pill mono" title={e.bundle.tripUuid}>{short}</span>}
         {comp?.reportText && <span className="pill good" title={comp.reportName}>REPORT</span>}
         {comp?.csv && <span className="pill" title={comp.csv.name}>CSV</span>}
+        {e.unsaved && (() => {
+          const off = offlineRevision(e);
+          return <span className="pill warn" title={`Revision ${e.bundle.revision} is shown but its offline copy failed: ${e.unsaved.error}`}>UNSAVED r{e.bundle.revision} · {off != null ? `offline r${off}` : 'not offline'}</span>;
+        })()}
+        {comp?.reportUnsaved && <span className="pill warn" title={`Report shown but not saved offline: ${comp.reportUnsaved}`}>REPORT UNSAVED</span>}
+        {(e.unsaved || comp?.reportUnsaved) && <button className="mini" onClick={(ev) => { ev.stopPropagation(); void retryUnsaved(); }} title="Try saving the offline copy again">Retry save</button>}
         {e.conflict && <span className="pill warn" title="Same revision as another copy but different content. Both kept.">▲ CONFLICT</span>}
         {t.setupTags.map((x) => <span key={x} className="pill">{x}</span>)}
         <span className="spacer" />

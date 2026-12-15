@@ -188,11 +188,13 @@ button.primary { background: rgba(245,184,0,0.16); border-color: var(--z); color
 .rmap .leaflet-host { position: absolute; inset: 0; background: #0b0f14; }
 .rmap.nogps { display: flex; flex-direction: column; justify-content: center; align-items: center; text-align: center; padding: 24px; }
 .rmap.nogps b { font-size: 16px; color: var(--z); }
-.rmap .mapctl { position: absolute; top: 8px; right: 8px; z-index: 500; display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
+.rmap .mapctl { position: absolute; top: 8px; right: 8px; left: 52px; z-index: 500; display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
 .rmap .mapctl button { background: rgba(7,9,12,0.85); }
 .rmap .mapctl button.on { background: rgba(245,184,0,0.2); }
 .rmap .mapkey { z-index: 500; background: rgba(7,9,12,0.8); padding: 3px 8px; border-radius: 8px; bottom: 22px; }
 .rmap .mapnote { position: absolute; left: 10px; top: 8px; z-index: 500; background: rgba(7,9,12,0.85); color: var(--ink2); font-size: 11px; padding: 3px 8px; border-radius: 8px; pointer-events: none; }
+.rmap .mapnote button { pointer-events: auto; margin-left: 6px; padding: 1px 8px; }
+.rmap .mapnote { top: auto; bottom: 52px; left: 10px; right: auto; max-width: calc(100% - 20px); transform: none; border: 1px solid rgba(245,184,0,0.45); color: var(--ink2); }
 .ramp2 { display: inline-block; width: 90px; height: 6px; border-radius: 3px; }
 .mapnote { position: absolute; left: 50%; bottom: 52px; transform: translateX(-50%); z-index: 500; background: rgba(7,9,12,0.9); border: 1px solid var(--z); color: var(--z); border-radius: 8px; padding: 4px 10px; font-size: 11px; }
 .leaflet-container { background: #0b0f14; font: inherit; }
@@ -406,3 +408,37 @@ button.chip { font-size: 11px; padding: 2px 9px; border-radius: 999px; border: 0
 .playbar { border-top: 0; box-shadow: inset 0 1px 0 rgba(255,255,255,0.05); background: linear-gradient(#0E1117, #08090C); }
 .playbar button { border: 0; background: rgba(255,255,255,0.04); }
 .playbar .play { background: var(--z); color: #07090C; }
+
+/* ── Keyboard focus + narrow windows (reliability pass) ─────────────────────────── */
+.playbar .track:focus-visible { outline: 2px solid var(--z); outline-offset: 3px; border-radius: 6px; }
+.playbar .track.dragging .knob { transform: scale(1.15); }
+.sidewrap { display: flex; min-height: 0; }
+main { position: relative; }
+.scrim { position: absolute; inset: 0; z-index: 900; background: rgba(0,0,0,0.45); }
+.drawer.left { position: absolute; left: 0; top: 0; bottom: 0; z-index: 901; display: flex; flex-direction: column; background: var(--panel); box-shadow: 12px 0 30px rgba(0,0,0,.55); max-width: 88vw; }
+.drawer .drawerhead { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 12px; border-bottom: 1px solid var(--line); letter-spacing: .08em; font-size: 12px; }
+.drawer .inbox { flex: 1; border-right: 0; }
+.cctx .ctxtoggle { display: flex; flex-direction: column; align-items: center; justify-content: flex-start; gap: 10px; padding-top: 10px; }
+.cctx .ctxlbl { writing-mode: vertical-rl; font-size: 10px; letter-spacing: .16em; color: var(--sub); }
+.cctx:not(.narrow) .ctxlbl { display: none; }
+header > * { min-width: 0; }
+header .tabs button { white-space: nowrap; }
+.status { display: flex; align-items: center; gap: 8px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+@media (max-width: 1100px) {
+  header { gap: 8px; }
+  .brand { letter-spacing: .1em; }
+  .brand b { display: none; }
+  select.trippick { max-width: 210px; flex: 0 1 210px; overflow: hidden; text-overflow: ellipsis; }
+  .status > span, .status:not(:has(button)) { display: none; }
+  .playbar { gap: 8px; padding: 8px 10px; }
+  .playbar .pbltxt, .playbar .shiftbtn .lbl, .playbar .loopbtn .lbl { display: none; }
+  .playbar .pbl { flex: 0 0 auto; }
+  .playbar .track { min-width: 120px; }
+  .playbar .play { min-width: 72px; }
+  .cctx.narrow:not(.closed) { width: min(320px, 86vw); }
+}
+@media (max-width: 860px) {
+  .playbar .seg.rates button { padding: 4px 6px; }
+  .moretabs { max-width: 76px; }
+}
+.rmap .mapctl .gpill { max-width: 100%; flex-wrap: wrap; justify-content: flex-end; }

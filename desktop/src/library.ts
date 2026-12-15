@@ -35,6 +35,8 @@ export type Entry = {
 };
 export type Companion = {
   reportName?: string; reportText?: string; reportKey?: string;
+  /** the report is shown but its offline copy could not be saved (retried on the next sync / Retry) */
+  reportUnsaved?: string;
   csv?: { name: string; path?: string; driveId?: string };
 };
 export type Problem = { file: string; error: string; at: number };
@@ -79,6 +81,27 @@ function setCompanion(id: string, c: Companion) {
 
 const errText = (e: unknown) => String(e).replace(/^Error: /, '');
 
+/** Text of entries whose offline copy failed, so Retry can save them without the source (kept in memory only). */
+const unsavedText = new Map<string, string>();
+/** "r1" etc.: which revision of this trip is safely on disk while a newer one is unsaved (null = none yet). */
+export function offlineRevision(e: Entry): number | null {
+  if (!e.unsaved) return e.origin === 'demo' ? null : e.bundle.revision;
+  const revs = e.unsaved.supersedes.map((n) => /\.r(\d+)[.]/.exec(n)?.[1]).filter(Boolean).map(Number);
+  return revs.length ? Math.max(...revs) : null;
+}
+
+/**
+ * Every change to the library goes through one queue: automatic sync, Sync Now, manual import, Retry and the
+ * startup cache load can overlap (a drop during a sync), and two writers racing on the same trip could otherwise
+ * delete the copy the other just promoted.
+ */
+let ingestQ: Promise<unknown> = Promise.resolve();
+function queued<T>(fn: () => Promise<T>): Promise<T> {
+  const r = ingestQ.then(fn);
+  ingestQ = r.catch(() => undefined);
+  return r;
+}
+
 /**
  * Writes one offline copy. `cache_put` writes a temp file, reads it back and compares, then renames it into
  * place, so a rejected promise means the new copy is NOT on disk. Returns the error text, or null when saved.
@@ -96,17 +119,25 @@ async function persistEntry(entry: Entry, text: string, supersedes: string[]): P
   const error = await saveOffline(cacheName(entry.bundle, entry.conflict), text);
   if (error) {
     entry.unsaved = { error, supersedes };
+    unsavedText.set(entry.id, text);
     return error;
   }
   delete entry.unsaved;
+  unsavedText.delete(entry.id);
   for (const old of supersedes) native.cacheRemove(old).catch(() => undefined);
   return null;
 }
 
 export type IngestOutcome = { result: ImportResult; id: string | null; error?: string; cacheError?: string };
 
-/** Add one bundle's text. `cacheError` = it is shown but its offline copy could not be saved. */
-export async function ingest(text: string, origin: Origin, file: string | null): Promise<IngestOutcome> {
+/**
+ * Add one bundle's text. `cacheError` = it is shown but its offline copy could not be saved.
+ * Validation (format, schema, checksum) happens before anything is promoted; an invalid file never replaces a copy.
+ */
+export function ingest(text: string, origin: Origin, file: string | null): Promise<IngestOutcome> {
+  return queued(() => ingestNow(text, origin, file));
+}
+async function ingestNow(text: string, origin: Origin, file: string | null): Promise<IngestOutcome> {
   const r = parseTripBundle(text);
   if (!r.ok) {
     problem(file ?? '(dropped file)', r.error);
@@ -123,6 +154,17 @@ export async function ingest(text: string, origin: Origin, file: string | null):
     return done('added', await persistEntry(entry, text, []));
   }
   const cmp = compareRevisions(cur.bundle, b);
+  if (cmp === 'newer' && origin === 'cache') {
+    // Startup: two committed revisions on disk (an earlier session exited between saving the new one and removing
+    // the old). The newer valid one wins; the older file is no longer needed.
+    set({ entries: sortEntries(state.entries.map((e) => (e.id === b.tripUuid ? entry : e))) });
+    if (cur.origin === 'cache' && cur.file) native.cacheRemove(cur.file).catch(() => undefined);
+    return done('updated', null);
+  }
+  if (cmp === 'older' && origin === 'cache' && cur.origin === 'cache' && file) {
+    native.cacheRemove(file).catch(() => undefined); // stale older revision left by an interrupted replacement
+    return { result: 'older', id: b.tripUuid };
+  }
   if (cmp === 'newer') {
     // Old cached files to drop once the new one is safely on disk: the current revision's file, plus anything
     // the current (unsaved) entry was itself still waiting to replace.
@@ -149,6 +191,7 @@ export function removeEntry(id: string) {
   const e = state.entries.find((x) => x.id === id);
   if (!e) return;
   set({ entries: state.entries.filter((x) => x.id !== id) });
+  unsavedText.delete(id);
   if (e.origin !== 'demo') {
     for (const name of [cacheName(e.bundle, e.conflict), ...(e.unsaved?.supersedes ?? [])]) native.cacheRemove(name).catch(() => undefined);
   }
@@ -178,6 +221,25 @@ const seen = new Map<string, string>();
 /** bundle file stem → trip uuid, so companions match the exact bundle they were written with */
 const stemToId = new Map<string, string>(Object.entries(prefs.get<Record<string, string>>('stems', {})));
 const rememberStem = (stem: string, id: string) => { if (stemToId.get(stem) === id) return; stemToId.set(stem, id); prefs.set('stems', Object.fromEntries(stemToId)); };
+
+/** Retry every offline copy that failed to save this session (trip bundles and reports). */
+export async function retryUnsaved(): Promise<{ saved: number; failed: number }> {
+  let saved = 0, failed = 0;
+  for (const e of state.entries.filter((x) => x.unsaved)) {
+    const text = unsavedText.get(e.id);
+    if (!text) continue;
+    const err = await queued(() => persistEntry(e, text, e.unsaved!.supersedes));
+    if (err) failed++; else { saved++; if (e.file) clearProblem(e.file); }
+  }
+  for (const [id, c] of Object.entries(state.companions)) {
+    if (!c.reportUnsaved || !c.reportText) continue;
+    const err = await saveOffline(reportCacheName(id), c.reportText);
+    setCompanion(id, { reportUnsaved: err ?? undefined });
+    if (err) failed++; else { saved++; if (c.reportName) clearProblem(c.reportName); }
+  }
+  set({ entries: [...state.entries] });
+  return { saved, failed };
+}
 
 export async function processFiles(files: SourceFile[], tally: SyncTally) {
   const items = files.map((f) => ({ f, c: classify(f.name) })).filter((x) => x.c);
@@ -222,8 +284,15 @@ export async function processFiles(files: SourceFile[], tally: SyncTally) {
       set({ progress: `Reading ${f.name}` });
       const text = await f.read();
       const changed = have?.reportText !== text;
-      setCompanion(id, { reportName: f.name, reportText: text, reportKey: f.key });
-      if (changed) { tally.reportsAttached++; native.cachePut(reportCacheName(id), text).catch(() => undefined); }
+      // the report is attached for this session either way; its offline copy must be saved before it counts
+      const saveErr = changed || have?.reportUnsaved ? await saveOffline(reportCacheName(id), text) : null;
+      setCompanion(id, { reportName: f.name, reportText: text, reportKey: f.key, reportUnsaved: saveErr ?? undefined });
+      if (saveErr) {
+        tally.cacheFailed.push({ file: f.name, error: saveErr });
+        problem(f.name, `Offline copy of the report not saved (${saveErr}). The previous saved report is kept; Studio retries on the next sync.`);
+        continue; // not marked seen: retried next sync
+      }
+      if (changed) tally.reportsAttached++;
       seen.set(f.key, f.version);
       clearProblem(f.name);
     } catch (e) {
@@ -353,13 +422,21 @@ export async function reprobe() { const probe = await native.inboxProbe().catch(
 export async function startLibrary() {
   if (state.started) return;
   set({ started: true, cachePath: await native.cachePath() });
-  for (const f of await native.cacheList().catch(() => [] as InboxFile[])) {
-    try { await ingest(await native.cacheRead(f.name), 'cache', f.name); } catch { /* unreadable cache file: skip */ }
+  // Deterministic restore: newest revision first, so for every trip the newest VALID committed copy wins and an
+  // unreadable or damaged file (shown as a problem) falls back to the previous one. In-progress temp files (.part)
+  // are never listed, so a replacement interrupted mid-write leaves the old revision as it was.
+  const listed = await native.cacheList().catch(() => [] as InboxFile[]);
+  const revOf = (n: string) => Number(/\.r(\d+)[.]/.exec(n)?.[1] ?? 0);
+  for (const f of [...listed].sort((a, b) => revOf(b.name) - revOf(a.name) || a.name.localeCompare(b.name))) {
+    let text: string;
+    try { text = await native.cacheRead(f.name); } catch (e) { problem(f.name, `Offline copy unreadable (${errText(e)}); an older saved copy is used if there is one.`); continue; }
+    const r = await ingest(text, 'cache', f.name);
+    if (r.result === 'invalid') problem(f.name, `Offline copy damaged (${r.error}); an older saved copy is used if there is one.`);
   }
   for (const id of Object.keys(state.companions)) {
     if (!state.entries.some((e) => e.id === id)) continue;
     const text = await native.cacheRead(reportCacheName(id)).catch(() => null);
-    if (text) set({ companions: { ...state.companions, [id]: { ...state.companions[id], reportText: text } } });
+    if (text) set({ companions: { ...state.companions, [id]: { ...state.companions[id], reportText: text, reportUnsaved: undefined } } });
   }
   set({ drive: await native.driveStatus().catch(() => null), probe: await native.inboxProbe().catch(() => null) });
   if (isTauri()) await syncNow();

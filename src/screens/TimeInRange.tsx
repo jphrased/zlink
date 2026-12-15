@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Sample } from '../telemetry/types';
+import type { IatLocation } from '../../packages/telemetry-core/src/chargeAir';
 import { METRICS, MetricKey, mmss, timeInRange } from '../telemetry/histogram';
 import { Chips } from '../ui/components';
 import { C, F, RADIUS, themed } from '../ui/theme';
@@ -10,8 +11,10 @@ type View3 = 'time' | 'pct' | 'count';
 const ORDER: MetricKey[] = ['oil', 'cat', 'coolant', 'boost', 'rpm', 'throttle'];
 
 /** AiM-style time-in-range drawer: buckets in mm:ss / % / samples, plus the longest excursion per upper bucket. */
-export function TimeInRange({ samples, metric, onClose, onJump }: {
+export function TimeInRange({ samples, metric, onClose, onJump, iatLocation = 'postIc' }: {
   samples: Sample[]; metric: MetricKey | null; onClose: () => void;
+  /** where this trip's PID 0F sat: charge air only counts a post-intercooler sensor or the CAT slot */
+  iatLocation?: IatLocation;
   onJump: (startIdx: number, endIdx: number, focus: string) => void;
 }) {
   const x = useS();
@@ -19,7 +22,7 @@ export function TimeInRange({ samples, metric, onClose, onJump }: {
   const [m, setM] = useState<MetricKey>(metric ?? 'oil');
   const [view, setView] = useState<View3>('time');
   React.useEffect(() => { if (metric) setM(metric); }, [metric]);
-  const h = useMemo(() => timeInRange(samples, m), [samples, m]);
+  const h = useMemo(() => timeInRange(samples, m, iatLocation), [samples, m, iatLocation]);
   const def = METRICS[m];
   const colors: Record<string, string> = { cold: C.cold, ok: C.good, warm: C.accent, hot: '#FF7A1A', crit: C.hot, dim: C.faint };
   const val = (v: number) => {

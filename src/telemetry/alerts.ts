@@ -5,6 +5,7 @@
 import type { Settings } from './settings';
 import type { OpcEvent } from './virtualDyno';
 import { fmt, Units } from '../ui/units';
+import { chargeAirTemp, type IatLocation } from '../../packages/telemetry-core/src/chargeAir';
 
 export type AlertLevel = 'crit' | 'knock' | 'warn' | 'info';
 /**
@@ -34,13 +35,16 @@ export type AlertInput = {
 };
 const RANK: Record<AlertLevel, number> = { crit: 0, knock: 1, warn: 2, info: 3 };
 
-/** Charge-air temp used for heat soak: the CAT slot when assigned, else PID 0F. */
-export const chargeTemp = (v: Record<string, number | undefined>) => v.cact ?? v.iat;
-export const isHeatSoak = (v: Record<string, number | undefined>, set: Pick<Settings, 'catHotC'>) => { const c = chargeTemp(v); return c != null && c > set.catHotC; };
+/**
+ * Charge-air temp used for heat soak (shared rule, telemetry-core chargeAir.ts): the CAT slot when assigned, else
+ * PID 0F only when the Garage says it sits after the intercooler. A pre-turbo PID 0F is intake air: no heat soak.
+ */
+export const chargeTemp = (v: Record<string, number | undefined>, loc: IatLocation = 'postIc') => chargeAirTemp(v, loc);
+export const isHeatSoak = (v: Record<string, number | undefined>, set: Pick<Settings, 'catHotC'> & { iatLocation?: IatLocation }) => { const c = chargeTemp(v, set.iatLocation ?? 'postIc'); return c != null && c > set.catHotC; };
 
 export function liveAlerts(i: AlertInput, set: Settings, u: Units): LiveAlert[] {
   const out: LiveAlert[] = [];
-  const oil = i.v.oil, cool = i.v.coolant, cat = chargeTemp(i.v);
+  const oil = i.v.oil, cool = i.v.coolant, cat = chargeTemp(i.v, set.iatLocation);
   const T = (c: number) => `${fmt.temp(c, u).toFixed(0)}${fmt.tempUnit(u)}`;
   const eta = i.warmupSec != null && i.warmupSec > 0 ? ` (~${Math.floor(i.warmupSec / 60)}m ${String(i.warmupSec % 60).padStart(2, '0')}s)` : '';
   const mmss = (x: number) => `${Math.floor(x / 60)}:${String(x % 60).padStart(2, '0')}`;

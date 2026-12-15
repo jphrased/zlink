@@ -8,12 +8,13 @@
 import type { WatchCueKind, WatchShiftMode } from './watchBridge';
 import { predictRpm, shiftLeadMs } from '../telemetry/gearRatio';
 import { CooldownTracker } from '../telemetry/cooldown';
+import { chargeAirTemp, type IatLocation } from '../../packages/telemetry-core/src/chargeAir';
 
 export const F_TO_C = (f: number) => ((f - 32) * 5) / 9;
 export const OIL_WARM_C = F_TO_C(175); // 79.4
 const OIL_HOT_C = F_TO_C(245); // 118.3
 const COOL_HOT_C = F_TO_C(225); // 107.2
-const IAT_HOT_C = F_TO_C(135); // 57.2
+const IAT_HOT_C = F_TO_C(135); // 57.2 (charge air; Garage catHotC overrides)
 
 /**
  * Critical temperature limits for the wrist, from Garage (oilHotC / coolantHotC), so the phone banner, the watch
@@ -21,15 +22,21 @@ const IAT_HOT_C = F_TO_C(135); // 57.2
  * (coolLimC / oilLimC). Safe defaults when unset or not a number; clamped so a typo can't switch the alert off.
  * Mirrored in CockpitCore.kt CriticalWatch (contract-tested).
  */
-export type TempLimits = { coolC: number; oilC: number };
-export const TEMP_LIMIT_DEFAULTS: TempLimits = { coolC: COOL_HOT_C, oilC: OIL_HOT_C };
-export const TEMP_LIMIT_RANGE = { cool: [80, 125], oil: [90, 150] } as const;
+export type TempLimits = { coolC: number; oilC: number; catC?: number };
+export const TEMP_LIMIT_DEFAULTS: TempLimits = { coolC: COOL_HOT_C, oilC: OIL_HOT_C, catC: IAT_HOT_C };
+export const TEMP_LIMIT_RANGE = { cool: [80, 125], oil: [90, 150], cat: [35, 90] } as const;
+/**
+ * A temperature older than this is not used for a heat cue (phone side) or the critical face (watch side,
+ * CockpitCore.kt FRESH_MS, contract-tested): an adapter that stopped answering must not keep, or start, an alarm.
+ */
+export const TEMP_FRESH_MS = 15_000;
 const clampLim = (v: unknown, [lo, hi]: readonly [number, number], dflt: number) =>
   (typeof v === 'number' && Number.isFinite(v) ? Math.round(Math.min(hi, Math.max(lo, v)) * 10) / 10 : dflt);
-export function watchTempLimits(set: { coolantHotC?: number | null; oilHotC?: number | null } | null | undefined): TempLimits {
+export function watchTempLimits(set: { coolantHotC?: number | null; oilHotC?: number | null; catHotC?: number | null } | null | undefined): TempLimits {
   return {
     coolC: clampLim(set?.coolantHotC, TEMP_LIMIT_RANGE.cool, TEMP_LIMIT_DEFAULTS.coolC),
     oilC: clampLim(set?.oilHotC, TEMP_LIMIT_RANGE.oil, TEMP_LIMIT_DEFAULTS.oilC),
+    catC: clampLim(set?.catHotC, TEMP_LIMIT_RANGE.cat, IAT_HOT_C),
   };
 }
 
@@ -38,9 +45,17 @@ export type Frame = {
   oilC: number | null; coolC: number | null; iatC: number | null; knockDeg: number | null; slipPct: number | null;
 };
 
-/** Sample → coach frame (the engine and the tests build frames the same way). */
-export function toCoachFrame(s: { t: number; rpm: number; speed: number; throttle: number; boost: number; gear: number | null; v: Record<string, number | undefined> }, knockDeg: number | null, slipPct: number | null): Frame {
-  return { t: s.t, rpm: s.rpm, kph: s.speed, throttle: s.throttle, boostKpa: s.boost, gear: s.gear, oilC: s.v.oil ?? null, coolC: s.v.coolant ?? null, iatC: s.v.cact ?? s.v.iat ?? null, knockDeg, slipPct };
+/**
+ * Sample → coach frame (the engine and the tests build frames the same way). `iatC` is CHARGE AIR (shared rule:
+ * a pre-turbo PID 0F is intake air and gives null here). `ages` (ms since each reading): a temperature older than
+ * TEMP_FRESH_MS is dropped from the frame, so a held value can't raise a heat cue.
+ */
+export function toCoachFrame(s: { t: number; rpm: number; speed: number; throttle: number; boost: number; gear: number | null; v: Record<string, number | undefined> }, knockDeg: number | null, slipPct: number | null, loc: IatLocation = 'postIc', ages: { oil?: number | null; coolant?: number | null; cat?: number | null } = {}): Frame {
+  const fresh = (x: number | null | undefined, age: number | null | undefined) => (x == null || (age != null && age > TEMP_FRESH_MS) ? null : x);
+  return {
+    t: s.t, rpm: s.rpm, kph: s.speed, throttle: s.throttle, boostKpa: s.boost, gear: s.gear,
+    oilC: fresh(s.v.oil, ages.oil), coolC: fresh(s.v.coolant, ages.coolant), iatC: fresh(chargeAirTemp(s.v, loc), ages.cat), knockDeg, slipPct,
+  };
 }
 
 export const SHIFT_POINTS = { street: 3200, spiritedPre: 5800, spirited: 6400, track: 6750 } as const;
@@ -119,7 +134,7 @@ export class WatchAlerts {
 
   feed(f: Frame, lim: TempLimits = TEMP_LIMIT_DEFAULTS): AlertOut {
     const cues: WatchCueKind[] = [];
-    const OIL_HOT_C = lim.oilC, COOL_HOT_C = lim.coolC;
+    const OIL_HOT_C = lim.oilC, COOL_HOT_C = lim.coolC, IAT_HOT_C = lim.catC ?? TEMP_LIMIT_DEFAULTS.catC!;
     let heatReason: string | null = null;
     // 1) warm-up green light: once per drive, only if we actually saw it cold
     if (f.oilC != null) {
@@ -128,7 +143,7 @@ export class WatchAlerts {
       this.peakOil = Math.max(this.peakOil, f.oilC);
     }
     // 2) heat soak / over-temp (Garage limits): 90 s cooldown, re-arms after it drops 3 °C below every limit
-    const hot = (f.oilC ?? 0) > OIL_HOT_C ? 'oil' : (f.coolC ?? 0) > COOL_HOT_C ? 'coolant' : (f.iatC ?? 0) > IAT_HOT_C ? 'intake air' : null;
+    const hot = (f.oilC ?? 0) > OIL_HOT_C ? 'oil' : (f.coolC ?? 0) > COOL_HOT_C ? 'coolant' : (f.iatC ?? 0) > IAT_HOT_C ? 'charge air' : null;
     const clear = (f.oilC ?? 0) < OIL_HOT_C - 3 && (f.coolC ?? 0) < COOL_HOT_C - 3 && (f.iatC ?? 0) < IAT_HOT_C - 3;
     if (hot && (!this.heatOn || f.t - this.heatAt > 90000)) { cues.push('heat'); this.heatAt = f.t; this.heatOn = true; heatReason = hot; }
     else if (clear) this.heatOn = false;

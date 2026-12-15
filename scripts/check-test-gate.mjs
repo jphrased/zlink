@@ -21,7 +21,14 @@ const REQUIRED_JEST = [
   'test/diagnostics.test.ts', // drive black box: report + bundle have no GPS; Drive gets <trip>-report.md
   'test/firstdrive.test.ts', // first real RZ34 drive: pedal scaling, PID 68, knock guess, engine-off NO DATA
   'test/studio-sync.test.ts', // Studio: one trip per UUID across sync/import, companions, bad files don't block
+  'test/studio-offline.test.ts', // Studio offline cache: failed write, malformed/interrupted/unreadable copies, duplicates, reports, restart
   'test/studio-playback.test.ts', // Studio replay clock: pause/seek/rate/end/loop, no interpolation through gaps
+  'test/recording.test.ts', // durable phone recording: failed start/middle/final batch, ambiguous retry, duplicate stops, restart recovery
+  'test/soloimport.test.ts', // watch-only import: atomic, idempotent by session id, ack/Drive retries leave one copy
+  'test/telemetry-truth.test.ts', // charge-air rule (pre-turbo PID 0F), recorded sensor location, phone/watch thresholds + freshness, chart gaps
+  'test/map-states.test.ts', // phone map: start timeout, WebGL fatal -> route sketch + Try again, basemap retry
+  'test/studio-keys.test.ts', // Studio: focused buttons keep Space/Enter, scrubber slider keys
+  'test/replay-handoff.test.ts', // portrait/landscape keeps time, rate, loop, selected event; failed/stale sample loads
   'test/replay.test.ts', // Trip Replay Play regression (real 5.2 Hz timing), shared cursor, route checks
   'test/coach.test.ts', // Coach view, stale rpm, one cue per transition, CueGate TS == Kotlin, wrist gear cross-check
   'test/cockpit.test.ts', // landscape cockpit/replay: one gear answer per timestamp, linear RPM strip, honest shift analysis

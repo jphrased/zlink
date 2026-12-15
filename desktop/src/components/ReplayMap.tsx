@@ -44,6 +44,7 @@ export function ReplayMap({ tr, idx, onSeek, units = 'us', onTiles }: { tr: Trip
   const [follow, setFollow] = useState(true);
   const [tileFail, setTileFail] = useState(false);
   const [streetFallback, setStreetFallback] = useState<string | null>(null);
+  const [retryN, setRetryN] = useState(0); // bump to rebuild the basemap after a failure
   const gps = hasGps(tr);
   useEffect(() => onTiles?.(tileFail), [tileFail, onTiles]);
   const lat = tr.b.columns.lat, lon = tr.b.columns.lon;
@@ -117,7 +118,7 @@ export function ReplayMap({ tr, idx, onSeek, units = 'us', onTiles }: { tr: Trip
       try { tiles.current?.remove(); } catch { /* already gone */ }
       tiles.current = null;
     };
-  }, [base, gps]);
+  }, [base, gps, retryN]);
 
   // route: runs of the same colour bucket, broken at gaps / missing fixes
   const values = useMemo(() => {
@@ -204,7 +205,11 @@ export function ReplayMap({ tr, idx, onSeek, units = 'us', onTiles }: { tr: Trip
           <button onClick={() => { setFollow(true); if (fix) map.current?.setView(fix.ll, Math.max(map.current.getZoom(), 15)); }} title="Recenter on the car">⌖</button>
         </div>
       </div>
-      {base === 'dark' && streetFallback && <div className="mapnote" role="status">Street map unavailable ({streetFallback}). Showing satellite.</div>}
+      {tileFail ? (
+        <div className="mapnote" role="status">Basemap unavailable (offline or blocked). Route and car still shown. <button className="mini" onClick={() => setRetryN((n) => n + 1)}>↻ Retry</button></div>
+      ) : base === 'dark' && streetFallback ? (
+        <div className="mapnote" role="status">Street map unavailable ({streetFallback}). Showing satellite. <button className="mini" onClick={() => setRetryN((n) => n + 1)}>↻ Try street again</button></div>
+      ) : null}
       <div className="mapkey">
         <span>{fmtU(units, colorBy === 'speed' ? 'speed' : 'boost', range.lo)}</span>
         <i className="ramp2" style={{ background: `linear-gradient(90deg, ${RAMP.join(',')})` }} />

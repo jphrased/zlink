@@ -1,4 +1,5 @@
 import { Sample } from './types';
+import { chargeAirTemp, intakeAirTemp } from '../../packages/telemetry-core/src/chargeAir';
 import { Settings } from './settings';
 import { AT_FINAL, AT_RATIOS, MT_FINAL, MT_RATIOS, REDLINE } from './simModel';
 import { matchGear } from './gearRatio';
@@ -170,8 +171,8 @@ export class ShiftTracker {
  */
 export function icEfficiency(v: Record<string, number>, boostKpa: number, iatLocation: Settings['iatLocation'] = 'postIc'): { eff: number; estimated: boolean } | null {
   // PID 0F is either the charge air (post-intercooler) or the turbo inlet, depending on the car. Garage → Advanced says which.
-  const intake = iatLocation === 'preTurbo' ? v.iat ?? v.ambient : v.iatSensor ?? v.ambient;
-  const charge = iatLocation === 'preTurbo' ? v.cact : v.cact ?? v.iat;
+  const intake = intakeAirTemp(v, iatLocation);
+  const charge = chargeAirTemp(v, iatLocation);
   if (intake == null || charge == null || boostKpa < 40) return null;
   let out = v.compOut, estimated = false;
   if (out == null) {
@@ -286,7 +287,7 @@ export class HeatSoakPredictor {
   limitC: number | null = null;
   constructor(upgradedHx: boolean) { this.risePerPull = upgradedHx ? 6 : 9; }
   feed(s: Sample, set: Settings): { delta: number; pullsLeft: number; cruiseSecPerPull: number; limit: number } | null {
-    const cat = set.iatLocation === 'preTurbo' ? s.v.cact : s.v.cact ?? s.v.iat;
+    const cat = chargeAirTemp(s.v, set.iatLocation);
     const amb = s.v.ambient ?? (set.iatLocation === 'preTurbo' ? s.v.iat : undefined);
     const dt = this.prevT ? (s.t - this.prevT) / 1000 : 0;
     this.prevT = s.t;

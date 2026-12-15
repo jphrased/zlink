@@ -83,6 +83,7 @@ function onMsg(e){var m;try{m=typeof e.data==='string'?JSON.parse(e.data):e.data
   if(map.getSource('trail'))map.getSource('trail').setData({type:'Feature',geometry:{type:'LineString',coordinates:trail.length>1?trail:[[m.lon,m.lat],[m.lon,m.lat]]}});
   camera()}
  if(m.type==='view'){var was=view.follow||view.chase;view={follow:!!m.follow,chase:!!m.chase};if(!view.follow&&!view.chase&&was){suspended=false;map.easeTo({pitch:0,bearing:0,duration:300})}else{suspended=false;bearingS=null;camera()}}
+ if(m.type==='retryBasemap'){basemapFailed=false;document.getElementById('v').textContent='';map.setStyle(styleFor());armStyleTimer();satAttribution()}
  if(m.type==='recenter'){suspended=false;bearingS=null;if(view.follow||view.chase)camera();else fit()}}
 // dark street style: lift road lines a step so streets read on a phone in a car (major roads brighter than minor)
 function roadContrast(){if(cfg.basemap!=='street'||cfg.day)return;try{(map.getStyle().layers||[]).forEach(function(l){if(l.type!=='line'||ours(l.id)||!/road|street|highway|transport|bridge|tunnel/i.test(l.id))return;map.setPaintProperty(l.id,'line-color',/major|motorway|trunk|primary|highway/i.test(l.id)?'#56606E':'#3A424C')})}catch(e){}}
