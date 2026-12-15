@@ -21,6 +21,7 @@ const REQUIRED_JEST = [
   'test/diagnostics.test.ts', // drive black box: report + bundle have no GPS; Drive gets <trip>-report.md
   'test/firstdrive.test.ts', // first real RZ34 drive: pedal scaling, PID 68, knock guess, engine-off NO DATA
   'test/studio-sync.test.ts', // Studio: one trip per UUID across sync/import, companions, bad files don't block
+  'test/studio-offline.test.ts', // Studio offline cache: failed write, malformed/interrupted/unreadable copies, duplicates, reports, restart
   'test/studio-playback.test.ts', // Studio replay clock: pause/seek/rate/end/loop, no interpolation through gaps
   'test/recording.test.ts', // durable phone recording: failed start/middle/final batch, ambiguous retry, duplicate stops, restart recovery
   'test/soloimport.test.ts', // watch-only import: atomic, idempotent by session id, ack/Drive retries leave one copy
