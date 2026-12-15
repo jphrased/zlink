@@ -169,29 +169,47 @@ describe('RZ34 wireframe + accents', () => {
   });
 });
 
-import { ART_ORDER, artFit, artStyle, proj, rz34Art } from '../src/cockpit/rz34Art';
+import { ART_CAR, ART_ORDER, artBox, artFit, artSilhouette, artStyle, proj, rz34Art } from '../src/cockpit/rz34Art';
 describe('RZ34 shaded stage art', () => {
-  test('every layer builds as path data', () => {
-    const a = rz34Art();
-    for (const k of ART_ORDER) expect(a[k]).toMatch(/^M[-\d.]/);
+  test('every layer builds as path data in both cameras', () => {
+    for (const cam of ['rear34', 'side'] as const) {
+      const a = rz34Art(cam);
+      for (const k of ART_ORDER) expect(a[k]).toMatch(/^M[-\d.]/);
+    }
   });
-  test('rear ¾ view: rear face is closer (bigger) than the nose, far side sits right and higher', () => {
-    const nose = proj(0, 1) , rear = proj(1, 1);
-    expect(rear[0]).toBeGreaterThan(nose[0]);
+  test('rear ¾ camera: rear face nearer (bigger) and on the left, far side to the left and higher', () => {
+    const nose = proj(0, 1), rear = proj(1, 1);
+    expect(rear[0]).toBeLessThan(nose[0]);
     expect(proj(1, 0)[1] - proj(1, 1)[1]).toBeGreaterThan(proj(0, 0)[1] - proj(0, 1)[1]);
-    expect(proj(1, 0.5, 1)[0]).toBeGreaterThan(proj(1, 0.5, 0)[0]);
+    expect(proj(1, 0.5, 1)[0]).toBeLessThan(proj(1, 0.5, 0)[0]);
+    expect(proj(1, 0.5, 1)[1]).toBeLessThan(proj(1, 0.5, 0)[1]);
   });
-  test('x-ray highlights are invisible at rest and lit only by events', () => {
-    const rest = artStyle({ drive: false, intake: 0, engine: false }, '#F5C400');
+  test('side camera is a true profile: front on the right, length/height match the RZ34 (≈4.38 m × 1.25 m)', () => {
+    expect(proj(0, 0, 0, 'side')[0]).toBeGreaterThan(proj(1, 0, 0, 'side')[0]);
+    expect(proj(0.5, 1, 0, 'side')).toEqual(proj(0.5, 1, 1, 'side'));
+    const b = artBox('side');
+    expect(b.w / b.h).toBeGreaterThan(3.2);
+    expect(b.w / b.h).toBeLessThan(3.8);
+  });
+  test('only the drivetrain path lights, and only for a confirmed shift', () => {
+    const rest = artStyle({ drive: false }, '#F5C400');
     expect(rest.xDrive?.strokeOpacity).toBe(0);
-    expect(rest.xIntake?.strokeOpacity).toBe(0);
-    const shift = artStyle({ drive: true, intake: 0, engine: false }, '#F5C400');
+    const shift = artStyle({ drive: true }, '#F5C400');
     expect(shift.xDrive?.strokeOpacity).toBeGreaterThan(0.5);
     expect(shift.xDrive?.stroke).toBe('#F5C400');
+    expect(rz34Art().xDrive).not.toMatch(/Z.*Z.*Z/); // a path, not boxes
+  });
+  test('plain and silhouette modes turn the lamps, grid and highlight off', () => {
+    const plain = artStyle({ drive: true }, '#F5C400', true);
+    expect(plain.lamps).toBeUndefined();
+    expect(plain.grid).toBeUndefined();
+    expect(plain.xDrive).toBeUndefined();
+    expect(artSilhouette().lamps).toBeUndefined();
+    expect(artSilhouette().side?.fill).toBeDefined();
   });
   test('fits a landscape stage without distortion', () => {
     const f = artFit(330, 320);
     expect(f.k).toBeGreaterThan(0);
-    expect(f.k * 604).toBeLessThanOrEqual(330);
+    expect(f.k * ART_CAR.w).toBeLessThanOrEqual(330);
   });
 });

@@ -1,16 +1,16 @@
 /**
  * Centre stage: the RZ34 from behind its near-side rear corner (stable camera, never moves during a drive).
  *
- *  - shaded (default): telemetry-core cockpit/rz34Art — graphite body with soft rim light, a few crisp
- *    contours, slim taillights and a faint floor grid. Geometry is fixed; at runtime only the x-ray
- *    highlight opacities change (detected shift → drivetrain, measured boost → intake, Thermals → engine).
+ *  - shaded (default): telemetry-core cockpit/rz34Art — photo-traced RZ34, graphite shading, sparse silver
+ *    contours, restrained rim light and a subdued floor. Same camera and proportions in every state; at
+ *    runtime only the drivetrain path lights, briefly, for a confirmed shift.
  *  - wireframe: the sculpted mesh (cockpit/rz34Mesh) used by the earlier stage and ZLink Studio.
  *  - `staticOnly`: same car with every highlight at rest.
  * If the art can't be built, a plain styled silhouette label stands in and every readout keeps working.
  */
 import React, { memo, useMemo } from 'react';
 import { Text, View } from 'react-native';
-import Svg, { Defs, G, LinearGradient, Path, RadialGradient, Rect, Stop } from 'react-native-svg';
+import Svg, { Defs, G, LinearGradient, Path, RadialGradient, Stop } from 'react-native-svg';
 import { MeshPaths, rz34Paths, STAGE_ORDER, stageStyle, type StageFx } from '../../cockpit/rz34Mesh';
 import { ART_ORDER, artFit, artStyle, rz34Art } from '../../cockpit/rz34Art';
 import { K } from '../../cockpit/accent';
@@ -43,17 +43,17 @@ export const RZ34Stage = memo(function RZ34Stage({ width, height, accent, fx, di
   if (view === 'wireframe') return <MeshStage width={width} height={height} accent={accent} fx={fx} dim={dim} staticOnly={staticOnly} />;
   if (!art || width < 40 || height < 40) return <Fallback width={width} height={height} />;
   const fit = artFit(width, height, fill);
-  const st = artStyle(staticOnly ? { drive: false, intake: 0, engine: false } : { drive: fx.drive, intake: fx.intake, engine: fx.engine }, accent);
+  const st = artStyle({ drive: !staticOnly && fx.drive }, accent);
   return (
-    <Svg width={width} height={height} style={{ opacity: dim ? 0.8 : 1 }}>
+    <Svg width={width} height={height} style={{ opacity: dim ? 0.88 : 1 }}>
       <Defs>
-        <RadialGradient id="zlShadow" cx="50%" cy="50%" r="50%"><Stop offset="0" stopColor="#000" stopOpacity={1} /><Stop offset="1" stopColor="#000" stopOpacity={0} /></RadialGradient>
-        <LinearGradient id="zlSide" x1="0" y1="0" x2="0" y2="1"><Stop offset="0" stopColor="#4A505A" /><Stop offset="0.35" stopColor="#2B3038" /><Stop offset="1" stopColor="#111317" /></LinearGradient>
-        <LinearGradient id="zlRear" x1="0" y1="0" x2="0" y2="1"><Stop offset="0" stopColor="#383D45" /><Stop offset="0.4" stopColor="#1E2227" /><Stop offset="1" stopColor="#0D0F12" /></LinearGradient>
-        <LinearGradient id="zlTop" x1="0" y1="0" x2="1" y2="1"><Stop offset="0" stopColor="#5A616C" /><Stop offset="1" stopColor="#2A2F36" /></LinearGradient>
-        <LinearGradient id="zlGlass" x1="0" y1="0" x2="1" y2="1"><Stop offset="0" stopColor="#1C2129" /><Stop offset="1" stopColor="#07080A" /></LinearGradient>
-        <LinearGradient id="zlHaunch" x1="0" y1="0" x2="0" y2="1"><Stop offset="0" stopColor="#7A828E" stopOpacity={0.7} /><Stop offset="1" stopColor="#7A828E" stopOpacity={0} /></LinearGradient>
-        <RadialGradient id="zlFade" cx="50%" cy="62%" r="58%"><Stop offset="0.35" stopColor={K.bg} stopOpacity={0} /><Stop offset="1" stopColor={K.bg} stopOpacity={1} /></RadialGradient>
+        <RadialGradient id="zlFloor" cx="50%" cy="50%" r="50%"><Stop offset="0" stopColor="#1A1D22" stopOpacity={0.9} /><Stop offset="1" stopColor={K.bg} stopOpacity={0} /></RadialGradient>
+        <RadialGradient id="zlShadow" cx="50%" cy="50%" r="50%"><Stop offset="0" stopColor="#000" stopOpacity={0.95} /><Stop offset="1" stopColor="#000" stopOpacity={0} /></RadialGradient>
+        <LinearGradient id="zlSide" x1="0" y1="0" x2="0" y2="1"><Stop offset="0" stopColor="#4E555F" /><Stop offset="0.3" stopColor="#2E333B" /><Stop offset="1" stopColor="#121418" /></LinearGradient>
+        <LinearGradient id="zlRear" x1="0" y1="0" x2="0" y2="1"><Stop offset="0" stopColor="#40464F" /><Stop offset="0.45" stopColor="#22262C" /><Stop offset="1" stopColor="#0E1013" /></LinearGradient>
+        <LinearGradient id="zlTop" x1="0" y1="0" x2="1" y2="1"><Stop offset="0" stopColor="#5E6570" /><Stop offset="1" stopColor="#2C3138" /></LinearGradient>
+        <LinearGradient id="zlGlass" x1="0" y1="0" x2="1" y2="1"><Stop offset="0" stopColor="#1E232B" /><Stop offset="1" stopColor="#08090B" /></LinearGradient>
+        <LinearGradient id="zlHaunch" x1="0" y1="0" x2="0" y2="1"><Stop offset="0" stopColor="#8A929E" stopOpacity={0.55} /><Stop offset="1" stopColor="#8A929E" stopOpacity={0} /></LinearGradient>
       </Defs>
       <G transform={`translate(${fit.tx} ${fit.ty}) scale(${fit.k})`} strokeLinecap="round" strokeLinejoin="round">
         {ART_ORDER.map((k) => {
@@ -64,8 +64,7 @@ export const RZ34Stage = memo(function RZ34Stage({ width, height, accent, fx, di
               <Path d={art[k]} fill={p.fill ?? 'none'} fillOpacity={p.fillOpacity ?? 1} stroke={p.stroke ?? 'none'} strokeOpacity={p.strokeOpacity ?? 1} strokeWidth={p.strokeWidth ?? 1} />
             </G>
           );
-          // fade the floor grid towards the stage edges before the car is drawn over it
-          return k === 'grid' ? <G key={k}>{el}<Rect x={-200} y={-100} width={1220} height={620} fill="url(#zlFade)" /></G> : el;
+          return el;
         })}
       </G>
     </Svg>

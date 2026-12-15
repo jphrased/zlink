@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View } from 'react-native';
 import Svg, { Path } from 'react-native-svg';
-import { Button, Chips, GCircle, GearBadge, Icon, IconName, SectionTitle, ShiftLights } from '../ui/components';
+import { Button, Chips, GCircle, GearBadge, Icon, IconName, SectionTitle } from '../ui/components';
 import { BoostGauge, Tach } from '../ui/gauges';
 import { cycleSmodeOverride, ShiftHud, Stealth } from './LiveWidgets';
 import { C, F, RADIUS, themed } from '../ui/theme';
@@ -13,7 +13,6 @@ import { DriveMode, setSettings, settings, useSettings } from '../telemetry/sett
 import { REDLINE } from '../telemetry/simModel';
 import { useEngineSel } from './useEngine';
 import { isHeatSoak, KIND_LABEL, liveAlerts } from '../telemetry/alerts';
-import { raceShiftTarget } from '../telemetry/shiftCoach';
 import { ChannelSheet } from './ChannelSheet';
 import { dragPreflight, factoryLaunchControl } from '../telemetry/dragPreflight';
 import type { RunResult } from '../telemetry/runs';
@@ -31,8 +30,9 @@ export function connLabel(st: { status: string; source: string; reconnecting: bo
   if (st.status !== 'live') return { text: 'OFFLINE', tone: 'off' };
   if (kind === 'sim') return { text: 'DEMO · SIMULATED', tone: 'sim' };
   if (kind === 'phone') return { text: 'PHONE SENSORS', tone: 'warn' };
-  const name = (st.source || 'OBD').replace(/\s*\(.*\)$/, '').replace(/^OBDLink\s*/i, '').trim() || 'OBD';
-  return { text: name.slice(0, 10).toUpperCase(), tone: 'good' };
+  // the actual source, e.g. "OBDLINK LX" (bracketed transport details dropped)
+  const name = (st.source || 'OBD').replace(/\s*\(.*\)$/, '').trim() || 'OBD';
+  return { text: name.slice(0, 14).toUpperCase(), tone: 'good' };
 }
 
 export function StatusPill() {
@@ -69,13 +69,10 @@ function RecButton() {
 /** Live tach: the only part of Live that redraws at the full engine rate (~30 fps). Everything else
  *  on the screen (labels, tiles, alerts) is throttled to 5 Hz in Dashboard. */
 function LiveTach({ size, children }: { size: number; children: React.ReactNode }) {
-  const t = useEngineSel((e) => ({ rpm: e.sample && engine.connectKind !== 'phone' ? e.sample.rpm : null, peak: e.peaks.rpm, rm: e.shiftHud.revMatch }));
-  return <Tach size={size} rpm={t.rpm} peak={t.peak} redline={REDLINE} band={t.rm ? { lo: t.rm.lo, hi: t.rm.hi, ok: t.rm.inWindow } : null}>{children}</Tach>;
-}
-function LiveShiftLights() {
   const set = useSettings();
-  const t = useEngineSel((e) => ({ rpm: e.sample?.rpm ?? 0, gear: e.sample?.gear ?? 3 }));
-  return <ShiftLights rpm={t.rpm} shift={set.shiftTarget === 'limiter' ? REDLINE - 300 : raceShiftTarget(t.gear ?? 3, set)} />;
+  // the same configured shift target the landscape cockpit uses (shift-light engine, else the dash setting)
+  const t = useEngineSel((e) => ({ rpm: e.status === 'live' && e.sample && engine.connectKind !== 'phone' ? e.sample.rpm : null, peak: e.status === 'live' ? e.peaks.rpm : undefined, rm: e.shiftHud.revMatch, target: e.shiftLight.target }));
+  return <Tach size={size} rpm={t.rpm} peak={t.peak} redline={REDLINE} shiftAt={t.target ?? set.dashShiftRpm} band={t.rm ? { lo: t.rm.lo, hi: t.rm.hi, ok: t.rm.inWindow } : null}>{children}</Tach>;
 }
 
 /** "Connect to your Z": reconnect the last adapter straight away, or pick one in Garage the first time. */
@@ -90,8 +87,9 @@ function ConnectPanel({ width, goGarage }: { width: number; goGarage: () => void
   const set = useSettings();
   const d = useS();
   const busy = st.status === 'connecting';
-  const title = busy ? 'Connecting to your Z…' : st.status === 'error' ? 'Couldn’t reach the adapter' : 'Adapter disconnected';
-  const sub = busy || st.status === 'error' ? st.message : set.lastAdapter ? 'Reconnects to the adapter you used last.' : 'Plug in the OBD-II adapter and turn the ignition on.';
+  const title = busy ? 'Connecting to your Z…' : st.status === 'error' ? 'Adapter didn’t answer' : set.lastAdapter ? 'Adapter disconnected' : 'No adapter paired yet';
+  // one short instruction for the current pairing / reconnect state
+  const sub = busy ? 'Keep the ignition on.' : st.status === 'error' ? 'Check the ignition is on, then try again.' : set.lastAdapter ? 'Turn the ignition on, then reconnect.' : 'Plug in the adapter, ignition on, then pair it.';
   return (
     <View style={[d.conn, { width }]}>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
@@ -201,7 +199,6 @@ export function Dashboard({ goGarage, openCockpit }: { goGarage: () => void; ope
   return (
     <ScrollView style={{ flex: 1, backgroundColor: C.bg }} contentContainerStyle={{ padding: 14, paddingTop: 8, paddingBottom: 32, alignItems: 'center' }}>
       <View style={{ width: IW }}>
-        {live && <LiveShiftLights />}
         <View style={[d.header]}>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
             <Svg width={13} height={17} viewBox="0 0 16 20"><Path d="M10 1L2 11h5l-2 8 9-11H9z" fill={C.accent} /></Svg>
@@ -220,16 +217,17 @@ export function Dashboard({ goGarage, openCockpit }: { goGarage: () => void; ope
             <StatusPill />
           </View>
         </View>
+        {!live && <ConnectPanel width={IW} goGarage={goGarage} />}
         <Chips value={set.driveMode} options={MODES} onChange={mode} />
       </View>
 
       <ChannelSheet channel={sheet} onClose={() => setSheet(null)} />
       <Pressable onPress={() => setSheet(phoneOnly ? 'speed' : 'rpm')} onLongPress={() => engine.resetPeaks()} style={{ marginTop: 4 }} accessibilityLabel="Tachometer, tap for details">
-        <LiveTach size={Math.round(IW * 0.9)}>
-          <Text style={[d.speed, !s && d.dash]}>{s ? Math.round(fmt.speed(s.speed, u)) : '—'}</Text>
+        <LiveTach size={Math.round(IW * (live ? 0.9 : 0.62))}>
+          <Text style={[d.speed, !s && d.dash, !live && { fontSize: 40, lineHeight: 48 }]}>{s ? Math.round(fmt.speed(s.speed, u)) : '—'}</Text>
           <Text style={d.speedUnit}>{fmt.speedUnit(u).toUpperCase()}</Text>
-          <View style={d.gearRpm}>
-            <Pressable onPress={() => setSheet('gear')} onLongPress={cycleSmodeOverride} delayLongPress={450}><GearBadge gear={s?.gear} size={44} unknown={noRpm} /></Pressable>
+          <View style={[d.gearRpm, !live && { marginTop: 4, gap: 8 }]}>
+            <Pressable onPress={() => setSheet('gear')} onLongPress={cycleSmodeOverride} delayLongPress={450}><GearBadge gear={s?.gear} size={live ? 44 : 32} unknown={noRpm} /></Pressable>
             <View style={{ minWidth: 86 }}>
               <Text style={[d.rpm, noRpm && { color: C.faint }, !noRpm && (s?.rpm ?? 0) > REDLINE - 300 && { color: C.hot }]}>{noRpm ? '—' : Math.round(s!.rpm).toLocaleString()}</Text>
               <Text style={d.rpmL}>RPM</Text>
@@ -266,22 +264,20 @@ export function Dashboard({ goGarage, openCockpit }: { goGarage: () => void; ope
         </View>
       )}
 
-      {!live && <ConnectPanel width={IW} goGarage={goGarage} />}
-
       {st.phone && live && <PhonePanel width={IW} />}
       {set.driveMode === 'drag' && live ? <DragPanel width={IW} /> : (
         <>
-          <View style={[d.row, { width: IW }]}>
+          {live && <View style={[d.row, { width: IW }]}>
             <Pressable style={[d.card, { width: half }]} onPress={() => setSheet('boost')} accessibilityLabel="Boost, tap for details">
               <Text style={d.cardLabel}>BOOST</Text>
-              <BoostGauge size={half - 26} value={boost} min={u === 'imperial' ? -15 : -1} max={u === 'imperial' ? 20 : 1.4} unit={fmt.boostUnit(u)} digits={u === 'imperial' ? 1 : 2} peak={hasMap && pk.boost != null ? fmt.boost(pk.boost, u) : undefined} />
+              <BoostGauge size={half - 34} value={boost} min={u === 'imperial' ? -15 : -1} max={u === 'imperial' ? 20 : 1.4} unit={fmt.boostUnit(u)} digits={u === 'imperial' ? 1 : 2} peak={hasMap && pk.boost != null ? fmt.boost(pk.boost, u) : undefined} />
             </Pressable>
             <Pressable style={[d.card, { width: half }]} onPress={() => setSheet('gLat')} accessibilityLabel="G-force, tap for details">
               <Text style={d.cardLabel}>G-FORCE</Text>
-              <GCircle size={half - 58} gLat={s?.gLat ?? 0} gLon={s?.gLon ?? 0} trail={trail} peak={s ? pk.gTot : undefined} none={!s} />
+              <GCircle size={half - 66} gLat={s?.gLat ?? 0} gLon={s?.gLon ?? 0} trail={trail} peak={s ? pk.gTot : undefined} none={!s} />
               <Text style={[d.gText, !s && { color: C.faint }]}>{s ? s.gTot.toFixed(2) : '—'}<Text style={d.gUnit}>{s ? ' g' : ''}</Text></Text>
             </Pressable>
-          </View>
+          </View>}
           <Vitals width={IW} items={set.liveTiles.slice(0, 6).map(vital)} onOpen={setSheet} />
         </>
       )}
@@ -405,6 +401,7 @@ const useS = themed(() => StyleSheet.create({
   rpmL: { color: C.dim, fontSize: 10, fontFamily: F.label, letterSpacing: 1.4 },
   gUnit: { color: C.dim, fontSize: 12, fontFamily: F.monoMed },
   conn: { backgroundColor: C.panel, borderRadius: RADIUS, borderWidth: 1, borderColor: C.line, padding: 14, marginTop: 2, marginBottom: 10 },
+  // Boost / G cards: tighter padding, larger brighter labels
   connIcon: { width: 36, height: 36, borderRadius: 10, borderWidth: 1, borderColor: C.line, alignItems: 'center', justifyContent: 'center' },
   connTitle: { color: C.text, fontFamily: F.label, fontSize: 14 },
   connSub: { color: C.dim, fontFamily: F.label, fontSize: 11.5, marginTop: 1 },
@@ -422,13 +419,13 @@ const useS = themed(() => StyleSheet.create({
   drawerRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 8 },
   drawerDot: { width: 8, height: 8, borderRadius: 4, marginTop: 4 },
   row: { flexDirection: 'row', gap: 10 },
-  card: { backgroundColor: C.panel, borderRadius: RADIUS, borderWidth: 1, borderColor: C.line, paddingHorizontal: 10, paddingTop: 10, paddingBottom: 8, alignItems: 'center', justifyContent: 'space-between' },
-  cardLabel: { color: C.dim, fontSize: 9.5, fontFamily: F.head, letterSpacing: 1.8, alignSelf: 'flex-start', marginBottom: 2 },
+  card: { backgroundColor: C.panel, borderRadius: RADIUS, borderWidth: 1, borderColor: C.line, paddingHorizontal: 10, paddingTop: 8, paddingBottom: 6, alignItems: 'center', justifyContent: 'space-between' },
+  cardLabel: { color: C.text, opacity: 0.78, fontSize: 11, fontFamily: F.head, letterSpacing: 1.4, alignSelf: 'flex-start', marginBottom: 0 },
   gText: { color: C.text, fontFamily: F.mono, fontSize: 18, marginTop: 2, fontVariant: ['tabular-nums'] },
   gSub: { color: C.dim, fontSize: 10, fontFamily: F.monoMed, marginTop: 2, fontVariant: ['tabular-nums'] },
   vitals: { backgroundColor: C.panel, borderRadius: RADIUS, borderWidth: 1, borderColor: C.line, marginTop: 10, overflow: 'hidden' },
   vCell: { flex: 1, paddingHorizontal: 12, paddingVertical: 9, minWidth: 0, minHeight: 60 },
-  vLabel: { color: C.dim, fontSize: 9.5, fontFamily: F.label, letterSpacing: 1.2, flexShrink: 1 },
+  vLabel: { color: C.text, opacity: 0.72, fontSize: 10, fontFamily: F.label, letterSpacing: 1.2, flexShrink: 1 },
   vValue: { color: C.text, fontSize: 19, fontFamily: F.mono, fontVariant: ['tabular-nums'], marginTop: 4 },
   vUnit: { color: C.dim, fontSize: 11, fontFamily: F.monoMed },
   vSub: { color: C.dim, fontSize: 8.5, fontFamily: F.label, letterSpacing: 1, marginTop: 1 },

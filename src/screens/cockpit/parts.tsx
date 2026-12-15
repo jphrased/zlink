@@ -63,7 +63,8 @@ export function SpeedGear({ speed, unit, source, gear, gearSub, gearSmall, accen
 const STATE_TEXT: Record<ValueState, string> = { measured: '', derived: '≈ ', stale: 'STALE ', unavailable: '', demo: 'SIM ' };
 /** Landscape cockpit instrument: speed and gear side by side with a hairline between them, values in the
  *  same tabular face as portrait Live. Positions never move with connection state (em dashes stand in). */
-export function Instrument({ speed, unit, gear, gearSub, accent, fill, children }: { speed: string | null; unit: string; gear: string | null; gearSub?: string; accent: string; fill?: boolean; children?: React.ReactNode }) {
+/** Speed + gear cluster. `shift` = a just-completed shift ("2 → 3") shown once beside the gear and faded by `fade` (1 → 0). */
+export function Instrument({ speed, unit, gear, gearSub, accent, fill, shift, children }: { speed: string | null; unit: string; gear: string | null; gearSub?: string; accent: string; fill?: boolean; shift?: { from: number; to: number; fade: number } | null; children?: React.ReactNode }) {
   return (
     <View style={[x.inst, fill && { flex: 1, justifyContent: 'center' }]}>
       <View style={{ flexDirection: 'row', alignItems: 'stretch' }}>
@@ -73,10 +74,12 @@ export function Instrument({ speed, unit, gear, gearSub, accent, fill, children 
           <Text style={x.lab}>{unit.toUpperCase()}</Text>
         </View>
         <View style={{ width: 1, backgroundColor: K.line2, marginVertical: 4, marginHorizontal: 12 }} />
-        <View style={{ width: 70 }} accessibilityLabel={`Gear ${gear ?? 'unknown'}`}>
+        <View style={{ width: 70 }} accessibilityLabel={`Gear ${gear ?? 'unknown'}${shift ? `, shifted ${shift.from} to ${shift.to}` : ''}`}>
           <Text style={x.lab}>GEAR</Text>
           <Text style={[x.big, { color: accent }, gear == null && x.bigOff]} numberOfLines={1}>{gear ?? '—'}</Text>
-          <Text style={x.lab} numberOfLines={1}>{gearSub ?? ' '}</Text>
+          {shift && shift.fade > 0.02
+            ? <Text style={[x.lab, { color: accent, fontFamily: F.head, fontSize: 10, opacity: shift.fade }]} numberOfLines={1}>{shift.from} → {shift.to}</Text>
+            : <Text style={x.lab} numberOfLines={1}>{gearSub ?? ' '}</Text>}
         </View>
       </View>
       {children}
@@ -85,11 +88,11 @@ export function Instrument({ speed, unit, gear, gearSub, accent, fill, children 
 }
 
 /** Oil / coolant / intake in one strip with hairline dividers (fixed widths: 3-digit temps and labels fit). */
-export function TempStrip({ items }: { items: { label: string; value: string | null; unit: string; warn?: boolean; note?: string }[] }) {
+export function TempStrip({ items, bare }: { items: { label: string; value: string | null; unit: string; warn?: boolean; note?: string }[]; bare?: boolean }) {
   return (
-    <View style={x.temps}>
+    <View style={bare ? x.tempsBare : x.temps}>
       {items.map((it, i) => (
-        <View key={it.label} style={[{ flex: 1, paddingHorizontal: 10, paddingVertical: 8, minWidth: 0 }, i > 0 && { borderLeftWidth: 1, borderLeftColor: K.line }]}>
+        <View key={it.label} style={[{ flex: 1, paddingHorizontal: bare ? 0 : 10, paddingVertical: bare ? 6 : 8, minWidth: 0 }, i > 0 && { borderLeftWidth: 1, borderLeftColor: K.line, paddingLeft: 10 }]}>
           <Text style={x.lab} numberOfLines={1}>{it.label}</Text>
           <Text style={[x.num, { fontSize: 18, marginTop: 2, color: it.value == null ? K.faint : it.warn ? SEM.crit : K.text }]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75}>
             {it.value ?? '—'}{it.value != null ? <Text style={{ fontSize: 9, color: K.sub }}> {it.unit}</Text> : null}
@@ -183,6 +186,7 @@ export const x = StyleSheet.create({
   big: { color: K.text, fontFamily: F.head, fontSize: 72, lineHeight: 78, fontVariant: ['tabular-nums'] },
   bigOff: { color: K.faint, fontFamily: F.mono, fontSize: 34 },
   temps: { flexDirection: 'row', backgroundColor: K.panel, borderRadius: 12, borderWidth: 1, borderColor: K.line },
+  tempsBare: { flexDirection: 'row', borderTopWidth: 1, borderTopColor: K.line, marginTop: 8 },
   lab: { color: K.sub, fontFamily: F.label, fontSize: 8.5, letterSpacing: 1.1 },
   note: { color: K.faint, fontFamily: F.label, fontSize: 8, letterSpacing: 0.3 },
   num: { color: K.text, fontFamily: F.mono, fontVariant: ['tabular-nums'] },
