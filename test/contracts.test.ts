@@ -146,8 +146,8 @@ describe('critical temperature limits: phone Garage → watch', () => {
   test('safe defaults and clamping', () => {
     expect(watchTempLimits(null)).toEqual(TEMP_LIMIT_DEFAULTS);
     expect(watchTempLimits({ coolantHotC: NaN, oilHotC: undefined })).toEqual(TEMP_LIMIT_DEFAULTS);
-    expect(watchTempLimits({ coolantHotC: 400, oilHotC: 10 })).toEqual({ coolC: 125, oilC: 90 });
-    expect(watchTempLimits({ coolantHotC: 104, oilHotC: 130 })).toEqual({ coolC: 104, oilC: 130 });
+    expect(watchTempLimits({ coolantHotC: 400, oilHotC: 10 })).toMatchObject({ coolC: 125, oilC: 90 });
+    expect(watchTempLimits({ coolantHotC: 104, oilHotC: 130 })).toMatchObject({ coolC: 104, oilC: 130 });
   });
   test('the phone banner and the watch heat buzz turn on at the same reading for a changed Garage limit', () => {
     const set = { ...settings(), coolantHotC: 100, oilHotC: 125 };

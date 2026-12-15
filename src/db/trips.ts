@@ -7,6 +7,7 @@ import { bestRuns, findRuns, RunResult } from '../telemetry/runs';
 import { Corner, findCorners } from '../telemetry/corners';
 import { ShiftTracker } from '../telemetry/derived';
 import { settings } from '../telemetry/settings';
+import { chargeAirTemp, intakeAirTemp, recordedIatLocation, type IatLocation } from '../../packages/telemetry-core/src/chargeAir';
 import type { HabitCell } from '../telemetry/shiftCoach';
 import { labeledToPull, pullMetrics, PullAB } from '../telemetry/abtest';
 import { tripBaseline, TripBaseline } from '../telemetry/baseline';
@@ -37,7 +38,10 @@ export type TripSummary = {
   pctWot: number; // % of time above 75% throttle
   maxOil: number | null;
   maxCoolant: number | null;
-  maxCat: number | null; // charge-air / intake temp
+  maxCat: number | null; // charge-air temp (CAT slot, or PID 0F after the intercooler); null = no charge-air sensor
+  maxIntake?: number | null; // intake air (PID 68, or PID 0F before the turbos / unknown location)
+  /** where this recording's sensors sat (new trips); absent on older trips = unknown, never today's Garage setting */
+  sensors?: { iatLocation: IatLocation };
   hardScore: number; // 0..100
   shape?: [number, number][]; // ~48 lat/lon points for the list silhouette
   short: boolean; // errand: < 0.5 mi or < 2 min
@@ -270,6 +274,7 @@ const MIGRATIONS: string[] = [
   CREATE UNIQUE INDEX IF NOT EXISTS trips_import_key ON trips(import_key) WHERE import_key IS NOT NULL;
   ALTER TABLE trips ADD COLUMN drive_pending INTEGER;
   ALTER TABLE trips ADD COLUMN save_gaps TEXT;
+  ALTER TABLE trips ADD COLUMN sensor_meta TEXT;
   `,
 ];
 
@@ -334,8 +339,9 @@ async function migrate(d: SQLite.SQLiteDatabase) {
   }
 }
 
-export async function createTrip(startedAt: number, mode: string): Promise<number> {
-  const r = await serial((d) => d.runAsync('INSERT INTO trips (started_at, mode) VALUES (?, ?)', startedAt, mode));
+/** `sensors` = where this car's sensors sit right now (Garage), stored with the trip so it is never reinterpreted later. */
+export async function createTrip(startedAt: number, mode: string, sensors: { iatLocation: IatLocation } | null = { iatLocation: settings().iatLocation }): Promise<number> {
+  const r = await serial((d) => d.runAsync('INSERT INTO trips (started_at, mode, sensor_meta) VALUES (?, ?, ?)', startedAt, mode, sensors ? JSON.stringify(sensors) : null));
   return Number(r.lastInsertRowId);
 }
 
@@ -411,12 +417,12 @@ export function crankMinimum(s: Sample[]): number | null {
  * finalization failed half-way still has summary NULL, so the next call (or crash recovery) redoes it.
  */
 export async function finishTrip(tripId: number, endedAt: number, mode: string, source?: 'obd' | 'phone' | 'sim' | 'watch', extra: { restingV?: number | null; saveGaps?: SaveGap[] } = {}) {
-  const done = await (await db()).getFirstAsync<{ summary: string | null; save_gaps: string | null }>('SELECT summary, save_gaps FROM trips WHERE id = ?', tripId);
+  const done = await (await db()).getFirstAsync<{ summary: string | null; save_gaps: string | null; sensor_meta: string | null }>('SELECT summary, save_gaps, sensor_meta FROM trips WHERE id = ?', tripId);
   if (!done) return null; // deleted (too short) or never created
   if (done.summary) return JSON.parse(done.summary) as TripSummary;
   const samples = await getSamples(tripId);
   if (samples.length < 10) { await deleteTrip(tripId); return null; }
-  const summary = summarize(tripId, samples, mode);
+  const summary = summarize(tripId, samples, mode, recordedIatLocation({ sensors: done.sensor_meta ? JSON.parse(done.sensor_meta) : null }));
   summary.source = source ?? (mode === 'watch' ? 'watch' : samples.some((x) => x.rpm > 0) ? 'obd' : 'phone');
   const d = await db();
   const w = await d.getFirstAsync<{ weather_json: string | null; start_reason: string | null; end_reason: string | null }>('SELECT weather_json, start_reason, end_reason FROM trips WHERE id = ?', tripId);
@@ -648,10 +654,11 @@ export async function recoverOpenTrips(skip: number[] | (() => number[]) = []): 
   return out;
 }
 
-export function summarize(id: number, s: Sample[], mode = 'daily'): TripSummary {
+/** `loc` = where this recording's PID 0F sat (its own metadata; 'unknown' for trips that never recorded it). */
+export function summarize(id: number, s: Sample[], mode = 'daily', loc: IatLocation = 'postIc'): TripSummary {
   let dist = 0, boostT = 0, wotT = 0, totalT = 0, gain = 0, loss = 0;
   let altRef: number | null = null;
-  let maxOil: number | null = null, maxCool: number | null = null, maxCat: number | null = null;
+  let maxOil: number | null = null, maxCool: number | null = null, maxCat: number | null = null, maxIntake: number | null = null;
   const best = { speed: -1, boost: -1e9, brake: -1, lat: -1, pull: -1 };
   const at = { speed: 0, boost: 0, brake: 0, lat: 0, pull: 0 };
   let maxRpm = 0, maxG = 0;
@@ -674,9 +681,11 @@ export function summarize(id: number, s: Sample[], mode = 'daily'): TripSummary 
     }
     if (x.v.oil != null) maxOil = Math.max(maxOil ?? -99, x.v.oil);
     if (x.v.coolant != null) maxCool = Math.max(maxCool ?? -99, x.v.coolant);
-    // charge air if the car has it, else intake air (the RZ34 answers PID 68, not 0F)
-    const it = x.v.cact ?? x.v.iat ?? x.v.iatSensor;
-    if (it != null) maxCat = Math.max(maxCat ?? -99, it);
+    // charge air only from a charge-air sensor (CAT slot, or PID 0F after the intercooler); intake air kept apart
+    // (the RZ34 answers PID 68, not 0F; a pre-turbo or unknown-location reading is never called charge air)
+    const ca = chargeAirTemp(x.v, loc), it = intakeAirTemp(x.v, loc) ?? (loc === 'unknown' ? x.v.iat : undefined);
+    if (ca != null) maxCat = Math.max(maxCat ?? -99, ca);
+    if (it != null) maxIntake = Math.max(maxIntake ?? -99, it);
     maxRpm = Math.max(maxRpm, x.rpm);
     maxG = Math.max(maxG, x.gTot);
     if (x.speed > best.speed) { best.speed = x.speed; at.speed = i; }
@@ -703,10 +712,10 @@ export function summarize(id: number, s: Sample[], mode = 'daily'): TripSummary 
     id, startedAt: start, endedAt: end, mode, distanceKm: dist, maxSpeed: Math.max(0, best.speed), avgSpeed: dist / hours, maxRpm,
     maxBoost: Math.max(0, best.boost), maxG, maxLatG: Math.max(0, best.lat), maxBrakeG: Math.max(0, best.brake), maxAccelG: Math.max(0, best.pull),
     elevGainM: gain, elevLossM: loss, pctBoost: totalT ? (boostT / totalT) * 100 : 0, pctWot: totalT ? (wotT / totalT) * 100 : 0,
-    maxOil, maxCoolant: maxCool, maxCat,
+    maxOil, maxCoolant: maxCool, maxCat, maxIntake, sensors: { iatLocation: loc },
     hardScore: pushScore(s),
     shape: routeShape(s),
-    shifts: shiftLog(s, mode), corners: findCorners(s), health: health(s),
+    shifts: shiftLog(s, mode), corners: findCorners(s), health: health(s, loc),
     pulls: findPulls(s, settings(), baro, ambientC), boostRetention: boostRetention(s), spool: spoolRamp(s), crankMinV, ambientC,
     densityAltFt: baro != null && ambientC != null ? Math.round(densityAltitudeFt(baro, ambientC)) : null,
     grip: gripContext(null, ambientC),
@@ -745,8 +754,9 @@ export function buildMoments(s: Sample[], t: TripSummary): Moment[] {
     else if (k0 >= 0) { m.push(mk(`knock-${kn++}`, 'knock', `Timing pulled ${kmax.toFixed(1)}° at ${Math.round(s[k0].rpm)} rpm, ${Math.round(s[k0].boost)} kPa boost`, byTime(k0, -2000), byTime(i - 1, 1500), ['rpm', 'boost', 'cat'], kmax)); k0 = -1; }
   }
   // longest heat-soak excursion
-  const ex = longestRun(s, (x) => (x.v.cact ?? x.v.iat ?? -99) > settings().catHotC);
-  if (ex && ex.ms > 5000) m.push(mk('soak-1', 'thermal', `Charge air above ${settings().catHotC}°C for ${Math.round(ex.ms / 1000)} s (peak ${Math.round(Math.max(...s.slice(ex.a, ex.b + 1).map((x) => x.v.cact ?? x.v.iat ?? 0)))}°C)`, ex.a, ex.b, ['cat', 'boost', 'throttle'], ex.ms));
+  const loc = recordedIatLocation(t);
+  const ex = longestRun(s, (x) => (chargeAirTemp(x.v, loc) ?? -99) > settings().catHotC);
+  if (ex && ex.ms > 5000) m.push(mk('soak-1', 'thermal', `Charge air above ${settings().catHotC}°C for ${Math.round(ex.ms / 1000)} s (peak ${Math.round(Math.max(...s.slice(ex.a, ex.b + 1).map((x) => chargeAirTemp(x.v, loc) ?? 0)))}°C)`, ex.a, ex.b, ['cat', 'boost', 'throttle'], ex.ms));
   (t.pulls ?? []).forEach((p, k) => m.push(mk(`pull-${k}`, 'boost', `${p.gear === 3 ? '3rd' : '4th'}-gear pull ${p.rpmFrom}–${p.rpmTo} rpm: ~${p.peakWhp} whp`, p.startIdx, p.endIdx, ['rpm', 'boost', 'throttle'], p.peakWhp)));
   t.events.filter((e) => e.kind === 'hardBrake' || e.kind === 'peakLateral').forEach((e) => m.push(mk(`ev-${e.kind}`, 'corner', `${e.label}: ${e.value.toFixed(2)} g`, byTime(e.idx, -2000), byTime(e.idx, 1500), e.kind === 'hardBrake' ? ['speed', 'throttle', 'rpm'] : ['gLat', 'speed', 'throttle'], e.value)));
   return m.slice(0, 60);
@@ -784,7 +794,7 @@ function shiftLog(s: Sample[], mode: string): ShiftLog[] {
   return out;
 }
 
-function health(s: Sample[]): Health {
+function health(s: Sample[], loc: IatLocation): Health {
   let knockEvents = 0, maxKnock = 0, minIc: number | null = null, soak = 0, maxW: number | null = null, maxSlip: number | null = null, inKnock = false;
   const hot = settings().catHotC;
   for (let i = 0; i < s.length; i++) {
@@ -794,7 +804,7 @@ function health(s: Sample[]): Health {
     inKnock = k >= 2;
     maxKnock = Math.max(maxKnock, k);
     if (v.icEff != null && s[i].boost > 40) minIc = Math.min(minIc ?? 100, v.icEff);
-    const cat = v.cact ?? v.iat;
+    const cat = chargeAirTemp(v, loc);
     if (cat != null && cat > hot && dt < 5) soak += dt;
     if (v.wgdc != null) maxW = Math.max(maxW ?? 0, v.wgdc);
     if (v.slip != null && s[i].speed < 60) maxSlip = Math.max(maxSlip ?? 0, v.slip);

@@ -25,6 +25,7 @@ const REQUIRED_JEST = [
   'test/studio-playback.test.ts', // Studio replay clock: pause/seek/rate/end/loop, no interpolation through gaps
   'test/recording.test.ts', // durable phone recording: failed start/middle/final batch, ambiguous retry, duplicate stops, restart recovery
   'test/soloimport.test.ts', // watch-only import: atomic, idempotent by session id, ack/Drive retries leave one copy
+  'test/telemetry-truth.test.ts', // charge-air rule (pre-turbo PID 0F), recorded sensor location, phone/watch thresholds + freshness, chart gaps
   'test/replay.test.ts', // Trip Replay Play regression (real 5.2 Hz timing), shared cursor, route checks
   'test/coach.test.ts', // Coach view, stale rpm, one cue per transition, CueGate TS == Kotlin, wrist gear cross-check
   'test/cockpit.test.ts', // landscape cockpit/replay: one gear answer per timestamp, linear RPM strip, honest shift analysis

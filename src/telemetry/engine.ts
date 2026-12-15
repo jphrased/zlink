@@ -22,6 +22,7 @@ import { addReadiness, discardRun, listReadiness, saveLabeledPull } from '../db/
 import { setTripReason, TripEndReason, TripStartReason } from '../db/trips';
 import { listDynoRuns, listTrips, loadHabits, recoverOpenTrips, saveHabits, setTripWeather, Weather } from '../db/trips';
 import { REC_IDLE, RecStatus, TripRecorder } from './tripRecorder';
+import { chargeAirTemp } from '../../packages/telemetry-core/src/chargeAir';
 import { CoachOut, curveFromDyno, ShiftCoach } from './shiftCoach';
 import { fetchWeather } from './weather';
 import { filterDtcs, OpcEvent, OpcWatchdog } from './virtualDyno';
@@ -695,7 +696,8 @@ class TelemetryEngine {
   private feedWatch(s: Sample, v: Record<string, number>, coachTarget: number | null, knock: number, slip: number | null, set: ReturnType<typeof settings>) {
     const mode = getWatchShiftMode();
     this.peakBoost = Math.max(this.peakBoost, s.boost);
-    const f = toCoachFrame(s, knock, slip);
+    // charge air by the shared rule (Garage sensor location); stale temperatures don't drive wrist heat cues
+    const f = toCoachFrame(s, knock, slip, set.iatLocation, { oil: this.ageOf('oil', s.t), coolant: this.ageOf('coolant', s.t), cat: this.ageOf(s.v.cact != null ? 'cact' : 'iat', s.t) });
     this.wShift.dashRpm = set.shiftTarget === 'limiter' ? null : (g) => raceShiftTarget(g ?? 3, set);
     const sh = this.wShift.feed(f, mode); // resolves the shift rpm (mode, Match my dash, Custom by gear); its own buzzes are replaced by the shift light's
     const lim = watchTempLimits(set); // Garage limits: same numbers for the phone banner, watch buzz and watch face
@@ -736,12 +738,12 @@ class TelemetryEngine {
     else if (cue && set.shiftHaptics !== 'phone') shiftLightCue(cue.stage, sh.eff, cue.next, sl.quality, cue);
     if (al.cooldownSec) cooldownPrompt(al.cooldownSec);
     sendFrame({
-      rpm: v.rpm ?? null, gear: s.gear, kph: v.speed ?? null, oilC: v.oil ?? null, coolC: v.coolant ?? null, iatC: v.iat ?? null,
+      rpm: v.rpm ?? null, gear: s.gear, kph: v.speed ?? null, oilC: v.oil ?? null, coolC: v.coolant ?? null, iatC: chargeAirTemp(v, set.iatLocation) ?? null,
       boostKpa: v.map != null ? s.boost : null, peakBoostKpa: v.map != null ? this.peakBoost : null,
       target, pre: target != null ? target - SHIFT_LIGHT.readyRpm : null, eff: sh.eff, mode, drive: set.driveMode, push: Math.round(s.intensity * 100), imp: set.units === 'imperial', topo: this.topology(s.t), sim: this.sim != null,
       // Watch 1.1: RPM STALE vs LINK LOST, and the age of the verified temperature channels (critical face needs a fresh reading)
       rpmStale: stale, coolAge: this.ageOf('coolant', s.t), oilAge: this.ageOf('oil', s.t),
-      coolLimC: lim.coolC, oilLimC: lim.oilC,
+      coolLimC: lim.coolC, oilLimC: lim.oilC, catLimC: lim.catC,
       sl: sl.stage, slFill: Math.round(sl.fill * 100) / 100, slNext: sl.nextGear, slQ: sl.quality,
     }, s.t, sl.stage !== 'off');
   }

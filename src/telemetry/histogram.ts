@@ -6,12 +6,13 @@
  * the start of the interval, and intervals longer than 500 ms are excluded entirely.
  */
 import { Sample } from './types';
+import { chargeAirTemp, type IatLocation } from '../../packages/telemetry-core/src/chargeAir';
 
 export const MAX_GAP_MS = 500;
 
 export type MetricKey = 'oil' | 'cat' | 'coolant' | 'boost' | 'rpm' | 'throttle';
 export type Bucket = { label: string; min: number; max: number; color: 'cold' | 'ok' | 'warm' | 'hot' | 'crit' | 'dim'; upper?: boolean };
-export type MetricDef = { key: MetricKey; name: string; unitKind: 'temp' | 'boost' | 'rpm' | 'pct'; get: (s: Sample) => number | null | undefined; buckets: Bucket[] };
+export type MetricDef = { key: MetricKey; name: string; unitKind: 'temp' | 'boost' | 'rpm' | 'pct'; get: (s: Sample, loc?: IatLocation) => number | null | undefined; buckets: Bucket[] };
 
 const INF = Number.POSITIVE_INFINITY;
 /** Buckets in stored (metric) units. °F equivalents in comments. */
@@ -22,7 +23,7 @@ export const METRICS: Record<MetricKey, MetricDef> = {
     { label: 'Hot', min: 104, max: 118, color: 'hot', upper: true }, // 220–245 °F
     { label: 'Critical', min: 118, max: INF, color: 'crit', upper: true }, // > 245 °F
   ] },
-  cat: { key: 'cat', name: 'Charge air', unitKind: 'temp', get: (s) => s.v.cact ?? s.v.iat, buckets: [
+  cat: { key: 'cat', name: 'Charge air', unitKind: 'temp', get: (s, loc = 'postIc') => chargeAirTemp(s.v, loc), buckets: [
     { label: 'Cool', min: -INF, max: 40, color: 'ok' }, // < 104 °F
     { label: 'Warm', min: 40, max: 57, color: 'warm' }, // 104–135 °F
     { label: 'Heat soak', min: 57, max: 70, color: 'hot', upper: true }, // 135–158 °F
@@ -61,8 +62,10 @@ export type Histogram = { metric: MetricKey; totalMs: number; totalSamples: numb
 
 const bucketOf = (b: Bucket[], v: number) => b.findIndex((x) => v >= x.min && v < x.max);
 
-export function timeInRange(s: Sample[], metric: MetricKey): Histogram {
-  const def = METRICS[metric];
+/** `loc` = where this recording's PID 0F sat (charge air only counts a post-intercooler sensor or the CAT slot). */
+export function timeInRange(s: Sample[], metric: MetricKey, loc: IatLocation = 'postIc'): Histogram {
+  const d0 = METRICS[metric];
+  const def: MetricDef = { ...d0, get: (x) => d0.get(x, loc) };
   const ms = def.buckets.map(() => 0), n = def.buckets.map(() => 0);
   let total = 0, excluded = 0, count = 0;
   for (let i = 0; i < s.length; i++) {

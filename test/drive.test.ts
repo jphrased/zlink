@@ -128,7 +128,7 @@ describe('alerts and cues', () => {
     const wa = new WatchAlerts();
     const heat = S.map((x) => wa.feed(toCoachFrame(x, null, null))).filter((o) => o.cues.includes('heat'));
     expect(heat).toHaveLength(1);
-    expect(heat[0].heatReason).toBe('intake air');
+    expect(heat[0].heatReason).toBe('charge air') // shared rule: PID 0F after the intercooler (Garage default) is charge air;
     // boundary
     const at = (iat: number) => liveAlerts({ ...alertInput(0), v: { iat } }, set, 'imperial').some((a) => a.id === 'heatSoak');
     expect(at(F_TO_C(134.5))).toBe(false);

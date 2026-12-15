@@ -18,7 +18,8 @@ const L = {
   throttle: { id: 'throttle', label: 'Throttle', unit: '%', keys: [{ col: 'throttle', label: 'Throttle', color: COLORS.throttle }], fixed: [0, 100] as [number, number], digits: 0 },
   boost: { id: 'boost', label: 'Boost', unit: 'kPa', keys: [{ col: 'boost', label: 'Boost', color: COLORS.boost }], digits: 0 },
   gear: { id: 'gear', label: 'Gear', unit: '', keys: [{ col: 'gear', label: 'Gear', color: COLORS.gear }], fixed: [0, 6.5] as [number, number], integer: true, digits: 0 },
-  iat: { id: 'iat', label: 'Charge air (IAT)', unit: '°C', keys: [{ col: 'v.iat', label: 'IAT', color: COLORS.iat }], digits: 1 },
+  // PID 0F: intake air. It is charge air only when the trip recorded a post-intercooler sensor (summary.sensors, telemetry-core chargeAir.ts)
+  iat: { id: 'iat', label: 'Intake air (PID 0F)', unit: '°C', keys: [{ col: 'v.iat', label: 'IAT', color: COLORS.iat }], digits: 1 },
   temps: { id: 'temps', label: 'Coolant / Oil', unit: '°C', keys: [{ col: 'v.coolant', label: 'Coolant', color: COLORS.coolant }, { col: 'v.oil', label: 'Oil', color: COLORS.oil }], digits: 0 },
   gLon: { id: 'gLon', label: 'Longitudinal G', unit: 'g', keys: [{ col: 'gLon', label: 'Long G', color: COLORS.gLon }], digits: 2 },
   gLat: { id: 'gLat', label: 'Lateral G', unit: 'g', keys: [{ col: 'gLat', label: 'Lat G', color: COLORS.gLat }], digits: 2 },
@@ -28,7 +29,7 @@ const L = {
 export type Preset = 'driving' | 'engine' | 'compare';
 export const PRESETS: Record<Preset, { label: string; lanes: Lane[]; hint: string }> = {
   driving: { label: 'Driving', lanes: [L.speed, L.rpm, L.throttle, L.gear, L.gLon, L.gLat], hint: 'Speed, inputs and G: where time was won or lost.' },
-  engine: { label: 'Engine', lanes: [L.rpm, L.throttle, L.boost, L.gear, L.iat, L.temps, L.gLon], hint: 'Boost, charge air and temps against rpm and throttle.' },
+  engine: { label: 'Engine', lanes: [L.rpm, L.throttle, L.boost, L.gear, L.iat, L.temps, L.gLon], hint: 'Boost, intake air and temps against rpm and throttle.' },
   compare: { label: 'Compare', lanes: [L.rpm, L.throttle, L.boost, L.gear, L.iat, L.gLon], hint: 'Two trips overlaid. Trip A solid, trip B dashed. X = RPM lines up pulls.' },
 };
 

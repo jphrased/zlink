@@ -3,8 +3,11 @@ import { PanResponder, Text, View } from 'react-native';
 import Svg, { Defs, Line, LinearGradient, Path, Polyline, Rect, Stop } from 'react-native-svg';
 import { Sample } from '../telemetry/types';
 import { C, F, heat, RADIUS } from './theme';
+import { laneSegments } from './laneSegments';
 
-export type Channel = { key: string; label: string; color: string; get: (s: Sample) => number; fmt: (v: number) => string; min?: number; max?: number };
+/** `get` returns null for a missing reading: the lane shows a gap there (never a drop to zero). A measured 0 is drawn. */
+export type Channel = { key: string; label: string; color: string; get: (s: Sample) => number | null; fmt: (v: number) => string; min?: number; max?: number };
+
 
 /**
  * Stacked multi-channel graph with a shared time cursor (RaceChrono style).
@@ -22,12 +25,10 @@ export function MultiChart({ samples, channels, from, to, idx, width, laneH = 54
   const lanes = useMemo(() => {
     const n = Math.min(span, Math.floor(width));
     return channels.map((ch) => {
-      const vals: number[] = [];
+      const vals: (number | null)[] = [];
       for (let i = 0; i < n; i++) vals.push(ch.get(samples[from + Math.floor((i / (n - 1)) * (span - 1))]));
-      const lo = ch.min ?? Math.min(...vals), hi = ch.max ?? Math.max(...vals);
-      const r = hi - lo || 1;
-      const pts = vals.map((v, i) => `${((i / (n - 1)) * width).toFixed(1)},${(laneH - 4 - ((Math.max(lo, Math.min(hi, v)) - lo) / r) * (laneH - 14)).toFixed(1)}`);
-      return { line: pts.join(' '), area: `M0,${laneH} L${pts.join(' L')} L${width},${laneH} Z` };
+      const segs = laneSegments(vals, width, laneH, ch.min, ch.max);
+      return { segs, areas: segs.map((sg) => { const p = sg.split(' '); return `M${p[0].split(',')[0]},${laneH} L${p.join(' L')} L${p[p.length - 1].split(',')[0]},${laneH} Z`; }) };
     });
   }, [samples, channels, from, to, width, laneH]);
   const heatBar = useMemo(() => {
@@ -70,8 +71,8 @@ export function MultiChart({ samples, channels, from, to, idx, width, laneH = 54
         {channels.map((ch, k) => (
           <React.Fragment key={ch.key}>
             {k > 0 && <Line x1={0} x2={width} y1={6 + k * laneH} y2={6 + k * laneH} stroke={C.line} />}
-            <Path d={lanes[k].area} fill={`url(#f_${ch.key})`} opacity={dim(ch.key)} transform={`translate(0 ${6 + k * laneH})`} />
-            <Polyline points={lanes[k].line} stroke={ch.color} strokeWidth={highlight?.includes(ch.key) ? 2.4 : 1.6} opacity={dim(ch.key)} fill="none" transform={`translate(0 ${6 + k * laneH})`} />
+            {lanes[k].areas.map((a, j) => <Path key={`a${j}`} d={a} fill={`url(#f_${ch.key})`} opacity={dim(ch.key)} transform={`translate(0 ${6 + k * laneH})`} />)}
+            {lanes[k].segs.map((sg, j) => <Polyline key={`l${j}`} points={sg} stroke={ch.color} strokeWidth={highlight?.includes(ch.key) ? 2.4 : 1.6} opacity={dim(ch.key)} fill="none" transform={`translate(0 ${6 + k * laneH})`} />)}
           </React.Fragment>
         ))}
         {events?.filter((e) => (e.toIdx ?? e.idx) >= from && e.idx < to).map((e, i) => {
@@ -90,7 +91,7 @@ export function MultiChart({ samples, channels, from, to, idx, width, laneH = 54
       <View style={{ position: 'absolute', left: 6, top: 8, gap: laneH - 14 }} pointerEvents="none">
         {channels.map((ch) => (
           <Text key={ch.key} style={{ color: ch.color, fontSize: 10, fontFamily: F.mono, height: 14 }}>
-            {ch.label} {cur ? ch.fmt(ch.get(cur)) : ''}
+            {ch.label} {cur ? (() => { const v = ch.get(cur); return v == null ? '—' : ch.fmt(v); })() : ''}
           </Text>
         ))}
       </View>

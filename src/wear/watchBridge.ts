@@ -246,6 +246,8 @@ export type WatchFrame = {
   coolAge?: number | null; oilAge?: number | null;
   /** Garage critical limits (°C, watchTempLimits): the watch face turns red at the same reading as the phone */
   coolLimC?: number; oilLimC?: number;
+  /** charge-air warning limit (Garage catHotC); iatC is charge air only (null when PID 0F is pre-turbo) */
+  catLimC?: number;
   /** v0.9 shift light: stage, approach fill 0..1, gear to shift into, post-shift quality */
   sl?: string; slFill?: number; slNext?: number | null; slQ?: string | null;
 };

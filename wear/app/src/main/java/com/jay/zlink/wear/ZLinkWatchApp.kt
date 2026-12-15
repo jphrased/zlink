@@ -474,7 +474,7 @@ private fun ThermalScreen(s: WatchUi) {
                 Metric("COOLANT", temp(f.coolC, imp), null, tempColor(f.coolC, CriticalWatch.coolLimit(f)))
             }
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Metric("IAT", temp(f.iatC, imp), null, tempColor(f.iatC, 57.2))
+                Metric("CHG AIR", temp(f.iatC, imp), null, tempColor(f.iatC, f.catLimC ?: 57.2))
                 Metric("BOOST", boost(f.boostKpa, imp), "pk ${boost(f.peakBoostKpa, imp)}", Amber)
             }
         }

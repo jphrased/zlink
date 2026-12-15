@@ -24,3 +24,4 @@ export * from './coach';
 export * from './wristGear';
 export * from './wristAgreement';
 export * from './shifterProfile';
+export * from './chargeAir';
