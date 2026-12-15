@@ -83,7 +83,30 @@ const now = (p) => p.locator('.playbar [role=slider]').getAttribute('aria-valuen
     await p.mouse.up();
     await p.close();
 
-    // 5. Layouts: no horizontal overflow and all playback controls on screen
+    // 5. Offline map: every tile/style host blocked. The route and car stay drawn and the map says so, with Retry.
+    {
+      const ctx = await b.newContext({ viewport: { width: 1440, height: 900 } });
+      await ctx.route((url) => !/^https?:\/\/127\.0\.0\.1/.test(url.href), (r) => r.abort('internetdisconnected'));
+      const q = await ctx.newPage();
+      const errs = [];
+      q.on('pageerror', (e) => errs.push(String(e)));
+      await q.goto(`http://127.0.0.1:${server.address().port}/`);
+      await q.waitForTimeout(600);
+      await q.getByRole('button', { name: /Try Demo/i }).first().click();
+      await q.getByRole('button', { name: 'Route Map' }).click();
+      const note = q.locator('.rmap .mapnote');
+      await note.filter({ hasText: /Basemap unavailable/ }).waitFor({ timeout: 25000 }).catch(() => {});
+      check('Offline map explains the basemap failure', /Basemap unavailable/.test(await note.innerText().catch(() => '')), await note.innerText().catch(() => 'no note'));
+      check('Offline map still draws the route', (await q.locator('.rmap .leaflet-overlay-pane canvas, .rmap .leaflet-overlay-pane path').count()) > 0);
+      check('Offline map keeps its controls', await q.getByRole('button', { name: 'Satellite' }).isVisible());
+      await q.getByRole('button', { name: /Retry/ }).click();
+      await q.waitForTimeout(300);
+      check('Offline map Retry does not crash Replay', errs.length === 0 && (await q.locator('.playbar .play').count()) === 1, errs.join(' | '));
+      await q.screenshot({ path: path.join(out, 'studio-offline-map.png') });
+      await ctx.close();
+    }
+
+    // 6. Layouts: no horizontal overflow and all playback controls on screen
     for (const [w, h] of [[1440, 900], [1024, 768], [800, 600]]) {
       const q = await openDemo(b, w, h);
       const r = await q.evaluate(() => {

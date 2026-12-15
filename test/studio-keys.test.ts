@@ -1,3 +1,4 @@
+import { describe, expect, it } from '@jest/globals';
 /** Studio keyboard ownership: focused controls keep their own keys; the scrubber follows the ARIA slider pattern. */
 import { globalKeyAllowed, sliderKey } from '../desktop/src/keys';
 

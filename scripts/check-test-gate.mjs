@@ -26,6 +26,7 @@ const REQUIRED_JEST = [
   'test/recording.test.ts', // durable phone recording: failed start/middle/final batch, ambiguous retry, duplicate stops, restart recovery
   'test/soloimport.test.ts', // watch-only import: atomic, idempotent by session id, ack/Drive retries leave one copy
   'test/telemetry-truth.test.ts', // charge-air rule (pre-turbo PID 0F), recorded sensor location, phone/watch thresholds + freshness, chart gaps
+  'test/map-states.test.ts', // phone map: start timeout, WebGL fatal -> route sketch + Try again, basemap retry
   'test/studio-keys.test.ts', // Studio: focused buttons keep Space/Enter, scrubber slider keys
   'test/replay-handoff.test.ts', // portrait/landscape keeps time, rate, loop, selected event; failed/stale sample loads
   'test/replay.test.ts', // Trip Replay Play regression (real 5.2 Hz timing), shared cursor, route checks

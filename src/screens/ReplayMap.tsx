@@ -3,13 +3,14 @@
  * States the driver can tell apart: no GPS recorded, GPS unusable, map loading, basemap failed (route still
  * drawn on a plain background), and the WebGL map unable to start (falls back to the SVG RouteSketch).
  */
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, View, ViewStyle } from 'react-native';
 import { WebView } from 'react-native-webview';
 import Svg, { Circle, G, Path, Polyline } from 'react-native-svg';
 import { mapHtml } from '../map/mapHtml';
 import { checkRoute, markerAt, routeSegments, MODES } from '../map/route';
 import { getMapToken, onMapToken } from '../map/mapToken';
+import { mapReducer, MAP_START, START_TIMEOUT_MS } from '../map/mapState';
 import { ReplayCursor } from '../replay/playback';
 import { HeatMode, heatValue, Sample } from '../telemetry/types';
 import { setSettings, useSettings } from '../telemetry/settings';
@@ -30,9 +31,14 @@ export function ReplayMap({ samples, cursor, heatMode, pins, corners, onPin, bar
   const x = useS();
   const set = useSettings();
   const web = useRef<any>(null);
-  const [status, setStatus] = useState<'loading' | 'ready' | 'fatal'>('loading');
-  const [fatal, setFatal] = useState<string | null>(null);
-  const [basemap, setBasemap] = useState<string | null>(null); // basemap failure message
+  const [ms, dispatch] = useReducer(mapReducer, MAP_START);
+  const { status, fatal, basemap, gen } = ms;
+  // a WebView that never reports `ready` (script blocked, renderer stuck) falls back to the route sketch
+  useEffect(() => {
+    if (status !== 'loading') return;
+    const t = setTimeout(() => dispatch({ type: 'timeout', gen }), START_TIMEOUT_MS);
+    return () => clearTimeout(t);
+  }, [status, gen]);
   const [moved, setMoved] = useState(false);
   const [token, setToken] = useState<string | null>(null);
   useEffect(() => { const f = () => getMapToken().then(setToken); f(); return onMapToken(f); }, []);
@@ -72,14 +78,14 @@ export function ReplayMap({ samples, cursor, heatMode, pins, corners, onPin, bar
   }, [cursor, status, points]);
   useEffect(() => { if (status === 'ready') post({ type: 'mode', i: MODES.indexOf(heatMode) }); }, [heatMode, status]);
   useEffect(() => { if (status === 'ready') { setMoved(false); post({ type: 'view', follow: view === 'follow', chase: view === 'chase' }); } }, [view, status]);
-  useEffect(() => { if (status === 'ready') { setBasemap(null); sendAll(); } }, [satellite, token, set.theme, samples, pins.length, corners.length]);
+  useEffect(() => { if (status === 'ready') { dispatch({ type: 'retryBasemap' }); sendAll(); } }, [satellite, token, set.theme, samples, pins.length, corners.length]);
 
   const onMessage = (e: any) => {
     let m: any; try { m = JSON.parse(e.nativeEvent.data); } catch { return; }
     if (m.type === 'boot') sendAll(); // page script running: send the setup (init creates the map)
-    else if (m.type === 'ready') { setStatus('ready'); sendAll(); }
-    else if (m.type === 'basemap') setBasemap(m.ok ? null : m.msg);
-    else if (m.type === 'fatal') { setFatal(m.msg); setStatus('fatal'); }
+    else if (m.type === 'ready') { dispatch({ type: 'ready', gen }); sendAll(); }
+    else if (m.type === 'basemap') dispatch({ type: 'basemap', gen, ok: !!m.ok, msg: m.msg });
+    else if (m.type === 'fatal') dispatch({ type: 'fatal', gen, msg: String(m.msg ?? '') });
     else if (m.type === 'pin') onPin(m.idx);
     else if (m.type === 'userMoved') setMoved(true);
   };
@@ -101,11 +107,11 @@ export function ReplayMap({ samples, cursor, heatMode, pins, corners, onPin, bar
   return (
     <View style={[x.box, boxStyle]}>
       {status === 'fatal' ? (
-        <RouteSketch samples={samples} cursor={cursor} heatMode={heatMode} note={fatal} />
+        <RouteSketch samples={samples} cursor={cursor} heatMode={heatMode} note={fatal} onRetry={() => dispatch({ type: 'retryMap' })} />
       ) : (
-        <Web ref={web} source={{ html: mapHtml() }} originWhitelist={['*']} style={{ backgroundColor: C.bg }} javaScriptEnabled domStorageEnabled
-          onMessage={onMessage} onError={(e: any) => { setFatal(e?.nativeEvent?.description ?? 'WebView error'); setStatus('fatal'); }}
-          onRenderProcessGone={() => { setFatal('Map view crashed'); setStatus('fatal'); }} />
+        <Web key={gen} ref={web} source={{ html: mapHtml() }} originWhitelist={['*']} style={{ backgroundColor: C.bg }} javaScriptEnabled domStorageEnabled
+          onMessage={onMessage} onError={(e: any) => dispatch({ type: 'fatal', gen, msg: e?.nativeEvent?.description ?? 'WebView error' })}
+          onRenderProcessGone={() => dispatch({ type: 'fatal', gen, msg: 'Map view crashed' })} />
       )}
       {status === 'loading' && <View style={[x.center, StyleSheet.absoluteFill, { backgroundColor: 'rgba(7,9,12,0.6)' }]} pointerEvents="none"><Text style={x.dim}>Loading map…</Text></View>}
       {status !== 'fatal' && !bare && (
@@ -121,7 +127,11 @@ export function ReplayMap({ samples, cursor, heatMode, pins, corners, onPin, bar
       {moved && view !== 'overview' && status === 'ready' && (
         <Pressable style={x.recenter} onPress={() => { setMoved(false); post({ type: 'recenter' }); }}><Text style={x.recenterT}>◎ RECENTER</Text></Pressable>
       )}
-      {basemap && <View style={x.warn} pointerEvents="none"><Text style={x.warnT}>{`${basemap}. Route still shown.`}</Text></View>}
+      {basemap && status === 'ready' && (
+        <Pressable style={x.warn} onPress={() => { dispatch({ type: 'retryBasemap' }); post({ type: 'retryBasemap' }); }} accessibilityRole="button" accessibilityLabel="Retry the basemap">
+          <Text style={x.warnT}>{`${basemap}. Route still shown.  ↻ RETRY`}</Text>
+        </Pressable>
+      )}
       {!bare && <Legend mode={heatMode} />}
     </View>
   );
@@ -144,7 +154,7 @@ function Legend({ mode }: { mode: HeatMode }) {
 }
 
 /** No-WebGL fallback: the route as an SVG polyline (equirectangular fit) with the playback marker. */
-export function RouteSketch({ samples, cursor, heatMode, note }: { samples: Sample[]; cursor: ReplayCursor | null; heatMode: HeatMode; note?: string | null }) {
+export function RouteSketch({ samples, cursor, heatMode, note, onRetry }: { samples: Sample[]; cursor: ReplayCursor | null; heatMode: HeatMode; note?: string | null; onRetry?: () => void }) {
   const x = useS();
   const [size, setSize] = useState({ w: 0, h: 0 });
   const route = useMemo(() => checkRoute(samples), [samples]);
@@ -163,6 +173,8 @@ export function RouteSketch({ samples, cursor, heatMode, note }: { samples: Samp
     const step = Math.max(1, Math.ceil(pts.length / 600));
     const out: { d: string; c: string }[] = [];
     for (let k = step; k < pts.length; k += step) {
+      // never bridge a recording gap or a run of missing fixes
+      if (samples[pts[k].i].t - samples[pts[k - step].i].t > 2000 * step) continue;
       const a = proj(pts[k - step].lon, pts[k - step].lat), b = proj(pts[k].lon, pts[k].lat);
       out.push({ d: `M${a[0].toFixed(1)} ${a[1].toFixed(1)}L${b[0].toFixed(1)} ${b[1].toFixed(1)}`, c: heat(heatValue(samples[pts[k].i], heatMode)) });
     }
@@ -185,6 +197,7 @@ export function RouteSketch({ samples, cursor, heatMode, note }: { samples: Samp
         </Svg>
       )}
       <Text style={[x.dim, { position: 'absolute', top: 8, left: 10, right: 10 }]}>Route sketch (no map background): {note ?? 'map unavailable'}</Text>
+      {onRetry && <Pressable style={x.recenter} onPress={onRetry} accessibilityRole="button"><Text style={x.recenterT}>↻ TRY MAP AGAIN</Text></Pressable>}
     </View>
   );
 }

@@ -188,11 +188,13 @@ button.primary { background: rgba(245,184,0,0.16); border-color: var(--z); color
 .rmap .leaflet-host { position: absolute; inset: 0; background: #0b0f14; }
 .rmap.nogps { display: flex; flex-direction: column; justify-content: center; align-items: center; text-align: center; padding: 24px; }
 .rmap.nogps b { font-size: 16px; color: var(--z); }
-.rmap .mapctl { position: absolute; top: 8px; right: 8px; z-index: 500; display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
+.rmap .mapctl { position: absolute; top: 8px; right: 8px; left: 52px; z-index: 500; display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
 .rmap .mapctl button { background: rgba(7,9,12,0.85); }
 .rmap .mapctl button.on { background: rgba(245,184,0,0.2); }
 .rmap .mapkey { z-index: 500; background: rgba(7,9,12,0.8); padding: 3px 8px; border-radius: 8px; bottom: 22px; }
 .rmap .mapnote { position: absolute; left: 10px; top: 8px; z-index: 500; background: rgba(7,9,12,0.85); color: var(--ink2); font-size: 11px; padding: 3px 8px; border-radius: 8px; pointer-events: none; }
+.rmap .mapnote button { pointer-events: auto; margin-left: 6px; padding: 1px 8px; }
+.rmap .mapnote { top: auto; bottom: 52px; left: 10px; right: auto; max-width: calc(100% - 20px); transform: none; border: 1px solid rgba(245,184,0,0.45); color: var(--ink2); }
 .ramp2 { display: inline-block; width: 90px; height: 6px; border-radius: 3px; }
 .mapnote { position: absolute; left: 50%; bottom: 52px; transform: translateX(-50%); z-index: 500; background: rgba(7,9,12,0.9); border: 1px solid var(--z); color: var(--z); border-radius: 8px; padding: 4px 10px; font-size: 11px; }
 .leaflet-container { background: #0b0f14; font: inherit; }
@@ -439,3 +441,4 @@ header .tabs button { white-space: nowrap; }
   .playbar .seg.rates button { padding: 4px 6px; }
   .moretabs { max-width: 76px; }
 }
+.rmap .mapctl .gpill { max-width: 100%; flex-wrap: wrap; justify-content: flex-end; }
