@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useNarrow } from './useNarrow';
+import { globalKeyAllowed } from './keys';
 import { analyze, idxAt, type Trip } from './analysis';
 import { PRESETS, type Preset, type XMode } from './channels';
 import { importFiles, isDemo, startLibrary, syncNow, useLibrary } from './library';
@@ -64,6 +66,13 @@ export function App() {
   const [pinnedK, setPinnedK] = useState<number | null>(null);
   const [sideOpen, setSideOpen] = useState<boolean>(prefs.get('sidebar', true));
   useEffect(() => prefs.set('sidebar', sideOpen), [sideOpen]);
+  // Narrow windows: the sidebar is an overlay drawer that starts closed, so it never covers the stage by surprise.
+  // Its state is separate from the wide-window preference so resizing back restores the user's layout.
+  const narrow = useNarrow();
+  const [drawer, setDrawer] = useState(false);
+  useEffect(() => setDrawer(false), [narrow]);
+  const sideShown = narrow ? drawer : sideOpen;
+  const toggleSide = () => (narrow ? setDrawer(!drawer) : setSideOpen(!sideOpen));
 
   const say = useCallback((m: string) => { setToast(m); setTimeout(() => setToast((t) => (t === m ? null : t)), 6000); }, []);
   useEffect(() => { startLibrary(); }, []);
@@ -123,11 +132,12 @@ export function App() {
   /** report stamps are mm:ss from trip.startedAt */
   const seekReport = useCallback((s: number) => { if (!eA || !A) return; act((c) => c.seek(eA.bundle.trip.startedAt + s * 1000 - A.t0)); setTab('replay'); }, [eA, A, act]);
 
-  // keyboard: Space = play/pause, ←/→ = 5 s (Shift = 30 s)
+  // keyboard: Space = play/pause, ←/→ = 5 s (Shift = 30 s), on the workspace. A focused control keeps its own keys
+  // (Space on the Engineer Report button presses that button only; arrows on the scrubber move the scrubber).
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      const el = e.target as HTMLElement | null;
-      if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || el.isContentEditable)) return;
+      if (e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey) return;
+      if (!globalKeyAllowed(e.target as HTMLElement | null, e.key)) return;
       if (!A || !PLAYBACK_TABS.includes(tab)) return;
       if (e.code === 'Space') { e.preventDefault(); act((c) => (c.ended && !c.loop ? (c.seek(0), c.play()) : c.toggle())); }
       else if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
@@ -179,7 +189,7 @@ export function App() {
     <div className="app">
       <header>
         <div className="brand"><span className="z">Z</span>LINK <b>STUDIO</b></div>
-        <button className="mini ghost sbtoggle" onClick={() => setSideOpen(!sideOpen)} title={sideOpen ? 'Hide Trips & Sync' : 'Show Trips & Sync'}>{sideOpen ? '⟨' : '☰'}</button>
+        <button className="mini ghost sbtoggle" onClick={toggleSide} aria-expanded={sideShown} aria-controls="trips-drawer" title={sideShown ? 'Hide Trips & Sync' : 'Show Trips & Sync'}>{sideShown ? '⟨' : '☰'}{narrow && <span className="sblbl"> Trips</span>}</button>
         <nav className="tabs">
           {([['replay', 'Replay'], ['report', 'Engineer Report'], ['workbench', 'Workbench']] as [Tab, string][]).map(([k, l]) => <button key={k} className={tab === k ? 'on' : ''} onClick={() => setTab(k)}>{l}{k === 'report' && eA && lib.companions[eA.id]?.reportText ? ' •' : ''}</button>)}
           <select className={`moretabs ${tab === 'ab' || tab === 'lab' ? 'on' : ''}`} value={tab === 'ab' || tab === 'lab' ? tab : ''} onChange={(e) => e.target.value && setTab(e.target.value as Tab)} title="More tools">
@@ -205,9 +215,14 @@ export function App() {
         </div>
       </header>
       <main>
-        {sideOpen && <Sidebar a={aId} b={bId} pickA={(id) => { setA(id); if (id === bId) setB(null); }} pickB={setB} onImported={(id) => { if (id) { setA(id); setTab('replay'); } }} />}
+        {sideShown && narrow && <div className="scrim" onClick={() => setDrawer(false)} aria-hidden="true" />}
+        {sideShown && <div id="trips-drawer" className={narrow ? 'drawer left' : 'sidewrap'} role={narrow ? 'dialog' : undefined} aria-label={narrow ? 'Trips and sync' : undefined}
+          onKeyDown={narrow ? (e) => { if (e.key === 'Escape') { e.stopPropagation(); setDrawer(false); } } : undefined}>
+          {narrow && <div className="drawerhead"><b>Trips &amp; Sync</b><button className="mini ghost" onClick={() => setDrawer(false)} aria-label="Close Trips and Sync">✕ Close</button></div>}
+          <Sidebar a={aId} b={bId} pickA={(id) => { setA(id); if (id === bId) setB(null); if (narrow) setDrawer(false); }} pickB={setB} onImported={(id) => { if (id) { setA(id); setTab('replay'); if (narrow) setDrawer(false); } }} />
+        </div>}
         <section className="center">
-          {!A ? <NoTrip /> : tab === 'replay' ? (
+          {!A ? <NoTrip sideShown={sideShown} openSide={() => (narrow ? setDrawer(true) : setSideOpen(true))} /> : tab === 'replay' ? (
             <Replay tr={A} idx={cursor ?? 0} elapsedMs={cs.elapsed} playing={cs.playing} seekIdx={seekIdx} pinnedK={pinnedK} setPinnedK={setPinnedK} />
           ) : tab === 'report' ? (
             <ReportView b={A.b} comp={eA ? lib.companions[eA.id] : undefined} durationS={(durMs + (A.t0 - A.b.trip.startedAt)) / 1000} onSeek={seekReport} />
@@ -253,13 +268,14 @@ export function App() {
   );
 }
 
-function NoTrip() {
+function NoTrip({ sideShown, openSide }: { sideShown: boolean; openSide: () => void }) {
   const lib = useLibrary();
   return (
     <div className="empty notrip">
       <div className="brand big"><span className="z">Z</span>LINK <b>STUDIO</b></div>
       <p>{lib.syncing ? 'Looking for your trips…' : 'No trip open yet.'}</p>
-      <p className="muted small">Your trips arrive from the phone through Google Drive. Use <b>Sync Now</b>, pick your Drive folder or connect Google Drive on the left, or <b>Import Trip File</b>. <b>Try Demo</b> opens simulated sample trips.</p>
+      <p className="muted small">Your trips arrive from the phone through Google Drive. Use <b>Sync Now</b>, pick your Drive folder or connect Google Drive in Trips &amp; Sync, or <b>Import Trip File</b>. <b>Try Demo</b> opens simulated sample trips.</p>
+      {!sideShown && <button className="primary" onClick={openSide}>☰ Open Trips &amp; Sync</button>}
     </div>
   );
 }

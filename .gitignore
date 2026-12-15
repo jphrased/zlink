@@ -30,3 +30,4 @@ __pycache__/
 *.pyc
 src/map/vendor/*.generated.ts
 map-probe/
+studio-ui-probe/
