@@ -27,6 +27,7 @@ getrandom = "0.2"
 
 # the GitHub update token lives in Windows Credential Manager
 [target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61.2", features = ["Win32_Devices_Communication", "Win32_Foundation"] }
 keyring = { version = "3", features = ["windows-native"] }
 
 [profile.release]

@@ -1,3 +1,4 @@
+import { cpSync } from 'node:fs';
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import { fileURLToPath } from 'node:url';
@@ -6,7 +7,12 @@ import { fileURLToPath } from 'node:url';
 const core = fileURLToPath(new URL('../packages/telemetry-core/src', import.meta.url));
 
 export default defineConfig({
-  plugins: [react()],
+  plugins: [react(), {
+    name: 'offline-viewer',
+    configResolved(config) {
+      cpSync(fileURLToPath(new URL('../shared/viewer', import.meta.url)), config.publicDir + '/viewer', { recursive: true });
+    },
+  }],
   resolve: { alias: { '@core': core } },
   clearScreen: false,
   server: { port: 1420, strictPort: true, fs: { allow: ['..'] } },

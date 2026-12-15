@@ -48,6 +48,7 @@
       ],
       "expo-sqlite",
       "./plugins/withLibraryBuildConfig",
+      "./plugins/withViewer",
       "expo-secure-store",
       [
         "expo-build-properties",

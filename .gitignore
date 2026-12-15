@@ -30,3 +30,7 @@ __pycache__/
 *.pyc
 src/map/vendor/*.generated.ts
 map-probe/
+
+# Generated outputs from local Expo modules
+/modules/*/android/build/
+/modules/*/android/.cxx/

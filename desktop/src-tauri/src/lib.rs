@@ -10,6 +10,7 @@
 //! - Reads are limited to `.zlink-trip` files (plus the cache); writes only go to the cache and to the
 //!   user's Downloads folder (exports).
 
+mod live;
 mod gdrive;
 mod updater;
 
@@ -571,6 +572,7 @@ pub fn run() {
     tauri::Builder::default()
         .manage(DriveState::default())
         .invoke_handler(tauri::generate_handler![
+            live::obd_frame,
             inbox_probe,
             inbox_candidates,
             scan_folder,

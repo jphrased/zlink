@@ -1,3 +1,5 @@
+import { DigitalTwin } from './DigitalTwin';
+import { viewerPacket } from '@core/viewer';
 /**
  * Replay workspace (v0.12 instrument panel). One cursor drives everything: the playback clock's sample
  * index feeds the instruments, the RZ34 stage, the route map, the shift lane, the charts and the context
@@ -182,7 +184,7 @@ export function Replay({ tr: raw, idx, elapsedMs, playing, seekIdx, pinnedK, set
         <div className="cstage" ref={stageRef}>
           <div className="stagebar">
             <div className="seg glass">
-              <button className={shown === 'wireframe' ? 'on' : ''} onClick={() => setStage('wireframe')}>Wireframe</button>
+              <button className={shown === 'wireframe' ? 'on' : ''} onClick={() => setStage('wireframe')}>3D Digital Twin</button>
               <button className={shown === 'map' ? 'on' : ''} disabled={!gps} title={gps ? '' : 'No GPS recorded on this trip'} onClick={() => setStage('map')}>Route Map</button>
               {bothOk && <button className={shown === 'both' ? 'on' : ''} onClick={() => setStage('both')}>Both</button>}
             </div>
@@ -205,13 +207,13 @@ export function Replay({ tr: raw, idx, elapsedMs, playing, seekIdx, pinnedK, set
             <button className="mini ghost" onClick={() => setExpand(expand === 'stage' ? 'none' : 'stage')} title={expand === 'stage' ? 'Restore' : 'Expand the stage'}>{expand === 'stage' ? '⤡' : '⤢'}</button>
           </div>
           <div className={`stagebody ${shown}`}>
-            {shown !== 'map' && <RZ34Stage fx={fx} accent={accent} dim={gap} staticOnly={staticStage}>
+            {shown !== 'map' && (!staticStage ? <DigitalTwin packet={viewerPacket(gap ? null : raw.s[idx])} /> : <RZ34Stage fx={fx} accent={accent} dim={gap} staticOnly={staticStage}>
               <div className="fxchips">
                 <span className={fx.drive ? 'on' : ''} title="Lights on a detected shift">DRIVETRAIN</span>
                 <span className={fx.intake > 0.15 ? 'on' : ''} title="Visualises measured boost">BOOST {boostR.v == null ? '—' : fmtU(units, 'boost', boostR.v)}</span>
                 <span className={fx.wheels ? 'on' : ''} title="Illustrates vehicle speed, not individual wheel speeds">WHEELS</span>
               </div>
-            </RZ34Stage>}
+            </RZ34Stage>)}
             {shown !== 'wireframe' && <ReplayMap tr={raw} idx={idx} onSeek={seekIdx} units={units} onTiles={setTileFail} />}
           </div>
         </div>

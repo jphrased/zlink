@@ -15,7 +15,8 @@
  * don't re-render with every sample; shift cue state is read at full rate.
  */
 import React, { useEffect, useState } from 'react';
-import { Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import { DigitalTwin } from './DigitalTwin';
+import { Platform, Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import * as ScreenOrientation from 'expo-screen-orientation';
 import { StatusBar } from 'expo-status-bar';
 import { F } from '../ui/theme';
@@ -180,11 +181,13 @@ function Stage({ accent, tab, w, h }: { accent: string; tab: Tab; w: number; h: 
     };
   }, 120);
   const fx = { drive: f.shift, intake: f.boost != null && f.boost > 5 ? f.boost / 110 : 0, wheels: tab === 'drive' && f.speed > 3, engine: tab === 'thermals' };
+  const twin = Platform.OS === 'android' && set.cockpitStage !== 'static';
   const stageH = h - 8;
   return (
     <View style={{ flex: 1 }}>
+      {twin ? <DigitalTwin /> : <>
       <RZ34Stage width={w} height={stageH} accent={accent} fx={fx} dim={!f.live} staticOnly={set.cockpitStage === 'static'} />
-      <Text style={[P.lab, { position: 'absolute', left: 10, top: 8 }]}>STABLE CAMERA · REAR ¾</Text>
+      <Text style={[P.lab, { position: 'absolute', left: 10, top: 8 }]}>STABLE CAMERA · REAR ¾</Text></>}
       {isSim() && <View style={{ position: 'absolute', right: 10, top: 6 }}><Chip text="SIMULATED INPUTS" accent={accent} color={SEM.warn} /></View>}
       {!f.live && <Text style={[P.lab, { position: 'absolute', alignSelf: 'center', top: stageH / 2 + 50, color: SEM.warn }]}>NO FRESH DATA · STAGE HELD</Text>}
       {f.cue && (

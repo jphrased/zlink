@@ -1,3 +1,4 @@
+import { LiveTwin } from './components/DigitalTwin';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { analyze, idxAt, type Trip } from './analysis';
 import { PRESETS, type Preset, type XMode } from './channels';
@@ -18,7 +19,7 @@ import { RouteMap } from './components/RouteMap';
 import { Workbench, type RpmRange, type View } from './components/Workbench';
 import { Updates } from './components/Updates';
 
-type Tab = 'replay' | 'report' | 'workbench' | 'ab' | 'lab';
+type Tab = 'live' | 'replay' | 'report' | 'workbench' | 'ab' | 'lab';
 const PLAYBACK_TABS: Tab[] = ['replay', 'report', 'workbench'];
 
 /** The one replay clock, re-rendering ~30×/s only while playing. */
@@ -182,8 +183,8 @@ export function App() {
         <button className="mini ghost sbtoggle" onClick={() => setSideOpen(!sideOpen)} title={sideOpen ? 'Hide Trips & Sync' : 'Show Trips & Sync'}>{sideOpen ? '⟨' : '☰'}</button>
         <nav className="tabs">
           {([['replay', 'Replay'], ['report', 'Engineer Report'], ['workbench', 'Workbench']] as [Tab, string][]).map(([k, l]) => <button key={k} className={tab === k ? 'on' : ''} onClick={() => setTab(k)}>{l}{k === 'report' && eA && lib.companions[eA.id]?.reportText ? ' •' : ''}</button>)}
-          <select className={`moretabs ${tab === 'ab' || tab === 'lab' ? 'on' : ''}`} value={tab === 'ab' || tab === 'lab' ? tab : ''} onChange={(e) => e.target.value && setTab(e.target.value as Tab)} title="More tools">
-            <option value="">More ▾</option><option value="ab">Setup A/B · Dyno</option><option value="lab">Mode 22 Lab</option>
+          <select className={`moretabs ${tab === 'live' || tab === 'ab' || tab === 'lab' ? 'on' : ''}`} value={tab === 'live' || tab === 'ab' || tab === 'lab' ? tab : ''} onChange={(e) => e.target.value && setTab(e.target.value as Tab)} title="More tools">
+            <option value="">More ▾</option><option value="live">Live 3D Digital Twin</option><option value="ab">Setup A/B · Dyno</option><option value="lab">Mode 22 Lab</option>
           </select>
         </nav>
         {lib.entries.length > 0 && (
@@ -207,7 +208,7 @@ export function App() {
       <main>
         {sideOpen && <Sidebar a={aId} b={bId} pickA={(id) => { setA(id); if (id === bId) setB(null); }} pickB={setB} onImported={(id) => { if (id) { setA(id); setTab('replay'); } }} />}
         <section className="center">
-          {!A ? <NoTrip /> : tab === 'replay' ? (
+          {tab === 'live' ? <LiveTwin /> : !A ? <NoTrip /> : tab === 'replay' ? (
             <Replay tr={A} idx={cursor ?? 0} elapsedMs={cs.elapsed} playing={cs.playing} seekIdx={seekIdx} pinnedK={pinnedK} setPinnedK={setPinnedK} />
           ) : tab === 'report' ? (
             <ReportView b={A.b} comp={eA ? lib.companions[eA.id] : undefined} durationS={(durMs + (A.t0 - A.b.trip.startedAt)) / 1000} onSeek={seekReport} />
