@@ -101,7 +101,7 @@ export function ReplayControls({ cursor, onJump, loop, setLoop }: { cursor: Repl
     <View style={x.controls}>
       <Pressable onPress={() => onJump(-1)} style={x.ctl} accessibilityLabel="Previous peak"><Icon name="back" size={16} color={C.text} /></Pressable>
       <Pressable onPress={() => cursor.toggle()} style={[x.ctl, x.play]} accessibilityLabel={s.playing ? 'Pause' : s.ended ? 'Replay' : 'Play'}>
-        {s.ended && !s.playing ? <Text style={x.replayT}>↺</Text> : <Icon name={s.playing ? 'pause' : 'play'} size={20} color="#000" />}
+        {s.ended && !s.playing ? <Text style={x.replayT}>↺</Text> : <Icon name={s.playing ? 'pause' : 'play'} size={20} color={C.bg} />}
       </Pressable>
       <Pressable onPress={() => onJump(1)} style={x.ctl} accessibilityLabel="Next peak"><Icon name="fwd" size={16} color={C.text} /></Pressable>
       <View style={{ flex: 1 }} />
@@ -126,7 +126,7 @@ export function ReplayEndNote({ cursor }: { cursor: ReplayCursor }) {
 
 
 const useS = themed(() => {
-  const glass = { backgroundColor: C.panel, borderRadius: RADIUS, borderWidth: 1, borderColor: C.line, borderTopColor: 'rgba(255,255,255,0.14)' } as const;
+  const glass = { backgroundColor: C.panel, borderRadius: RADIUS, borderWidth: 1, borderColor: C.line, borderTopColor: C.highlight } as const;
   return StyleSheet.create({
     clock: { color: C.dim, fontFamily: F.mono, fontSize: 11, marginTop: 2, fontVariant: ['tabular-nums'] },
     gcard: { ...glass, alignItems: 'center', justifyContent: 'center', padding: 10 },
@@ -138,7 +138,7 @@ const useS = themed(() => {
     controls: { flexDirection: 'row', gap: 6, marginTop: 10, alignItems: 'center' },
     ctl: { ...glass, width: 44, height: 44, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
     play: { backgroundColor: C.accent, borderColor: C.accent, width: 54, shadowColor: C.accent, shadowOpacity: 0.8, shadowRadius: 12, elevation: 8 },
-    replayT: { color: '#000', fontSize: 24, fontFamily: F.head, marginTop: -2 },
+    replayT: { color: C.bg, fontSize: 24, fontFamily: F.head, marginTop: -2 },
     rate: { paddingHorizontal: 9, height: 34, borderRadius: 10, borderWidth: 1, borderColor: C.line, justifyContent: 'center' },
     rateT: { color: C.dim, fontFamily: F.mono, fontSize: 11 },
     endNote: { color: C.accent, fontFamily: F.label, fontSize: 11, marginTop: 6, letterSpacing: 0.5 },

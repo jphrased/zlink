@@ -149,7 +149,7 @@ export function Stealth({ alerts }: { alerts: { text: string; color: string }[] 
   );
 }
 
-const glass = { backgroundColor: C.panel, borderRadius: RADIUS, borderWidth: 1, borderColor: C.line, borderTopColor: 'rgba(255,255,255,0.14)' } as const;
+const glass = { backgroundColor: C.panel, borderRadius: RADIUS, borderWidth: 1, borderColor: C.line, borderTopColor: C.highlight } as const;
 const useS = themed(() => StyleSheet.create({
   hud: { ...glass, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 12, paddingVertical: 9, marginTop: 4 },
   hudMain: { fontFamily: F.head, fontSize: 15, letterSpacing: 1.2, textShadowRadius: 10 },

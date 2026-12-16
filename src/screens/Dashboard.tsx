@@ -1,20 +1,19 @@
 import React, { useEffect, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View } from 'react-native';
 import Svg, { Path } from 'react-native-svg';
-import { BarMeter, Button, Chips, GCircle, GearBadge, Icon, SectionTitle, ShiftLights, Tile } from '../ui/components';
-import { BoostGauge, Tach } from '../ui/gauges';
-import { cycleSmodeOverride, ShiftHud, Stealth } from './LiveWidgets';
+import { Button, Chips, SectionTitle, Tile } from '../ui/components';
+import { ShiftHud, Stealth } from './LiveWidgets';
+import { Showroom, stageModeFor } from '../ui/Showroom';
+import { CoachCard, PerfCard, RouteCard, SpeedDial, StatusBadge, TraceCard, ViewKey, ViewPill } from './LiveBento';
 import { C, F, RADIUS, themed } from '../ui/theme';
 import { fmt, useUnits } from '../ui/units';
 import { engine } from '../telemetry/engine';
 import { customChannels } from '../telemetry/custom';
 import { fmtAge } from '../telemetry/tripFilter';
 import { DriveMode, setSettings, useSettings } from '../telemetry/settings';
-import { REDLINE } from '../telemetry/simModel';
 import { useEngineSel } from './useEngine';
-import { DigitalTwin, twinAvailable } from './DigitalTwin';
+import { DigitalTwin, twinAvailable, useViewerControl } from './DigitalTwin';
 import { isHeatSoak, KIND_LABEL, liveAlerts } from '../telemetry/alerts';
-import { raceShiftTarget } from '../telemetry/shiftCoach';
 import { ChannelSheet, confColor, SourceBadge } from './ChannelSheet';
 import { dragPreflight, factoryLaunchControl } from '../telemetry/dragPreflight';
 import type { RunResult } from '../telemetry/runs';
@@ -53,19 +52,7 @@ function RecButton() {
   );
 }
 
-/** Live tach: the only part of Live that redraws at the full engine rate (~30 fps). Everything else
- *  on the screen (labels, tiles, alerts) is throttled to 5 Hz in Dashboard. */
-function LiveTach({ size, children }: { size: number; children: React.ReactNode }) {
-  const t = useEngineSel((e) => ({ rpm: e.sample?.rpm ?? 0, peak: e.peaks.rpm, rm: e.shiftHud.revMatch }));
-  return <Tach size={size} rpm={t.rpm} peak={t.peak} redline={REDLINE} band={t.rm ? { lo: t.rm.lo, hi: t.rm.hi, ok: t.rm.inWindow } : null}>{children}</Tach>;
-}
-function LiveShiftLights() {
-  const set = useSettings();
-  const t = useEngineSel((e) => ({ rpm: e.sample?.rpm ?? 0, gear: e.sample?.gear ?? 3 }));
-  return <ShiftLights rpm={t.rpm} shift={set.shiftTarget === 'limiter' ? REDLINE - 300 : raceShiftTarget(t.gear ?? 3, set)} />;
-}
-
-export function Dashboard({ goGarage, openCockpit }: { goGarage: () => void; openCockpit?: () => void }) {
+export function Dashboard({ goGarage, openCockpit, askCoach }: { goGarage: () => void; openCockpit?: () => void; askCoach?: (q?: string) => void }) {
   const st = useEngineSel((e) => e, 200); // numbers and tiles at ~5 Hz; tach + shift lights subscribe on their own
   const u = useUnits();
   const set = useSettings();
@@ -78,10 +65,9 @@ export function Dashboard({ goGarage, openCockpit }: { goGarage: () => void; ope
   const [sheet, setSheet] = useState<string | null>(null);
   const [alertIdx, setAlertIdx] = useState(0);
   const [peek, setPeek] = useState(false);
+  const [badges, setBadges] = useState(true);
+  const { control, state: vs, send } = useViewerControl('bare');
   const noRpm = engine.connectKind === 'phone';
-  const speed = s ? fmt.speed(s.speed, u) : 0;
-  const boost = s ? fmt.boost(s.boost, u) : 0;
-  const trail = st.history.slice(-30).map((h) => ({ gLat: h.gLat, gLon: h.gLon }));
   const t = (key: string, conv: (x: number) => number, dp = 0) => (v[key] != null ? conv(v[key]).toFixed(dp) : '--');
   const pkT = (key: string, conv: (x: number) => number) => (pk[key] != null ? `PEAK ${conv(pk[key]).toFixed(0)}` : undefined);
 
@@ -98,52 +84,71 @@ export function Dashboard({ goGarage, openCockpit }: { goGarage: () => void; ope
   const top = ranked.length ? ranked[alertIdx % ranked.length] : null;
   const mode = (m: DriveMode) => { setSettings({ driveMode: m }); engine.setSimDrag(m === 'drag'); };
 
+  const twinH = Math.round(Math.min(W - 28, 430) * 0.96);
+  const live = st.status === 'live' && !st.reconnecting;
+  const view = (k: ViewKey) => {
+    if (k === 'demo') { if (!live) send('demo', vs.demo ? 'off' : 'on'); return; }
+    setBadges(k === 'live');
+    if (k === 'cockpit') send('camera', 'cockpit');
+    else { send('camera', 'exterior'); if (k === 'live' && vs.demo) send('demo', 'off'); }
+  };
+  const xray = vs.xray || vs.cam === 'drivetrain';
+  const badgesOn = badges && vs.cam === 'exterior' && !vs.xray;
+  const cw = (W - 28 - 10) / 2;
+
   return (
-    <ScrollView style={{ flex: 1, backgroundColor: C.bg }} contentContainerStyle={{ padding: 14, paddingBottom: 40, alignItems: 'center' }}>
+    <ScrollView style={{ flex: 1, backgroundColor: C.bg }} contentContainerStyle={{ padding: 14, paddingTop: 4, paddingBottom: 40, alignItems: 'center' }}>
       <View style={{ width: W - 28 }}>
-        <LiveShiftLights />
-        <View style={[d.header]}>
+        <View style={d.header}>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-            <Svg width={14} height={18} viewBox="0 0 16 20"><Path d="M10 1L2 11h5l-2 8 9-11H9z" fill={C.accent} /></Svg>
-            <Text style={d.brand}>ZLink</Text>
+            <Svg width={20} height={16} viewBox="0 0 26 20"><Path d="M2 2h20L6 16h18" stroke={C.text} strokeWidth={3.2} fill="none" strokeLinejoin="round" strokeLinecap="round" /><Path d="M5 9h14" stroke={C.accent} strokeWidth={2.4} strokeLinecap="round" /></Svg>
+            <Text style={d.brand}>Link</Text>
           </View>
           <View style={{ flexDirection: 'row', gap: 8, alignItems: 'center', flexShrink: 1 }}>
             <RecButton />
             {openCockpit && (
-              <Pressable onPress={openCockpit} hitSlop={8} style={d.stealthBtn} accessibilityLabel="Landscape cockpit">
-                <Svg width={16} height={14} viewBox="0 0 24 20"><Path d="M2 4h20v12H2zM6 8h4M14 8h4M6 12h12" stroke={C.accent} strokeWidth={2} fill="none" strokeLinejoin="round" /></Svg>
+              <Pressable onPress={openCockpit} hitSlop={8} style={d.iconBtn} accessibilityLabel="Landscape cockpit">
+                <Svg width={17} height={15} viewBox="0 0 24 20"><Path d="M2 4h20v12H2zM6 8h4M14 8h4M6 12h12" stroke={C.text} strokeWidth={1.8} fill="none" strokeLinejoin="round" /></Svg>
               </Pressable>
             )}
-            <Pressable onPress={() => setSettings({ stealth: true })} hitSlop={8} style={d.stealthBtn}>
-              <Svg width={14} height={14} viewBox="0 0 24 24"><Path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z" stroke={C.dim} strokeWidth={2} fill="none" strokeLinejoin="round" /></Svg>
+            <Pressable onPress={() => setSettings({ stealth: true })} hitSlop={8} style={d.iconBtn} accessibilityLabel="Stealth mode">
+              <Svg width={15} height={15} viewBox="0 0 24 24"><Path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z" stroke={C.text} strokeWidth={1.8} fill="none" strokeLinejoin="round" /></Svg>
             </Pressable>
-            <SourceBadge />
             <StatusPill />
           </View>
         </View>
-        <Chips value={set.driveMode} options={MODES} onChange={mode} />
-        {/* 3D digital twin, live at ~30 Hz. Drag to orbit; the viewer's own bar has cameras, X-Ray, Demo Pull and the cluster. */}
-        {twinAvailable && (
-          <View style={[d.twin, { height: Math.round((W - 28) * 0.62) }]}>
-            <DigitalTwin />
-          </View>
-        )}
+        <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+          <Chips value={set.driveMode} options={MODES} onChange={mode} compact />
+          <SourceBadge />
+        </View>
       </View>
 
       <ChannelSheet channel={sheet} onClose={() => setSheet(null)} />
-      <Pressable onPress={() => setSheet(noRpm ? 'speed' : 'rpm')} onLongPress={() => engine.resetPeaks()} style={{ marginTop: 6 }}>
-        <LiveTach size={W - 28}>
-          <Text style={d.speed}>{Math.round(speed)}</Text>
-          <Text style={d.speedUnit}>{fmt.speedUnit(u).toUpperCase()}</Text>
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, marginTop: 10 }}>
-            <Pressable onPress={() => setSheet('gear')} onLongPress={cycleSmodeOverride} delayLongPress={450}><GearBadge gear={s?.gear} size={50} unknown={noRpm} /></Pressable>
-            <View>
-              <Text style={[d.rpm, (s?.rpm ?? 0) > REDLINE - 300 && { color: C.hot }]}>{Math.round(s?.rpm ?? 0).toLocaleString()}</Text>
-              <Text style={d.rpmL}>RPM</Text>
+      {/* Showroom stage: the 3D twin (live at ~30 Hz, drag to orbit) with the host-drawn turntable lighting around it. */}
+      <Showroom width={W - 28} height={twinH} mode={stageModeFor(vs, twinAvailable)} style={{ marginTop: 10 }} viewer={twinAvailable ? <DigitalTwin control={control} /> : null}>
+                {badgesOn && (
+          <>
+            <View style={{ position: 'absolute', left: 4, top: 4 }}>
+              <SpeedDial size={Math.min(128, Math.round((W - 28) * 0.33))} onPress={() => setSheet(noRpm ? 'speed' : 'rpm')} />
             </View>
-          </View>
-        </LiveTach>
-      </Pressable>
+            <View style={{ position: 'absolute', right: 8, top: 10 }}>
+              <StatusBadge width={Math.min(160, Math.round((W - 28) * 0.4))} onPick={(k) => setSheet(k === 'load' ? 'load' : k)} />
+            </View>
+          </>
+        )}
+        {vs.demo && <View pointerEvents="none" style={[d.stageChip, { left: 10, bottom: 10, borderColor: C.warn }]}><Text style={[d.stageChipT, { color: C.warn }]}>DEMO PULL · SIMULATED</Text></View>}
+        {!vs.demo && !live && <View pointerEvents="none" style={[d.stageChip, { left: 10, bottom: 10 }]}><Text style={d.stageChipT}>OFFLINE · READINGS SHOW --</Text></View>}
+        {twinAvailable && (
+          <Pressable onPress={() => send('camera', xray ? 'exterior' : 'drivetrain')} style={[d.xray, xray && d.xrayOn]} hitSlop={6} accessibilityLabel={`Drivetrain X-Ray ${xray ? 'on' : 'off'}`}>
+            <Text style={[d.xrayT, xray && { color: C.text }]}>X-RAY</Text>
+          </Pressable>
+        )}
+      </Showroom>
+      {twinAvailable && (
+        <View style={{ marginTop: 8 }}>
+          <ViewPill width={Math.min(W - 60, 380)} onPick={view} active={{ live: badgesOn && !vs.demo, exterior: !badges && vs.cam === 'exterior' && !vs.xray, cockpit: vs.cam === 'cockpit', demo: vs.demo }} />
+        </View>
+      )}
       {st.status === 'live' && <ShiftHud width={W - 28} />}
       {top && (
         <Pressable onPress={() => setAlertIdx((i) => i + 1)} style={[d.alert, { width: W - 28, borderColor: top.color, backgroundColor: top.color + '1F', shadowColor: top.color }]}>
@@ -181,46 +186,42 @@ export function Dashboard({ goGarage, openCockpit }: { goGarage: () => void; ope
         </View>
       )}
 
-
       {st.phone && <PhonePanel width={W - 28} />}
-      {set.driveMode === 'drag' ? <DragPanel width={W - 28} /> : (
-        <>
-          <View style={[d.row, { width: W - 28 }]}>
-            <Pressable style={d.card} onPress={() => setSheet('boost')}>
-              <Text style={d.cardLabel}>TURBO BOOST</Text>
-              <BoostGauge size={(W - 28 - 12) / 2 - 24} value={boost} min={u === 'imperial' ? -15 : -1} max={u === 'imperial' ? 20 : 1.4} unit={fmt.boostUnit(u)} digits={u === 'imperial' ? 1 : 2} peak={pk.boost != null ? fmt.boost(pk.boost, u) : undefined} />
-            </Pressable>
-            <Pressable style={d.card} onPress={() => setSheet('gLat')}>
-              <Text style={d.cardLabel}>G-FORCE</Text>
-              <GCircle size={(W - 28 - 12) / 2 - 24} gLat={s?.gLat ?? 0} gLon={s?.gLon ?? 0} trail={trail} peak={pk.gTot} />
-              <Text style={d.gText}>{(s?.gTot ?? 0).toFixed(2)}<Text style={d.gUnit}> g</Text></Text>
-            </Pressable>
-          </View>
-
-          <View style={[d.grid, { width: W - 28 }]}>
-            {set.liveTiles.map((k) => {
-              switch (k) {
-                case 'oil': return <Tile key={k} style={d.cell} icon="temp" label="Oil temp" onPress={() => setSheet('oil')} confColor={st.status === 'live' ? confColor('oil') : undefined} value={t('oil', (x) => fmt.temp(x, u))} unit={fmt.tempUnit(u)} warn={oilState === 'hot'}
-                  color={oilState === 'cold' ? '#4FC3F7' : undefined} sub={oilState === 'cold' ? 'WARMING UP' : pkT('oil', (x) => fmt.temp(x, u))} subColor={oilState === 'cold' ? C.accent : undefined} />;
-                case 'coolant': return <Tile key={k} style={d.cell} icon="temp" label="Coolant" onPress={() => setSheet('coolant')} confColor={st.status === 'live' ? confColor('coolant') : undefined} value={t('coolant', (x) => fmt.temp(x, u))} unit={fmt.tempUnit(u)} warn={(cool ?? 0) > set.coolantHotC} sub={pkT('coolant', (x) => fmt.temp(x, u))} />;
-                case 'cat': return <Tile key={k} style={d.cell} icon="boost" label="Charge air" onPress={() => setSheet('iat')} confColor={st.status === 'live' ? confColor('iat') : undefined} value={t('iat', (x) => fmt.temp(x, u))} unit={fmt.tempUnit(u)} warn={catHot} sub={catHot ? 'HEAT SOAK' : pkT('iat', (x) => fmt.temp(x, u))} />;
-                case 'timing': return <Tile key={k} style={d.cell} icon="speed" label="Ign. timing" onPress={() => setSheet('timing')} confColor={st.status === 'live' ? confColor('timing') : undefined} value={t('timing', (x) => x, 1)} unit="°" />;
-                case 'battery': return <Tile key={k} style={d.cell} icon="rpm" label="Battery" onPress={() => setSheet('voltage')} confColor={st.status === 'live' ? confColor('voltage') : undefined} value={t('voltage', (x) => x, 1)} unit="V" warn={v.voltage != null && v.voltage < 12} />;
-                case 'push': return <Tile key={k} style={d.cell} icon="g" label="Push score" onPress={() => setSheet('intensity')} confColor={st.status === 'live' ? confColor('intensity') : undefined} value={s ? Math.round(s.intensity * 100).toString() : '--'} unit="%" color={C.accent} />;
-                default: {
-                  // a channel promoted from the Data tab: value, or the last good value and its age when it goes quiet
-                  const ch = customChannels().find((c) => c.key === k);
-                  const lg = engine.lastGood(k);
-                  const stale = lg != null && lg.ageMs > 3000;
-                  return <Tile key={k} style={d.cell} icon="boost" label={ch?.name ?? k} value={lg ? lg.v.toFixed(Math.abs(lg.v) < 100 ? 1 : 0) : '--'} unit={ch?.unit} color={stale ? C.dim : undefined}
-                    sub={!ch ? 'NO CODE YET' : stale ? `LAST GOOD ${fmtAge(lg!.ageMs).toUpperCase()}` : set.verifiedSensors.includes(k) ? 'VERIFIED' : 'UNVERIFIED'} />;
-                }
+      {/* bento: route + performance, then the rolling trace + AI Coach; cards span both columns when they need to */}
+      <View style={[d.row, { width: W - 28 }]}>
+        <RouteCard width={cw} height={208} />
+        <PerfCard width={cw} height={208} onPick={setSheet} />
+      </View>
+      {set.driveMode === 'drag' && <DragPanel width={W - 28} />}
+      <View style={[d.row, { width: W - 28 }]}>
+        <TraceCard width={cw} height={262} />
+        <CoachCard width={cw} height={262} ask={askCoach} />
+      </View>
+      {set.driveMode !== 'drag' && (
+        <View style={[d.grid, { width: W - 28 }]}>
+          {set.liveTiles.map((k) => {
+            switch (k) {
+              case 'oil': return <Tile key={k} style={d.cell} icon="temp" label="Oil temp" onPress={() => setSheet('oil')} confColor={st.status === 'live' ? confColor('oil') : undefined} value={t('oil', (x) => fmt.temp(x, u))} unit={fmt.tempUnit(u)} warn={oilState === 'hot'}
+                color={oilState === 'cold' ? C.cold : undefined} sub={oilState === 'cold' ? 'WARMING UP' : pkT('oil', (x) => fmt.temp(x, u))} subColor={oilState === 'cold' ? C.warn : undefined} />;
+              case 'coolant': return <Tile key={k} style={d.cell} icon="temp" label="Coolant" onPress={() => setSheet('coolant')} confColor={st.status === 'live' ? confColor('coolant') : undefined} value={t('coolant', (x) => fmt.temp(x, u))} unit={fmt.tempUnit(u)} warn={(cool ?? 0) > set.coolantHotC} sub={pkT('coolant', (x) => fmt.temp(x, u))} />;
+              case 'cat': { const cact = v.cact != null && set.verifiedSensors.includes('cact');
+                return <Tile key={k} style={d.cell} icon="boost" label={cact ? 'Charge air' : 'Intake air'} onPress={() => setSheet(cact ? 'cact' : 'iat')} confColor={st.status === 'live' ? confColor(cact ? 'cact' : 'iat') : undefined} value={t(cact ? 'cact' : 'iat', (x) => fmt.temp(x, u))} unit={fmt.tempUnit(u)} warn={catHot} sub={catHot ? 'HEAT SOAK' : pkT('iat', (x) => fmt.temp(x, u))} />; }
+              case 'timing': return <Tile key={k} style={d.cell} icon="speed" label="Ign. timing" onPress={() => setSheet('timing')} confColor={st.status === 'live' ? confColor('timing') : undefined} value={t('timing', (x) => x, 1)} unit="°" />;
+              case 'battery': return <Tile key={k} style={d.cell} icon="rpm" label="Battery" onPress={() => setSheet('voltage')} confColor={st.status === 'live' ? confColor('voltage') : undefined} value={t('voltage', (x) => x, 1)} unit="V" warn={v.voltage != null && v.voltage < 12} />;
+              case 'push': return <Tile key={k} style={d.cell} icon="g" label="Push score" onPress={() => setSheet('intensity')} confColor={st.status === 'live' ? confColor('intensity') : undefined} value={s && live ? Math.round(s.intensity * 100).toString() : '--'} unit="%" color={C.accent} />;
+              default: {
+                // a channel promoted from the Data tab: value, or the last good value and its age when it goes quiet
+                const ch = customChannels().find((c) => c.key === k);
+                const lg = engine.lastGood(k);
+                const stale = lg != null && lg.ageMs > 3000;
+                return <Tile key={k} style={d.cell} icon="boost" label={ch?.name ?? k} value={lg ? lg.v.toFixed(Math.abs(lg.v) < 100 ? 1 : 0) : '--'} unit={ch?.unit} color={stale ? C.dim : undefined}
+                  sub={!ch ? 'NO CODE YET' : stale ? `LAST GOOD ${fmtAge(lg!.ageMs).toUpperCase()}` : set.verifiedSensors.includes(k) ? 'VERIFIED' : 'UNVERIFIED'} />;
               }
-            })}
-          </View>
-        </>
+            }
+          })}
+        </View>
       )}
-      {set.driveMode !== 'drag' && <Text style={d.note}>Tap any gauge or tile to see where its number comes from. Long-press the tach to reset peaks. Engine health and tires are on the Data tab.</Text>}
+      {set.driveMode !== 'drag' && <Text style={d.note}>Tap any reading to see where its number comes from. Drag the car to orbit it. Engine health and tires are on the Data tab.</Text>}
       {st.status === 'live' && st.imuLearned < 0.5 && <Text style={d.note}>G-sensor is learning which way the phone faces. Drive normally for a minute.</Text>}
     </ScrollView>
   );
@@ -325,24 +326,29 @@ function DragPanel({ width }: { width: number }) {
 
 const useS = themed(() => StyleSheet.create({
   header: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginVertical: 10 },
-  brand: { color: C.accent, fontSize: 24, fontFamily: F.headItalic, letterSpacing: 0.5, textShadowColor: 'rgba(245,184,0,0.5)', textShadowRadius: 10 },
+  brand: { color: C.text, fontSize: 24, fontFamily: F.head, letterSpacing: 0.3, marginLeft: -3, textShadowColor: 'rgba(56,189,248,0.35)', textShadowRadius: 10 },
+  iconBtn: { width: 34, height: 34, borderRadius: 12, borderWidth: 1, borderColor: C.line, backgroundColor: C.panel, alignItems: 'center', justifyContent: 'center' },
+  stageChip: { position: 'absolute', borderWidth: 1, borderColor: C.line, borderRadius: 999, paddingHorizontal: 9, paddingVertical: 4, backgroundColor: 'rgba(11,17,30,0.8)' },
+  stageChipT: { color: C.dim, fontFamily: F.label, fontSize: 9.5, letterSpacing: 1.1 },
+  xray: { position: 'absolute', right: 10, bottom: 10, minWidth: 54, height: 30, borderRadius: 15, borderWidth: 1, borderColor: C.line, backgroundColor: 'rgba(11,17,30,0.8)', alignItems: 'center', justifyContent: 'center', paddingHorizontal: 10 },
+  xrayOn: { borderColor: C.accent, backgroundColor: 'rgba(56,189,248,0.22)' },
+  xrayT: { color: C.dim, fontFamily: F.label, fontSize: 10, letterSpacing: 1.2 },
   pill: { flexDirection: 'row', alignItems: 'center', borderWidth: 1, borderRadius: 999, paddingHorizontal: 10, paddingVertical: 5, gap: 6, flexShrink: 1, backgroundColor: C.panel },
   dot: { width: 7, height: 7, borderRadius: 4 },
   pillText: { fontSize: 10, fontFamily: F.label, letterSpacing: 1.2, flexShrink: 1 },
   rec: { flexDirection: 'row', alignItems: 'center', gap: 6, borderWidth: 1, borderColor: C.line, borderRadius: 999, paddingHorizontal: 10, paddingVertical: 5 },
   stealthBtn: { width: 28, height: 28, borderRadius: 14, borderWidth: 1, borderColor: C.line, alignItems: 'center', justifyContent: 'center' },
-  twin: { marginTop: 10, borderRadius: RADIUS, borderWidth: 1, borderColor: C.line, overflow: 'hidden', backgroundColor: '#0c0f14' },
   recDot: { width: 10, height: 10, borderRadius: 5 },
   recText: { color: C.dim, fontFamily: F.mono, fontSize: 11, letterSpacing: 1, fontVariant: ['tabular-nums'] },
   speed: { color: C.text, fontSize: 96, fontFamily: F.head, fontVariant: ['tabular-nums'], lineHeight: 104, letterSpacing: -2, textShadowColor: 'rgba(255,255,255,0.25)', textShadowRadius: 18 },
   speedUnit: { color: C.dim, fontSize: 11, fontFamily: F.head, letterSpacing: 4, marginTop: -6 },
-  rpm: { color: C.accent, fontSize: 24, fontFamily: F.mono, fontVariant: ['tabular-nums'], textShadowColor: 'rgba(245,184,0,0.5)', textShadowRadius: 8 },
+  rpm: { color: C.accent, fontSize: 24, fontFamily: F.mono, fontVariant: ['tabular-nums'] },
   rpmL: { color: C.dim, fontSize: 11, fontFamily: F.label, letterSpacing: 1.2 },
   gUnit: { color: C.dim, fontSize: 12, fontFamily: F.monoMed },
-  bars: { backgroundColor: C.panel, borderRadius: RADIUS, borderWidth: 1, borderColor: C.line, borderTopColor: 'rgba(255,255,255,0.14)', paddingHorizontal: 14, paddingVertical: 10, marginTop: 12 },
+  bars: { backgroundColor: C.panel, borderRadius: RADIUS, borderWidth: 1, borderColor: C.line, borderTopColor: C.highlight, paddingHorizontal: 14, paddingVertical: 10, marginTop: 12 },
   throttleBar: { width: 120, height: 4, backgroundColor: C.panel2, borderRadius: 2, marginTop: 8, overflow: 'hidden' },
   throttleFill: { height: 4, backgroundColor: C.good },
-  cta: { backgroundColor: C.panel, borderRadius: RADIUS, borderWidth: 1, borderColor: C.line, borderTopColor: 'rgba(255,255,255,0.14)', padding: 16, marginTop: -10, marginBottom: 6 },
+  cta: { backgroundColor: C.panel, borderRadius: RADIUS, borderWidth: 1, borderColor: C.line, borderTopColor: C.highlight, padding: 16, marginTop: 12 },
   ctaTitle: { color: C.text, fontSize: 14, fontFamily: F.label, textAlign: 'center' },
   alert: { flexDirection: 'row', alignItems: 'center', gap: 10, borderWidth: 1.5, borderRadius: 12, padding: 12, marginTop: 12, shadowOpacity: 0.5, shadowRadius: 12, elevation: 4 },
   kindTag: { fontFamily: F.label, fontSize: 9, letterSpacing: 1, opacity: 0.85, marginBottom: 1 },
@@ -353,8 +359,8 @@ const useS = themed(() => StyleSheet.create({
   drawer: { backgroundColor: C.panel, borderWidth: 1, borderColor: C.line, borderRadius: 12, padding: 10, marginTop: 6, gap: 8 },
   drawerRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 8 },
   drawerDot: { width: 8, height: 8, borderRadius: 4, marginTop: 4 },
-  row: { flexDirection: 'row', gap: 12, marginTop: 4 },
-  card: { flex: 1, backgroundColor: C.panel, borderRadius: RADIUS, borderWidth: 1, borderColor: C.line, borderTopColor: 'rgba(255,255,255,0.14)', padding: 12, alignItems: 'center' },
+  row: { flexDirection: 'row', gap: 10, marginTop: 10 },
+  card: { flex: 1, backgroundColor: C.panel, borderRadius: RADIUS, borderWidth: 1, borderColor: C.line, borderTopColor: C.highlight, padding: 12, alignItems: 'center' },
   cardLabel: { color: C.dim, fontSize: 9, fontFamily: F.head, letterSpacing: 2, alignSelf: 'flex-start', marginBottom: 4 },
   mid: { color: C.accent2, fontSize: 26, fontFamily: F.mono, fontVariant: ['tabular-nums'], textShadowColor: C.accent2, textShadowRadius: 10 },
   midUnit: { color: C.dim, fontSize: 10, fontFamily: F.label },

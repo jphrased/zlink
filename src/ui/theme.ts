@@ -2,27 +2,45 @@ import { useMemo } from 'react';
 import { StyleSheet } from 'react-native';
 import { useSettings } from '../telemetry/settings';
 
+/**
+ * Slate-glass cockpit design system (2026-12-16). Deep slate-navy canvas, translucent slate cards with a thin
+ * slate border, ice-cyan as the one interactive accent. Amber (warn) and crimson (hot) are reserved for shift
+ * thresholds, warnings and MARK ISSUE; they never follow the accent.
+ */
+export const SLATE = {
+  canvas: '#0B111E',
+  card: 'rgba(19,28,46,0.82)',
+  cardSolid: '#131C2E',
+  border: 'rgba(148,163,184,0.16)',
+  borderTop: 'rgba(186,230,253,0.14)', // lit top edge of glass cards
+  ice: '#38BDF8',
+  iceSoft: 'rgba(56,189,248,0.14)',
+  iceGlow: 'rgba(56,189,248,0.45)',
+  amber: '#F5A524',
+  crimson: '#F43F5E',
+};
+
 const NIGHT = {
-  bg: '#07090C', // deep obsidian
-  panel: 'rgba(17,22,30,0.85)', // glass slate
-  panel2: 'rgba(255,255,255,0.06)',
-  line: 'rgba(255,255,255,0.08)',
-  highlight: 'rgba(255,255,255,0.06)', // inner top edge on cards
-  text: '#EEF1F6',
-  dim: 'rgba(255,255,255,0.55)',
-  faint: 'rgba(255,255,255,0.32)',
-  accent: '#F5B800', // Ikazuchi yellow: active modes, RPM, primary controls
-  accent2: '#00E5FF', // turbo cyan: boost
-  good: '#00E676', // emerald: throttle, optimal grip
-  warn: '#F5B800',
-  hot: '#FF2A3C', // crimson: redline, braking, high push
-  cold: '#4D8DFF',
-  violet: '#B57BFF',
+  bg: SLATE.canvas,
+  panel: SLATE.card,
+  panel2: 'rgba(148,163,184,0.08)',
+  line: SLATE.border,
+  highlight: SLATE.borderTop, // inner top edge on cards
+  text: '#E8EEF7',
+  dim: 'rgba(203,213,225,0.66)',
+  faint: 'rgba(148,163,184,0.62)',
+  accent: SLATE.ice, // ice cyan: active tabs, gauges, bars, primary controls
+  accent2: '#7DD3FC', // lighter ice: boost traces and G trails, distinct from the accent fill
+  good: '#34D399', // emerald: in range, optimal grip
+  warn: SLATE.amber, // amber: shift thresholds and warnings only
+  hot: SLATE.crimson, // crimson: redline, braking, critical, MARK ISSUE
+  cold: '#60A5FA',
+  violet: '#A78BFA',
 };
 const DAY: typeof NIGHT = {
-  bg: '#F2F3F5', panel: 'rgba(255,255,255,0.92)', panel2: 'rgba(0,0,0,0.05)', line: 'rgba(0,0,0,0.09)', highlight: 'rgba(255,255,255,0.9)',
-  text: '#0B0D12', dim: 'rgba(0,0,0,0.58)', faint: 'rgba(0,0,0,0.36)',
-  accent: '#C99500', accent2: '#0094B8', good: '#0FA35A', warn: '#C99500', hot: '#E0172C', cold: '#2563EB', violet: '#7C4DDB',
+  bg: '#EEF2F7', panel: 'rgba(255,255,255,0.92)', panel2: 'rgba(15,23,42,0.05)', line: 'rgba(15,23,42,0.10)', highlight: 'rgba(255,255,255,0.9)',
+  text: '#0B111E', dim: 'rgba(15,23,42,0.60)', faint: 'rgba(15,23,42,0.40)',
+  accent: '#0284C7', accent2: '#0369A1', good: '#059669', warn: '#C27803', hot: '#E11D48', cold: '#2563EB', violet: '#7C3AED',
 };
 
 /** Fonts: Chakra Petch for headers and labels, JetBrains Mono for every live number. Loaded in App.tsx. */
@@ -33,7 +51,7 @@ export const F = {
   mono: 'JetBrainsMono_700Bold',
   monoMed: 'JetBrainsMono_500Medium',
 };
-export const RADIUS = 14;
+export const RADIUS = 16;
 
 /** Current palette. Mutated in place when the theme changes; the app remounts so everything re-reads it. */
 export const C = { ...NIGHT };
@@ -50,11 +68,11 @@ export function themed<T>(mk: () => T) {
 /** green -> amber -> red for 0..1 intensity */
 export function heat(x: number): string {
   x = Math.max(0, Math.min(1, x || 0));
-  const stops = [[0, 230, 118], [245, 184, 0], [255, 120, 30], [255, 42, 60]];
+  const stops = [[52, 211, 153], [245, 165, 36], [251, 113, 60], [244, 63, 94]];
   const p = x * (stops.length - 1), i = Math.min(stops.length - 2, Math.floor(p)), f = p - i;
   const c = stops[i].map((v, k) => Math.round(v + (stops[i + 1][k] - v) * f));
   return `rgb(${c[0]},${c[1]},${c[2]})`;
 }
 
 export const pushLabel = (score: number) => (score >= 60 ? 'ATTACK' : score >= 35 ? 'SPIRITED' : 'CRUISE');
-export const pushColor = (score: number) => (score >= 60 ? C.hot : score >= 35 ? C.accent : C.good);
+export const pushColor = (score: number) => (score >= 60 ? C.hot : score >= 35 ? C.warn : C.good);

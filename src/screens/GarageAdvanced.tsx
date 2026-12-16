@@ -306,7 +306,7 @@ function Row({ label, children }: { label: string; children: React.ReactNode }) 
 }
 
 const useS = themed(() => StyleSheet.create({
-  card: { backgroundColor: C.panel, borderRadius: 14, borderTopColor: 'rgba(255,255,255,0.14)', padding: 14, borderWidth: 1, borderColor: C.line, marginTop: 10 },
+  card: { backgroundColor: C.panel, borderRadius: 14, borderTopColor: C.highlight, padding: 14, borderWidth: 1, borderColor: C.line, marginTop: 10 },
   label: { color: C.text, fontFamily: F.label, fontSize: 13, letterSpacing: 0.5, marginBottom: 6 },
   hint: { color: C.faint, fontSize: 12, lineHeight: 17, marginTop: 6 },
   row: { color: C.text, fontSize: 14 },

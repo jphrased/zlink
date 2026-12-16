@@ -163,9 +163,9 @@ describe('RZ34 wireframe + accents', () => {
     expect(rest.rim!.stroke).not.toBe('#F5C400');
     expect(rest.lampfill!.fill).toBe(live.lampfill!.fill); // tail lamps are always the semantic red
   });
-  test('five accents, Z-Yellow default; semantic colours are not accents', () => {
-    expect(ACCENTS.map((a) => a.label)).toEqual(['Z-Yellow', 'NISMO Red', 'Electric Cyan', 'Amber', 'White']);
-    expect(accentColor(undefined)).toBe('#F5C400');
+  test('six accents, Ice Cyan default; semantic colours are not accents', () => {
+    expect(ACCENTS.map((a) => a.label)).toEqual(['Ice Cyan', 'Z-Yellow', 'NISMO Red', 'Electric Cyan', 'Amber', 'White']);
+    expect(accentColor(undefined)).toBe('#38BDF8');
     expect(ACCENTS.map((a) => a.color)).not.toContain(SEM.crit);
   });
 });

@@ -52,7 +52,7 @@ export function MultiChart({ samples, channels, from, to, idx, width, laneH = 54
   const cx = ((idx - from) / (span - 1)) * width;
   const cur = samples[idx];
   return (
-    <View {...pan.panHandlers} style={{ width, backgroundColor: C.panel, borderRadius: RADIUS, borderWidth: 1, borderColor: C.line, borderTopColor: 'rgba(255,255,255,0.14)', overflow: 'hidden' }}>
+    <View {...pan.panHandlers} style={{ width, backgroundColor: C.panel, borderRadius: RADIUS, borderWidth: 1, borderColor: C.line, borderTopColor: C.highlight, overflow: 'hidden' }}>
       <Svg width={width} height={H + 6}>
         <Defs>
           {channels.map((ch) => (
@@ -100,7 +100,7 @@ export function MultiChart({ samples, channels, from, to, idx, width, laneH = 54
         const left = Math.max(2, Math.min(width - 58, cx - 28));
         return (
           <View pointerEvents="none" style={{ position: 'absolute', bottom: 4, left, width: 56, paddingVertical: 2, borderRadius: 999, backgroundColor: C.accent, alignItems: 'center', shadowColor: C.accent, shadowOpacity: 0.8, shadowRadius: 8 }}>
-            <Text style={{ color: '#000', fontSize: 10, fontFamily: F.mono }}>{label}</Text>
+            <Text style={{ color: C.bg, fontSize: 10, fontFamily: F.mono }}>{label}</Text>
           </View>
         );
       })()}

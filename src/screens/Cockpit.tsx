@@ -15,7 +15,8 @@
  * don't re-render with every sample; shift cue state is read at full rate.
  */
 import React, { useEffect, useState } from 'react';
-import { DigitalTwin, twinAvailable } from './DigitalTwin';
+import { DigitalTwin, twinAvailable, useViewerControl } from './DigitalTwin';
+import { Showroom, stageModeFor } from '../ui/Showroom';
 import { Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import * as ScreenOrientation from 'expo-screen-orientation';
 import { StatusBar } from 'expo-status-bar';
@@ -65,17 +66,19 @@ export function Cockpit({ exit, openCoach }: { exit: () => void; openCoach?: () 
   const { width, height } = useWindowDimensions();
   const accent = useAccent();
   const [tab, setTab] = useState<Tab>('drive');
-  const leftW = Math.max(200, Math.round(width * 0.28));
+  // glass side panels with an 8 dp gutter; the outer sides keep 34 dp clear of the camera cut-out / rounded corners
+  const GAP = 8, SIDE = 34;
+  const leftW = Math.max(200, Math.round(width * 0.27));
   const rightW = Math.max(180, Math.round(width * 0.25));
-  const centerW = width - leftW - rightW;
-  const railH = 34;
+  const centerW = width - leftW - rightW - SIDE * 2 - GAP * 2;
+  const railH = 40;
   return (
     <View style={s.root}>
       <StatusBar hidden />
       <TopRail accent={accent} exit={exit} openCoach={openCoach} />
-      <View style={{ flex: 1, flexDirection: 'row' }}>
+      <View style={{ flex: 1, flexDirection: 'row', paddingHorizontal: SIDE, paddingVertical: GAP, gap: GAP }}>
         <View style={[s.left, { width: leftW }]}><Instruments accent={accent} /></View>
-        <View style={{ width: centerW }}><Stage accent={accent} tab={tab} w={centerW} h={height - railH} /></View>
+        <View style={{ width: centerW }}><Stage accent={accent} tab={tab} w={centerW} h={height - railH - GAP * 2} /></View>
         <View style={[s.right, { width: rightW }]}>
           <Context accent={accent} tab={tab} setTab={setTab} />
         </View>
@@ -92,7 +95,7 @@ function TopRail({ accent, exit, openCoach }: { accent: string; exit: () => void
   const nextMode = () => { const i = MODES.findIndex((m) => m.key === set.driveMode); const m = MODES[(i + 1) % MODES.length].key; setSettings({ driveMode: m }); engine.setSimDrag(m === 'drag'); };
   return (
     <View style={s.rail}>
-      <Text style={s.word}><Text style={{ color: accent }}>Z</Text>LINK</Text>
+      <Text style={s.word}><Text style={{ color: accent }}>Z</Text>Link</Text>
       <Text style={P.lab}>RZ34 · 2025 NISSAN Z</Text>
       <View style={{ flex: 1 }} />
       <View style={[s.railChip, { borderColor: K.line2 }]} accessibilityLabel={`Data source ${pill.label}`}>
@@ -105,7 +108,7 @@ function TopRail({ accent, exit, openCoach }: { accent: string; exit: () => void
         <Text style={[P.chipT, { color: accent, fontFamily: F.head }]}>{(MODES.find((m) => m.key === set.driveMode)?.label ?? 'DAILY')}</Text>
       </Pressable>
       {openCoach && (
-        <Pressable onPress={openCoach} style={[s.railBtn, { backgroundColor: accent }]} accessibilityLabel="Open Coach">
+        <Pressable onPress={openCoach} style={[s.railBtn, { backgroundColor: accent, shadowColor: accent, shadowOpacity: 0.8, shadowRadius: 10, elevation: 6 }]} accessibilityLabel="Open Coach">
           <Text style={{ color: K.ink, fontFamily: F.head, fontSize: 11, letterSpacing: 1 }}>COACH ›</Text>
         </Pressable>
       )}
@@ -180,24 +183,31 @@ function Stage({ accent, tab, w, h }: { accent: string; tab: Tab; w: number; h: 
     };
   }, 120);
   const fx = { drive: f.shift, intake: f.boost != null && f.boost > 5 ? f.boost / 110 : 0, wheels: tab === 'drive' && f.speed > 3, engine: tab === 'thermals' };
-  const stageH = h - 8;
+  // the viewer keeps its own button bar (X-Ray, Exterior, Cockpit, Drivetrain X-Ray, Demo Pull, Cluster, MFD), wrapped
+  // onto a second row when the centre is narrow; the host only reads its camera state for the stage lighting
+  const { control, state: vs } = useViewerControl('wrap');
+  const barH = 56, stageH = h - barH - 8;
   return (
-    <View style={{ flex: 1 }}>
+    <View style={{ flex: 1, gap: 8 }}>
       {/* The offline 3D twin is the only car view. The old wireframe stays only where the twin can't run (not Android). */}
-      {twinAvailable ? <DigitalTwin /> : <RZ34Stage width={w} height={stageH} accent={accent} fx={fx} dim={!f.live} staticOnly />}
-      {isSim() && <View pointerEvents="none" style={{ position: 'absolute', right: 10, bottom: 40 }}><Chip text="SIMULATED INPUTS" accent={accent} color={SEM.warn} /></View>}
-      {!f.live && <Text pointerEvents="none" style={[P.lab, { position: 'absolute', left: 10, bottom: 34, color: SEM.warn }]}>NO LIVE DATA · READINGS SHOW --</Text>}
-      {f.cue && (
-        <View pointerEvents="none" style={[s.cue, { borderColor: SEM.crit }]}>
-          <Text style={{ color: '#fff', fontFamily: F.head, fontSize: 34, letterSpacing: 2 }}>{f.cue}</Text>
+      <Showroom width={w} height={stageH} mode={stageModeFor(vs, twinAvailable)} topInset={twinAvailable ? 72 : 0}
+        viewer={twinAvailable ? <DigitalTwin control={control} /> : <RZ34Stage width={w} height={stageH} accent={accent} fx={fx} dim={!f.live} staticOnly />}>
+        {(isSim() || vs.demo) && <View pointerEvents="none" style={{ position: 'absolute', right: 10, bottom: 10 }}><Chip text={vs.demo ? 'DEMO PULL · SIMULATED' : 'SIMULATED INPUTS'} accent={accent} color={SEM.warn} /></View>}
+        {f.cue && (
+          <View pointerEvents="none" style={[s.cue, { borderColor: SEM.crit }]}>
+            <Text style={{ color: '#fff', fontFamily: F.head, fontSize: 34, letterSpacing: 2 }}>{f.cue}</Text>
+          </View>
+        )}
+      </Showroom>
+      <View style={[s.bar, { height: barH }]}>
+        <View style={{ flex: 1, gap: 4 }}>
+          <Text style={[P.lab, { color: f.live ? K.sub : SEM.warn }]} numberOfLines={1}>{f.live ? 'LIVE · CAR FX' : 'NO LIVE DATA · READINGS SHOW --'}</Text>
+          <View style={{ flexDirection: 'row', gap: 5, flexWrap: 'nowrap', overflow: 'hidden' }}>
+            <Chip text="SHIFT" on={fx.drive} accent={accent} />
+            <Chip text={f.boost == null || !f.live ? 'BOOST --' : `BOOST ${fmt.boost(f.boost, u).toFixed(1)} ${fmt.boostUnit(u)}`} on={fx.intake > 0} accent={accent} />
+            <Chip text={`WHEELS · ${f.live ? Math.round(fmt.speed(f.speed, u)) : '--'}`} on={fx.wheels} accent={accent} />
+          </View>
         </View>
-      )}
-      <View style={{ position: 'absolute', left: 10, bottom: 10, flexDirection: 'row', gap: 5, flexWrap: 'wrap', maxWidth: w - 130 }}>
-        <Chip text="SHIFT" on={fx.drive} accent={accent} />
-        <Chip text={f.boost == null ? 'BOOST —' : `BOOST ${fmt.boost(f.boost, u).toFixed(1)} ${fmt.boostUnit(u)}`} on={fx.intake > 0} accent={accent} />
-        <Chip text={`WHEELS · ${Math.round(fmt.speed(f.speed, u))}`} on={fx.wheels} accent={accent} />
-      </View>
-      <View style={{ position: 'absolute', right: 10, bottom: 6, flexDirection: 'row', gap: 6 }}>
         <AccentPicker accent={accent} />
       </View>
     </View>
@@ -269,12 +279,13 @@ function Context({ accent, tab, setTab }: { accent: string; tab: Tab; setTab: (t
 
 const s = StyleSheet.create({
   root: { flex: 1, backgroundColor: K.bg },
-  rail: { height: 34, flexDirection: 'row', alignItems: 'center', gap: 8, paddingLeft: 40, paddingRight: 16, borderBottomWidth: 1, borderBottomColor: K.line, backgroundColor: K.rail },
-  word: { color: K.text, fontFamily: F.head, fontSize: 15, letterSpacing: 2.5 },
-  railChip: { flexDirection: 'row', alignItems: 'center', gap: 5, borderWidth: 1, borderRadius: 4, paddingHorizontal: 7, height: 24, maxWidth: 220 },
-  railBtn: { height: 26, minWidth: 34, paddingHorizontal: 10, borderRadius: 4, alignItems: 'center', justifyContent: 'center' },
-  left: { paddingLeft: 34, paddingRight: 10, paddingVertical: 8, borderRightWidth: 1, borderRightColor: '#1A1C1F' },
-  right: { paddingLeft: 8, paddingRight: 18, paddingVertical: 6, borderLeftWidth: 1, borderLeftColor: '#1A1C1F' },
+  rail: { height: 40, flexDirection: 'row', alignItems: 'center', gap: 8, paddingLeft: 40, paddingRight: 34, borderBottomWidth: 1, borderBottomColor: K.line, backgroundColor: K.rail },
+  word: { color: K.text, fontFamily: F.head, fontSize: 19, letterSpacing: 0.5 },
+  railChip: { flexDirection: 'row', alignItems: 'center', gap: 5, borderWidth: 1, borderRadius: 8, paddingHorizontal: 9, height: 28, maxWidth: 220, backgroundColor: K.panel },
+  railBtn: { height: 28, minWidth: 34, paddingHorizontal: 12, borderRadius: 8, alignItems: 'center', justifyContent: 'center' },
+  left: { padding: 10, borderRadius: 16, borderWidth: 1, borderColor: K.line, borderTopColor: K.top, backgroundColor: K.panel },
+  right: { padding: 8, borderRadius: 16, borderWidth: 1, borderColor: K.line, borderTopColor: K.top, backgroundColor: K.panel },
+  bar: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingLeft: 12, paddingRight: 6, borderRadius: 16, borderWidth: 1, borderColor: K.line, borderTopColor: K.top, backgroundColor: K.panel },
   adv: { borderWidth: 1, borderRadius: 6, paddingHorizontal: 8, paddingVertical: 5 },
   cue: { position: 'absolute', top: 30, alignSelf: 'center', borderWidth: 2, borderRadius: 10, paddingHorizontal: 18, paddingVertical: 4, backgroundColor: 'rgba(255,77,79,0.25)' },
   bb: { flex: 1, minHeight: 44, borderWidth: 1.5, borderRadius: 8, alignItems: 'center', justifyContent: 'center' },

@@ -8,7 +8,8 @@ import { fmtAge } from '../telemetry/tripFilter';
 import React, { useRef, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View } from 'react-native';
 import { HealthCard, TireCard } from './LiveWidgets';
-import { Button, Chips, SectionTitle, Sparkline } from '../ui/components';
+import { Button, Chips, ScreenHeader, SectionTitle, Sparkline } from '../ui/components';
+import { SensorCards } from './SensorCards';
 import { C, F, themed } from '../ui/theme';
 import { display, useUnits } from '../ui/units';
 import { engine } from '../telemetry/engine';
@@ -35,7 +36,9 @@ export function AllData() {
   const toggleTile = (key: string) => setSettings({ liveTiles: set.liveTiles.includes(key) ? demoteTile(set.liveTiles, key) : promoteTile(set.liveTiles, key) });
   return (
     <ScrollView style={{ flex: 1, backgroundColor: C.bg }} contentContainerStyle={{ padding: 16, paddingBottom: 60 }} keyboardShouldPersistTaps="handled">
-      <Text style={a.h1}>All data</Text>
+      <ScreenHeader title="DATA" sub={st.status === 'live' ? `${st.supported.length} PIDS · ${st.hz.toFixed(0)} HZ FAST CHANNELS` : 'OFFLINE · READINGS SHOW --'} />
+      <SensorCards width={W - 32} />
+      <Text style={[a.h1, { marginTop: 18 }]}>All data</Text>
       <Text style={a.p}>
         {st.status === 'live' ? `${st.supported.length} standard parameters your car reports, plus phone sensors and your custom channels. ${st.hz.toFixed(0)} Hz on the fast channels.` : 'Connect to see every parameter your car reports.'}
       </Text>
@@ -276,7 +279,7 @@ function Row({ name, value, unit, spark }: { name: string; value: string; unit: 
 }
 
 const useS = themed(() => StyleSheet.create({
-  h1: { color: C.text, fontSize: 26, fontFamily: F.head, letterSpacing: 2, marginBottom: 6 },
+  h1: { color: C.text, fontSize: 16, fontFamily: F.head, letterSpacing: 1.5, marginBottom: 6 },
   p: { color: C.dim, fontSize: 14, lineHeight: 20, marginBottom: 8 },
   small: { color: C.faint, fontSize: 12, marginTop: 8 },
   row: { flexDirection: 'row', alignItems: 'center', paddingVertical: 11, borderBottomWidth: 1, borderBottomColor: C.line, gap: 10 },

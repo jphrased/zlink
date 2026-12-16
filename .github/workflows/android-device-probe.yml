@@ -66,6 +66,8 @@ jobs:
           if-no-files-found: ignore
           path: |
             probe.png
+            screen-*.png
+            screen-*.xml
             probe-early.png
             probe-summary.txt
             probe-logcat.txt

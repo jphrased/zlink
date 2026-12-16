@@ -42,7 +42,7 @@ export function TimeInRange({ samples, metric, onClose, onJump }: {
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6 }}>
           {ORDER.map((k) => (
             <Pressable key={k} onPress={() => setM(k)} style={[x.tab, m === k && x.tabOn]}>
-              <Text style={[x.tabT, m === k && { color: '#000' }]}>{METRICS[k].name.toUpperCase()}</Text>
+              <Text style={[x.tabT, m === k && { color: C.bg }]}>{METRICS[k].name.toUpperCase()}</Text>
             </Pressable>
           ))}
         </ScrollView>
