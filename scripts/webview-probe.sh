@@ -75,7 +75,8 @@ for SCREEN in live-offline live-demo live-cockpitcam cockpit-offline cockpit-dem
     route | while read -r LON LAT; do adb emu geo fix "$LON" "$LAT" </dev/null >/dev/null 2>&1; sleep 1; done
     adb logcat -d | grep -o "ZLINKPROBE route.*" | tail -3
   else
-    sleep 40
+    # live telemetry keeps the emulator's software GPU busy: give the car's first frame longer at S25 density
+    case "$SCREEN" in *demo|*xray) sleep 90 ;; *) sleep 40 ;; esac
   fi
   adb exec-out screencap -p > "screen-$SCREEN.png" || true
   timeout 25 adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1 && adb shell cat /sdcard/ui.xml > "screen-$SCREEN.xml" || true
