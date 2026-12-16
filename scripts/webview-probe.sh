@@ -47,11 +47,36 @@ else echo "::warning title=3D twin probe::No sign the GLB loaded (no [ZLink scre
 
 # Redesign screens (src/screens/Probe.tsx ScreenProbe): Live and the landscape cockpit, offline / Demo Drive /
 # camera states, each screenshotted in the real Android WebView with on-screen text checked for clipping.
-for SCREEN in live-offline live-demo live-cockpitcam cockpit-offline cockpit-demo cockpit-xray; do
+# Galaxy S25 viewport: 1080 x 2340 px at density 450 (384 x 832 dp), reset afterwards.
+adb shell wm size 1080x2340; adb shell wm density 450
+echo "viewport: $(adb shell wm size | tr -d '\r' | tail -1) · $(adb shell wm density | tr -d '\r' | tail -1)"
+# live-route: the app's own location pipeline records a phone-only GPS session while the emulator's GPS is driven
+# along a winding ~1.2 km route, one fix a second (adb emu geo fix takes longitude first).
+adb shell pm grant "$PKG" android.permission.ACCESS_FINE_LOCATION 2>/dev/null || true
+adb shell pm grant "$PKG" android.permission.ACCESS_COARSE_LOCATION 2>/dev/null || true
+adb shell cmd location set-location-enabled true 2>/dev/null || true
+route() { python3 - <<'PY'
+import math
+lat, lon, hdg = 34.0522, -118.2437, 30.0
+for i in range(75):
+    hdg += 25 * math.sin(i / 9.0)          # gentle S-bends
+    d = 16.0                               # m per second (~36 mph)
+    lat += d * math.cos(math.radians(hdg)) / 111320
+    lon += d * math.sin(math.radians(hdg)) / (111320 * math.cos(math.radians(lat)))
+    print("%.6f %.6f" % (lon, lat))
+PY
+}
+for SCREEN in live-offline live-demo live-cockpitcam cockpit-offline cockpit-demo cockpit-xray live-route; do
   adb shell am force-stop "$PKG"
   adb logcat -c
   adb shell am start -W -n "$PKG/.MainActivity" -a android.intent.action.VIEW -d "zlinkprobe://$SCREEN" >/dev/null 2>&1 || true
-  sleep 30
+  if [ "$SCREEN" = live-route ]; then
+    sleep 6
+    route | while read -r LON LAT; do adb emu geo fix "$LON" "$LAT" </dev/null >/dev/null 2>&1; sleep 1; done
+    adb logcat -d | grep -o "ZLINKPROBE route.*" | tail -3
+  else
+    sleep 30
+  fi
   adb exec-out screencap -p > "screen-$SCREEN.png" || true
   timeout 25 adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1 && adb shell cat /sdcard/ui.xml > "screen-$SCREEN.xml" || true
   echo "== screen $SCREEN =="
@@ -73,4 +98,5 @@ print("screen %dx%d; texts %d; clipped horizontally: %s" % (W, H, n, bad[:10] or
 PY
   [ -s "screen-$SCREEN.png" ] && { echo "PROBE_PNG_BEGIN screen-$SCREEN.png"; base64 -w0 "screen-$SCREEN.png"; echo; echo "PROBE_PNG_END"; }
 done
+adb shell wm size reset; adb shell wm density reset
 exit 0

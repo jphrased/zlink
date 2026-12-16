@@ -21,6 +21,8 @@ type NativeProps = ViewProps & {
   packet: string;
   command?: string;
   chrome?: 'full' | 'bare' | 'wrap';
+  /** Exterior dolly factor (1 = the viewer's own preset), applied with the viewer's own orbit zoom */
+  fit?: number;
   onViewerState?: (e: { nativeEvent: ViewerEvent }) => void;
 };
 
@@ -32,7 +34,7 @@ export const twinAvailable = NativeViewer != null;
 /** The viewer with a fixed packet (trip replay, probes). Re-sending the same JSON is skipped by React. */
 export function TwinView({ packet, style, control }: { packet: string; style?: StyleProp<ViewStyle>; control?: ViewerControl }) {
   return NativeViewer && (
-    <NativeViewer style={[{ flex: 1 }, style]} packet={packet} command={control?.command} chrome={control?.chrome}
+    <NativeViewer style={[{ flex: 1 }, style]} packet={packet} command={control?.command} chrome={control?.chrome} fit={control?.fit}
       onViewerState={control ? (e) => control.onState(e.nativeEvent) : undefined} />
   );
 }
@@ -42,12 +44,12 @@ export function TwinView({ packet, style, control }: { packet: string; style?: S
  * native module): cameras, X-Ray, Demo Pull. `state` is what the viewer reports, so a pill bar or the stage
  * lighting never assumes a mode the viewer isn't in. chrome 'bare' hides the viewer's own button bar.
  */
-export type ViewerControl = { command: string; chrome: 'full' | 'bare' | 'wrap'; onState: (s: ViewerEvent) => void };
+export type ViewerControl = { command: string; chrome: 'full' | 'bare' | 'wrap'; fit?: number; onState: (s: ViewerEvent) => void };
 /** CI device probe only (src/screens/Probe.tsx): the first command every viewer on screen starts with. */
 let probeStart = '';
 export const setProbeViewerStart = (action: 'camera' | 'xray' | 'demo', arg: string) => { probeStart = `0|${action}|${arg}`; };
 
-export function useViewerControl(chrome: 'full' | 'bare' | 'wrap' = 'full') {
+export function useViewerControl(chrome: 'full' | 'bare' | 'wrap' = 'full', fit?: number) {
   const seq = useRef(0);
   const [command, setCommand] = useState(probeStart);
   const [state, setState] = useState<ViewerState>(VIEWER_START);
@@ -59,7 +61,7 @@ export function useViewerControl(chrome: 'full' | 'bare' | 'wrap' = 'full') {
   const onState = useCallback((n: ViewerEvent) => {
     setState((s) => (n.orbit ? { ...s, orbit: true } : { cam: n.cam ?? s.cam, xray: !!n.xray, demo: !!n.demo, orbit: n.pick ? false : s.orbit }));
   }, []);
-  const control: ViewerControl = { command, chrome, onState };
+  const control: ViewerControl = { command, chrome, fit, onState };
   return { control, state, send };
 }
 

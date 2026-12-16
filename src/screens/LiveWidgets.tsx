@@ -22,7 +22,7 @@ export function cycleSmodeOverride() {
 }
 
 /** Shift timing guide under the tach: SHIFT cue, rev-match target, or the last shift's grade. */
-export function ShiftHud({ width }: { width: number }) {
+export function ShiftHud({ width, bare }: { width: number; /** inside the Live cue strip: no card of its own */ bare?: boolean }) {
   const st = useEngineSel((e) => e, 100);
   const u = useUnits();
   const x = useS();
@@ -51,7 +51,7 @@ export function ShiftHud({ width }: { width: number }) {
     main = <Text style={[x.hudMain, { color: C.faint, textShadowColor: 'transparent', fontSize: 11 }]}>NO BLIP TARGET BELOW {u === 'imperial' ? `${Math.round(set.blipMinKmh / 1.609)} MPH` : `${Math.round(set.blipMinKmh)} KM/H`}</Text>;
   } else main = <Text style={[x.hudMain, { color: C.faint, textShadowColor: 'transparent', fontSize: 12 }]}>SHIFT GUIDE READY</Text>;
   return (
-    <Pressable onLongPress={cycleSmodeOverride} delayLongPress={450} style={[x.hud, { width }, h.upshift && { borderColor: C.good }, !!h.revMatch && { borderColor: h.revMatch.inWindow ? C.good : C.accent2 }]}>
+    <Pressable onLongPress={cycleSmodeOverride} delayLongPress={450} style={[x.hud, { width }, bare && x.hudBare, h.upshift && { borderColor: C.good }, !!h.revMatch && { borderColor: h.revMatch.inWindow ? C.good : C.accent2 }]}>
       <View style={{ flex: 1 }}>{main}</View>
       <Text style={[x.hudTag, h.smode && { color: C.good, borderColor: C.good }, ov !== 'auto' && { borderStyle: 'dashed' }]}>{smode}</Text>
     </Pressable>
@@ -152,6 +152,7 @@ export function Stealth({ alerts }: { alerts: { text: string; color: string }[] 
 const glass = { backgroundColor: C.panel, borderRadius: RADIUS, borderWidth: 1, borderColor: C.line, borderTopColor: C.highlight } as const;
 const useS = themed(() => StyleSheet.create({
   hud: { ...glass, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 12, paddingVertical: 9, marginTop: 4 },
+  hudBare: { borderWidth: 0, borderColor: 'transparent', backgroundColor: 'transparent', marginTop: 0, paddingVertical: 7, shadowOpacity: 0, elevation: 0 },
   hudMain: { fontFamily: F.head, fontSize: 15, letterSpacing: 1.2, textShadowRadius: 10 },
   hudTag: { color: C.dim, fontFamily: F.label, fontSize: 9, letterSpacing: 1.2, borderWidth: 1, borderColor: C.line, borderRadius: 999, paddingHorizontal: 8, paddingVertical: 3 },
   card: { ...glass, padding: 12, marginTop: 12 },

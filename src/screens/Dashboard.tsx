@@ -1,9 +1,10 @@
 import React, { useEffect, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View } from 'react-native';
 import Svg, { Path } from 'react-native-svg';
-import { Button, Chips, SectionTitle, Tile } from '../ui/components';
+import { Button, SectionTitle, Tile } from '../ui/components';
 import { ShiftHud, Stealth } from './LiveWidgets';
 import { Showroom, stageModeFor } from '../ui/Showroom';
+import { heroLayout } from '../ui/stageGeometry';
 import { CoachCard, PerfCard, RouteCard, SpeedDial, StatusBadge, TraceCard, ViewKey, ViewPill } from './LiveBento';
 import { C, F, RADIUS, themed } from '../ui/theme';
 import { fmt, useUnits } from '../ui/units';
@@ -27,7 +28,7 @@ export function StatusPill() {
   const st = useEngineSel((e) => ({ status: e.status, source: e.source, reconnecting: e.reconnecting }));
   const d = useS();
   const color = st.reconnecting ? C.accent : st.status === 'live' ? C.good : st.status === 'error' ? C.hot : st.status === 'connecting' ? C.accent : C.faint;
-  const label = st.reconnecting ? 'RECONNECTING' : st.status === 'live' ? `LIVE · ${st.source || 'OBD'}` : st.status === 'connecting' ? 'CONNECTING' : st.status === 'error' ? 'ERROR' : 'OFFLINE';
+  const label = st.reconnecting ? 'RECONNECTING' : st.status === 'live' ? `LIVE · ${engine.connectKind === 'sim' ? 'SIM' : engine.connectKind === 'phone' ? 'PHONE' : (st.source || 'OBD').replace(/\s*\(.*\)$/, '').slice(0, 12).toUpperCase()}` : st.status === 'connecting' ? 'CONNECTING' : st.status === 'error' ? 'ERROR' : 'OFFLINE';
   return (
     <View style={[d.pill, { borderColor: color }]}>
       <View style={[d.dot, { backgroundColor: color }]} />
@@ -63,10 +64,10 @@ export function Dashboard({ goGarage, openCockpit, askCoach }: { goGarage: () =>
   const pk = st.peaks;
   const W = Math.min(width, 520);
   const [sheet, setSheet] = useState<string | null>(null);
-  const [alertIdx, setAlertIdx] = useState(0);
   const [peek, setPeek] = useState(false);
   const [badges, setBadges] = useState(true);
-  const { control, state: vs, send } = useViewerControl('bare');
+  const hero = heroLayout(W - 28);
+  const { control, state: vs, send } = useViewerControl('bare', hero.fit);
   const noRpm = engine.connectKind === 'phone';
   const t = (key: string, conv: (x: number) => number, dp = 0) => (v[key] != null ? conv(v[key]).toFixed(dp) : '--');
   const pkT = (key: string, conv: (x: number) => number) => (pk[key] != null ? `PEAK ${conv(pk[key]).toFixed(0)}` : undefined);
@@ -81,10 +82,9 @@ export function Dashboard({ goGarage, openCockpit, askCoach }: { goGarage: () =>
   if (set.stealth) return <Stealth alerts={alerts} />;
   // one banner: the most serious alert (red > violet > amber > cyan); tap to see the next
   const ranked = alerts; // already sorted most serious first
-  const top = ranked.length ? ranked[alertIdx % ranked.length] : null;
+  const top = ranked.length ? ranked[0] : null;
   const mode = (m: DriveMode) => { setSettings({ driveMode: m }); engine.setSimDrag(m === 'drag'); };
 
-  const twinH = Math.round(Math.min(W - 28, 430) * 0.96);
   const live = st.status === 'live' && !st.reconnecting;
   const view = (k: ViewKey) => {
     if (k === 'demo') { if (!live) send('demo', vs.demo ? 'off' : 'on'); return; }
@@ -93,6 +93,7 @@ export function Dashboard({ goGarage, openCockpit, askCoach }: { goGarage: () =>
     else { send('camera', 'exterior'); if (k === 'live' && vs.demo) send('demo', 'off'); }
   };
   const xray = vs.xray || vs.cam === 'drivetrain';
+  const exterior = vs.cam === 'exterior' && !vs.xray;
   const badgesOn = badges && vs.cam === 'exterior' && !vs.xray;
   const cw = (W - 28 - 10) / 2;
 
@@ -104,7 +105,7 @@ export function Dashboard({ goGarage, openCockpit, askCoach }: { goGarage: () =>
             <Svg width={20} height={16} viewBox="0 0 26 20"><Path d="M2 2h20L6 16h18" stroke={C.text} strokeWidth={3.2} fill="none" strokeLinejoin="round" strokeLinecap="round" /><Path d="M5 9h14" stroke={C.accent} strokeWidth={2.4} strokeLinecap="round" /></Svg>
             <Text style={d.brand}>Link</Text>
           </View>
-          <View style={{ flexDirection: 'row', gap: 8, alignItems: 'center', flexShrink: 1 }}>
+          <View style={{ flexDirection: 'row', gap: 6, alignItems: 'center', flexShrink: 1 }}>
             <RecButton />
             {openCockpit && (
               <Pressable onPress={openCockpit} hitSlop={8} style={d.iconBtn} accessibilityLabel="Landscape cockpit">
@@ -117,27 +118,32 @@ export function Dashboard({ goGarage, openCockpit, askCoach }: { goGarage: () =>
             <StatusPill />
           </View>
         </View>
-        <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-          <Chips value={set.driveMode} options={MODES} onChange={mode} compact />
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+          <ModeBar value={set.driveMode} onChange={mode} />
           <SourceBadge />
         </View>
       </View>
 
       <ChannelSheet channel={sheet} onClose={() => setSheet(null)} />
       {/* Showroom stage: the 3D twin (live at ~30 Hz, drag to orbit) with the host-drawn turntable lighting around it. */}
-      <Showroom width={W - 28} height={twinH} mode={stageModeFor(vs, twinAvailable)} style={{ marginTop: 10 }} viewer={twinAvailable ? <DigitalTwin control={control} /> : null}>
-                {badgesOn && (
+      <Showroom width={W - 28} height={hero.height} viewerTop={exterior ? hero.viewerTop : 0} fit={hero.fit} mode={stageModeFor(vs, twinAvailable)} style={{ marginTop: 8 }}
+        viewer={twinAvailable ? <DigitalTwin control={control} /> : null}>
+        {badgesOn && (
           <>
-            <View style={{ position: 'absolute', left: 4, top: 4 }}>
-              <SpeedDial size={Math.min(128, Math.round((W - 28) * 0.33))} onPress={() => setSheet(noRpm ? 'speed' : 'rpm')} />
+            <View style={{ position: 'absolute', left: 4, top: hero.hudTop }}>
+              <SpeedDial size={hero.dial} onPress={() => setSheet(noRpm ? 'speed' : 'rpm')} />
             </View>
-            <View style={{ position: 'absolute', right: 8, top: 10 }}>
-              <StatusBadge width={Math.min(160, Math.round((W - 28) * 0.4))} onPick={(k) => setSheet(k === 'load' ? 'load' : k)} />
+            <View style={{ position: 'absolute', right: 8, top: hero.hudTop + 4 }}>
+              <StatusBadge width={hero.badgeW} onPick={(k) => setSheet(k === 'load' ? 'load' : k)} />
             </View>
           </>
         )}
-        {vs.demo && <View pointerEvents="none" style={[d.stageChip, { left: 10, bottom: 10, borderColor: C.warn }]}><Text style={[d.stageChipT, { color: C.warn }]}>DEMO PULL · SIMULATED</Text></View>}
-        {!vs.demo && !live && <View pointerEvents="none" style={[d.stageChip, { left: 10, bottom: 10 }]}><Text style={d.stageChipT}>OFFLINE · READINGS SHOW --</Text></View>}
+        {/* state plaque on the pedestal's front face */}
+        {(vs.demo || !live) && (
+          <View pointerEvents="none" style={[d.plaque, vs.demo && { borderColor: C.warn }]}>
+            <Text style={[d.stageChipT, vs.demo && { color: C.warn }]}>{vs.demo ? 'DEMO PULL · SIMULATED' : 'OFFLINE · READINGS --'}</Text>
+          </View>
+        )}
         {twinAvailable && (
           <Pressable onPress={() => send('camera', xray ? 'exterior' : 'drivetrain')} style={[d.xray, xray && d.xrayOn]} hitSlop={6} accessibilityLabel={`Drivetrain X-Ray ${xray ? 'on' : 'off'}`}>
             <Text style={[d.xrayT, xray && { color: C.text }]}>X-RAY</Text>
@@ -145,24 +151,14 @@ export function Dashboard({ goGarage, openCockpit, askCoach }: { goGarage: () =>
         )}
       </Showroom>
       {twinAvailable && (
-        <View style={{ marginTop: 8 }}>
-          <ViewPill width={Math.min(W - 60, 380)} onPick={view} active={{ live: badgesOn && !vs.demo, exterior: !badges && vs.cam === 'exterior' && !vs.xray, cockpit: vs.cam === 'cockpit', demo: vs.demo }} />
+        <View style={{ marginTop: 6 }}>
+          <ViewPill width={Math.min(W - 60, 360)} onPick={view} active={{ live: badgesOn && !vs.demo, exterior: !badges && vs.cam === 'exterior' && !vs.xray, cockpit: vs.cam === 'cockpit', demo: vs.demo }} />
         </View>
       )}
-      {st.status === 'live' && <ShiftHud width={W - 28} />}
-      {top && (
-        <Pressable onPress={() => setAlertIdx((i) => i + 1)} style={[d.alert, { width: W - 28, borderColor: top.color, backgroundColor: top.color + '1F', shadowColor: top.color }]}>
-          <Svg width={18} height={18} viewBox="0 0 24 24"><Path d="M12 3L2 21h20zM12 10v5M12 18h.01" stroke={top.color} strokeWidth={2.2} fill="none" strokeLinecap="round" strokeLinejoin="round" /></Svg>
-          <View style={{ flex: 1 }}>
-            <Text style={[d.kindTag, { color: top.color }]}>{KIND_LABEL[top.kind]}</Text>
-            <Text style={{ color: top.color, fontFamily: F.label, fontSize: 13 }}>{top.text}</Text>
-          </View>
-          {ranked.length > 1 && (
-            <Pressable onPress={() => setPeek((p) => !p)} hitSlop={10} style={[d.peekBtn, { borderColor: top.color }]}>
-              <Text style={{ color: top.color, fontFamily: F.mono, fontSize: 11 }}>{peek ? '▲' : `+${ranked.length - 1}`}</Text>
-            </Pressable>
-          )}
-        </Pressable>
+      {/* one strip for the shift guide and the most serious alert (tap the alert for the rest) */}
+      {(st.status === 'live' || top) && (
+        <CueStrip width={W - 28} live={st.status === 'live'} top={top} more={ranked.length - 1} open={peek}
+          onAlert={() => (ranked.length > 1 ? setPeek((p) => !p) : undefined)} />
       )}
       {top && peek && ranked.length > 1 && (
         <View style={[d.drawer, { width: W - 28 }]}>
@@ -224,6 +220,43 @@ export function Dashboard({ goGarage, openCockpit, askCoach }: { goGarage: () =>
       {set.driveMode !== 'drag' && <Text style={d.note}>Tap any reading to see where its number comes from. Drag the car to orbit it. Engine health and tires are on the Data tab.</Text>}
       {st.status === 'live' && st.imuLearned < 0.5 && <Text style={d.note}>G-sensor is learning which way the phone faces. Drive normally for a minute.</Text>}
     </ScrollView>
+  );
+}
+
+/** Drive modes as one compact segmented bar (never wraps). */
+function ModeBar({ value, onChange }: { value: DriveMode; onChange: (m: DriveMode) => void }) {
+  const d = useS();
+  return (
+    <View style={d.modeBar}>
+      {MODES.map((m) => {
+        const on = m.key === value;
+        return (
+          <Pressable key={m.key} onPress={() => onChange(m.key)} style={[d.modeSeg, on && d.modeOn]} accessibilityLabel={`${m.label} drive mode`}>
+            <Text style={[d.modeT, on && { color: C.accent }]} numberOfLines={1}>{m.label}</Text>
+          </Pressable>
+        );
+      })}
+    </View>
+  );
+}
+
+/** Shift guide and the most serious alert in one glass strip: the shift cue on top, one alert line under it.
+ *  A critical alert tints the strip; tapping the alert opens the rest. */
+function CueStrip({ width, live, top, more, open, onAlert }: { width: number; live: boolean; top: { text: string; color: string; kind: keyof typeof KIND_LABEL } | null; more: number; open: boolean; onAlert: () => void }) {
+  const d = useS();
+  return (
+    <View style={[d.cue, { width }, top && top.color === C.hot && { borderColor: C.hot, backgroundColor: 'rgba(244,63,94,0.10)' }]}>
+      {live && <ShiftHud width={width - 2} bare />}
+      {live && top && <View style={d.cueRule} />}
+      {top && (
+        <Pressable onPress={onAlert} style={d.cueAlert} accessibilityLabel={`${KIND_LABEL[top.kind]}: ${top.text}`}>
+          <Svg width={14} height={14} viewBox="0 0 24 24"><Path d="M12 3L2 21h20zM12 10v5M12 18h.01" stroke={top.color} strokeWidth={2.4} fill="none" strokeLinecap="round" strokeLinejoin="round" /></Svg>
+          <Text style={[d.kindTag, { color: top.color, marginBottom: 0 }]}>{KIND_LABEL[top.kind]}</Text>
+          <Text style={{ flex: 1, color: top.color === C.hot ? C.hot : C.text, fontFamily: F.label, fontSize: 12 }} numberOfLines={open ? undefined : 1}>{top.text}</Text>
+          {more > 0 && <View style={[d.peekBtn, { borderColor: top.color }]}><Text style={{ color: top.color, fontFamily: F.mono, fontSize: 10 }}>{open ? '▲' : `+${more}`}</Text></View>}
+        </Pressable>
+      )}
+    </View>
   );
 }
 
@@ -325,18 +358,26 @@ function DragPanel({ width }: { width: number }) {
 }
 
 const useS = themed(() => StyleSheet.create({
-  header: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginVertical: 10 },
-  brand: { color: C.text, fontSize: 24, fontFamily: F.head, letterSpacing: 0.3, marginLeft: -3, textShadowColor: 'rgba(56,189,248,0.35)', textShadowRadius: 10 },
-  iconBtn: { width: 34, height: 34, borderRadius: 12, borderWidth: 1, borderColor: C.line, backgroundColor: C.panel, alignItems: 'center', justifyContent: 'center' },
+  header: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginTop: 4, marginBottom: 8 },
+  brand: { color: C.text, fontSize: 21, fontFamily: F.head, letterSpacing: 0.3, marginLeft: -3, textShadowColor: 'rgba(56,189,248,0.35)', textShadowRadius: 10 },
+  iconBtn: { width: 30, height: 30, borderRadius: 12, borderWidth: 1, borderColor: C.line, backgroundColor: C.panel, alignItems: 'center', justifyContent: 'center' },
+  plaque: { position: 'absolute', bottom: 8, alignSelf: 'center', borderWidth: 1, borderColor: 'rgba(148,163,184,0.22)', borderRadius: 6, paddingHorizontal: 9, paddingVertical: 3, backgroundColor: 'rgba(11,17,30,0.85)' },
+  modeBar: { flex: 1, flexDirection: 'row', height: 30, borderRadius: 999, borderWidth: 1, borderColor: C.line, backgroundColor: C.panel, padding: 2 },
+  modeSeg: { flex: 1, borderRadius: 999, alignItems: 'center', justifyContent: 'center' },
+  modeOn: { backgroundColor: 'rgba(56,189,248,0.16)', borderWidth: 1, borderColor: 'rgba(56,189,248,0.55)' },
+  modeT: { color: C.dim, fontFamily: F.head, fontSize: 10.5, letterSpacing: 0.9 },
+  cue: { marginTop: 8, borderRadius: 14, borderWidth: 1, borderColor: C.line, backgroundColor: C.panel, overflow: 'hidden' },
+  cueRule: { height: 1, backgroundColor: C.line, marginHorizontal: 12 },
+  cueAlert: { flexDirection: 'row', alignItems: 'center', gap: 7, paddingHorizontal: 12, paddingVertical: 8 },
   stageChip: { position: 'absolute', borderWidth: 1, borderColor: C.line, borderRadius: 999, paddingHorizontal: 9, paddingVertical: 4, backgroundColor: 'rgba(11,17,30,0.8)' },
   stageChipT: { color: C.dim, fontFamily: F.label, fontSize: 9.5, letterSpacing: 1.1 },
-  xray: { position: 'absolute', right: 10, bottom: 10, minWidth: 54, height: 30, borderRadius: 15, borderWidth: 1, borderColor: C.line, backgroundColor: 'rgba(11,17,30,0.8)', alignItems: 'center', justifyContent: 'center', paddingHorizontal: 10 },
+  xray: { position: 'absolute', right: 8, bottom: 8, minWidth: 50, height: 26, borderRadius: 15, borderWidth: 1, borderColor: C.line, backgroundColor: 'rgba(11,17,30,0.8)', alignItems: 'center', justifyContent: 'center', paddingHorizontal: 10 },
   xrayOn: { borderColor: C.accent, backgroundColor: 'rgba(56,189,248,0.22)' },
   xrayT: { color: C.dim, fontFamily: F.label, fontSize: 10, letterSpacing: 1.2 },
-  pill: { flexDirection: 'row', alignItems: 'center', borderWidth: 1, borderRadius: 999, paddingHorizontal: 10, paddingVertical: 5, gap: 6, flexShrink: 1, backgroundColor: C.panel },
+  pill: { flexDirection: 'row', alignItems: 'center', borderWidth: 1, borderRadius: 999, paddingHorizontal: 9, paddingVertical: 4, gap: 5, flexShrink: 1, backgroundColor: C.panel },
   dot: { width: 7, height: 7, borderRadius: 4 },
   pillText: { fontSize: 10, fontFamily: F.label, letterSpacing: 1.2, flexShrink: 1 },
-  rec: { flexDirection: 'row', alignItems: 'center', gap: 6, borderWidth: 1, borderColor: C.line, borderRadius: 999, paddingHorizontal: 10, paddingVertical: 5 },
+  rec: { flexDirection: 'row', alignItems: 'center', gap: 5, borderWidth: 1, borderColor: C.line, borderRadius: 999, paddingHorizontal: 9, paddingVertical: 4 },
   stealthBtn: { width: 28, height: 28, borderRadius: 14, borderWidth: 1, borderColor: C.line, alignItems: 'center', justifyContent: 'center' },
   recDot: { width: 10, height: 10, borderRadius: 5 },
   recText: { color: C.dim, fontFamily: F.mono, fontSize: 11, letterSpacing: 1, fontVariant: ['tabular-nums'] },

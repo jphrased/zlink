@@ -1,6 +1,6 @@
 import { describe, expect, test } from '@jest/globals';
 import type { Sample } from '../src/telemetry/types';
-import { CAR_BOX, EXTERIOR_CAM, hidden, project, ringArcs, TYRES } from '../src/ui/stageGeometry';
+import { CAR_BOX, carExtent, dollyCam, EXTERIOR_CAM, fitFor, heroLayout, hidden, pedestalFace, project, ringArcs, TYRES } from '../src/ui/stageGeometry';
 import { migrateDesign, settings } from '../src/telemetry/settings';
 
 describe('showroom floor ring (host-drawn over the 3D twin)', () => {
@@ -54,5 +54,38 @@ describe('rolling 60 s trace', () => {
     const s = traceSeries(h, now, (x) => x.v.b, 0, 100, 300, 100);
     expect(s).toHaveLength(2);
     expect(s.every((p) => p.split(' ').every((xy) => Number(xy.split(',')[0]) >= 0))).toBe(true);
+  });
+});
+
+describe('portrait hero framing', () => {
+  test('fitFor pulls the Exterior camera back until the whole car and the pedestal rim fit a wide strip', () => {
+    const aspect = 1.5, k = fitFor(aspect);
+    expect(k).toBeGreaterThan(1);
+    const cam = dollyCam(k);
+    for (const x of [CAR_BOX.min[0], CAR_BOX.max[0]]) for (const y of [CAR_BOX.min[1], CAR_BOX.max[1]]) for (const z of [CAR_BOX.min[2], CAR_BOX.max[2]]) {
+      const s = project([x, y, z], cam, aspect)!;
+      expect(s.x).toBeGreaterThan(0.03); expect(s.x).toBeLessThan(0.97);
+      expect(s.y).toBeGreaterThan(0.03); expect(s.y).toBeLessThan(0.97);
+    }
+    // dolly keeps the target and the viewing direction (the viewer's own wheel zoom)
+    expect(cam.target).toEqual(EXTERIOR_CAM.target);
+    const d0 = EXTERIOR_CAM.pos.map((v, i) => v - EXTERIOR_CAM.target[i]), d1 = cam.pos.map((v, i) => v - cam.target[i]);
+    d1.forEach((v, i) => expect(v / d0[i]).toBeCloseTo(k, 6));
+  });
+
+  test('the pedestal front face is one contiguous band below the rim', () => {
+    const k = fitFor(1.5), face = pedestalFace(1.5, dollyCam(k));
+    expect(face.length).toBeGreaterThan(40);
+    const half = face.length / 2;
+    for (let i = 1; i < half; i++) expect(Math.hypot(face[i].x - face[i - 1].x, face[i].y - face[i - 1].y)).toBeLessThan(0.05);
+  });
+
+  test('heroLayout puts the dial and badge above the roof line', () => {
+    for (const sw of [292, 356, 384]) {
+      const h = heroLayout(sw);
+      const vh = h.height - h.viewerTop;
+      const roof = h.viewerTop + carExtent(dollyCam(h.fit), sw / vh).y0 * vh;
+      expect(roof).toBeGreaterThanOrEqual(h.hudTop + h.dial * 0.86 + 26);
+    }
   });
 });

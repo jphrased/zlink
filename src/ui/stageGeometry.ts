@@ -67,14 +67,14 @@ function hitsBox(p: V3, cam: Cam, box: Box, pad = 0): boolean {
  * Visible arcs of a ground ring of `radius` metres around the car, as polylines in viewport fractions.
  * `from`/`to` (degrees, 0 = toward +x, counter-clockwise seen from above) limit it to a partial arc (dashes).
  */
-export function ringArcs(radius: number, aspect: number, opts: { cam?: Cam; steps?: number; from?: number; to?: number } = {}): { x: number; y: number }[][] {
-  const cam = opts.cam ?? EXTERIOR_CAM, steps = opts.steps ?? 120;
+export function ringArcs(radius: number, aspect: number, opts: { cam?: Cam; steps?: number; from?: number; to?: number; y?: number } = {}): { x: number; y: number }[][] {
+  const cam = opts.cam ?? EXTERIOR_CAM, steps = opts.steps ?? 120, y = opts.y ?? 0;
   const a0 = opts.from ?? 0, a1 = opts.to ?? 360;
   const out: { x: number; y: number }[][] = [];
   let cur: { x: number; y: number }[] = [];
   for (let i = 0; i <= steps; i++) {
     const a = ((a0 + ((a1 - a0) * i) / steps) * Math.PI) / 180;
-    const p: V3 = [radius * Math.cos(a), 0, -radius * Math.sin(a)];
+    const p: V3 = [radius * Math.cos(a), y, -radius * Math.sin(a)];
     const s = hidden(p, cam) ? null : project(p, cam, aspect);
     if (s) cur.push(s);
     else if (cur.length) { if (cur.length > 1) out.push(cur); cur = []; }
@@ -91,3 +91,85 @@ export function ringArcs(radius: number, aspect: number, opts: { cam?: Cam; step
 /** Polyline in viewport fractions -> SVG path in pixels. */
 export const arcPath = (pts: { x: number; y: number }[], w: number, h: number) =>
   pts.map((p, i) => `${i ? 'L' : 'M'}${(p.x * w).toFixed(1)} ${(p.y * h).toFixed(1)}`).join(' ');
+
+/** The Exterior preset pulled back (k > 1) or pushed in along its own line of sight, like the viewer's wheel zoom
+ *  (OrbitControls dolly: only the distance to the target changes). */
+export function dollyCam(k: number, cam: Cam = EXTERIOR_CAM): Cam {
+  const pos = [0, 1, 2].map((i) => cam.target[i] + (cam.pos[i] - cam.target[i]) * k) as V3;
+  return { ...cam, pos };
+}
+
+/** Raised turntable the car stands on: top at the viewer's ground (y = 0), lit rim of radius r, side h deep. */
+export const PEDESTAL = { r: 2.5, h: 0.3 };
+
+export type Margins = { left: number; right: number; top: number; bottom: number };
+
+/**
+ * Smallest dolly factor that keeps the whole car (both bumpers, roof, every tyre: all 8 corners of its bounds)
+ * and the pedestal's lit rim and front edge inside the viewport, leaving the given margins (viewport fractions).
+ */
+export function fitFor(aspect: number, m: Margins = { left: 0.04, right: 0.04, top: 0.06, bottom: 0.04 }): number {
+  const pts: V3[] = [];
+  for (const x of [CAR_BOX.min[0], CAR_BOX.max[0]]) for (const y of [CAR_BOX.min[1], CAR_BOX.max[1]]) for (const z of [CAR_BOX.min[2], CAR_BOX.max[2]]) pts.push([x, y, z]);
+  for (let i = 0; i < 48; i++) {
+    const a = (i / 48) * Math.PI * 2;
+    pts.push([PEDESTAL.r * Math.cos(a), 0, -PEDESTAL.r * Math.sin(a)], [PEDESTAL.r * Math.cos(a), -PEDESTAL.h, -PEDESTAL.r * Math.sin(a)]);
+  }
+  const fits = (k: number) => {
+    const cam = dollyCam(k);
+    return pts.every((p) => {
+      const s = project(p, cam, aspect);
+      return !!s && s.x >= m.left && s.x <= 1 - m.right && s.y >= m.top && s.y <= 1 - m.bottom;
+    });
+  };
+  let lo = 0.5, hi = 4;
+  if (fits(lo)) return lo;
+  for (let i = 0; i < 30; i++) { const mid = (lo + hi) / 2; if (fits(mid)) hi = mid; else lo = mid; }
+  return Math.round(hi * 1000) / 1000;
+}
+
+/** Car outline extent in viewport fractions for a camera (from its 8 bound corners). */
+export function carExtent(cam: Cam, aspect: number) {
+  let x0 = 1, x1 = 0, y0 = 1, y1 = 0;
+  for (const x of [CAR_BOX.min[0], CAR_BOX.max[0]]) for (const y of [CAR_BOX.min[1], CAR_BOX.max[1]]) for (const z of [CAR_BOX.min[2], CAR_BOX.max[2]]) {
+    const s = project([x, y, z], cam, aspect);
+    if (!s) continue;
+    x0 = Math.min(x0, s.x); x1 = Math.max(x1, s.x); y0 = Math.min(y0, s.y); y1 = Math.max(y1, s.y);
+  }
+  return { x0, x1, y0, y1 };
+}
+
+/**
+ * Front face of the pedestal (the part of its side facing the camera) as one closed polygon in viewport fractions:
+ * the lit rim on top, the floor edge below.
+ */
+export function pedestalFace(aspect: number, cam: Cam = EXTERIOR_CAM, steps = 96): { x: number; y: number }[] {
+  const top: { x: number; y: number }[] = [], bot: { x: number; y: number }[] = [];
+  const c = Math.atan2(-cam.pos[2], cam.pos[0]); // ring angle facing the camera; walk the near half from there
+  for (let i = 0; i <= steps; i++) {
+    const a = c - Math.PI / 2 + (i / steps) * Math.PI;
+    const n: V3 = [Math.cos(a), 0, -Math.sin(a)];
+    const p: V3 = [PEDESTAL.r * n[0], 0, PEDESTAL.r * n[2]];
+    if (dot(n, sub(cam.pos, p)) <= 0) continue; // side faces away from the camera
+    const s0 = project(p, cam, aspect), s1 = project([p[0], -PEDESTAL.h, p[2]], cam, aspect);
+    if (s0 && s1) { top.push(s0); bot.push(s1); }
+  }
+  return [...top, ...bot.reverse()];
+}
+
+/**
+ * Portrait hero composition. The viewer box is a wide strip at the bottom of the stage, with the Exterior camera
+ * pulled back (fitFor) until both bumpers, the roof, every tyre and the pedestal rim fit inside it; the band above
+ * holds the overhead halo, and the speed dial and engine badge, which end above the car's roof line.
+ */
+export function heroLayout(sw: number) {
+  const vh = Math.round(sw / 1.5);
+  const aspect = sw / vh;
+  const fit = fitFor(aspect, { left: 0.05, right: 0.05, top: 0.06, bottom: 0.03 });
+  const roof = carExtent(dollyCam(fit), aspect).y0 * vh;
+  const dial = Math.round(Math.min(118, sw * 0.31));
+  const hudTop = 30; // below the halo
+  const hudBottom = hudTop + dial * 0.86 + 26; // dial + gear plate (the engine badge is shorter)
+  const viewerTop = Math.max(0, Math.round(hudBottom + 4 - roof));
+  return { fit, dial, hudTop, viewerTop, height: viewerTop + vh, badgeW: Math.round(Math.min(150, sw * 0.4)) };
+}
