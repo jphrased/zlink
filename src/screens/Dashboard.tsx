@@ -12,6 +12,7 @@ import { fmtAge } from '../telemetry/tripFilter';
 import { DriveMode, setSettings, useSettings } from '../telemetry/settings';
 import { REDLINE } from '../telemetry/simModel';
 import { useEngineSel } from './useEngine';
+import { DigitalTwin, twinAvailable } from './DigitalTwin';
 import { isHeatSoak, KIND_LABEL, liveAlerts } from '../telemetry/alerts';
 import { raceShiftTarget } from '../telemetry/shiftCoach';
 import { ChannelSheet, confColor, SourceBadge } from './ChannelSheet';
@@ -121,6 +122,12 @@ export function Dashboard({ goGarage, openCockpit }: { goGarage: () => void; ope
           </View>
         </View>
         <Chips value={set.driveMode} options={MODES} onChange={mode} />
+        {/* 3D digital twin, live at ~30 Hz. Drag to orbit; the viewer's own bar has cameras, X-Ray, Demo Pull and the cluster. */}
+        {twinAvailable && (
+          <View style={[d.twin, { height: Math.round((W - 28) * 0.62) }]}>
+            <DigitalTwin />
+          </View>
+        )}
       </View>
 
       <ChannelSheet channel={sheet} onClose={() => setSheet(null)} />
@@ -324,6 +331,7 @@ const useS = themed(() => StyleSheet.create({
   pillText: { fontSize: 10, fontFamily: F.label, letterSpacing: 1.2, flexShrink: 1 },
   rec: { flexDirection: 'row', alignItems: 'center', gap: 6, borderWidth: 1, borderColor: C.line, borderRadius: 999, paddingHorizontal: 10, paddingVertical: 5 },
   stealthBtn: { width: 28, height: 28, borderRadius: 14, borderWidth: 1, borderColor: C.line, alignItems: 'center', justifyContent: 'center' },
+  twin: { marginTop: 10, borderRadius: RADIUS, borderWidth: 1, borderColor: C.line, overflow: 'hidden', backgroundColor: '#0c0f14' },
   recDot: { width: 10, height: 10, borderRadius: 5 },
   recText: { color: C.dim, fontFamily: F.mono, fontSize: 11, letterSpacing: 1, fontVariant: ['tabular-nums'] },
   speed: { color: C.text, fontSize: 96, fontFamily: F.head, fontVariant: ['tabular-nums'], lineHeight: 104, letterSpacing: -2, textShadowColor: 'rgba(255,255,255,0.25)', textShadowRadius: 18 },

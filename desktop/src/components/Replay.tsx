@@ -22,7 +22,6 @@ import { canShowBoth, focusRange, gearView, idxAtTime, RPM_SCALE_MAX } from '@co
 import { boostText, gearKnown, studioShifts, type StudioShift } from '../shifts';
 import { fmtU, ucol, unitOf, withUnits, type Units } from '../units';
 import { hasGps, ReplayMap } from './ReplayMap';
-import { RZ34Stage } from './RZ34Stage';
 import { Tach } from './Tach';
 import { LEFT, RIGHT, Workbench, type View } from './Workbench';
 
@@ -119,7 +118,6 @@ export function Replay({ tr: raw, idx, elapsedMs, playing, seekIdx, pinnedK, set
   const [accentId, setAccentId] = useState<string>(prefs.get('accent', 'zYellow'));
   const [pickAccent, setPickAccent] = useState(false);
   const [ctxOpen, setCtxOpen] = useState<boolean>(prefs.get('replayCtxOpen', true));
-  const [staticStage, setStaticStage] = useState<boolean>(prefs.get('stageStatic', false));
   const [expand, setExpand] = useState<Expand>('none');
   const [tileFail, setTileFail] = useState(false);
   const shiftRpm = prefs.get('shiftRpm', 6200);
@@ -130,7 +128,6 @@ export function Replay({ tr: raw, idx, elapsedMs, playing, seekIdx, pinnedK, set
   useEffect(() => prefs.set('replayCtx', ctx), [ctx]);
   useEffect(() => prefs.set('accent', accentId), [accentId]);
   useEffect(() => prefs.set('replayCtxOpen', ctxOpen), [ctxOpen]);
-  useEffect(() => prefs.set('stageStatic', staticStage), [staticStage]);
   useEffect(() => onExpandChange?.(expand), [expand, onExpandChange]);
   useEffect(() => { setCustom(null); setFocused(null); setTileFail(false); }, [raw]);
   const accent = (ACCENTS.find((a) => a.id === accentId) ?? ACCENTS[0]).color;
@@ -162,11 +159,6 @@ export function Replay({ tr: raw, idx, elapsedMs, playing, seekIdx, pinnedK, set
   const gap = inGap(raw.b.columns.t as number[], raw.t0, elapsedMs);
   const pinned = pinnedK != null ? shifts.find((s) => s.k === pinnedK) ?? null : null;
   const gv = gap ? { text: '—', sub: 'NO DATA', kind: 'unknown' as const } : gearView(t, raw.s[idx], shifts, known);
-  const boostR = read(raw, 'boost', idx, gap, 2000);
-  const fx = {
-    drive: gv.kind === 'shifting', wheels: !gap && (raw.s[idx]?.speed ?? 0) > 3, engine: !gap && (raw.s[idx]?.rpm ?? 0) > 400,
-    intake: boostR.v == null ? 0 : Math.max(0, Math.min(1, boostR.v / 150)),
-  };
 
   const focus = (w: StudioShift) => {
     const [a, b] = focusRange(raw.s, w);
@@ -194,7 +186,6 @@ export function Replay({ tr: raw, idx, elapsedMs, playing, seekIdx, pinnedK, set
             {!gps && <span className="statuschip">No GPS recorded</span>}
             {gps && shown !== 'wireframe' && tileFail && <span className="statuschip warn" title="Map tiles could not load (offline or blocked). The route and car marker are still drawn.">Basemap unavailable</span>}
             <span className="grow" />
-            <button className={`mini ghost ${staticStage ? 'on' : ''}`} onClick={() => setStaticStage(!staticStage)} title="Static stage: same car, no live highlights">Static</button>
             <div className="accpick">
               <button className="mini ghost" onClick={() => setPickAccent(!pickAccent)} title="Accent colour"><i className="sw" style={{ background: accent }} /></button>
               {pickAccent && (
@@ -206,14 +197,10 @@ export function Replay({ tr: raw, idx, elapsedMs, playing, seekIdx, pinnedK, set
             </div>
             <button className="mini ghost" onClick={() => setExpand(expand === 'stage' ? 'none' : 'stage')} title={expand === 'stage' ? 'Restore' : 'Expand the stage'}>{expand === 'stage' ? '⤡' : '⤢'}</button>
           </div>
-          <div className={`stagebody ${shown}`}>
-            {shown !== 'map' && (!staticStage ? <DigitalTwin packet={viewerPacket(gap ? null : raw.s[idx])} /> : <RZ34Stage fx={fx} accent={accent} dim={gap} staticOnly={staticStage}>
-              <div className="fxchips">
-                <span className={fx.drive ? 'on' : ''} title="Lights on a detected shift">DRIVETRAIN</span>
-                <span className={fx.intake > 0.15 ? 'on' : ''} title="Visualises measured boost">BOOST {boostR.v == null ? '—' : fmtU(units, 'boost', boostR.v)}</span>
-                <span className={fx.wheels ? 'on' : ''} title="Illustrates vehicle speed, not individual wheel speeds">WHEELS</span>
-              </div>
-            </RZ34Stage>)}
+          {/* s- prefix: a bare `map` class here matched the Workbench mini-map's `.map` rule (width 28%) and squeezed the route map into a strip */}
+          <div className={`stagebody s-${shown}`}>
+            {/* the offline 3D twin is the only car view; a recording gap clears every reading (null, shown as --) */}
+            {shown !== 'map' && <div className="stage"><DigitalTwin packet={viewerPacket(gap ? null : raw.s[idx])} /></div>}
             {shown !== 'wireframe' && <ReplayMap tr={raw} idx={idx} onSeek={seekIdx} units={units} onTiles={setTileFail} />}
           </div>
         </div>
