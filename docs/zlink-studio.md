@@ -23,19 +23,51 @@ code-signed, so Windows SmartScreen asks once: **More info → Run anyway**. It 
 - Good files and reports are cached on the PC: trips open offline after a restart.
 - **Try Demo** loads simulated sample trips, badged **DEMO**. They no longer load by themselves.
 
-## Replay
-![Replay](img/studio-replay-demo.png)
-- Map (dark street or satellite) with the route coloured by speed or boost, the car marker, **Follow Car** and
-  **Recenter**. Without tiles (offline) the route and marker still draw. No GPS in the trip: "No GPS recorded".
-- Charts and the **At cursor** readout (speed, gear, RPM, boost, pedal, oil, coolant, intake air) follow the
-  same clock. Slow temps show how old their last reading is; inside a recording gap everything says NO DATA.
-- Bottom bar: Play/Pause, 1×/2×/4×, scrubber (gaps hatched), elapsed/total, Loop; **Replay** at the end.
-  Keys: Space = play/pause, ←/→ = 5 s, Shift+←/→ = 30 s. Clicking the chart or the route seeks.
-- **Engineer Report** tab: the phone's report; yellow times jump the replay to that moment.
+## Replay workspace (v0.13)
+![Replay workspace](img/studio-workspace.png)
+One screen: **Trips & Sync** on the left, the **3D Nissan Z** and the **Route Map** side by side in the center
+(50/50 on launch, drag the divider, double-click for 50/50), **AI Coach** docked on the right, playback across
+the bottom. One replay clock drives the 3D twin, the map marker, the telemetry strip, the live diagnostics and
+the charts, so they always show the same trip moment. Picking another trip clears the old route, marker and values.
+- **Trip & Sync bar** (top): trip picker, sync status, Sync Now. Collapses to a one-line pill (trip + sync state).
+- **Trips & Sync sidebar**: hides to a 46 px rail with Trips, Sync Now and a sync status dot. Remembered.
+- **Stage**: 3D / Both / Route Map. Both panes stay loaded when you switch, so the 3D camera and map view stay put.
+  No GPS: the map pane says "No GPS recorded" and replay carries on. No tiles: the route and marker still draw.
+- **AI Coach** (right): live diagnostics in collapsible groups (Driver, Engine, Thermals, plus Shifts and
+  Recording), then the chat. The line above the input shows the trip, the playhead and the selected range;
+  that is captured when you press Ask (a selected timeline range, else the current moment). Playback never sends
+  anything to the AI and never touches what you are typing.
+- **Telemetry timeline** (under the stage, collapsible): 1 min / 5 min / Fit Trip, lanes, shift lane, charts.
+  Zooming or focusing a shift makes a "selected range" for Coach.
+- **Bottom dock**: speed, gear, tach + rpm, boost, pedal, oil, coolant; then ◀| Play |▶ (one frame = one recorded
+  sample), 1×/2×/4×, the scrubber with every logged event (shifts, pulls, bookmarks, issue marks, OBD drops, gaps;
+  click one to jump exactly there), Zoom (10 s / 30 s / 2 min ruler around the playhead), Loop, **Demo Pull**
+  (the 3D twin's simulated pull; badge says DEMO PULL, any replay control returns to the trip) and a REPLAY /
+  DEMO TRIP badge.
+- **Narrow windows**: Trips folds to its rail first, then Coach becomes a drawer (Coach button), then the 3D and
+  map panes stack.
+
+| Keys (Windows) | Mac | Does |
+|---|---|---|
+| Space | Space | Play / pause |
+| ← / → | ← / → | 1 frame back / forward |
+| Shift + ← / → | ⇧ ← / → | 10 frames |
+| [ / ] | [ / ] | Previous / next event marker |
+| F or Ctrl+Shift+F | F or ⌘⇧F | Full view (hide the Trip & Sync bar and the timeline) |
+| Ctrl+Shift+H | ⌘⇧H | Collapse / expand the Trip & Sync bar |
+| Ctrl+Shift+T | ⌘⇧T | Collapse / expand the timeline |
+| ? | ? | Shortcut list (also the keyboard button, top right) |
+
+Single keys are ignored while you type in Coach or any text field. Clicking inside the 3D pane gives it keyboard
+focus (it is its own page); click anywhere outside it to use the shortcuts again.
+
+**Engineer Report** tab: the phone's report; yellow times jump the replay to that moment.
 
 ![Gap](img/studio-replay-gap.png)
 
 ## Workbench
+The bar above the charts has two labelled groups: **Layout** (Driving / Engine / Compare) and **Plot against**
+(Time / Distance / RPM). Ask about this trip now lives in the AI Coach dock.
 - Presets: **Driving** (speed, rpm, throttle, gear, long/lat G), **Engine** (rpm, throttle, boost, gear, charge air,
   coolant/oil, long G), **Compare** (trip A solid, trip B dashed, lined up on the chosen pulls).
 - X axis: **Time**, **Distance**, or **RPM** (plots a pull against rpm: best for comparing).

@@ -1,16 +1,23 @@
 import { LiveTwin } from './components/DigitalTwin';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { analyze, idxAt, type Trip } from './analysis';
 import { PRESETS, type Preset, type XMode } from './channels';
-import { importFiles, isDemo, startLibrary, syncNow, useLibrary } from './library';
+import { importFiles, isDemo, loadDemos, startLibrary, syncNow, useLibrary } from './library';
 import { isTauri, onDropFiles, prefs } from './platform';
 import { PlaybackClock, indexAt, type ClockState } from './playback';
 import { ABDyno } from './components/ABDyno';
 import { Findings } from './components/Findings';
 import { AskTrip } from './components/AskTrip';
-import { Sidebar, ago } from './components/Sidebar';
-import { Replay } from './components/Replay';
-import { studioShifts } from './shifts';
+import { Sidebar, SideRail, ago } from './components/Sidebar';
+import { focusShiftTimeline, Replay, type StageView, type TimelineState, type Win } from './components/Replay';
+import { studioShifts, type StudioShift } from './shifts';
+import { focusRange } from '@core/cockpit/replayModel';
+import { inGap } from './playback';
+import { ACCENTS, LiveDiagnostics, type DiagSection } from './components/readouts';
+import { TelemetryStrip } from './components/TelemetryStrip';
+import { Icon } from './components/Icons';
+import type { Units } from './units';
+import { eventMarkers, fullscreenToggle, layoutFor, SHORTCUTS, shortcutFor, stepFrame, stepMarker, ZOOM_SPANS, type Marker } from './workspace';
 import { ReportView } from './components/ReportView';
 import { PlaybackBar } from './components/PlaybackBar';
 import { Inspector } from './components/Inspector';
@@ -51,20 +58,56 @@ function alignB(A: Trip, B: Trip, ia: number | null, ib: number | null): Trip {
 const tripLabel = (e: { bundle: { trip: { startedAt: number; mode: string; title: string | null }; tripUuid: string } }) =>
   `${new Date(e.bundle.trip.startedAt).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })} · ${e.bundle.trip.title ?? e.bundle.trip.mode}`;
 
+const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
+const MOD = isMac ? '⌘' : 'Ctrl';
+
+/** Window width, for the layout breakpoints (Trips → rail, Coach → drawer). */
+function useWidth() {
+  const [w, setW] = useState(() => window.innerWidth);
+  useEffect(() => { const f = () => setW(window.innerWidth); window.addEventListener('resize', f); return () => window.removeEventListener('resize', f); }, []);
+  return w;
+}
+/** useState that remembers itself in Studio prefs (localStorage). */
+function usePref<T>(key: string, init: T): [T, (v: T) => void] {
+  const [v, setV] = useState<T>(() => prefs.get(key, init));
+  useEffect(() => prefs.set(key, v), [key, v]);
+  return [v, setV];
+}
+
+const TABS: [Tab, string, (p: { size?: number }) => ReactNode][] = [['replay', 'Replay', Icon.replay], ['report', 'Engineer Report', Icon.report], ['workbench', 'Workbench', Icon.workbench]];
+
 export function App() {
   const lib = useLibrary();
+  const width = useWidth();
   const [aId, setA] = useState<string | null>(null);
   const [bId, setB] = useState<string | null>(null);
   const [tab, setTab] = useState<Tab>('replay');
-  const [preset, setPreset] = useState<Preset>(prefs.get('preset', 'engine'));
+  const [preset, setPreset] = usePref<Preset>('preset', 'engine');
   const [xMode, setX] = useState<XMode>('time');
   const { cs, act } = usePlayback();
-  const [insp, setInsp] = useState(prefs.get('inspector', true));
+  const [insp, setInsp] = usePref('inspector', true);
   const [pullSel, setPullSel] = useState<[number, number]>([0, 0]);
   const [toast, setToast] = useState<string | null>(null);
   const [pinnedK, setPinnedK] = useState<number | null>(null);
-  const [sideOpen, setSideOpen] = useState<boolean>(prefs.get('sidebar', true));
-  useEffect(() => prefs.set('sidebar', sideOpen), [sideOpen]);
+  // workspace chrome (all remembered except the stage view, which opens on Both every launch)
+  const [sideOpen, setSideOpen] = usePref('sidebar', true);
+  const [sideOverlay, setSideOverlay] = useState(false);
+  const [coachOpen, setCoachOpen] = usePref('coachOpen', true);
+  const [coachDrawer, setCoachDrawer] = useState(false);
+  const [topCollapsed, setTopCollapsed] = usePref('tripBarCollapsed', false);
+  const [timelineOpen, setTimelineOpen] = usePref('timelineOpen', true);
+  const [stageView, setStageView] = useState<StageView>('both');
+  const [units, setUnits] = usePref<Units>('units', 'us');
+  const [accent, setAccent] = usePref<string>('accent', 'zYellow');
+  const [diagOpen, setDiagOpen] = usePref<DiagSection[]>('diagOpen', ['engine']);
+  const [zoomOpen, setZoomOpen] = usePref('zoomOpen', false);
+  const [zoomSpan, setZoomSpan] = usePref<number>('zoomSpan', ZOOM_SPANS[1]);
+  const [winPref, setWinPref] = usePref<Win>('replayWin', 300);
+  const [tl, setTlState] = useState<TimelineState>({ win: winPref, custom: null, focused: null });
+  const setTl = useCallback((t: TimelineState) => { setTlState(t); setWinPref(t.win); }, [setWinPref]);
+  const [demoPull, setDemoPull] = useState(false);
+  const [help, setHelp] = useState(false);
+  const layout = layoutFor(width, sideOpen, coachOpen);
 
   const say = useCallback((m: string) => { setToast(m); setTimeout(() => setToast((t) => (t === m ? null : t)), 6000); }, []);
   useEffect(() => { startLibrary(); }, []);
@@ -72,8 +115,9 @@ export function App() {
   useEffect(() => { if (!isTauri()) return; const h = setInterval(() => syncNow({ auto: true }), 10_000); return () => clearInterval(h); }, []);
   useEffect(() => onDropFiles(async (files) => { const r = await importFiles(files); say(r.text); }), [say]);
   useEffect(() => { const f = (e: Event) => say((e as CustomEvent<string>).detail); window.addEventListener('zlink-toast', f); return () => window.removeEventListener('zlink-toast', f); }, [say]);
-  useEffect(() => prefs.set('preset', preset), [preset]);
-  useEffect(() => prefs.set('inspector', insp), [insp]);
+  // overlays close once there is room to dock them again
+  useEffect(() => { if (layout.sidebar === 'open') setSideOverlay(false); }, [layout.sidebar]);
+  useEffect(() => { if (layout.coach !== 'drawer') setCoachDrawer(false); }, [layout.coach]);
 
   // default selection: newest real trip; demos only once the user asked for them
   useEffect(() => {
@@ -117,32 +161,60 @@ export function App() {
     if (clockTrip.current === aId) { act((c) => { c.duration = durMs; if (c.elapsed() > durMs) c.seek(durMs); }); return; }
     clockTrip.current = aId;
     act((c) => c.load(durMs, 0));
+    // a new trip starts clean: no pinned shift, no selection, no demo animation over its 3D twin
+    setPinnedK(null); setTlState((t) => ({ win: t.win, custom: null, focused: null })); setDemoPull(false);
   }, [aId, durMs, act]);
-  const cursor = A ? indexAt(A.b.columns.t as number[], A.t0, cs.elapsed) : null;
-  const seekIdx = useCallback((i: number | null) => { if (i == null || !A) return; act((c) => c.seek(A.s[i].t - A.t0)); }, [A, act]);
+  // Until the clock has been loaded for this trip, every view reads the trip's start, never the previous trip's
+  // playhead: the 3D twin, map marker and readouts all come from this one value.
+  const elapsed = clockTrip.current === aId ? cs.elapsed : 0;
+  const cursor = A ? indexAt(A.b.columns.t as number[], A.t0, elapsed) : null;
+  const seekMs = useCallback((ms: number) => { setDemoPull(false); act((c) => c.seek(ms)); }, [act]);
+  const seekIdx = useCallback((i: number | null) => { if (i == null || !A) return; seekMs(A.s[i].t - A.t0); }, [A, seekMs]);
   const setCursor = seekIdx;
   /** report stamps are mm:ss from trip.startedAt */
-  const seekReport = useCallback((s: number) => { if (!eA || !A) return; act((c) => c.seek(eA.bundle.trip.startedAt + s * 1000 - A.t0)); setTab('replay'); }, [eA, A, act]);
+  const seekReport = useCallback((s: number) => { if (!eA || !A) return; seekMs(eA.bundle.trip.startedAt + s * 1000 - A.t0); setTab('replay'); }, [eA, A, seekMs]);
 
-  // keyboard: Space = play/pause, ←/→ = 5 s (Shift = 30 s)
+  const shifts = useMemo(() => (A ? studioShifts(A) : []), [A]);
+  const markers = useMemo(() => (A ? eventMarkers(A, shifts, durMs) : []), [A, shifts, durMs]);
+  const stepFrames = useCallback((n: number) => {
+    if (!A) return;
+    setDemoPull(false);
+    act((c) => { c.pause(); c.seek(stepFrame(A.b.columns.t as number[], A.t0, c.elapsed(), n)); });
+  }, [A, act]);
+  const pickShift = useCallback((w: StudioShift) => { setPinnedK(w.k); seekIdx(w.idx); }, [seekIdx]);
+  const focusShift = useCallback((w: StudioShift) => {
+    if (!A) return;
+    const f = focusShiftTimeline(A, w, focusRange(A.s, w));
+    setTl(f.tl); setPinnedK(w.k); setTimelineOpen(true); seekIdx(f.seekIdx);
+  }, [A, setTl, seekIdx, setTimelineOpen]);
+  const goMarker = useCallback((m: Marker) => {
+    if (m.kind === 'shift' && m.k != null) setPinnedK(m.k);
+    seekMs(m.ms);
+  }, [seekMs]);
+
+  const togglePlay = useCallback(() => { setDemoPull(false); act((c) => (c.ended && !c.loop ? (c.seek(0), c.play()) : c.toggle())); }, [act]);
+  const toggleFull = useCallback(() => { const f = fullscreenToggle(topCollapsed, timelineOpen); setTopCollapsed(f.topCollapsed); setTimelineOpen(f.timelineOpen); }, [topCollapsed, timelineOpen, setTopCollapsed, setTimelineOpen]);
+
+  // global keyboard map (workspace.ts): chords anywhere, single keys never while typing
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      const el = e.target as HTMLElement | null;
-      if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || el.isContentEditable)) return;
+      if (e.repeat && !(e.key === 'ArrowLeft' || e.key === 'ArrowRight')) return;
+      const a = shortcutFor(e, e.target as HTMLElement | null);
+      if (!a) { if (e.key === 'Escape') { setHelp(false); setSideOverlay(false); setCoachDrawer(false); } return; }
+      if (a === 'toggleTop') { e.preventDefault(); setTopCollapsed(!topCollapsed); return; }
+      if (a === 'toggleTimeline') { e.preventDefault(); setTimelineOpen(!timelineOpen); return; }
+      if (a === 'fullscreen') { e.preventDefault(); toggleFull(); return; }
+      if (a === 'help') { e.preventDefault(); setHelp((h) => !h); return; }
       if (!A || !PLAYBACK_TABS.includes(tab)) return;
-      if (e.code === 'Space') { e.preventDefault(); act((c) => (c.ended && !c.loop ? (c.seek(0), c.play()) : c.toggle())); }
-      else if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
-        e.preventDefault();
-        const d = (e.shiftKey ? 30_000 : 5_000) * (e.key === 'ArrowLeft' ? -1 : 1);
-        act((c) => c.seek(c.elapsed() + d));
-      }
+      e.preventDefault();
+      if (a === 'playPause') togglePlay();
+      else if (a === 'frameBack' || a === 'frameFwd' || a === 'frameBack10' || a === 'frameFwd10') stepFrames((a.endsWith('10') ? 10 : 1) * (a.startsWith('frameBack') ? -1 : 1));
+      else if (a === 'prevMarker' || a === 'nextMarker') { const m = stepMarker(markers, cs.elapsed, a === 'prevMarker' ? -1 : 1); if (m) goMarker(m); }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [A, tab, act]);
+  }, [A, tab, topCollapsed, timelineOpen, toggleFull, togglePlay, stepFrames, markers, cs.elapsed, goMarker, setTopCollapsed, setTimelineOpen]);
   useEffect(() => setPullSel([0, 0]), [aId, bId]);
-  useEffect(() => setPinnedK(null), [aId]);
-  const shiftTicks = useMemo(() => (A ? studioShifts(A).map((w) => ({ k: w.k, ms: w.tLock - A.t0, label: `${w.from}→${w.to}`, bad: w.boost.state === 'notReached' })) : []), [A]);
 
   const compare = preset === 'compare' && !!Bt;
   const pa = A?.pullsRaw[pullSel[0]] ?? null, pb = Bt?.pullsRaw[pullSel[1]] ?? null;
@@ -166,61 +238,121 @@ export function App() {
   const jump = (t: number, span = 10) => {
     if (!A) return;
     const i = idxAt(A, t);
-    if (xMode === 'rpm') setX('time');
-    const c = xMode === 'distance' ? A.km[i] : A.sec[i];
-    const half = xMode === 'distance' ? Math.max(0.05, (A.km[idxAt(A, t + span * 500)] - A.km[idxAt(A, t - span * 500)]) / 2) : span / 2;
-    setView({ x0: Math.max(full.x0, c - half), x1: c + half });
+    if (tab === 'workbench') {
+      if (xMode === 'rpm') setX('time');
+      const c = xMode === 'distance' ? A.km[i] : A.sec[i];
+      const half = xMode === 'distance' ? Math.max(0.05, (A.km[idxAt(A, t + span * 500)] - A.km[idxAt(A, t - span * 500)]) / 2) : span / 2;
+      setView({ x0: Math.max(full.x0, c - half), x1: c + half });
+    }
     seekIdx(i);
   };
 
+  // Coach context: the trip, the playhead, and the selected range (Replay timeline selection or zoomed Workbench)
+  const selRange: [number, number] | null = !A ? null
+    : tab === 'replay' && tl.custom ? [tl.custom.x0 * 1000, tl.custom.x1 * 1000]
+    : tab === 'workbench' && xMode === 'time' && (view.x0 > full.x0 + 0.01 || view.x1 < full.x1 - 0.01) ? [view.x0 * 1000, view.x1 * 1000]
+    : null;
+
   const library = useMemo(() => lib.entries.filter((e) => !e.conflict).map((e) => e.bundle), [lib.entries]);
   const captures: CaptureRef[] = lib.entries.flatMap((e) => e.bundle.mode22.map((cap) => ({ cap, from: e.bundle.trip.title ?? 'trip' })));
+  const accentColor = (ACCENTS.find((x) => x.id === accent) ?? ACCENTS[0]).color;
+  const onPlayback = !!A && !!eA && PLAYBACK_TABS.includes(tab);
+  const syncText = !isTauri() ? 'Browser preview' : lib.syncing ? 'Syncing…' : lib.lastSync ? `${lib.lastSync.text} · ${ago(lib.lastSync.at)}` : 'Not synced yet';
+  const syncTone = lib.syncing ? 'busy' : lib.lastSync?.tone ?? 'none';
+  const pickTrip = (id: string) => { setA(id); if (id === bId) setB(null); };
+  const coachVisible = !!A && (layout.coach === 'docked' || (layout.coach === 'drawer' && coachDrawer));
+  const openCoach = () => { if (!coachOpen) setCoachOpen(true); if (layoutFor(width, sideOpen, true).coach === 'drawer') setCoachDrawer(!coachDrawer); };
+  const openTrips = () => { if (layoutFor(width, true, coachOpen).sidebar === 'open') setSideOpen(true); else setSideOverlay(!sideOverlay); };
 
   return (
-    <div className="app">
-      <header>
-        <div className="brand"><span className="z">Z</span>LINK <b>STUDIO</b></div>
-        <button className="mini ghost sbtoggle" onClick={() => setSideOpen(!sideOpen)} title={sideOpen ? 'Hide Trips & Sync' : 'Show Trips & Sync'}>{sideOpen ? '⟨' : '☰'}</button>
-        <nav className="tabs">
-          {([['replay', 'Replay'], ['report', 'Engineer Report'], ['workbench', 'Workbench']] as [Tab, string][]).map(([k, l]) => <button key={k} className={tab === k ? 'on' : ''} onClick={() => setTab(k)}>{l}{k === 'report' && eA && lib.companions[eA.id]?.reportText ? ' •' : ''}</button>)}
+    <div className={`app ${topCollapsed ? 'top-collapsed' : ''}`} style={{ ['--acc' as string]: accentColor }}>
+      <header className={`tripbar ${topCollapsed ? 'collapsed' : ''}`} aria-label="Trip and Sync">
+        <div className="tb-full" aria-hidden={topCollapsed}>
+          <div className="brand"><span className="z">Z</span>LINK <b>STUDIO</b></div>
+          {lib.entries.length > 0 && (
+            <label className="tbtrip"><span className="tbl">TRIP</span>
+              <select className="trippick" value={aId ?? ''} onChange={(e) => pickTrip(e.target.value)} title="Open trip" tabIndex={topCollapsed ? -1 : 0}>
+                {lib.entries.filter((e) => !isDemo(e)).length > 0 && <optgroup label="Trips">{lib.entries.filter((e) => !isDemo(e)).map((e) => <option key={e.id} value={e.id}>{tripLabel(e)}</option>)}</optgroup>}
+                {lib.entries.some(isDemo) && <optgroup label="Sample trips · simulated">{lib.entries.filter(isDemo).map((e) => <option key={e.id} value={e.id}>{tripLabel(e)}</option>)}</optgroup>}
+              </select>
+            </label>
+          )}
+          {eA && isDemo(eA) && <span className="pill demo">DEMO</span>}
+          <span className="grow" />
+          <Updates />
+          <div className="status">
+            <span className={`syncdot tone-${syncTone}`} /><span className={lib.lastSync ? `tone-${lib.lastSync.tone}` : 'muted'}>{syncText}</span>
+            {isTauri() && <button className="mini sync-mini" disabled={lib.syncing} onClick={() => syncNow()} tabIndex={topCollapsed ? -1 : 0}>⟳ Sync Now</button>}
+          </div>
+          <button className="icon ghost" onClick={() => setTopCollapsed(true)} title={`Collapse the Trip & Sync bar (${MOD}+Shift+H)`} aria-label="Collapse the Trip and Sync bar" tabIndex={topCollapsed ? -1 : 0}><Icon.chevUp /></button>
+        </div>
+        <button className="tb-slim" onClick={() => setTopCollapsed(false)} aria-hidden={!topCollapsed} tabIndex={topCollapsed ? 0 : -1} title={`Expand the Trip & Sync bar (${MOD}+Shift+H)`}>
+          <span className="brand sm"><span className="z">Z</span>LINK</span>
+          <span className="slimtrip">{eA ? tripLabel(eA) : 'No trip open'}</span>
+          {eA && isDemo(eA) && <span className="pill demo">DEMO</span>}
+          <span className={`syncdot tone-${syncTone}`} /><span className="muted">{syncText}</span>
+          <span className="grow" /><Icon.chevDown />
+        </button>
+      </header>
+      <div className="navrow">
+        <nav className="tabs" aria-label="Workspace">
+          {TABS.map(([k, l, I]) => (
+            <button key={k} className={`tab ${tab === k ? 'on' : ''}`} aria-current={tab === k ? 'page' : undefined} onClick={() => setTab(k)}>
+              <I />{l}{k === 'report' && eA && lib.companions[eA.id]?.reportText ? <i className="tabdot" title="The phone's report is available" /> : null}
+            </button>
+          ))}
           <select className={`moretabs ${tab === 'live' || tab === 'ab' || tab === 'lab' ? 'on' : ''}`} value={tab === 'live' || tab === 'ab' || tab === 'lab' ? tab : ''} onChange={(e) => e.target.value && setTab(e.target.value as Tab)} title="More tools">
             <option value="">More ▾</option><option value="live">Live 3D Digital Twin</option><option value="ab">Setup A/B · Dyno</option><option value="lab">Mode 22 Lab</option>
           </select>
         </nav>
-        {lib.entries.length > 0 && (
-          <select className="trippick" value={aId ?? ''} onChange={(e) => { const id = e.target.value; setA(id); if (id === bId) setB(null); }} title="Open trip">
-            {lib.entries.filter((e) => !isDemo(e)).length > 0 && <optgroup label="Trips">{lib.entries.filter((e) => !isDemo(e)).map((e) => <option key={e.id} value={e.id}>{tripLabel(e)}</option>)}</optgroup>}
-            {lib.entries.some(isDemo) && <optgroup label="Sample trips · simulated">{lib.entries.filter(isDemo).map((e) => <option key={e.id} value={e.id}>{tripLabel(e)}</option>)}</optgroup>}
-          </select>
-        )}
-        {tab === 'workbench' && (
-          <div className="controls">
-            <div className="seg">{(Object.keys(PRESETS) as Preset[]).map((k) => <button key={k} className={preset === k ? 'on' : ''} onClick={() => { setPreset(k); if (k === 'compare' && xMode === 'time') setX('rpm'); }}>{PRESETS[k].label}</button>)}</div>
-            <div className="seg"><span className="muted">X</span>{(['time', 'distance', 'rpm'] as XMode[]).map((k) => <button key={k} className={xMode === k ? 'on' : ''} onClick={() => setX(k)}>{k === 'time' ? 'Time' : k === 'distance' ? 'Distance' : 'RPM'}</button>)}</div>
-          </div>
-        )}
-        <Updates />
-        <div className="status muted">
-          {!isTauri() ? 'Browser preview' : lib.syncing ? 'Syncing…' : lib.lastSync ? <span className={`tone-${lib.lastSync.tone}`}>{lib.lastSync.text} · {ago(lib.lastSync.at)}</span> : 'Not synced yet'}
-          {isTauri() && <button className="mini sync-mini" disabled={lib.syncing} onClick={() => syncNow()}>⟳ Sync Now</button>}
+        <span className="grow" />
+        {tab === 'replay' && A && <button className={`navbtn ${timelineOpen ? 'on' : ''}`} onClick={() => setTimelineOpen(!timelineOpen)} title={`Telemetry timeline (${MOD}+Shift+T)`} aria-pressed={timelineOpen}>Timeline <kbd>{MOD}⇧T</kbd></button>}
+        <button className={`navbtn ${topCollapsed && !timelineOpen ? 'on' : ''}`} onClick={toggleFull} title={`Full view: hide the Trip & Sync bar and the timeline (F or ${MOD}+Shift+F)`} aria-pressed={topCollapsed && !timelineOpen}><Icon.expand />Full view <kbd>F</kbd></button>
+        {A && <button className={`navbtn ${coachVisible ? 'on' : ''}`} onClick={() => (layout.coach === 'docked' ? setCoachOpen(false) : openCoach())} title={layout.coach === 'docked' ? 'Hide AI Coach' : 'Show AI Coach'} aria-pressed={coachVisible}><Icon.coach />Coach</button>}
+        <div className="helpwrap">
+          <button className={`navbtn ${help ? 'on' : ''}`} onClick={() => setHelp(!help)} title="Keyboard shortcuts (?)" aria-expanded={help}><Icon.keyboard /><span className="sr">Shortcuts</span></button>
+          {help && (
+            <div className="helppop" role="dialog" aria-label="Keyboard shortcuts">
+              <div className="label">KEYBOARD SHORTCUTS</div>
+              <dl>{SHORTCUTS.map((x) => <div key={x.what}><dt><kbd>{isMac ? x.mac : x.keys}</kbd></dt><dd>{x.what}</dd></div>)}</dl>
+              <p className="muted small">Single keys (Space, F, arrows, [ ]) are ignored while you type in Coach or any text field.</p>
+            </div>
+          )}
         </div>
-      </header>
+      </div>
       <main>
-        {sideOpen && <Sidebar a={aId} b={bId} pickA={(id) => { setA(id); if (id === bId) setB(null); }} pickB={setB} onImported={(id) => { if (id) { setA(id); setTab('replay'); } }} />}
+        {layout.sidebar === 'open'
+          ? <Sidebar a={aId} b={bId} pickA={pickTrip} pickB={setB} onImported={(id) => { if (id) { setA(id); setTab('replay'); } }} onCollapse={() => setSideOpen(false)} />
+          : <>
+            <SideRail onOpen={openTrips} overlayOpen={sideOverlay} />
+            {sideOverlay && <><div className="scrim" onClick={() => setSideOverlay(false)} /><Sidebar overlay a={aId} b={bId} pickA={(id) => { pickTrip(id); setSideOverlay(false); }} pickB={setB} onImported={(id) => { if (id) { setA(id); setTab('replay'); setSideOverlay(false); } }} onCollapse={() => setSideOverlay(false)} /></>}
+          </>}
         <section className="center">
-          {tab === 'live' ? <LiveTwin /> : !A ? <NoTrip /> : tab === 'replay' ? (
-            <Replay tr={A} idx={cursor ?? 0} elapsedMs={cs.elapsed} playing={cs.playing} seekIdx={seekIdx} pinnedK={pinnedK} setPinnedK={setPinnedK} />
+          {tab === 'live' ? <LiveTwin /> : !A ? <NoTrip onOpenTrips={openTrips} onDemo={(id) => { if (id) setA(id); }} /> : tab === 'replay' ? (
+            <Replay tr={A} units={units} idx={cursor ?? 0} elapsedMs={elapsed} playing={cs.playing} seekIdx={seekIdx} shifts={shifts} pinnedK={pinnedK} onPickShift={pickShift}
+              view={stageView} setView={setStageView} timelineOpen={timelineOpen} tl={tl} setTl={setTl} accent={accent} setAccent={setAccent} demoPull={demoPull} setDemoPull={setDemoPull} />
           ) : tab === 'report' ? (
             <ReportView b={A.b} comp={eA ? lib.companions[eA.id] : undefined} durationS={(durMs + (A.t0 - A.b.trip.startedAt)) / 1000} onSeek={seekReport} />
           ) : tab === 'workbench' ? (
             <>
+              <div className="subnav" role="toolbar" aria-label="Workbench views">
+                <div className="sgroup">
+                  <span className="sglabel">Layout</span>
+                  <div className="seg glass">{(Object.keys(PRESETS) as Preset[]).map((k) => <button key={k} className={preset === k ? 'on' : ''} onClick={() => { setPreset(k); if (k === 'compare' && xMode === 'time') setX('rpm'); }} title={PRESETS[k].hint}>{PRESETS[k].label}</button>)}</div>
+                </div>
+                <i className="vdiv" aria-hidden />
+                <div className="sgroup">
+                  <span className="sglabel">Plot against</span>
+                  <div className="seg glass">{(['time', 'distance', 'rpm'] as XMode[]).map((k) => <button key={k} className={xMode === k ? 'on' : ''} onClick={() => setX(k)}>{k === 'time' ? 'Time' : k === 'distance' ? 'Distance' : 'RPM'}</button>)}</div>
+                </div>
+                <i className="vdiv" aria-hidden />
+                <span className="muted small">{PRESETS[preset].hint}</span>
+              </div>
               <div className="toprow">
                 <RouteMap tr={A} range={visible} cursor={cursor} onPick={(i) => jump(A.s[i].t, Math.max(10, view.x1 - view.x0))} />
                 <Findings tr={A} onJump={jump} />
-                <AskTrip A={A} B={Bt} library={library} onJump={jump} />
               </div>
               <div className="wbhead">
-                <span className="muted">{PRESETS[preset].hint}</span>
                 {preset === 'compare' && !Bt && <span className="warn-text">Pick trip B with + B in the inbox.</span>}
                 {(xMode === 'rpm' || compare) && (
                   <span className="pulls">
@@ -236,31 +368,53 @@ export function App() {
           ) : tab === 'ab' ? <ABDyno A={A} B={Bt} /> : <Mode22Lab captures={captures} />}
         </section>
         {A && tab === 'workbench' && <Inspector tr={A} cursor={cursor} open={insp} toggle={() => setInsp(!insp)} />}
+        {coachVisible && A && (
+          <>
+            {layout.coach === 'drawer' && <div className="scrim" onClick={() => setCoachDrawer(false)} />}
+            <aside className={`coachdock ${layout.coach === 'drawer' ? 'drawer' : ''}`} aria-label="AI Coach">
+              <div className="dockhead">
+                <Icon.coach /><span className="label">AI COACH</span><span className="grow" />
+                <button className="icon ghost" onClick={() => (layout.coach === 'drawer' ? setCoachDrawer(false) : setCoachOpen(false))} title="Hide AI Coach" aria-label="Hide AI Coach"><Icon.close /></button>
+              </div>
+              {onPlayback && (
+                <div className="diagwrap">
+                  <LiveDiagnostics tr={A} idx={cursor ?? 0} gap={inGap(A.b.columns.t as number[], A.t0, elapsed)} units={units} setUnits={setUnits}
+                    open={diagOpen} setOpen={setDiagOpen} shifts={shifts} pinnedK={pinnedK} focused={tl.focused}
+                    onPick={(w) => { pickShift(w); }} onFocus={(w) => { setTab('replay'); focusShift(w); }} onUnpin={() => setPinnedK(null)} onSeekMs={seekMs} />
+                </div>
+              )}
+              <AskTrip A={A} B={Bt} library={library} onJump={jump} tripName={eA ? tripLabel(eA) : undefined}
+                moment={{ cursorMs: elapsed, range: selRange }} />
+            </aside>
+          </>
+        )}
       </main>
-      {A && eA && PLAYBACK_TABS.includes(tab) && (
-        <PlaybackBar cs={cs} gaps={A.gaps.map((g) => ({ from: g.fromT - A.t0, to: g.toT - A.t0 }))}
-          toggle={() => act((c) => c.toggle())} replay={() => act((c) => { c.seek(0); c.play(); })} seek={(ms) => act((c) => c.seek(ms))}
-          setRate={(r) => act((c) => c.setRate(r))} setLoop={(on) => act((c) => c.setLoop(on))}
-          shifts={shiftTicks} onShift={(dir) => {
-            // step from the pinned shift when there is one; otherwise look past the 1.5 s pre-roll so ▶ never lands on the same shift
-            const list = shiftTicks, now = cs.elapsed, at = pinnedK != null ? list.findIndex((x) => x.k === pinnedK) : -1;
-            const tgt = at >= 0 ? list[at + dir] : dir > 0 ? list.find((x) => x.ms > now + 1750) : [...list].reverse().find((x) => x.ms < now);
-            if (tgt) { setPinnedK(tgt.k); act((c) => c.seek(Math.max(0, tgt.ms - 1500))); }
-          }}
-          label={`${new Date(eA.bundle.trip.startedAt).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })} · ${eA.bundle.trip.mode} · ${eA.bundle.tripUuid.slice(0, 8)}`} demo={isDemo(eA)} />
+      {onPlayback && A && eA && (
+        <div className="bottomdock">
+          <TelemetryStrip tr={A} idx={cursor ?? 0} elapsedMs={elapsed} shifts={shifts} units={units} accent={accentColor} shiftRpm={prefs.get('shiftRpm', 6200)}
+            dimmed={demoPull ? 'Demo Pull is running in the 3D pane; these are the trip values at the playhead.' : null} />
+          <PlaybackBar cs={{ ...cs, elapsed }} gaps={A.gaps.map((g) => ({ from: g.fromT - A.t0, to: g.toT - A.t0 }))} markers={markers}
+            toggle={togglePlay} replay={() => { setDemoPull(false); act((c) => { c.seek(0); c.play(); }); }} seek={seekMs}
+            setRate={(r) => act((c) => c.setRate(r))} setLoop={(on) => act((c) => c.setLoop(on))}
+            stepFrames={stepFrames} onMarker={goMarker}
+            label={`${new Date(eA.bundle.trip.startedAt).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })} · ${eA.bundle.trip.mode} · ${eA.bundle.tripUuid.slice(0, 8)}`} demo={isDemo(eA)}
+            demoPull={demoPull} toggleDemoPull={tab === 'replay' && stageView !== 'map' ? () => { if (!demoPull) act((c) => c.pause()); setDemoPull(!demoPull); } : null}
+            zoomOpen={zoomOpen} setZoomOpen={setZoomOpen} zoomSpan={zoomSpan} setZoomSpan={setZoomSpan} mac={isMac} />
+        </div>
       )}
       {toast && <div className="toast">{toast}</div>}
     </div>
   );
 }
 
-function NoTrip() {
+function NoTrip({ onOpenTrips, onDemo }: { onOpenTrips: () => void; onDemo: (id: string | null) => void }) {
   const lib = useLibrary();
   return (
     <div className="empty notrip">
       <div className="brand big"><span className="z">Z</span>LINK <b>STUDIO</b></div>
       <p>{lib.syncing ? 'Looking for your trips…' : 'No trip open yet.'}</p>
-      <p className="muted small">Your trips arrive from the phone through Google Drive. Use <b>Sync Now</b>, pick your Drive folder or connect Google Drive on the left, or <b>Import Trip File</b>. <b>Try Demo</b> opens simulated sample trips.</p>
+      <p className="muted small">Your trips arrive from the phone through Google Drive. Use <b>Sync Now</b>, pick your Drive folder or connect Google Drive in Trips &amp; Sync, or <b>Import Trip File</b>. <b>Try Demo</b> opens simulated sample trips.</p>
+      <div className="btns"><button onClick={onOpenTrips}>Open Trips &amp; Sync</button><button onClick={async () => onDemo(await loadDemos())}>Try Demo</button></div>
     </div>
   );
 }

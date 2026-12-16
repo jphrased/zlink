@@ -22,6 +22,7 @@ const REQUIRED_JEST = [
   'test/firstdrive.test.ts', // first real RZ34 drive: pedal scaling, PID 68, knock guess, engine-off NO DATA
   'test/studio-sync.test.ts', // Studio: one trip per UUID across sync/import, companions, bad files don't block
   'test/studio-playback.test.ts', // Studio replay clock: pause/seek/rate/end/loop, no interpolation through gaps
+  'test/studio-workspace.test.ts', // Studio workspace: event markers, frame steps, shortcut input guard, layout breakpoints, Coach moment
   'test/replay.test.ts', // Trip Replay Play regression (real 5.2 Hz timing), shared cursor, route checks
   'test/coach.test.ts', // Coach view, stale rpm, one cue per transition, CueGate TS == Kotlin, wrist gear cross-check
   'test/cockpit.test.ts', // landscape cockpit/replay: one gear answer per timestamp, linear RPM strip, honest shift analysis

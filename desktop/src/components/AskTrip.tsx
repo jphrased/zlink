@@ -9,7 +9,8 @@ import { askSystem, contextBlock, parseCitations, promptForChatApp } from '@core
 import { geminiRequest, openaiRequest, looksLikeOpenAiKey, LlmError, type ChatTurn } from '@core/llm';
 import type { TripBundle } from '@core/bundle';
 import type { Trip } from '../analysis';
-import { STUDIO_UNITS, studioPrompt, studioSections, type StudioUnits } from '../aiContext';
+import { momentContext, STUDIO_UNITS, studioPrompt, studioSections, type CoachMoment, type StudioUnits } from '../aiContext';
+import { fmtClock } from '../playback';
 import { prefs } from '../platform';
 
 type Provider = 'gemini' | 'openai';
@@ -27,10 +28,18 @@ async function copyText(text: string) {
   document.execCommand('copy'); ta.remove();
 }
 
-export function AskTrip({ A, B, library, onJump }: { A: Trip; B: Trip | null; library: TripBundle[]; onJump: (t: number, spanS?: number) => void }) {
+/** What the chat shows for each turn: the question as typed plus the moment it was captured at. */
+type TurnMeta = { display: string; at?: string; atMs?: number };
+
+export function AskTrip({ A, B, library, onJump, moment, tripName }: {
+  A: Trip; B: Trip | null; library: TripBundle[]; onJump: (t: number, spanS?: number) => void;
+  /** live playhead + selected range; read only when a question is submitted */
+  moment?: CoachMoment; tripName?: string;
+}) {
   const [provider, setProvider] = useState<Provider>(prefs.get('aiProvider', 'gemini'));
   const [units, setUnits] = useState<StudioUnits>(prefs.get('units', 'us'));
   const [turns, setTurns] = useState<ChatTurn[]>([]);
+  const [meta, setMeta] = useState<TurnMeta[]>([]);
   const [q, setQ] = useState('');
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
@@ -41,7 +50,7 @@ export function AskTrip({ A, B, library, onJump }: { A: Trip; B: Trip | null; li
   const [note, setNote] = useState<string | null>(null);
   const endRef = useRef<HTMLDivElement>(null);
 
-  useEffect(() => { setTurns([]); setErr(null); }, [A.b.tripUuid]);
+  useEffect(() => { setTurns([]); setMeta([]); setErr(null); }, [A.b.tripUuid]);
   useEffect(() => { prefs.set('aiProvider', provider); }, [provider]);
   useEffect(() => { prefs.set('units', units); }, [units]);
   useEffect(() => { endRef.current?.scrollIntoView({ block: 'end' }); }, [turns, busy]);
@@ -53,18 +62,23 @@ export function AskTrip({ A, B, library, onJump }: { A: Trip; B: Trip | null; li
     const t = text.trim();
     if (!t || busy) return;
     if (!ready) { setSetup(true); return; }
-    const next: ChatTurn[] = [...turns, { role: 'user', text: t }];
-    setTurns(next); setQ(''); setBusy(true); setErr(null);
+    // capture the moment now: later playback never changes what this question was about
+    const ctx = moment ? momentContext(A, moment) : null;
+    const next: ChatTurn[] = [...turns, { role: 'user', text: ctx ? `${t}\n\n(${ctx.text})` : t }];
+    const nextMeta: TurnMeta[] = [...meta, { display: t, at: ctx?.label, atMs: moment ? (moment.range ? moment.range[0] : moment.cursorMs) : undefined }];
+    setTurns(next); setMeta(nextMeta); setQ(''); setBusy(true); setErr(null);
     try {
       const key = secret.get(provider);
       const req = provider === 'gemini' ? geminiRequest : openaiRequest;
       const res = await req(key, prompt.system, next, { maxTokens: 2500, timeoutMs: 60_000 });
       setModel(res.model);
       setTurns([...next, { role: 'assistant', text: res.text }]);
+      setMeta([...nextMeta, { display: res.text }]);
     } catch (e) {
       setErr(e instanceof LlmError ? e.message : String(e));
-      setTurns(turns);
-      setQ(t);
+      setTurns(turns); setMeta(meta);
+      // give the question back, unless the user already started typing a new one
+      setQ((cur) => (cur.trim() ? cur : t));
     } finally { setBusy(false); }
   }
 
@@ -112,7 +126,7 @@ export function AskTrip({ A, B, library, onJump }: { A: Trip; B: Trip | null; li
           )}
           {turns.map((t, i) => (
             <p key={i} className={t.role === 'user' ? 'me' : 'eng'}>
-              {t.role === 'user' ? t.text : parseCitations(t.text).map((p, k) => ('cite' in p
+              {t.role === 'user' ? <>{meta[i]?.display ?? t.text}{meta[i]?.at && <button className="cite atctx" title="Where the playhead was when you asked: jump there" onClick={() => onJump(A.t0 + (meta[i].atMs ?? 0), 8)}>{meta[i].at}</button>}</> : parseCitations(t.text).map((p, k) => ('cite' in p
                 ? <button key={k} className="cite" title="Jump the cursor here" onClick={() => onJump(A.t0 + p.cite * 1000, 8)}>{p.label}</button>
                 : <span key={k}>{p.text}</span>))}
             </p>
@@ -122,11 +136,18 @@ export function AskTrip({ A, B, library, onJump }: { A: Trip; B: Trip | null; li
           <div ref={endRef} />
         </div>
       )}
+      {moment && !setup && (
+        <div className="ctxline mono small" title="Sent with your question: the trip, the playhead, and the selected range if there is one">
+          <span className="ctxtrip">{tripName ?? A.b.trip.title ?? A.b.trip.mode}</span>
+          <span>@ {fmtClock(moment.cursorMs)}</span>
+          {moment.range ? <span className="ctxrange">range {fmtClock(moment.range[0])}–{fmtClock(moment.range[1])}</span> : <span className="dim">no range · asks about this moment</span>}
+        </div>
+      )}
       <div className="askbar">
         <input placeholder={ready ? 'Ask about this drive…' : 'Add a free Gemini key in settings to ask here'} value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && ask(q)} disabled={busy} />
         <button className="primary" onClick={() => ask(q)} disabled={busy || !q.trim()}>Ask</button>
         <button onClick={copyPrompt} title="Copies instructions + this trip's context (no GPS) for ChatGPT, Gemini or Claude">Copy prompt for ChatGPT</button>
-        {!!turns.length && <button onClick={() => { setTurns([]); setErr(null); }}>Clear</button>}
+        {!!turns.length && <button onClick={() => { setTurns([]); setMeta([]); setErr(null); }}>Clear</button>}
       </div>
       {note && <p className="muted small">{note}</p>}
     </section>

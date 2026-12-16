@@ -160,7 +160,9 @@ export function ReplayMap({ tr, idx, onSeek, units = 'us', onTiles }: { tr: Trip
       if (best >= 0) onSeek(best);
     });
     const b = L.latLngBounds(all.flat() as L.LatLngTuple[]);
-    if (b.isValid()) m.fitBounds(b, { padding: [24, 24] });
+    // a zero-size container (pane hidden or still laying out) would crash MapLibre's zoom maths: fit once it has a size
+    const fit = () => { if (b.isValid()) m.fitBounds(b, { padding: [24, 24] }); };
+    if (el.current && el.current.clientWidth > 0 && el.current.clientHeight > 0) fit(); else m.once('resize', fit);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tr, values, range, gps]);
 
@@ -175,7 +177,7 @@ export function ReplayMap({ tr, idx, onSeek, units = 'us', onTiles }: { tr: Trip
     if (!fix) { mk.setStyle({ opacity: 0, fillOpacity: 0 }); return; }
     const stale = tr.s[idx].t - tr.s[fix.i].t > 2000;
     mk.setLatLng(fix.ll).setStyle({ opacity: 1, fillOpacity: stale ? 0.35 : 1 });
-    if (follow && !m.getBounds().pad(-0.2).contains(fix.ll)) m.panTo(fix.ll, { animate: false });
+    if (follow && el.current && el.current.clientWidth > 0 && !m.getBounds().pad(-0.2).contains(fix.ll)) m.panTo(fix.ll, { animate: false });
   }, [fix, follow, idx, tr]);
 
   if (!gps) {

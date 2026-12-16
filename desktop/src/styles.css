@@ -406,3 +406,191 @@ button.chip { font-size: 11px; padding: 2px 9px; border-radius: 999px; border: 0
 .playbar { border-top: 0; box-shadow: inset 0 1px 0 rgba(255,255,255,0.05); background: linear-gradient(#0E1117, #08090C); }
 .playbar button { border: 0; background: rgba(255,255,255,0.04); }
 .playbar .play { background: var(--z); color: #07090C; }
+
+/* ================================================================ v0.13 widescreen replay workspace
+   Trip & Sync bar (collapsible) · nav row · [Trips rail | sidebar] [3D ┃ Map + timeline] [AI Coach dock] · bottom dock */
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+kbd { font: 10px 'JetBrains Mono', monospace; color: var(--faint); background: rgba(255,255,255,0.05); border-radius: 4px; padding: 0 4px; box-shadow: inset 0 -1px 0 rgba(255,255,255,0.08); }
+button.icon { display: inline-flex; align-items: center; justify-content: center; padding: 4px 6px; }
+.ico { flex: none; display: block; }
+
+/* Trip & Sync bar: 48 px ⇄ 28 px status pill, cross-faded; the nav row below moves with it and is never clipped */
+header.tripbar { display: block; position: relative; padding: 0; height: 48px; flex: none; overflow: hidden; transition: height .22s cubic-bezier(.2,.7,.2,1); }
+header.tripbar.collapsed { height: 28px; }
+.tb-full, .tb-slim { position: absolute; inset: 0; display: flex; align-items: center; gap: 12px; padding: 0 12px 0 14px; transition: opacity .18s ease, transform .22s ease; }
+.tb-full { opacity: 1; }
+.tripbar.collapsed .tb-full { opacity: 0; transform: translateY(-8px); pointer-events: none; }
+.tb-slim { opacity: 0; pointer-events: none; transform: translateY(8px); border: 0; border-radius: 0; background: transparent; width: 100%; text-align: left; font-size: 12px; gap: 8px; cursor: pointer; }
+.tripbar.collapsed .tb-slim { opacity: 1; pointer-events: auto; transform: none; }
+.tb-slim:hover { background: rgba(255,255,255,0.03); }
+.tb-slim .slimtrip { font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 40vw; }
+.brand.sm { font-size: 12px; letter-spacing: .16em; }
+.tbtrip { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.tbl { font-size: 9px; letter-spacing: .16em; color: var(--faint); font-weight: 700; }
+.tripbar .status { margin-left: 0; display: flex; align-items: center; gap: 6px; white-space: nowrap; }
+.syncdot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; background: var(--faint); flex: none; }
+.syncdot.tone-good, .tone-good .dot { background: var(--emerald); } .syncdot.tone-warn, .tone-warn .dot { background: var(--z); }
+.syncdot.tone-bad, .tone-bad .dot { background: var(--crimson); } .syncdot.tone-info, .tone-info .dot { background: var(--cyan); }
+.syncdot.tone-busy, .tone-busy .dot { background: var(--cyan); animation: pulse 1s ease-in-out infinite; }
+@keyframes pulse { 50% { opacity: .35; } }
+
+/* primary navigation */
+.navrow { display: flex; align-items: center; gap: 6px; padding: 4px 10px; height: 40px; flex: none; background: #0A0C10; box-shadow: inset 0 -1px 0 rgba(255,255,255,0.05), inset 0 1px 0 rgba(255,255,255,0.03); position: relative; z-index: 950; }
+.navrow .tabs { gap: 2px; }
+.navrow .tabs button.tab { display: inline-flex; align-items: center; gap: 7px; padding: 6px 12px; border: 0; background: transparent; color: var(--sub); border-radius: 8px; font-weight: 500; position: relative; }
+.navrow .tabs button.tab:hover { color: var(--ink); background: rgba(255,255,255,0.04); }
+.navrow .tabs button.tab.on { color: var(--z); background: rgba(245,196,0,0.1); box-shadow: inset 0 -2px 0 var(--z); border-radius: 8px 8px 2px 2px; }
+.navrow .tabs button.tab .ico { opacity: .8; } .navrow .tabs button.tab.on .ico { opacity: 1; }
+.tabdot { width: 5px; height: 5px; border-radius: 50%; background: var(--z); display: inline-block; margin-left: -2px; }
+.navrow .moretabs { border: 0; background: transparent; color: var(--sub); margin-left: 4px; }
+button.navbtn { display: inline-flex; align-items: center; gap: 6px; border: 0; background: transparent; color: var(--sub); padding: 5px 9px; font-size: 12px; }
+button.navbtn:hover { background: rgba(255,255,255,0.05); color: var(--ink); }
+button.navbtn.on { background: rgba(245,196,0,0.1); color: var(--z); }
+.helpwrap { position: relative; }
+.helppop { position: absolute; right: 0; top: 36px; z-index: 1000; width: 380px; padding: 12px 14px; border-radius: 12px; background: var(--panel); box-shadow: inset 0 1px 0 var(--edge), 0 16px 48px rgba(0,0,0,.6); }
+.helppop dl { grid-template-columns: 1fr; gap: 6px; margin: 8px 0; }
+.helppop dl > div { display: grid; grid-template-columns: 150px 1fr; gap: 10px; align-items: baseline; }
+.helppop dd { color: var(--ink); }
+.helppop p { margin: 0; }
+
+main { position: relative; }
+.scrim { position: absolute; inset: 0; background: rgba(0,0,0,0.45); z-index: 850; }
+
+/* Trips & Sync: sidebar and its 46 px rail */
+.label.sbhead { display: flex; align-items: center; justify-content: space-between; }
+.inbox { flex: none; }
+.inbox.overlay { position: absolute; left: 46px; top: 0; bottom: 0; z-index: 900; background: var(--panel); box-shadow: 16px 0 40px rgba(0,0,0,.55); }
+.siderail { width: 46px; flex: 0 0 46px; display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 8px 4px; box-shadow: inset -1px 0 0 rgba(255,255,255,0.05); background: #090B0E; }
+.railbtn { position: relative; display: flex; flex-direction: column; align-items: center; gap: 2px; width: 38px; padding: 6px 0 4px; border: 0; background: transparent; color: var(--sub); border-radius: 8px; }
+.railbtn span { font-size: 9px; letter-spacing: .04em; }
+.railbtn:hover { background: rgba(255,255,255,0.05); color: var(--ink); }
+.railbtn.on { color: var(--z); background: rgba(245,196,0,0.1); }
+.railcount { position: absolute; top: 1px; right: 1px; font: 700 8px 'JetBrains Mono', monospace; background: var(--z); color: #07090C; border-radius: 6px; padding: 0 3px; }
+.railstatus { display: flex; flex-direction: column; align-items: center; gap: 3px; margin-top: 2px; font: 9px 'JetBrains Mono', monospace; color: var(--faint); }
+.railstatus .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--faint); }
+.railstatus.tone-good span { color: var(--emerald); } .railstatus.tone-warn span { color: var(--z); } .railstatus.tone-bad span { color: var(--crimson); }
+svg.spinning { animation: spin .9s linear infinite; }
+
+/* center stage: 3D ┃ Map */
+.replay.cockpit { min-width: 0; }
+.replay .stagebar { flex: none; flex-wrap: wrap; row-gap: 4px; }
+.replay .stagebody { flex: 1; min-height: 160px; display: flex; position: relative; background: #0A0B0D; }
+.replay .stagebody > .pane { position: relative; display: flex; min-width: 0; min-height: 0; flex: 1 1 0; overflow: hidden; }
+.pane-3d { background: radial-gradient(ellipse at 50% 65%, #14171D, #0A0B0D 72%); }
+.replay .v-both:not(.stacked) > .pane-3d { flex: 0 0 auto; }
+/* the hidden pane keeps its full size off-screen (not display:none): MapLibre and the 3D camera need a real canvas */
+.replay .v-3d > .pane-map, .replay .v-map > .pane-3d { position: absolute; inset: 0; visibility: hidden; pointer-events: none; z-index: -1; }
+.stagebody.stacked { flex-direction: column; }
+.replay .stagebody.stacked > .pane { flex: 1 1 50%; }
+.stagebody.stacked .pane-3d { box-shadow: inset 0 -1px 0 rgba(255,255,255,0.06); }
+.pane-map > .rmap { flex: 1; }
+.pane.demo-dim .rmap { opacity: .45; }
+.panetag { position: absolute; left: 10px; bottom: 8px; font-size: 9px; letter-spacing: .16em; color: var(--faint); pointer-events: none; }
+.divider { flex: 0 0 6px; cursor: col-resize; background: #0A0B0D; box-shadow: inset 1px 0 0 rgba(255,255,255,0.06), inset -1px 0 0 rgba(255,255,255,0.06); touch-action: none; position: relative; z-index: 600; }
+.divider:hover, .divider:active { background: color-mix(in srgb, var(--acc) 35%, #0A0B0D); }
+
+/* telemetry timeline (collapsible) */
+.timeline { flex: 0 0 clamp(190px, 36%, 440px); display: flex; flex-direction: column; min-height: 0; box-shadow: inset 0 1px 0 rgba(255,255,255,0.06); animation: grow .18s ease-out; }
+@keyframes grow { from { opacity: 0; transform: translateY(12px); } }
+.timeline .workbench { flex: 1; min-height: 0; }
+
+/* AI Coach dock (right) */
+.coachdock { width: 360px; flex: 0 0 360px; display: flex; flex-direction: column; min-height: 0; background: #0B0D11; box-shadow: inset 1px 0 0 rgba(255,255,255,0.05); }
+.coachdock.drawer { position: absolute; right: 0; top: 0; bottom: 0; z-index: 900; box-shadow: -16px 0 40px rgba(0,0,0,.55); }
+.dockhead { display: flex; align-items: center; gap: 8px; padding: 6px 8px 6px 12px; color: var(--z); flex: none; }
+.dockhead .label { color: var(--ink); }
+.diagwrap { flex: 0 1 auto; max-height: 46%; overflow: auto; box-shadow: inset 0 -1px 0 rgba(255,255,255,0.05), inset 0 1px 0 rgba(255,255,255,0.05); }
+.coachdock .ask { width: auto; min-width: 0; flex: 1; border-left: 0; padding: 8px 12px 10px; }
+.coachdock .ask h4 { font-size: 10px; }
+.ctxline { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: center; margin-top: 6px; padding: 4px 8px; border-radius: 8px; background: rgba(255,255,255,0.035); color: var(--sub); font-size: 10.5px; }
+.ctxline .ctxtrip { color: var(--ink); max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ctxline .ctxrange { color: var(--z); }
+button.cite.atctx { margin-left: 6px; font-size: 10px; }
+
+/* live diagnostics accordions */
+.livediag { display: flex; flex-direction: column; }
+.acc + .acc { box-shadow: inset 0 1px 0 rgba(255,255,255,0.04); }
+.acchead { display: flex; align-items: center; gap: 8px; width: 100%; border: 0; border-radius: 0; background: transparent; padding: 7px 12px; text-align: left; }
+.acchead:hover { background: rgba(255,255,255,0.03); }
+.acchead .chev { width: 10px; color: var(--faint); font-size: 10px; }
+.acchead .accl { font-weight: 700; font-size: 11px; letter-spacing: .12em; text-transform: uppercase; color: var(--ink); }
+.acchead .accsum { margin-left: auto; font-size: 11px; color: var(--sub); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.acc.open .acchead .accl { color: var(--z); }
+.accbody { padding: 0 12px 10px 30px; display: flex; flex-direction: column; gap: 6px; }
+.accbody .rrow { grid-template-columns: 84px 1fr; }
+.accbody .rrow .rv { font-size: 16px; }
+.accbody p { margin: 2px 0 0; }
+
+/* bottom dock: telemetry strip + playback */
+.bottomdock { flex: none; display: flex; flex-direction: column; background: linear-gradient(#0E1117, #08090C); box-shadow: inset 0 1px 0 rgba(255,255,255,0.06); position: relative; z-index: 950; }
+.tstrip { display: flex; gap: 6px; align-items: stretch; padding: 7px 14px 0; overflow-x: auto; scrollbar-width: none; }
+.tstrip .gapnote { align-self: center; }
+.tcell { display: flex; flex-direction: column; justify-content: center; padding: 3px 10px; border-radius: 8px; min-width: 82px; background: linear-gradient(180deg, var(--surf-hi), var(--surf-lo)); box-shadow: inset 0 1px 0 var(--edge); }
+.tcell .tl { font-size: 9px; letter-spacing: .14em; color: var(--sub); font-weight: 700; white-space: nowrap; }
+.tcell .tl .ts { color: #FFB020; font-weight: 500; letter-spacing: 0; }
+.tcell .tv { font-size: 18px; color: #fff; line-height: 1.15; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.tcell.bigc .tv { font-size: 24px; }
+.tcell.missing .tv, .tcell.gap .tv, .tcell.none .tv { color: var(--faint); }
+.tcell.stale .tv { color: var(--sub); }
+.tcell.gear { min-width: 70px; align-items: center; }
+.tcell.gear .tv { font-size: 22px; }
+.tcell.gear.shifting .tv, .tcell.gear.shifting .tl { color: var(--acc); }
+.tcell.gear.unknown .tv { color: var(--faint); }
+.tachcell { flex: 1 1 280px; max-width: 420px; }
+.tachrow { display: flex; align-items: center; gap: 10px; }
+.tachrow .tach { height: 24px; flex: 1; min-width: 120px; }
+.tachrow .tv { min-width: 56px; text-align: right; }
+.tstrip.dimmed .tcell { opacity: .5; }
+
+.pdock { display: flex; flex-direction: column; }
+.pdock .playbar { box-shadow: none; background: transparent; gap: 10px; padding: 7px 14px 9px; }
+.pgroup { display: flex; gap: 4px; align-items: center; }
+.playbar button.icon { color: var(--sub); }
+.playbar button.icon:hover { color: var(--ink); }
+.playbar button.icon.on { color: var(--z); background: rgba(245,196,0,0.12); }
+.playbar .track { outline: none; border-radius: 4px; }
+.playbar .track:focus-visible { box-shadow: 0 0 0 2px rgba(245,196,0,0.6); }
+.playbar .knob { z-index: 3; pointer-events: none; }
+.zwin { position: absolute; top: 3px; height: 16px; border-radius: 3px; background: rgba(245,196,0,0.08); box-shadow: inset 0 0 0 1px rgba(245,196,0,0.45); pointer-events: none; }
+button.mk { position: absolute; top: 0; width: 12px; height: 22px; margin-left: -6px; padding: 0; border: 0; border-radius: 2px; background: transparent; z-index: 2; cursor: pointer; }
+button.mk i { position: absolute; left: 5px; top: 4px; width: 2px; height: 14px; border-radius: 1px; background: rgba(255,255,255,0.6); transition: transform .1s; }
+button.mk:hover i, button.mk:focus-visible i { transform: scaleX(2); background: #fff; }
+button.mk.k-pull i { background: #1FD2E8; }
+button.mk.k-bookmark i { background: var(--z); }
+button.mk.k-link i { background: #FFB020; }
+button.mk.k-event i { background: #A3AAB6; height: 8px; top: 7px; }
+button.mk.k-gap i { background: rgba(255,255,255,0.35); height: 8px; top: 7px; }
+button.mk.bad i, button.mk.k-issue i { background: #FF4D4F; }
+button.mk.k-issue i { width: 6px; height: 6px; left: 3px; top: 8px; transform: rotate(45deg); }
+.mode { font-size: 10px; font-weight: 700; letter-spacing: .1em; padding: 1px 7px; border-radius: 999px; white-space: nowrap; }
+.mode.replay { color: var(--acc); box-shadow: inset 0 0 0 1px var(--acc); }
+.mode.demo { color: #07090C; background: var(--z); }
+.playbar .pbl { display: flex; align-items: center; gap: 6px; min-width: 0; max-width: 340px; overflow: hidden; }
+.playbar .pbl .muted { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.playbar button.demopull { white-space: nowrap; }
+.playbar button.demopull.on { background: var(--z); color: #07090C; }
+.zoombar { display: flex; align-items: center; gap: 10px; padding: 0 14px 9px; }
+.zoombar .time { min-width: 64px; text-align: center; color: var(--z); }
+.ztrack { position: relative; flex: 1; height: 42px; border-radius: 6px; background: #0B0E13; box-shadow: inset 0 1px 0 var(--edge); cursor: ew-resize; touch-action: none; overflow: hidden; }
+.ztick { position: absolute; top: 0; bottom: 0; border-left: 1px solid rgba(255,255,255,0.07); pointer-events: none; }
+.ztick span { position: absolute; top: 1px; left: 3px; font-size: 9px; color: var(--faint); white-space: nowrap; }
+.ztrack .gapmark { position: absolute; top: 14px; height: 28px; background: repeating-linear-gradient(135deg, rgba(255,255,255,0.25) 0 2px, transparent 2px 4px); pointer-events: none; }
+.ztrack button.mk { top: 14px; height: 28px; }
+.ztrack button.mk i { height: 20px; }
+.ztrack button.mk span { position: absolute; left: 9px; top: 3px; font: 10px 'JetBrains Mono', monospace; color: var(--ink); white-space: nowrap; pointer-events: none; }
+.ztrack button.mk.bad span { color: #FF4D4F; }
+.zhead { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: var(--z); box-shadow: 0 0 8px rgba(245,196,0,.6); pointer-events: none; z-index: 3; }
+
+/* Workbench sub-navigation: layout presets | data dimension, as labelled groups */
+.subnav { display: flex; align-items: center; gap: 12px; padding: 6px 12px; flex-wrap: wrap; box-shadow: inset 0 -1px 0 rgba(255,255,255,0.05); }
+.sgroup { display: flex; align-items: center; gap: 8px; }
+.sglabel { font-size: 9px; letter-spacing: .16em; text-transform: uppercase; color: var(--faint); font-weight: 700; }
+.vdiv { width: 1px; height: 22px; background: rgba(255,255,255,0.1); display: inline-block; }
+.subnav .seg.glass button.on { background: rgba(245,196,0,0.14); color: var(--z); }
+.toprow .ask { display: none; }
+
+@media (max-width: 1280px) { .playbar .pbl .muted { display: none; } .navbtn kbd { display: none; } }
+@media (max-width: 1100px) { .playbar .rate { display: none; } .tcell { min-width: 70px; } }
+.notrip .btns { display: flex; gap: 8px; margin-top: 10px; }
+/* Leaflet's panes and controls use z-index up to 1000: keep them inside the stage so drawers and popovers cover them */
+.replay .stagebody, .replay .timeline, .toprow { isolation: isolate; }

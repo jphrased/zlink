@@ -19,9 +19,12 @@ type Props = {
   a: string | null; b: string | null;
   pickA: (id: string) => void; pickB: (id: string | null) => void;
   onImported: (firstId: string | null) => void;
+  /** fold to the icon rail */
+  onCollapse?: () => void;
+  overlay?: boolean;
 };
 
-export function Sidebar({ a, b, pickA, pickB, onImported }: Props) {
+export function Sidebar({ a, b, pickA, pickB, onImported, onCollapse, overlay }: Props) {
   const lib = useLibrary();
   useTick(5000);
   const file = useRef<HTMLInputElement>(null);
@@ -40,9 +43,9 @@ export function Sidebar({ a, b, pickA, pickB, onImported }: Props) {
   };
 
   return (
-    <aside className="inbox">
+    <aside className={`inbox ${overlay ? 'overlay' : ''}`} aria-label="Trips and Sync">
       <div className="src">
-        <div className="label">TRIPS &amp; SYNC</div>
+        <div className="label sbhead">TRIPS &amp; SYNC{onCollapse && <button className="mini ghost" onClick={onCollapse} title="Collapse to the icon rail" aria-label="Collapse Trips and Sync">⟨ Hide</button>}</div>
         <button className="sync-now" disabled={lib.syncing || !app} onClick={() => syncNow()} title={app ? 'Check the Drive folder and Google Drive now' : 'Sync runs in the desktop app'}>
           {lib.syncing ? <><span className="spin" />Syncing…</> : '⟳ Sync Now'}
         </button>
@@ -241,3 +244,35 @@ function TripRow({ e, isA, isB, pickA, pickB }: { e: Entry; isA: boolean; isB: b
   );
 }
 const confirmRemove = () => (typeof window.confirm === 'function' ? window.confirm('Remove this trip from Studio? The file in Google Drive is not touched; it comes back on the next sync if it is still there.') : true);
+
+/**
+ * Collapsed Trips & Sync: a 46 px icon rail. Trips opens the full sidebar, Sync Now syncs in place, and the
+ * status dot + "ago" keep sync feedback visible while collapsed. Every control has a text label.
+ */
+const shortAgo = (t: number) => { const s = Math.max(0, Math.round((Date.now() - t) / 1000)); return s < 10 ? 'now' : s < 60 ? `${s}s` : s < 3600 ? `${Math.round(s / 60)}m` : s < 86_400 ? `${Math.round(s / 3600)}h` : `${Math.round(s / 86_400)}d`; };
+
+export function SideRail({ onOpen, overlayOpen }: { onOpen: () => void; overlayOpen?: boolean }) {
+  const lib = useLibrary();
+  useTick(5000);
+  const app = isTauri();
+  const ls = lib.lastSync;
+  const tone = lib.syncing ? 'busy' : ls?.tone ?? 'none';
+  const real = lib.entries.filter((e) => !isDemo(e)).length;
+  const status = !app ? 'Browser preview: sync runs in the desktop app' : lib.syncing ? 'Syncing…' : ls ? `${ls.text} · ${ago(ls.at)}` : 'Not synced yet';
+  return (
+    <nav className="siderail" aria-label="Trips and Sync">
+      <button className={`railbtn ${overlayOpen ? 'on' : ''}`} onClick={onOpen} title="Open Trips & Sync" aria-label="Open Trips and Sync">
+        <svg width="18" height="18" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" aria-hidden><path d="M3 4h10M3 8h10M3 12h6" /></svg>
+        <span>Trips</span>{real > 0 && <b className="railcount">{real}</b>}
+      </button>
+      <button className="railbtn" disabled={lib.syncing || !app} onClick={() => syncNow()} title={app ? 'Sync Now: check the Drive folder and Google Drive' : 'Sync runs in the desktop app'} aria-label="Sync Now">
+        <svg className={lib.syncing ? 'spinning' : ''} width="18" height="18" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="M13 7a5 5 0 0 0-9-2.5" /><path d="M3 2.5v2.3h2.3" /><path d="M3 9a5 5 0 0 0 9 2.5" /><path d="M13 13.5v-2.3h-2.3" /></svg>
+        <span>Sync</span>
+      </button>
+      <div className={`railstatus tone-${tone}`} role="status" title={status} aria-label={status}>
+        <i className="dot" />
+        <span>{!app ? 'local' : lib.syncing ? '…' : ls ? shortAgo(ls.at) : '—'}</span>
+      </div>
+    </nav>
+  );
+}
