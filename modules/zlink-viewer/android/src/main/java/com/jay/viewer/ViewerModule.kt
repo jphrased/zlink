@@ -23,6 +23,7 @@ class ViewerModule : Module() {
   }
 }
 
+@SuppressLint("ClickableViewAccessibility")
 class Viewer(context: Context, appContext: AppContext) : ExpoView(context, appContext) {
   override val shouldUseAndroidLayout = true
   private val web = WebView(context)
@@ -31,7 +32,6 @@ class Viewer(context: Context, appContext: AppContext) : ExpoView(context, appCo
   private var latest = "{}"
   private val url = "https://appassets.androidplatform.net/assets/viewer/zlink-viewer.html?embed=1"
 
-  @SuppressLint("ClickableViewAccessibility")
   init {
     val assets = WebViewAssetLoader.Builder()
       .addPathHandler("/assets/", WebViewAssetLoader.AssetsPathHandler(context))
