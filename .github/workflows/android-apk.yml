@@ -79,7 +79,7 @@ jobs:
         run: node -e "const fs=require('fs');const j=JSON.parse(fs.readFileSync('app.json','utf8'));j.expo.android.versionCode=Number(process.env.ZLINK_BUILD);fs.writeFileSync('app.json',JSON.stringify(j,null,2)+'\\n');console.log('versionCode',j.expo.android.versionCode)"
       - run: npx expo prebuild --platform android --no-install
       - name: Assemble release APK (debug-key signed, fine for sideloading; arm64 only = every modern Android phone, smaller and faster)
-        run: cd android && ./gradlew assembleRelease --no-daemon -PreactNativeArchitectures=arm64-v8a
+        run: cd android && bash ../scripts/gradle-retry.sh assembleRelease --no-daemon -PreactNativeArchitectures=arm64-v8a
       - run: cp android/app/build/outputs/apk/release/app-release.apk ZLink.apk
       - name: R8 used every native module's consumer-rules.pro
         run: |
@@ -148,7 +148,7 @@ jobs:
         run: node -e "const fs=require('fs');const j=JSON.parse(fs.readFileSync('app.json','utf8'));j.expo.android.versionCode=Number(process.env.ZLINK_BUILD);fs.writeFileSync('app.json',JSON.stringify(j,null,2)+'\\n')"
       - run: npx expo prebuild --platform android --no-install
       - name: Assemble release APK for the emulator (x86_64)
-        run: cd android && ./gradlew assembleRelease --no-daemon -PreactNativeArchitectures=x86_64
+        run: cd android && bash ../scripts/gradle-retry.sh assembleRelease --no-daemon -PreactNativeArchitectures=x86_64
       - run: cp android/app/build/outputs/apk/release/app-release.apk ZLink-x86_64.apk
       - name: Free disk for the emulator (the release build fills the runner)
         run: |
