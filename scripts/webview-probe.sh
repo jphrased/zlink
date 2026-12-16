@@ -28,7 +28,7 @@ adb logcat -d > probe-logcat.txt
   echo "== WebView / JS errors =="
   grep -E "chromium|ReactNativeJS" probe-logcat.txt | grep -iE "error|exception|uncaught|webgl" | head -30
   echo "== app crash / death =="
-  grep -E "FATAL EXCEPTION|AndroidRuntime|Fatal signal|DEBUG   :|libc    :|has died|died|Killing .*$PKG|ANR in|Render process|renderer" probe-logcat.txt | head -60
+  grep -E "FATAL EXCEPTION|AndroidRuntime|Fatal signal|DEBUG   :|libc    :|has died|died|Killing .*$PKG|ANR in|Render process|renderer|lmkd|lowmemory|Kill .$PKG" probe-logcat.txt | head -60
   echo "== ReactNativeJS (first 40) =="
   grep "ReactNativeJS" probe-logcat.txt | head -40
   echo "== chromium / cr_ (first 30) =="
