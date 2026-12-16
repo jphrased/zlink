@@ -82,6 +82,7 @@ for SCREEN in live-offline live-demo live-cockpitcam cockpit-offline cockpit-dem
   echo "== screen $SCREEN =="
   echo "pid: $(adb shell pidof "$PKG" | tr -d '\r') · viewer: $(adb logcat -d | grep -c 'ZLink screen') load lines"
   adb logcat -d | grep -E "FATAL EXCEPTION|AndroidRuntime" | head -5
+  adb logcat -d | grep -o "\[zlhost\].*" | head -4
   adb logcat -d | grep -E "ZLinkViewer|chromium" | grep -viE "ZLink screen|page finished" | grep -iE "error|warn|webgl|context|memory|fail" | head -8
   # text whose bounds leave the screen = clipped
   python3 - "screen-$SCREEN.xml" <<'PY' || true

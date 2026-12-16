@@ -188,6 +188,8 @@ var st=document.createElement('style');st.textContent='body.zl-bare #topbar{disp
 var cam='exterior',fit=1,cur=1;
 function dolly(r){var c=document.querySelector('#canvas-container canvas');if(!c)return false;if(Math.abs(r-1)>0.002)c.dispatchEvent(new WheelEvent('wheel',{deltaY:100*Math.log(r)/-Math.log(0.95),deltaMode:0,bubbles:true,cancelable:true}));return true}
 window.__zlFit=function(k){fit=k;if(cam!=='exterior')return;if(dolly(fit/cur))cur=fit;else setTimeout(function(){window.__zlFit(fit)},200)};
+function diag(w){var c=document.querySelector('#canvas-container canvas');console.warn('[zlhost] '+w+' vp '+innerWidth+'x'+innerHeight+' canvas '+(c?c.clientWidth+'x'+c.clientHeight+' buf '+c.width+'x'+c.height:'none')+' dpr '+devicePixelRatio+' fit '+fit+' cur '+cur+' cam '+cam)}
+diag('host');setTimeout(function(){diag('t+15s')},15000);
 function send(pick){try{ZLinkHost.state(JSON.stringify({pick:!!pick,cam:cam,xray:!!document.querySelector('#btn-xray.active'),demo:!!document.querySelector('#btn-demo.active'),ready:!!window.zlinkViewer}))}catch(e){}}
 document.addEventListener('click',function(e){var b=e.target&&e.target.closest&&e.target.closest('[data-cam]');if(b)cam=b.dataset.cam;setTimeout(function(){if(b&&cam==='exterior'){cur=1;if(dolly(fit))cur=fit}send(!!b)},0)},true);
 var mo=new MutationObserver(function(){send(false)});['btn-xray','btn-demo'].forEach(function(id){var el=document.getElementById(id);if(el)mo.observe(el,{attributes:true,attributeFilter:['class']})});
