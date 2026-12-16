@@ -1,7 +1,7 @@
 const { withAndroidManifest, withAppBuildGradle } = require('expo/config-plugins');
 
 module.exports = config => {
-  withAndroidManifest(config, mod => {
+  config = withAndroidManifest(config, mod => {
     mod.modResults.manifest.application[0].$['android:hardwareAccelerated'] = 'true';
     return mod;
   });
