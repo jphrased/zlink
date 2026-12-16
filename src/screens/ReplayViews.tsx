@@ -11,7 +11,9 @@ import { Channel, MultiChart } from '../ui/MultiChart';
 import { C, F, heat, RADIUS, themed } from '../ui/theme';
 import { fmt, useUnits } from '../ui/units';
 
-const IDLE = { subscribe: () => () => undefined, get: () => ({ ms: 0, idx: 0, playing: false, ended: false, rate: 1, loop: false, inGap: false }) };
+// one frozen snapshot: useSyncExternalStore needs get() to return the same object, or it re-renders forever
+const IDLE_SNAP = Object.freeze({ ms: 0, idx: 0, playing: false, ended: false, rate: 1, loop: false, inGap: false });
+const IDLE = { subscribe: () => () => undefined, get: () => IDLE_SNAP };
 export function useCursor(c: ReplayCursor | null) {
   const src = c ?? IDLE;
   return useSyncExternalStore(src.subscribe, src.get);

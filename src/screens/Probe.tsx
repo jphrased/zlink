@@ -8,6 +8,7 @@
  */
 import React, { useMemo, useState } from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
+import { WebView } from 'react-native-webview';
 import { viewerPacket } from '@core/viewer';
 import type { Sample } from '../telemetry/types';
 import { ReplayMap } from './ReplayMap';
@@ -29,6 +30,26 @@ function loop(): Sample[] {
   return out;
 }
 
+const Web = WebView as unknown as React.ComponentType<any>;
+const PING = `<html><body style="background:#111;color:#9f9;font:12px monospace">ping page<script>
+var R=window.ReactNativeWebView;document.body.append(' RN='+(R?typeof R.postMessage:'none')+' origin='+location.origin);
+try{R.postMessage('pong '+location.origin)}catch(e){document.body.append(' ERR '+e.message)}</script></body></html>`;
+
+/** page->app messaging check, with and without an https base URL (the map's "Loading map…" hang) */
+function Ping({ note }: { note: (l: string) => void }) {
+  return (
+    <View style={{ height: 70, gap: 4 }}>
+      {[undefined, 'https://zlink-map.invalid/'].map((base) => (
+        <View key={String(base)} style={{ flex: 1 }}>
+          <Web source={base ? { html: PING, baseUrl: base } : { html: PING }} originWhitelist={['*']} javaScriptEnabled
+            onLoadEnd={() => note(`ping ${base ? 'https' : 'blank'} loadEnd`)}
+            onMessage={(e: any) => note(`ping ${base ? 'https' : 'blank'} message: ${e.nativeEvent.data}`)} />
+        </View>
+      ))}
+    </View>
+  );
+}
+
 export function Probe({ url }: { url: string }) {
   const samples = useMemo(loop, []);
   const [log, setLog] = useState<string[]>([]);
@@ -39,6 +60,8 @@ export function Probe({ url }: { url: string }) {
       <Text style={p.h}>ZLINK DEVICE PROBE · TEST PATTERN · {url}</Text>
       <Text style={p.k}>3D twin {twinAvailable ? '(native view registered)' : '(NOT AVAILABLE on this build)'}</Text>
       <View style={[p.box, { height: 260 }]}>{twinAvailable && <TwinView packet={packet} />}</View>
+      <Text style={p.k}>WebView messaging check</Text>
+      <Ping note={note} />
       <Text style={p.k}>Trip Replay map</Text>
       <ReplayMap samples={samples} cursor={null} heatMode="speed" pins={[]} corners={[]} onPin={() => undefined}
         onEvent={(m) => note(`map ${m.type}${m.msg ? ` ${m.msg}` : ''}`)} boxStyle={{ marginHorizontal: 0 }} />

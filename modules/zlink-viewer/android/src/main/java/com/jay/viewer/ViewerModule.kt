@@ -46,7 +46,7 @@ class Viewer(context: Context, appContext: AppContext) : ExpoView(context, appCo
         assets.shouldInterceptRequest(request.url) ?: WebResourceResponse("text/plain", "UTF-8", null)
       override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest) = true
       override fun onPageFinished(view: WebView, page: String) {
-        Log.i(TAG, "page finished: $page")
+        Log.w(TAG, "page finished: $page")
         ready = page == url
         if (ready) update(latest)
       }
@@ -60,10 +60,10 @@ class Viewer(context: Context, appContext: AppContext) : ExpoView(context, appCo
         return true
       }
     }
-    // Viewer console lines land in logcat (tag ZLinkViewer): the emulator probe and adb logcat read them.
+    // Viewer console lines land in logcat (tag ZLinkViewer). Log.w on purpose: release R8 strips Log.v/d/i (app.json).
     web.webChromeClient = object : WebChromeClient() {
       override fun onConsoleMessage(m: ConsoleMessage): Boolean {
-        Log.i(TAG, "${m.messageLevel()} ${m.message()} (${m.sourceId()?.substringAfterLast('/')}:${m.lineNumber()})")
+        Log.w(TAG, "${m.messageLevel()} ${m.message()} (${m.sourceId()?.substringAfterLast('/')}:${m.lineNumber()})")
         return true
       }
     }

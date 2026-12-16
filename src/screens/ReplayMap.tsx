@@ -16,6 +16,15 @@ import { setSettings, useSettings } from '../telemetry/settings';
 import { C, F, heat, RADIUS, themed } from '../ui/theme';
 import { useCursor } from './ReplayViews';
 
+/**
+ * The page needs a real https origin. With no baseUrl the HTML loads as about:blank (an opaque origin), and
+ * react-native-webview's WebMessageListener bridge isn't injected there: window.ReactNativeWebView is then an empty
+ * object, every page->app message (boot, ready, basemap, fatal) is silently dropped, and the app sat on
+ * "Loading map…" forever (S25, builds up to 114; reproduced on the CI emulator). Nothing is ever fetched from this
+ * host: everything the page loads is inline or an absolute https tile URL.
+ */
+export const MAP_ORIGIN = 'https://zlink-map.invalid/';
+
 // react-native-webview's class typings clash with React 19 types; runtime is fine.
 const Web = WebView as unknown as React.ComponentType<any>;
 
@@ -39,6 +48,7 @@ export function ReplayMap({ samples, cursor, heatMode, pins, corners, onPin, bar
   const [token, setToken] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0); // "Try map again" remounts the WebView with a fresh page
   const heard = useRef<string[]>([]); // what the page has said so far (for the watchdog's message)
+  const loaded = useRef(false);
   useEffect(() => { const f = () => getMapToken().then(setToken); f(); return onMapToken(f); }, []);
   const route = useMemo(() => (samples ? checkRoute(samples) : null), [samples]);
   const points = route?.state === 'ok' ? route.points : null;
@@ -81,7 +91,7 @@ export function ReplayMap({ samples, cursor, heatMode, pins, corners, onPin, bar
   useEffect(() => {
     if (status !== 'loading' || !points) return;
     const t = setTimeout(() => {
-      const why = heard.current.length ? `last message from the map page: ${heard.current[heard.current.length - 1]}` : 'the map page never answered';
+      const why = heard.current.length ? `last message from the map page: ${heard.current[heard.current.length - 1]}` : loaded.current ? 'page loaded, but no message from it reached the app' : 'the map page never finished loading';
       console.warn(`ZLink map: no ready after 30 s (${why})`);
       setFatal(`Map did not load in 30 s (${why})`); setStatus('fatal');
     }, 30000);
@@ -130,15 +140,15 @@ export function ReplayMap({ samples, cursor, heatMode, pins, corners, onPin, bar
       {status === 'fatal' ? (
         <>
           <RouteSketch samples={samples} cursor={cursor} heatMode={heatMode} note={fatal} />
-          <Pressable style={x.recenter} accessibilityRole="button" onPress={() => { heard.current = []; setFatal(null); setStatus('loading'); setAttempt((a) => a + 1); }}>
+          <Pressable style={x.recenter} accessibilityRole="button" onPress={() => { heard.current = []; loaded.current = false; setFatal(null); setStatus('loading'); setAttempt((a) => a + 1); }}>
             <Text style={x.recenterT}>↻ TRY MAP AGAIN</Text>
           </Pressable>
         </>
       ) : (
-        <Web key={attempt} ref={web} source={{ html }} originWhitelist={['*']} style={{ backgroundColor: C.bg }} javaScriptEnabled domStorageEnabled
+        <Web key={attempt} ref={web} source={{ html, baseUrl: MAP_ORIGIN }} originWhitelist={['*']} style={{ backgroundColor: C.bg }} javaScriptEnabled domStorageEnabled
           onMessage={onMessage}
           // belt and braces: if the page's 'boot' message is ever lost, the finished load still starts the map (init is idempotent)
-          onLoadEnd={() => { if (status === 'loading') sendAll(); }}
+          onLoadEnd={() => { loaded.current = true; if (status === 'loading') sendAll(); }}
           onError={(e: any) => { setFatal(e?.nativeEvent?.description ?? 'WebView error'); setStatus('fatal'); }}
           onRenderProcessGone={() => { setFatal('Map view crashed'); setStatus('fatal'); }} />
       )}
