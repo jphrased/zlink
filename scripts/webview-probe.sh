@@ -10,7 +10,11 @@ PKG=${1:-com.jay.zlink}; WAIT=${2:-50}
 adb shell am force-stop "$PKG"
 adb logcat -c
 adb shell am start -W -n "$PKG/.MainActivity" -a android.intent.action.VIEW -d "zlinkprobe://all" || true
+sleep 12
+adb exec-out screencap -p > probe-early.png || true
+echo "probe screen pid after 12 s: $(adb shell pidof "$PKG" | tr -d '\r')"
 sleep "$WAIT"
+echo "probe screen pid after $((WAIT + 12)) s: $(adb shell pidof "$PKG" | tr -d '\r')"
 adb exec-out screencap -p > probe.png || true
 timeout 25 adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1 && adb shell cat /sdcard/ui.xml > probe-ui.xml || true
 adb logcat -d > probe-logcat.txt
@@ -23,6 +27,8 @@ adb logcat -d > probe-logcat.txt
   grep "ZLinkViewer" probe-logcat.txt | head -40
   echo "== WebView / JS errors =="
   grep -E "chromium|ReactNativeJS" probe-logcat.txt | grep -iE "error|exception|uncaught|webgl" | head -30
+  echo "== app crash / death =="
+  grep -E "FATAL EXCEPTION|AndroidRuntime|Fatal signal|DEBUG   :|libc    :|has died|died|Killing .*$PKG|ANR in|Render process|renderer" probe-logcat.txt | head -60
   echo "== ReactNativeJS (first 40) =="
   grep "ReactNativeJS" probe-logcat.txt | head -40
   echo "== chromium / cr_ (first 30) =="
@@ -30,7 +36,7 @@ adb logcat -d > probe-logcat.txt
 } > probe-summary.txt
 cat probe-summary.txt
 # the screenshot, inline, so it can be read from the job log when artifacts can't be downloaded
-if [ -s probe.png ]; then echo "PROBE_PNG_BEGIN"; base64 -w0 probe.png; echo; echo "PROBE_PNG_END"; fi
+for f in probe-early.png probe.png; do [ -s "$f" ] && { echo "PROBE_PNG_BEGIN $f"; base64 -w0 "$f"; echo; echo "PROBE_PNG_END"; }; done
 S="${GITHUB_STEP_SUMMARY:-/dev/null}"
 if grep -q "ZLINKPROBE map ready" probe-logcat.txt; then echo "### ✅ Map: MapLibre started in the Android WebView" >> "$S"
 else echo "::warning title=Map probe::The Trip Replay map never reported ready in the Android WebView (see probe-summary.txt / probe.png)"; echo "### ⚠️ Map: never reported ready" >> "$S"; fi
