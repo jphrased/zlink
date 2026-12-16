@@ -75,13 +75,14 @@ for SCREEN in live-offline live-demo live-cockpitcam cockpit-offline cockpit-dem
     route | while read -r LON LAT; do adb emu geo fix "$LON" "$LAT" </dev/null >/dev/null 2>&1; sleep 1; done
     adb logcat -d | grep -o "ZLINKPROBE route.*" | tail -3
   else
-    sleep 30
+    sleep 40
   fi
   adb exec-out screencap -p > "screen-$SCREEN.png" || true
   timeout 25 adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1 && adb shell cat /sdcard/ui.xml > "screen-$SCREEN.xml" || true
   echo "== screen $SCREEN =="
   echo "pid: $(adb shell pidof "$PKG" | tr -d '\r') · viewer: $(adb logcat -d | grep -c 'ZLink screen') load lines"
   adb logcat -d | grep -E "FATAL EXCEPTION|AndroidRuntime" | head -5
+  adb logcat -d | grep -E "ZLinkViewer|chromium" | grep -viE "ZLink screen|page finished" | grep -iE "error|warn|webgl|context|memory|fail" | head -8
   # text whose bounds leave the screen = clipped
   python3 - "screen-$SCREEN.xml" <<'PY' || true
 import re, sys
