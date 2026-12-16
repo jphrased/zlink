@@ -168,10 +168,20 @@ jobs:
           target: google_apis
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot
-          script: bash scripts/smoke-launch.sh ZLink-x86_64.apk com.jay.zlink 60
+          # then the advisory device probe (3D twin + Trip Replay map in a real Android WebView); only the smoke result counts
+          script: bash scripts/smoke-launch.sh ZLink-x86_64.apk com.jay.zlink 60; R=$?; bash scripts/webview-probe.sh com.jay.zlink 50; exit $R
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: smoke-logcat, path: logcat.txt, if-no-files-found: ignore }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: device-probe
+          if-no-files-found: ignore
+          path: |
+            probe.png
+            probe-summary.txt
+            probe-logcat.txt
 
   wear-pr:
     # Pull requests: the watch RELEASE build (R8 on) with a throwaway key, so a PR that touches wear/ proves the

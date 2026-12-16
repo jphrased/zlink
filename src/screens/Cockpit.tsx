@@ -15,8 +15,8 @@
  * don't re-render with every sample; shift cue state is read at full rate.
  */
 import React, { useEffect, useState } from 'react';
-import { DigitalTwin } from './DigitalTwin';
-import { Platform, Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import { DigitalTwin, twinAvailable } from './DigitalTwin';
+import { Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import * as ScreenOrientation from 'expo-screen-orientation';
 import { StatusBar } from 'expo-status-bar';
 import { F } from '../ui/theme';
@@ -167,7 +167,6 @@ function advisory(e: EngineState, set: ReturnType<typeof useSettings>, u: Return
 }
 
 function Stage({ accent, tab, w, h }: { accent: string; tab: Tab; w: number; h: number }) {
-  const set = useSettings();
   const u = useUnits();
   const f = useEngineSel((e) => {
     const smp = e.sample;
@@ -181,15 +180,13 @@ function Stage({ accent, tab, w, h }: { accent: string; tab: Tab; w: number; h: 
     };
   }, 120);
   const fx = { drive: f.shift, intake: f.boost != null && f.boost > 5 ? f.boost / 110 : 0, wheels: tab === 'drive' && f.speed > 3, engine: tab === 'thermals' };
-  const twin = Platform.OS === 'android' && set.cockpitStage !== 'static';
   const stageH = h - 8;
   return (
     <View style={{ flex: 1 }}>
-      {twin ? <DigitalTwin /> : <>
-      <RZ34Stage width={w} height={stageH} accent={accent} fx={fx} dim={!f.live} staticOnly={set.cockpitStage === 'static'} />
-      <Text style={[P.lab, { position: 'absolute', left: 10, top: 8 }]}>STABLE CAMERA · REAR ¾</Text></>}
-      {isSim() && <View style={{ position: 'absolute', right: 10, top: 6 }}><Chip text="SIMULATED INPUTS" accent={accent} color={SEM.warn} /></View>}
-      {!f.live && <Text style={[P.lab, { position: 'absolute', alignSelf: 'center', top: stageH / 2 + 50, color: SEM.warn }]}>NO FRESH DATA · STAGE HELD</Text>}
+      {/* The offline 3D twin is the only car view. The old wireframe stays only where the twin can't run (not Android). */}
+      {twinAvailable ? <DigitalTwin /> : <RZ34Stage width={w} height={stageH} accent={accent} fx={fx} dim={!f.live} staticOnly />}
+      {isSim() && <View pointerEvents="none" style={{ position: 'absolute', right: 10, bottom: 40 }}><Chip text="SIMULATED INPUTS" accent={accent} color={SEM.warn} /></View>}
+      {!f.live && <Text pointerEvents="none" style={[P.lab, { position: 'absolute', left: 10, bottom: 34, color: SEM.warn }]}>NO LIVE DATA · READINGS SHOW --</Text>}
       {f.cue && (
         <View pointerEvents="none" style={[s.cue, { borderColor: SEM.crit }]}>
           <Text style={{ color: '#fff', fontFamily: F.head, fontSize: 34, letterSpacing: 2 }}>{f.cue}</Text>
@@ -201,9 +198,6 @@ function Stage({ accent, tab, w, h }: { accent: string; tab: Tab; w: number; h: 
         <Chip text={`WHEELS · ${Math.round(fmt.speed(f.speed, u))}`} on={fx.wheels} accent={accent} />
       </View>
       <View style={{ position: 'absolute', right: 10, bottom: 6, flexDirection: 'row', gap: 6 }}>
-        <Pressable style={P.iconBtn} onPress={() => setSettings({ cockpitStage: set.cockpitStage === 'static' ? 'wireframe' : 'static' })} accessibilityLabel={set.cockpitStage === 'static' ? 'Show wireframe' : 'Static stage'}>
-          <Text style={{ color: K.sub, fontFamily: F.head, fontSize: 10 }}>{set.cockpitStage === 'static' ? '3D' : '2D'}</Text>
-        </Pressable>
         <AccentPicker accent={accent} />
       </View>
     </View>

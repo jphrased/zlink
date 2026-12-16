@@ -24,6 +24,7 @@ import {
 } from '../cockpit/replayModel';
 import { AccentPicker, Chip, RpmStrip, Seg, SpeedGear, Tile, x as P } from './cockpit/parts';
 import { RZ34Stage } from './cockpit/RZ34Stage';
+import { replayPacket, TwinView, twinAvailable } from './DigitalTwin';
 import { ReplayMap } from './ReplayMap';
 import { useReplayLifecycle } from './ReplayViews';
 
@@ -95,7 +96,7 @@ function ReplayBody({ trip, samples, onClose, onPickTrip }: { trip: TripSummary;
   const seekT = (t: number) => cursor.seekMs(Math.max(0, t - t0));
   const pinnedW = pinned != null ? windows.find((w) => w.k === pinned) ?? null : null;
 
-  const stageOpts = [{ key: 'wireframe' as const, label: 'WIREFRAME' }, { key: 'map' as const, label: 'ROUTE MAP' }, ...(both ? [{ key: 'both' as const, label: 'BOTH' }] : [])];
+  const stageOpts = [{ key: 'wireframe' as const, label: twinAvailable ? '3D TWIN' : 'WIREFRAME' }, { key: 'map' as const, label: 'ROUTE MAP' }, ...(both ? [{ key: 'both' as const, label: 'BOTH' }] : [])];
   return (
       <View style={s.root}>
         <View style={s.rail}>
@@ -244,10 +245,10 @@ function WireStage({ cursor, samples, windows, accent, w, h }: { cursor: ReplayC
   const fx = { drive: !!sh && !stale, intake: !stale && smp.boost > 5 ? smp.boost / 110 : 0, wheels: !stale && smp.speed > 3, engine: false };
   return (
     <View style={{ flex: 1 }}>
-      <RZ34Stage width={w} height={h} accent={accent} fx={fx} dim={stale} />
-      <Text style={[P.lab, { position: 'absolute', left: 8, top: 6 }]}>WIREFRAME · REAR ¾ · STABLE</Text>
-      {sh && <Text style={[P.lab, { position: 'absolute', left: 8, bottom: 6, color: accent, fontFamily: F.head }]}>DRIVETRAIN · {sh.from} → {sh.to}</Text>}
-      {stale && <Text style={[P.lab, { position: 'absolute', right: 8, bottom: 6, color: SEM.warn }]}>NO DATA · STAGE HELD</Text>}
+      {/* the offline 3D twin plays the sample at the cursor; the old wireframe is kept only where the twin can't run */}
+      {twinAvailable ? <TwinView packet={replayPacket(smp, stale)} /> : <RZ34Stage width={w} height={h} accent={accent} fx={fx} dim={stale} />}
+      {sh && <Text pointerEvents="none" style={[P.lab, { position: 'absolute', left: 8, bottom: 6, color: accent, fontFamily: F.head }]}>DRIVETRAIN · {sh.from} → {sh.to}</Text>}
+      {stale && <Text pointerEvents="none" style={[P.lab, { position: 'absolute', right: 8, bottom: 6, color: SEM.warn }]}>RECORDING GAP · NO DATA</Text>}
     </View>
   );
 }

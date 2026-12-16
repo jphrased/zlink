@@ -21,11 +21,13 @@ const Web = WebView as unknown as React.ComponentType<any>;
 
 export type MapPin = { idx: number; label: string; color: string };
 
-export function ReplayMap({ samples, cursor, heatMode, pins, corners, onPin, bare, boxStyle }: {
+export function ReplayMap({ samples, cursor, heatMode, pins, corners, onPin, bare, boxStyle, onEvent }: {
   samples: Sample[] | null; cursor: ReplayCursor | null; heatMode: HeatMode; pins: MapPin[];
   corners: { idx: number; n: number; lat: number; lon: number }[]; onPin: (idx: number) => void;
   /** landscape replay: no built-in basemap/camera bar or legend (the host draws Follow Car / Satellite) */
   bare?: boolean; boxStyle?: ViewStyle;
+  /** every message from the map page (the emulator probe logs them) */
+  onEvent?: (m: { type: string; msg?: string }) => void;
 }) {
   const x = useS();
   const set = useSettings();
@@ -76,6 +78,7 @@ export function ReplayMap({ samples, cursor, heatMode, pins, corners, onPin, bar
 
   const onMessage = (e: any) => {
     let m: any; try { m = JSON.parse(e.nativeEvent.data); } catch { return; }
+    onEvent?.(m);
     if (m.type === 'boot') sendAll(); // page script running: send the setup (init creates the map)
     else if (m.type === 'ready') { setStatus('ready'); sendAll(); }
     else if (m.type === 'basemap') setBasemap(m.ok ? null : m.msg);
@@ -104,7 +107,10 @@ export function ReplayMap({ samples, cursor, heatMode, pins, corners, onPin, bar
         <RouteSketch samples={samples} cursor={cursor} heatMode={heatMode} note={fatal} />
       ) : (
         <Web ref={web} source={{ html: mapHtml() }} originWhitelist={['*']} style={{ backgroundColor: C.bg }} javaScriptEnabled domStorageEnabled
-          onMessage={onMessage} onError={(e: any) => { setFatal(e?.nativeEvent?.description ?? 'WebView error'); setStatus('fatal'); }}
+          onMessage={onMessage}
+          // belt and braces: if the page's 'boot' message is ever lost, the finished load still starts the map (init is idempotent)
+          onLoadEnd={() => { if (status === 'loading') sendAll(); }}
+          onError={(e: any) => { setFatal(e?.nativeEvent?.description ?? 'WebView error'); setStatus('fatal'); }}
           onRenderProcessGone={() => { setFatal('Map view crashed'); setStatus('fatal'); }} />
       )}
       {status === 'loading' && <View style={[x.center, StyleSheet.absoluteFill, { backgroundColor: 'rgba(7,9,12,0.6)' }]} pointerEvents="none"><Text style={x.dim}>Loading map…</Text></View>}

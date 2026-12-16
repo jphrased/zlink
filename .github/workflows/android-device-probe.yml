@@ -1,0 +1,71 @@
+name: Android device probe
+# Advisory, never publishes and is not part of the auto-merge gate (auto-merge.yml only listens to "Build Android APK").
+# Builds the x86_64 twin of the release APK, checks it opens on an Android 14 emulator (same as the release smoke
+# test), then opens the hidden probe screen (src/screens/Probe.tsx) and records what a real Android WebView does
+# with the offline 3D twin and the Trip Replay map: probe.png, probe-summary.txt, probe-logcat.txt.
+# Runs on pull requests that touch the viewer, the map or the screens that host them, and on demand.
+on:
+  pull_request:
+    paths:
+      - 'src/**'
+      - 'App.tsx'
+      - 'modules/zlink-viewer/**'
+      - 'shared/viewer/**'
+      - 'plugins/**'
+      - 'app.json'
+      - 'package.json'
+      - 'scripts/webview-probe.sh'
+      - '.github/workflows/android-device-probe.yml'
+  workflow_dispatch:
+concurrency:
+  group: android-device-probe-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  probe:
+    name: 3D twin + map in a real Android WebView (emulator)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with: { node-version: 22, cache: npm }
+      - uses: actions/setup-java@v5
+        with: { distribution: temurin, java-version: 17 }
+      - run: npm ci
+      - run: npx expo prebuild --platform android --no-install
+      - name: Viewer assets are in the build (synced from shared/viewer by plugins/withViewer.js)
+        run: |
+          cd android && ./gradlew :app:syncZLinkViewer --no-daemon -q
+          test -f app/src/main/assets/viewer/zlink-viewer.html && test -f app/src/main/assets/viewer/zlink_nissan_z.glb
+          grep -q 'android:hardwareAccelerated="true"' app/src/main/AndroidManifest.xml
+      - name: Assemble release APK for the emulator (x86_64)
+        run: cd android && ./gradlew assembleRelease --no-daemon -PreactNativeArchitectures=x86_64
+      - run: cp android/app/build/outputs/apk/release/app-release.apk ZLink-x86_64.apk
+      - name: Free disk for the emulator
+        run: |
+          rm -rf android node_modules ~/.gradle/caches ~/.npm
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /usr/local/lib/node_modules /opt/hostedtoolcache/CodeQL
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Open ZLink, then the probe screen
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          arch: x86_64
+          target: google_apis
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot
+          script: bash scripts/smoke-launch.sh ZLink-x86_64.apk com.jay.zlink 60; R=$?; bash scripts/webview-probe.sh com.jay.zlink 50; exit $R
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: device-probe
+          if-no-files-found: ignore
+          path: |
+            probe.png
+            probe-summary.txt
+            probe-logcat.txt
+            logcat.txt

@@ -1,4 +1,4 @@
-import { cpSync } from 'node:fs';
+import { cpSync, existsSync, rmSync } from 'node:fs';
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import { fileURLToPath } from 'node:url';
@@ -6,11 +6,25 @@ import { fileURLToPath } from 'node:url';
 // Studio imports the phone's shared maths straight from ../packages/telemetry-core (one source of truth).
 const core = fileURLToPath(new URL('../packages/telemetry-core/src', import.meta.url));
 
+let building = false;
+
 export default defineConfig({
   plugins: [react(), {
+    // Offline 3D twin: mirror ../shared/viewer (read-only source) into public/viewer for `vite` and `vite build`,
+    // so /viewer/zlink-viewer.html?embed=1 resolves from Studio itself (dev server and tauri.localhost alike).
     name: 'offline-viewer',
     configResolved(config) {
-      cpSync(fileURLToPath(new URL('../shared/viewer', import.meta.url)), config.publicDir + '/viewer', { recursive: true });
+      building = config.command === 'build';
+      const out = config.publicDir + '/viewer';
+      rmSync(out, { recursive: true, force: true }); // drop files that were removed from shared/viewer
+      cpSync(fileURLToPath(new URL('../shared/viewer', import.meta.url)), out, { recursive: true });
+    },
+    // a build without the viewer must fail here, not show an empty stage on Jay's PC
+    closeBundle() {
+      if (!building) return;
+      for (const f of ['zlink-viewer.html', 'zlink_nissan_z.glb', 'viewer.js', 'three.module.js']) {
+        if (!existsSync(fileURLToPath(new URL(`./dist/viewer/${f}`, import.meta.url)))) throw new Error(`offline viewer missing from dist: viewer/${f}`);
+      }
     },
   }],
   resolve: { alias: { '@core': core } },
