@@ -111,3 +111,24 @@ export function studioPrompt(inp: AskInputs, units: StudioUnits) {
   const context = contextBlock(studioSections(inp));
   return { system: askSystem(STUDIO_UNITS[units], 'studio') + '\n\n' + context, context };
 }
+
+/**
+ * What the driver was looking at when they asked: the selected time range, or the playhead moment, captured
+ * at submit (playback never changes a question already sent). 1 s sample lines from columns only (no GPS),
+ * at most 40 lines across a range. Prepended to the question the model receives; the chat shows the question.
+ */
+export type CoachMoment = { cursorMs: number; range: [number, number] | null };
+export function momentContext(A: Trip, m: CoachMoment): { label: string; text: string } {
+  const sec = (ms: number) => ms / 1000;
+  if (m.range) {
+    const [a, b] = m.range[0] <= m.range[1] ? m.range : [m.range[1], m.range[0]];
+    const spanS = Math.max(1, Math.round(sec(b - a)));
+    const step = Math.max(1, Math.ceil(spanS / 40));
+    const lines: string[] = [];
+    for (let s = 0; s <= spanS; s += step) lines.push(window(A, A.t0 + a + s * 1000, 0, 0));
+    const label = `[${clock(sec(a))}]–[${clock(sec(b))}]`;
+    return { label, text: `The driver has selected ${label} (${spanS} s) on the replay timeline and is asking about that span. Samples every ${step} s:\n${lines.join('\n')}` };
+  }
+  const label = `[${clock(sec(m.cursorMs))}]`;
+  return { label, text: `The replay playhead was at ${label} when the driver asked; the question is about this moment (use the trip summary for anything wider). Samples 3 s either side:\n${window(A, A.t0 + m.cursorMs, -3, 3)}` };
+}
