@@ -29,7 +29,7 @@ export const ESRI_IMAGERY_KEYLESS = 'https://server.arcgisonline.com/ArcGIS/rest
 
 const PAGE = String.raw`
 <div id="m"></div><div id="v"></div><script>
-var RN=window.ReactNativeWebView;function send(o){try{(RN||window.parent).postMessage(JSON.stringify(o),'*')}catch(e){}}
+var RN=window.ReactNativeWebView;function send(o){var s=JSON.stringify(o);try{RN=window.ReactNativeWebView||RN;if(RN&&typeof RN.postMessage==='function')RN.postMessage(s);else window.parent.postMessage(s,'*')}catch(e){}}
 // only fatal while the map can't exist yet (MapLibre script or WebGL failed): a stray error after that (a bad
 // tile, a worker hiccup) must never swap the live map for the route sketch
 window.onerror=function(m){if(!map)send({type:'fatal',msg:String(m)});else send({type:'log',msg:String(m)})};
