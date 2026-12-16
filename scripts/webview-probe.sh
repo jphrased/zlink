@@ -12,16 +12,25 @@ adb logcat -c
 adb shell am start -W -n "$PKG/.MainActivity" -a android.intent.action.VIEW -d "zlinkprobe://all" || true
 sleep "$WAIT"
 adb exec-out screencap -p > probe.png || true
+timeout 25 adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1 && adb shell cat /sdcard/ui.xml > probe-ui.xml || true
 adb logcat -d > probe-logcat.txt
 {
+  echo "== on-screen text (uiautomator) =="
+  grep -o 'text="[^"]\+"\|content-desc="[^"]\+"' probe-ui.xml 2>/dev/null | head -40
   echo "== map page messages (ZLINKPROBE) =="
   grep -o "ZLINKPROBE.*" probe-logcat.txt | head -40
   echo "== 3D viewer console (ZLinkViewer) =="
   grep "ZLinkViewer" probe-logcat.txt | head -40
   echo "== WebView / JS errors =="
   grep -E "chromium|ReactNativeJS" probe-logcat.txt | grep -iE "error|exception|uncaught|webgl" | head -30
+  echo "== ReactNativeJS (first 40) =="
+  grep "ReactNativeJS" probe-logcat.txt | head -40
+  echo "== chromium / cr_ (first 30) =="
+  grep -E " chromium| cr_" probe-logcat.txt | head -30
 } > probe-summary.txt
 cat probe-summary.txt
+# the screenshot, inline, so it can be read from the job log when artifacts can't be downloaded
+if [ -s probe.png ]; then echo "PROBE_PNG_BEGIN"; base64 -w0 probe.png; echo; echo "PROBE_PNG_END"; fi
 S="${GITHUB_STEP_SUMMARY:-/dev/null}"
 if grep -q "ZLINKPROBE map ready" probe-logcat.txt; then echo "### ✅ Map: MapLibre started in the Android WebView" >> "$S"
 else echo "::warning title=Map probe::The Trip Replay map never reported ready in the Android WebView (see probe-summary.txt / probe.png)"; echo "### ⚠️ Map: never reported ready" >> "$S"; fi

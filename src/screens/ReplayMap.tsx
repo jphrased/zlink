@@ -37,6 +37,8 @@ export function ReplayMap({ samples, cursor, heatMode, pins, corners, onPin, bar
   const [basemap, setBasemap] = useState<string | null>(null); // basemap failure message
   const [moved, setMoved] = useState(false);
   const [token, setToken] = useState<string | null>(null);
+  const [attempt, setAttempt] = useState(0); // "Try map again" remounts the WebView with a fresh page
+  const heard = useRef<string[]>([]); // what the page has said so far (for the watchdog's message)
   useEffect(() => { const f = () => getMapToken().then(setToken); f(); return onMapToken(f); }, []);
   const route = useMemo(() => (samples ? checkRoute(samples) : null), [samples]);
   const points = route?.state === 'ok' ? route.points : null;
@@ -44,27 +46,47 @@ export function ReplayMap({ samples, cursor, heatMode, pins, corners, onPin, bar
   const view = set.replayView;
   const post = (o: object) => web.current?.postMessage(JSON.stringify(o));
 
-  const sendAll = () => {
-    if (!samples || !points || route?.state !== 'ok') return;
-    post({ type: 'init', basemap: satellite ? 'satellite' : 'street', day: set.theme === 'day', token: satellite ? token : null });
+  /** Every setup message for the current trip and settings (posted after load, and embedded in the page). */
+  const setupMsgs = (): object[] => {
+    if (!samples || !points || route?.state !== 'ok') return [];
     const seg = routeSegments(samples, points);
-    post({ type: 'route', coords: seg.map((s) => s.c), v: seg.map((s) => s.v), idx: seg.map((s) => s.i), bounds: route.bounds });
-    post({ type: 'mode', i: MODES.indexOf(heatMode) });
     const at = (i: number) => markerAt(points, i);
-    post({ type: 'pins', pins: pins.map((p) => ({ ...p, ...at(p.idx) })).filter((p) => p.lon != null) });
-    post({ type: 'corners', corners: corners.map((c) => ({ lon: c.lon, lat: c.lat, n: c.n, idx: c.idx })) });
-    post({ type: 'view', follow: view === 'follow', chase: view === 'chase' });
-    sendCursor(cursor?.get().idx ?? 0);
+    const cur = cursorMsg(cursor?.get().idx ?? 0);
+    return [
+      { type: 'init', basemap: satellite ? 'satellite' : 'street', day: set.theme === 'day', token: satellite ? token : null },
+      { type: 'route', coords: seg.map((s) => s.c), v: seg.map((s) => s.v), idx: seg.map((s) => s.i), bounds: route.bounds },
+      { type: 'mode', i: MODES.indexOf(heatMode) },
+      { type: 'pins', pins: pins.map((p) => ({ ...p, ...at(p.idx) })).filter((p) => p.lon != null) },
+      { type: 'corners', corners: corners.map((c) => ({ lon: c.lon, lat: c.lat, n: c.n, idx: c.idx })) },
+      { type: 'view', follow: view === 'follow', chase: view === 'chase' },
+      ...(cur ? [cur] : []),
+    ];
   };
-  const sendCursor = (idx: number) => {
-    if (!samples || !points) return;
+  const sendAll = () => setupMsgs().forEach(post);
+  const cursorMsg = (idx: number) => {
+    if (!samples || !points) return null;
     const m = markerAt(points, idx);
-    if (!m) return;
+    if (!m) return null;
     const t = samples[idx]?.t ?? 0;
     const trail: number[][] = [];
     for (let k = points.length - 1; k >= 0; k--) { const p = points[k]; if (p.i > idx) continue; if (t - samples[p.i].t > 15000) break; trail.unshift([p.lon, p.lat]); }
-    post({ type: 'cursor', ...m, trail });
+    return { type: 'cursor', ...m, trail };
   };
+  const sendCursor = (idx: number) => { const c = cursorMsg(idx); if (c) post(c); };
+  // The page starts itself from this embedded setup (built once per trip and per retry, so it never reloads the
+  // WebView on a settings change; those still go over postMessage once the page is ready).
+  const html = useMemo(() => mapHtml(setupMsgs()), [samples, points, attempt]);
+  // Watchdog: never sit on "Loading map…". If the page hasn't reported ready in 30 s, fall back to the route
+  // sketch and say what was (not) heard from the page.
+  useEffect(() => {
+    if (status !== 'loading' || !points) return;
+    const t = setTimeout(() => {
+      const why = heard.current.length ? `last message from the map page: ${heard.current[heard.current.length - 1]}` : 'the map page never answered';
+      console.warn(`ZLink map: no ready after 30 s (${why})`);
+      setFatal(`Map did not load in 30 s (${why})`); setStatus('fatal');
+    }, 30000);
+    return () => clearTimeout(t);
+  }, [status, points, attempt]);
 
   // the map follows the shared cursor (no re-render of this component per frame)
   useEffect(() => {
@@ -79,6 +101,8 @@ export function ReplayMap({ samples, cursor, heatMode, pins, corners, onPin, bar
   const onMessage = (e: any) => {
     let m: any; try { m = JSON.parse(e.nativeEvent.data); } catch { return; }
     onEvent?.(m);
+    heard.current = [...heard.current.slice(-4), m.msg ? `${m.type} (${m.msg})` : m.type];
+    if (m.type === 'fatal' || m.type === 'log') console.warn(`ZLink map ${m.type}: ${m.msg}`);
     if (m.type === 'boot') sendAll(); // page script running: send the setup (init creates the map)
     else if (m.type === 'ready') { setStatus('ready'); sendAll(); }
     else if (m.type === 'basemap') setBasemap(m.ok ? null : m.msg);
@@ -104,9 +128,14 @@ export function ReplayMap({ samples, cursor, heatMode, pins, corners, onPin, bar
   return (
     <View style={[x.box, boxStyle]}>
       {status === 'fatal' ? (
-        <RouteSketch samples={samples} cursor={cursor} heatMode={heatMode} note={fatal} />
+        <>
+          <RouteSketch samples={samples} cursor={cursor} heatMode={heatMode} note={fatal} />
+          <Pressable style={x.recenter} accessibilityRole="button" onPress={() => { heard.current = []; setFatal(null); setStatus('loading'); setAttempt((a) => a + 1); }}>
+            <Text style={x.recenterT}>↻ TRY MAP AGAIN</Text>
+          </Pressable>
+        </>
       ) : (
-        <Web ref={web} source={{ html: mapHtml() }} originWhitelist={['*']} style={{ backgroundColor: C.bg }} javaScriptEnabled domStorageEnabled
+        <Web key={attempt} ref={web} source={{ html }} originWhitelist={['*']} style={{ backgroundColor: C.bg }} javaScriptEnabled domStorageEnabled
           onMessage={onMessage}
           // belt and braces: if the page's 'boot' message is ever lost, the finished load still starts the map (init is idempotent)
           onLoadEnd={() => { if (status === 'loading') sendAll(); }}

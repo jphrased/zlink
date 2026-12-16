@@ -33,7 +33,7 @@ export function Probe({ url }: { url: string }) {
   const samples = useMemo(loop, []);
   const [log, setLog] = useState<string[]>([]);
   const packet = useMemo(() => JSON.stringify({ ...viewerPacket(samples[0]), rpm: 3400, gear: 3, speedMph: 45 }), [samples]);
-  const note = (line: string) => { console.log(`ZLINKPROBE ${line}`); setLog((l) => [...l.slice(-5), line]); };
+  const note = (line: string) => { console.warn(`ZLINKPROBE ${line}`); setLog((l) => [...l.slice(-5), line]); };
   return (
     <ScrollView style={{ flex: 1, backgroundColor: '#07090C' }} contentContainerStyle={{ padding: 10, paddingTop: 40 }}>
       <Text style={p.h}>ZLINK DEVICE PROBE · TEST PATTERN · {url}</Text>

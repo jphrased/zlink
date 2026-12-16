@@ -46,8 +46,12 @@ class Viewer(context: Context, appContext: AppContext) : ExpoView(context, appCo
         assets.shouldInterceptRequest(request.url) ?: WebResourceResponse("text/plain", "UTF-8", null)
       override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest) = true
       override fun onPageFinished(view: WebView, page: String) {
+        Log.i(TAG, "page finished: $page")
         ready = page == url
         if (ready) update(latest)
+      }
+      override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
+        Log.w(TAG, "load error ${error.errorCode} ${error.description} for ${request.url}")
       }
       // A WebGL renderer crash must not take the whole app down (Android kills the app when this isn't handled).
       override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
