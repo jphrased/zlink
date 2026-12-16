@@ -35,11 +35,11 @@ jobs:
       - run: npx expo prebuild --platform android --no-install
       - name: Viewer assets are in the build (synced from shared/viewer by plugins/withViewer.js)
         run: |
-          cd android && ./gradlew :app:syncZLinkViewer --no-daemon -q
+          cd android && bash ../scripts/gradle-retry.sh :app:syncZLinkViewer --no-daemon -q
           test -f app/src/main/assets/viewer/zlink-viewer.html && test -f app/src/main/assets/viewer/zlink_nissan_z.glb
           grep -q 'android:hardwareAccelerated="true"' app/src/main/AndroidManifest.xml
       - name: Assemble release APK for the emulator (x86_64)
-        run: cd android && ./gradlew assembleRelease --no-daemon -PreactNativeArchitectures=x86_64
+        run: cd android && bash ../scripts/gradle-retry.sh assembleRelease --no-daemon -PreactNativeArchitectures=x86_64
       - run: cp android/app/build/outputs/apk/release/app-release.apk ZLink-x86_64.apk
       - name: Free disk for the emulator
         run: |
