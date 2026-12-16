@@ -174,7 +174,7 @@ export function ReplayMap({ samples, cursor, heatMode, pins, corners, onPin, bar
 
 function Seg({ on, label, onPress }: { on: boolean; label: string; onPress: () => void }) {
   const x = useS();
-  return <Pressable onPress={onPress} hitSlop={4} style={[x.seg, on && { backgroundColor: C.accent, borderColor: C.accent }]}><Text style={[x.segT, on && { color: '#000' }]}>{label}</Text></Pressable>;
+  return <Pressable onPress={onPress} hitSlop={4} style={[x.seg, on && { backgroundColor: C.accent, borderColor: C.accent }]}><Text style={[x.segT, on && { color: C.bg }]}>{label}</Text></Pressable>;
 }
 
 function Legend({ mode }: { mode: HeatMode }) {
@@ -223,7 +223,7 @@ export function RouteSketch({ samples, cursor, heatMode, note }: { samples: Samp
           {segs.map((s, i) => <Path key={i} d={s.d} stroke={s.c} strokeWidth={4} strokeLinecap="round" />)}
           {mp && (
             <G x={mp[0]} y={mp[1]} rotation={m!.heading}>
-              <Circle r={10} fill="#07090C" stroke={C.accent} strokeWidth={2.5} />
+              <Circle r={10} fill={C.bg} stroke={C.accent} strokeWidth={2.5} />
               <Polyline points="0,-6 5,6 0,3 -5,6 0,-6" fill={C.accent} />
             </G>
           )}
@@ -235,7 +235,7 @@ export function RouteSketch({ samples, cursor, heatMode, note }: { samples: Samp
 }
 
 const useS = themed(() => StyleSheet.create({
-  box: { backgroundColor: C.panel, borderRadius: RADIUS, borderWidth: 1, borderColor: C.line, borderTopColor: 'rgba(255,255,255,0.14)', height: 300, marginTop: 10, marginHorizontal: 16, overflow: 'hidden' },
+  box: { backgroundColor: C.panel, borderRadius: RADIUS, borderWidth: 1, borderColor: C.line, borderTopColor: C.highlight, height: 300, marginTop: 10, marginHorizontal: 16, overflow: 'hidden' },
   center: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 12 },
   title: { color: C.text, fontFamily: F.head, letterSpacing: 1.5, fontSize: 12, marginBottom: 4 },
   dim: { color: C.dim, fontSize: 11, fontFamily: F.label, textAlign: 'center' },
@@ -243,8 +243,8 @@ const useS = themed(() => StyleSheet.create({
   seg: { paddingHorizontal: 7, paddingVertical: 4, borderRadius: 999, borderWidth: 1, borderColor: C.line, backgroundColor: 'rgba(17,22,30,0.85)' },
   segT: { color: C.dim, fontSize: 9, fontFamily: F.head, letterSpacing: 1 },
   recenter: { position: 'absolute', right: 8, bottom: 40, paddingHorizontal: 10, paddingVertical: 6, borderRadius: 999, backgroundColor: C.accent },
-  recenterT: { color: '#000', fontFamily: F.head, fontSize: 10, letterSpacing: 1 },
-  warn: { position: 'absolute', top: 40, left: 8, right: 8, padding: 6, borderRadius: 8, backgroundColor: 'rgba(245,184,0,0.18)', borderWidth: 1, borderColor: C.accent },
+  recenterT: { color: C.bg, fontFamily: F.head, fontSize: 10, letterSpacing: 1 },
+  warn: { position: 'absolute', top: 40, left: 8, right: 8, padding: 6, borderRadius: 8, backgroundColor: 'rgba(245,165,36,0.18)', borderWidth: 1, borderColor: C.warn },
   warnT: { color: C.accent, fontSize: 10, fontFamily: F.label, textAlign: 'center' },
   legend: { position: 'absolute', left: 10, bottom: 10, flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: 'rgba(17,22,30,0.85)', borderWidth: 1, borderColor: C.line, padding: 6, borderRadius: 999 },
   legendT: { color: C.dim, fontSize: 8, fontFamily: F.label, letterSpacing: 1 },

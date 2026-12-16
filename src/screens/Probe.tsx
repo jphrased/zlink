@@ -6,13 +6,64 @@
  *    "ZLINKPROBE map <type> <msg>" so a blank or broken map shows up as text, not a guess.
  * The packet is a test pattern for the probe only, clearly labelled; it is never shown with real drive data.
  */
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { WebView } from 'react-native-webview';
 import { viewerPacket } from '@core/viewer';
 import type { Sample } from '../telemetry/types';
 import { ReplayMap } from './ReplayMap';
-import { TwinView, twinAvailable } from './DigitalTwin';
+import { setProbeViewerStart, TwinView, twinAvailable } from './DigitalTwin';
+import { SafeAreaProvider } from 'react-native-safe-area-context';
+import { engine } from '../telemetry/engine';
+import { Dashboard } from './Dashboard';
+import { Cockpit } from './Cockpit';
+import { RouteCard } from './LiveBento';
+import { useEngineSel } from './useEngine';
+
+/**
+ * Screen routes for the redesign check (scripts/webview-probe.sh screenshots each one on the emulator):
+ *   zlinkprobe://live-offline · live-demo · live-cockpitcam · cockpit-offline · cockpit-demo · cockpit-xray · live-route
+ * "demo" connects the built-in Demo Drive (simulated, labelled as such on screen); nothing here touches a car.
+ * "live-route" starts a phone-only GPS session through the app's real location pipeline (expo-location); the CI
+ * script drives the emulator's GPS along a route (adb emu geo fix) while it records, then shoots the route card.
+ */
+const SCREENS = ['live-offline', 'live-demo', 'live-cockpitcam', 'cockpit-offline', 'cockpit-demo', 'cockpit-xray', 'live-route'] as const;
+type ProbeScreen = typeof SCREENS[number];
+function ScreenProbe({ screen }: { screen: ProbeScreen }) {
+  const [ready, setReady] = useState(false);
+  useEffect(() => {
+    if (screen.endsWith('cockpitcam')) setProbeViewerStart('camera', 'cockpit');
+    if (screen.endsWith('xray')) setProbeViewerStart('camera', 'drivetrain');
+    if (screen.endsWith('demo') || screen.endsWith('xray')) engine.connect('sim').catch(() => undefined);
+    if (screen === 'live-route') engine.connect('phone').then(() => engine.startTrip()).catch((e) => console.warn(`ZLINKPROBE route connect failed ${e?.message ?? e}`));
+    console.warn(`ZLINKPROBE screen ${screen}`);
+    setReady(true);
+  }, [screen]);
+  if (!ready) return null;
+  return (
+    <SafeAreaProvider>
+      <View style={{ flex: 1, backgroundColor: '#0B111E', paddingTop: screen.startsWith('live') ? 32 : 0 }}>
+        {screen === 'live-route' ? <RouteProbe /> : screen.startsWith('live') ? <Dashboard goGarage={() => undefined} /> : <Cockpit exit={() => undefined} />}
+      </View>
+    </SafeAreaProvider>
+  );
+}
+
+/** The Live route card on its own (bento size and full width), fed by the phone GPS session above. */
+function RouteProbe() {
+  const fixes = useEngineSel((e) => e.history.filter((h) => h.lat != null).length, 1000);
+  useEffect(() => { console.warn(`ZLINKPROBE route fixes in last 60 s: ${fixes}`); }, [fixes]);
+  return (
+    <ScrollView contentContainerStyle={{ padding: 14, gap: 12 }}>
+      <Text style={{ color: '#94A3B8', fontSize: 11 }}>PROBE · phone-only GPS session · emulator location fixes · {fixes} fixes in the last 60 s</Text>
+      <View style={{ flexDirection: 'row', gap: 10 }}>
+        <RouteCard width={176} height={208} />
+        <View style={{ flex: 1 }} />
+      </View>
+      <RouteCard width={356} height={300} />
+    </ScrollView>
+  );
+}
 
 export const PROBE_SCHEME = 'zlinkprobe:';
 
@@ -51,6 +102,11 @@ function Ping({ note }: { note: (l: string) => void }) {
 }
 
 export function Probe({ url }: { url: string }) {
+  const screen = SCREENS.find((k) => url === `${PROBE_SCHEME}//${k}`);
+  return screen ? <ScreenProbe screen={screen} /> : <ProbeAll url={url} />;
+}
+
+function ProbeAll({ url }: { url: string }) {
   const samples = useMemo(loop, []);
   const [log, setLog] = useState<string[]>([]);
   const packet = useMemo(() => JSON.stringify({ ...viewerPacket(samples[0]), rpm: 3400, gear: 3, speedMph: 45 }), [samples]);

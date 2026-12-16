@@ -91,11 +91,13 @@ export type Settings = {
   gateProfile: { at: number; confidence: number | null; gates: Record<string, number[]>; version?: number; profile?: import('../../packages/telemetry-core/src/shifterProfile').ShifterProfile | null } | null;
   // v1.1 · landscape cockpit / replay redesign
   /** Accent colour of the landscape cockpit and replay (warning and shift-cue colours stay fixed). */
-  accent: 'zYellow' | 'nismoRed' | 'cyan' | 'amber' | 'white';
+  accent: 'ice' | 'zYellow' | 'nismoRed' | 'cyan' | 'amber' | 'white';
   /** Landscape cockpit centre: lightweight RZ34 wireframe, or the plain stage (no drawing) */
   cockpitStage: 'wireframe' | 'static';
   /** Landscape replay centre stage */
   replayStage: 'wireframe' | 'map' | 'both';
+  /** Design generation the saved settings were migrated to (2 = slate glass + ice cyan). */
+  design?: number;
 };
 export type UpdateSettings = {
   auto: boolean; // check every time ZLink opens
@@ -125,13 +127,19 @@ const DEFAULTS: Settings = {
   updates: UPDATE_DEFAULTS,
   replayBasemap: 'street', replayView: 'overview', replayLoop: false,
   shiftHaptics: 'watch', coachBright: 'auto', coachBoost: true, watchHaptic: 'strong', gateProfile: null,
-  accent: 'zYellow', cockpitStage: 'wireframe', replayStage: 'both',
+  accent: 'ice', cockpitStage: 'wireframe', replayStage: 'both', design: 2,
 };
+
+/** Slate-glass redesign (design 2): the old default Z-Yellow accent moves to Ice Cyan once; a later pick sticks. */
+export function migrateDesign(s: Settings): Settings {
+  if ((s.design ?? 1) >= 2) return s;
+  return { ...s, accent: s.accent === 'zYellow' ? 'ice' : s.accent, design: 2 };
+}
 
 let current: Settings = DEFAULTS;
 try {
   const raw = Storage.getItemSync('settings');
-  if (raw) current = { ...DEFAULTS, ...JSON.parse(raw) };
+  if (raw) current = migrateDesign({ ...DEFAULTS, ...JSON.parse(raw) });
 } catch {}
 const ls = new Set<() => void>();
 

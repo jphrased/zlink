@@ -44,4 +44,62 @@ grep -q "ZLINKPROBE map basemap .*" probe-logcat.txt && echo "::warning title=Ma
 grep -q "ZLINKPROBE map fatal" probe-logcat.txt && echo "::warning title=Map probe::$(grep -o 'ZLINKPROBE map fatal.*' probe-logcat.txt | head -1)"
 if grep -q "ZLink screen" probe-logcat.txt; then echo "### ✅ 3D twin: GLB loaded in the Android WebView" >> "$S"
 else echo "::warning title=3D twin probe::No sign the GLB loaded (no [ZLink screen] console lines). See probe.png"; echo "### ⚠️ 3D twin: no load sign" >> "$S"; fi
+
+# Redesign screens (src/screens/Probe.tsx ScreenProbe): Live and the landscape cockpit, offline / Demo Drive /
+# camera states, each screenshotted in the real Android WebView with on-screen text checked for clipping.
+# Galaxy S25 viewport: 1080 x 2340 px at density 450 (384 x 832 dp), reset afterwards.
+adb shell wm size 1080x2340; adb shell wm density 450
+echo "viewport: $(adb shell wm size | tr -d '\r' | tail -1) · $(adb shell wm density | tr -d '\r' | tail -1)"
+# live-route: the app's own location pipeline records a phone-only GPS session while the emulator's GPS is driven
+# along a winding ~1.2 km route, one fix a second (adb emu geo fix takes longitude first).
+adb shell pm grant "$PKG" android.permission.ACCESS_FINE_LOCATION 2>/dev/null || true
+adb shell pm grant "$PKG" android.permission.ACCESS_COARSE_LOCATION 2>/dev/null || true
+adb shell cmd location set-location-enabled true 2>/dev/null || true
+route() { python3 - <<'PY'
+import math
+lat, lon, hdg = 34.0522, -118.2437, 30.0
+for i in range(75):
+    hdg += 25 * math.sin(i / 9.0)          # gentle S-bends
+    d = 16.0                               # m per second (~36 mph)
+    lat += d * math.cos(math.radians(hdg)) / 111320
+    lon += d * math.sin(math.radians(hdg)) / (111320 * math.cos(math.radians(lat)))
+    print("%.6f %.6f" % (lon, lat))
+PY
+}
+for SCREEN in live-offline live-demo live-cockpitcam cockpit-offline cockpit-demo cockpit-xray live-route; do
+  adb shell am force-stop "$PKG"
+  adb logcat -c
+  adb shell am start -W -n "$PKG/.MainActivity" -a android.intent.action.VIEW -d "zlinkprobe://$SCREEN" >/dev/null 2>&1 || true
+  if [ "$SCREEN" = live-route ]; then
+    sleep 6
+    route | while read -r LON LAT; do adb emu geo fix "$LON" "$LAT" </dev/null >/dev/null 2>&1; sleep 1; done
+    adb logcat -d | grep -o "ZLINKPROBE route.*" | tail -3
+  else
+    # live telemetry keeps the emulator's software GPU busy: give the car's first frame longer at S25 density
+    case "$SCREEN" in *demo|*xray) sleep 90 ;; *) sleep 40 ;; esac
+  fi
+  adb exec-out screencap -p > "screen-$SCREEN.png" || true
+  timeout 25 adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1 && adb shell cat /sdcard/ui.xml > "screen-$SCREEN.xml" || true
+  echo "== screen $SCREEN =="
+  echo "pid: $(adb shell pidof "$PKG" | tr -d '\r') · viewer: $(adb logcat -d | grep -c 'ZLink screen') load lines"
+  adb logcat -d | grep -E "FATAL EXCEPTION|AndroidRuntime" | head -5
+  adb logcat -d | grep -o "\[zlhost\].*" | head -4
+  adb logcat -d | grep -E "ZLinkViewer|chromium" | grep -viE "ZLink screen|page finished" | grep -iE "error|warn|webgl|context|memory|fail" | head -8
+  # text whose bounds leave the screen = clipped
+  python3 - "screen-$SCREEN.xml" <<'PY' || true
+import re, sys
+try: x = open(sys.argv[1]).read()
+except Exception: sys.exit(0)
+root = re.search(r'bounds="\[0,0\]\[(\d+),(\d+)\]"', x)
+W, H = (int(root.group(1)), int(root.group(2))) if root else (0, 0)
+bad = []
+for m in re.finditer(r'text="([^"]+)"[^>]*bounds="\[(-?\d+),(-?\d+)\]\[(-?\d+),(-?\d+)\]"', x):
+    t, l, tp, r, b = m.group(1), *map(int, m.groups()[1:])
+    if W and (l < 0 or r > W): bad.append(f"{t[:30]} [{l},{r}]")
+n = len(re.findall(r'text="[^"]+"', x))
+print("screen %dx%d; texts %d; clipped horizontally: %s" % (W, H, n, bad[:10] or "none"))
+PY
+  [ -s "screen-$SCREEN.png" ] && { echo "PROBE_PNG_BEGIN screen-$SCREEN.png"; base64 -w0 "screen-$SCREEN.png"; echo; echo "PROBE_PNG_END"; }
+done
+adb shell wm size reset; adb shell wm density reset
 exit 0

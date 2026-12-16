@@ -35,7 +35,7 @@ const REASON: Record<string, string> = {
   park_timeout: 'parked 5 minutes', bt_disconnect: "car's Bluetooth disconnected (90 s)", disconnect: 'adapter or app disconnected', crash_recovery: 'closed after an app crash',
 };
 
-export function TripDetail({ trip, back, landscape, setLandscape, openTrip }: { trip: TripSummary; back: () => void; landscape?: boolean; setLandscape?: (on: boolean) => void; openTrip?: (t: TripSummary) => void }) {
+export function TripDetail({ trip, back, landscape, setLandscape, openTrip, ask }: { trip: TripSummary; back: () => void; landscape?: boolean; setLandscape?: (on: boolean) => void; openTrip?: (t: TripSummary) => void; ask?: { q?: string } | null }) {
   const u = useUnits();
   const set = useSettings();
   const theme = set.theme;
@@ -150,7 +150,7 @@ export function TripDetail({ trip, back, landscape, setLandscape, openTrip }: { 
     {landscape && setLandscape && (
       <LandscapeReplay trip={trip} samples={samples} onClose={() => setLandscape(false)} onPickTrip={openTrip} />
     )}
-    <ScrollView ref={scroll} style={{ flex: 1, backgroundColor: C.bg }} contentContainerStyle={{ paddingBottom: 60 }}>
+    <ScrollView ref={scroll} style={{ flex: 1, backgroundColor: C.bg }} contentContainerStyle={{ paddingBottom: 60 }} keyboardShouldPersistTaps="handled">
       <View style={x.top}>
         <Pressable onPress={back} hitSlop={12}><Text style={x.back}>‹ TRIPS</Text></Pressable>
         <Pressable onPress={confirmDelete} hitSlop={12}><Text style={{ color: C.hot, fontFamily: F.label, letterSpacing: 1 }}>DELETE</Text></Pressable>
@@ -167,7 +167,7 @@ export function TripDetail({ trip, back, landscape, setLandscape, openTrip }: { 
         </View>
       </View>
 
-      <View style={{ paddingHorizontal: 16 }}><DebriefCard trip={trip} onShowMoment={showMoment} max={3} /></View>
+      <View style={{ paddingHorizontal: 16 }}><DebriefCard trip={trip} onShowMoment={showMoment} max={3} ask={ask ?? undefined} onAskLayout={(y) => { if (ask) scroll.current?.scrollTo({ y: Math.max(0, y - 12), animated: true }); }} /></View>
 
       {/* Pane 1: map */}
       <View style={{ paddingHorizontal: 16, marginTop: 12 }}>
@@ -391,7 +391,7 @@ function Therm({ l, v, unit, c, f, onPress }: { l: string; v: string; unit: stri
   );
 }
 
-const glass = { backgroundColor: C.panel, borderRadius: RADIUS, borderWidth: 1, borderColor: C.line, borderTopColor: 'rgba(255,255,255,0.14)' } as const;
+const glass = { backgroundColor: C.panel, borderRadius: RADIUS, borderWidth: 1, borderColor: C.line, borderTopColor: C.highlight } as const;
 const useS = themed(() => StyleSheet.create({
   top: { flexDirection: 'row', justifyContent: 'space-between', padding: 16, paddingBottom: 6 },
   back: { color: C.accent, fontSize: 14, fontFamily: F.head, letterSpacing: 1.5 },

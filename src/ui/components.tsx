@@ -156,7 +156,7 @@ export function GearBadge({ gear, size = 64, unknown }: { gear: number | null | 
   // unknown: no engine rpm (phone-only) — show -- rather than guess a gear from speed
   const g = gearLabel({ gear, known: !unknown });
   return (
-    <View style={{ width: size, height: size, borderRadius: 12, borderWidth: 1.5, borderColor: C.accent, backgroundColor: 'rgba(245,184,0,0.10)', alignItems: 'center', justifyContent: 'center', shadowColor: C.accent, shadowOpacity: 0.8, shadowRadius: 12, elevation: 8 }}>
+    <View style={{ width: size, height: size, borderRadius: 12, borderWidth: 1.5, borderColor: C.accent, backgroundColor: 'rgba(56,189,248,0.10)', alignItems: 'center', justifyContent: 'center', shadowColor: C.accent, shadowOpacity: 0.8, shadowRadius: 12, elevation: 8 }}>
       <Text style={{ color: C.accent, fontFamily: F.mono, fontSize: size * 0.55, lineHeight: size * 0.7, textShadowColor: C.accent, textShadowRadius: 10 }}>{g}</Text>
       <Text style={{ color: C.dim, fontFamily: F.label, fontSize: 7, letterSpacing: 1.5, marginTop: -2 }}>GEAR</Text>
     </View>
@@ -212,11 +212,36 @@ export function Tile({ label, value, unit, color, style, warn, sub, subColor, ic
 export function Button({ title, onPress, kind = 'primary', style, small }: { title: string; onPress: () => void; kind?: 'primary' | 'ghost' | 'danger'; style?: ViewStyle; small?: boolean }) {
   const s = useBase();
   const bg = kind === 'primary' ? C.accent : kind === 'danger' ? C.hot : 'transparent';
-  const fg = kind === 'ghost' ? C.text : '#000';
+  const fg = kind === 'ghost' ? C.text : kind === 'danger' ? '#fff' : C.bg;
   return (
     <Pressable onPress={onPress} style={({ pressed }) => [s.btn, small && s.btnSmall, { backgroundColor: bg, opacity: pressed ? 0.7 : 1 }, kind !== 'ghost' && { shadowColor: bg, shadowOpacity: 0.7, shadowRadius: 10, elevation: 6 }, kind === 'ghost' && { borderWidth: 1, borderColor: C.line }, style]}>
       <Text style={[s.btnText, small && { fontSize: 13 }, { color: fg }]}>{title}</Text>
     </Pressable>
+  );
+}
+
+/** Shared screen header: translucent slate bar, title in the display face, optional subtitle and right slot. */
+export function ScreenHeader({ title, sub, right }: { title: string; sub?: string; right?: React.ReactNode }) {
+  return (
+    <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10, paddingVertical: 10, marginBottom: 4, borderBottomWidth: 1, borderBottomColor: C.line }}>
+      <View style={{ flexShrink: 1 }}>
+        <Text style={{ color: C.text, fontSize: 24, fontFamily: F.head, letterSpacing: 1.5 }} numberOfLines={1}>{title}</Text>
+        {sub ? <Text style={{ color: C.dim, fontSize: 11, fontFamily: F.label, letterSpacing: 1, marginTop: 1 }} numberOfLines={1}>{sub}</Text> : null}
+      </View>
+      {right}
+    </View>
+  );
+}
+
+/** Translucent stat pill (trip cards, summaries). */
+export function StatPill({ label, value, unit, color }: { label: string; value: string; unit?: string; color?: string }) {
+  return (
+    <View style={{ flexGrow: 1, flexBasis: 0, minWidth: 0, borderRadius: 12, borderWidth: 1, borderColor: C.line, backgroundColor: C.panel2, paddingHorizontal: 8, paddingVertical: 6 }}>
+      <Text style={{ color: C.dim, fontSize: 9, fontFamily: F.label, letterSpacing: 1 }} numberOfLines={1}>{label}</Text>
+      <Text style={{ color: color ?? C.text, fontSize: 14, fontFamily: F.mono, fontVariant: ['tabular-nums'], marginTop: 1 }} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75}>
+        {value}{unit ? <Text style={{ color: C.dim, fontSize: 9, fontFamily: F.monoMed }}> {unit}</Text> : null}
+      </Text>
+    </View>
   );
 }
 
@@ -226,7 +251,7 @@ export function SectionTitle({ children }: { children: React.ReactNode }) {
 }
 
 export const useBase = themed(() => StyleSheet.create({
-  tile: { backgroundColor: C.panel, borderRadius: RADIUS, padding: 12, borderWidth: 1, borderColor: C.line, borderTopColor: 'rgba(255,255,255,0.14)', minWidth: 0 },
+  tile: { backgroundColor: C.panel, borderRadius: RADIUS, padding: 12, borderWidth: 1, borderColor: C.line, borderTopColor: C.highlight, minWidth: 0 },
   tileLabel: { color: C.dim, fontSize: 9.5, letterSpacing: 1.4, fontFamily: F.label, marginBottom: 4 },
   tileValue: { color: C.text, fontSize: 22, fontFamily: F.mono, fontVariant: ['tabular-nums'] },
   tileUnit: { color: C.dim, fontSize: 11, fontFamily: F.monoMed },
@@ -235,7 +260,7 @@ export const useBase = themed(() => StyleSheet.create({
   btnSmall: { paddingVertical: 8, paddingHorizontal: 12, borderRadius: 10 },
   btnText: { fontFamily: F.head, fontSize: 15, letterSpacing: 1 },
   section: { color: C.dim, fontSize: 11, fontFamily: F.head, letterSpacing: 2, marginTop: 18, marginBottom: 8 },
-  card: { backgroundColor: C.panel, borderRadius: RADIUS, padding: 14, borderWidth: 1, borderColor: C.line, borderTopColor: 'rgba(255,255,255,0.14)' },
+  card: { backgroundColor: C.panel, borderRadius: RADIUS, padding: 14, borderWidth: 1, borderColor: C.line, borderTopColor: C.highlight },
 }));
 
 /** Full-width LED shift light: fills green -> amber -> red, all flash red at the shift point. */
@@ -254,14 +279,14 @@ export function ShiftLights({ rpm, start = 3500, shift = 6500, leds = 18 }: { rp
 }
 
 /** Small selectable chip row. */
-export function Chips<T extends string>({ value, options, onChange }: { value: T; options: { key: T; label: string }[]; onChange: (k: T) => void }) {
+export function Chips<T extends string>({ value, options, onChange, compact }: { value: T; options: { key: T; label: string }[]; onChange: (k: T) => void; compact?: boolean }) {
   return (
-    <View style={{ flexDirection: 'row', gap: 6, flexWrap: 'wrap' }}>
+    <View style={{ flexDirection: 'row', gap: compact ? 5 : 6, flexWrap: 'wrap', flexShrink: 1 }}>
       {options.map((o) => {
         const on = o.key === value;
         return (
-          <Pressable key={o.key} onPress={() => onChange(o.key)} style={{ paddingHorizontal: 12, paddingVertical: 7, borderRadius: 999, borderWidth: 1, borderColor: on ? C.accent : C.line, backgroundColor: on ? C.accent : C.panel2, shadowColor: C.accent, shadowOpacity: on ? 0.7 : 0, shadowRadius: 10, elevation: on ? 6 : 0 }}>
-            <Text style={{ color: on ? '#000' : C.dim, fontFamily: F.head, letterSpacing: 1, fontSize: 12 }}>{o.label}</Text>
+          <Pressable key={o.key} onPress={() => onChange(o.key)} style={{ paddingHorizontal: compact ? 10 : 12, paddingVertical: compact ? 5 : 7, borderRadius: 999, borderWidth: 1, borderColor: on ? 'rgba(56,189,248,0.6)' : C.line, backgroundColor: on ? 'rgba(56,189,248,0.16)' : C.panel }}>
+            <Text style={{ color: on ? C.accent : C.dim, fontFamily: F.head, letterSpacing: 1, fontSize: compact ? 11 : 12 }}>{o.label}</Text>
           </Pressable>
         );
       })}

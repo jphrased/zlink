@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, Pressable, Share, StyleSheet, Text, TextInput, View } from 'react-native';
 import * as Clipboard from 'expo-clipboard';
 import Svg, { Path, Line, Text as SvgText } from 'react-native-svg';
@@ -16,7 +16,7 @@ import { C, F, RADIUS, themed } from '../ui/theme';
 /** Race-engineer debrief (cached in trips.ai_debrief; generated on first open if missing). */
 const CAT_COLOR: Record<EngineerInsight['category'], string> = { knock: '#8B5CF6', thermal: '#FF7A1A', shift: '#F5B800', boost: '#00E5FF', corner: '#10B981', bookmark: '#F5F5F5' };
 
-export function DebriefCard({ trip, onShowMoment, max = 3 }: { trip: TripSummary; onShowMoment?: (i: EngineerInsight) => void; max?: number }) {
+export function DebriefCard({ trip, onShowMoment, max = 3, ask, onAskLayout }: { trip: TripSummary; onShowMoment?: (i: EngineerInsight) => void; max?: number; ask?: { q?: string }; onAskLayout?: (y: number) => void }) {
   const set = useSettings();
   const x = useS();
   const [d, setD] = useState<{ text: string; insights: EngineerInsight[]; model: string; error?: string } | null>(null);
@@ -38,7 +38,9 @@ export function DebriefCard({ trip, onShowMoment, max = 3 }: { trip: TripSummary
         </View>
         {d?.error ? <Text style={x.hint}>{d.error}</Text> : null}
       </View>
-      <AskZCard trip={trip} debrief={d?.text ?? null} onShowMoment={onShowMoment} />
+      <View onLayout={(e) => onAskLayout?.(e.nativeEvent.layout.y)}>
+        <AskZCard trip={trip} debrief={d?.text ?? null} onShowMoment={onShowMoment} initial={ask} />
+      </View>
       <AiAppCard trip={trip} debrief={d?.text ?? null} />
       {(d?.insights ?? []).slice(0, max).map((ins) => (
         <View key={ins.id} style={[x.ins, { borderLeftColor: CAT_COLOR[ins.category] }]}>
@@ -62,7 +64,7 @@ const SUGGEST = ['Why was my roughest shift rough?', 'Am I getting better than m
  * The model sees the trip stats, the debrief, time-stamped moments and trends; never GPS. Times it cites
  * ([12:34]) are tappable and jump the replay to that moment.
  */
-function AskZCard({ trip, debrief, onShowMoment }: { trip: TripSummary; debrief: string | null; onShowMoment?: (i: EngineerInsight) => void }) {
+function AskZCard({ trip, debrief, onShowMoment, initial }: { trip: TripSummary; debrief: string | null; onShowMoment?: (i: EngineerInsight) => void; initial?: { q?: string } }) {
   const x = useS();
   const set = useSettings();
   const [turns, setTurns] = useState<(ChatTurn & { model?: string })[]>([]);
@@ -86,6 +88,13 @@ function AskZCard({ trip, debrief, onShowMoment }: { trip: TripSummary; debrief:
       setErr(e instanceof Error ? e.message : String(e));
     } finally { setBusy(false); }
   };
+  // opened from Live's AI Coach card: send its quick prompt once the provider is ready, or focus the composer
+  const asked = useRef(false);
+  useEffect(() => {
+    if (!initial || asked.current || ready !== true) return;
+    asked.current = true;
+    if (initial.q) ask(initial.q);
+  }, [ready, initial]);
   const jump = (sec: number) => {
     if (!onShowMoment) return;
     const t = trip.startedAt + sec * 1000;
@@ -101,8 +110,8 @@ function AskZCard({ trip, debrief, onShowMoment }: { trip: TripSummary; debrief:
       {ready === false && <Text style={x.hint}>Turn on Cloud AI and add your free Gemini key in Garage → AI Race Engineer to ask questions about this drive.</Text>}
       {turns.map((t, i) => (
         <View key={i} style={{ marginTop: 10 }}>
-          {t.role === 'user' ? <Text style={[x.body, { color: C.accent }]}>{t.text}</Text> : (
-            <Text style={x.body}>
+          {t.role === 'user' ? <View style={x.userB}><Text style={[x.body, { fontSize: 14 }]}>{t.text}</Text></View> : (
+            <Text style={[x.body, x.botB]}>
               {parseCitations(t.text).map((p, k) => ('cite' in p
                 ? <Text key={k} style={{ color: C.accent, textDecorationLine: onShowMoment ? 'underline' : 'none' }} onPress={() => jump(p.cite)}>{p.label}</Text>
                 : <Text key={k}>{p.text}</Text>))}
@@ -120,7 +129,7 @@ function AskZCard({ trip, debrief, onShowMoment }: { trip: TripSummary; debrief:
       )}
       {ready && (
         <View style={{ flexDirection: 'row', gap: 8, marginTop: 10, alignItems: 'flex-end' }}>
-          <TextInput value={q} onChangeText={setQ} placeholder="Ask about this drive…" placeholderTextColor={C.faint} style={[x.input, { flex: 1, marginTop: 0 }]} multiline onSubmitEditing={() => ask(q)} />
+          <TextInput value={q} onChangeText={setQ} placeholder="Ask about this drive…" placeholderTextColor={C.faint} style={[x.input, { flex: 1, marginTop: 0 }]} multiline onSubmitEditing={() => ask(q)} autoFocus={!!initial && !initial.q} />
           <Pressable onPress={() => ask(q)} style={[x.pill, { marginTop: 0 }]} hitSlop={6}><Text style={x.pillT}>{busy ? '…' : 'ASK'}</Text></Pressable>
         </View>
       )}
@@ -250,8 +259,10 @@ export function DynoCard({ trip, width }: { trip: TripSummary; width: number }) 
 }
 
 const useS = themed(() => StyleSheet.create({
-  card: { backgroundColor: C.panel, borderRadius: RADIUS, borderWidth: 1, borderColor: C.line, borderTopColor: 'rgba(255,255,255,0.14)', padding: 14 },
+  card: { backgroundColor: C.panel, borderRadius: RADIUS, borderWidth: 1, borderColor: C.line, borderTopColor: C.highlight, padding: 14 },
   body: { color: C.text, fontSize: 15, lineHeight: 22 },
+  userB: { alignSelf: 'flex-end', maxWidth: '88%', backgroundColor: 'rgba(56,189,248,0.22)', borderWidth: 1, borderColor: 'rgba(56,189,248,0.5)', borderRadius: 14, borderBottomRightRadius: 4, paddingHorizontal: 12, paddingVertical: 7 },
+  botB: { alignSelf: 'flex-start', maxWidth: '94%', backgroundColor: 'rgba(30,41,64,0.85)', borderRadius: 14, borderTopLeftRadius: 4, paddingHorizontal: 12, paddingVertical: 8, overflow: 'hidden' },
   meta: { color: C.faint, fontFamily: F.label, fontSize: 11, letterSpacing: 1, marginTop: 6 },
   link: { color: C.accent, fontFamily: F.label, fontSize: 12, letterSpacing: 1 },
   big: { color: C.text, fontFamily: F.head, fontSize: 22 },
@@ -263,6 +274,6 @@ const useS = themed(() => StyleSheet.create({
   ins: { backgroundColor: C.panel, borderRadius: RADIUS, borderWidth: 1, borderColor: C.line, borderLeftWidth: 3, padding: 12, marginTop: 8 },
   insCat: { fontFamily: F.label, fontSize: 10, letterSpacing: 1.5 },
   insT: { color: C.text, fontSize: 14, lineHeight: 20, marginTop: 4 },
-  pill: { alignSelf: 'flex-start', marginTop: 8, paddingHorizontal: 12, paddingVertical: 6, borderRadius: 999, backgroundColor: 'rgba(245,184,0,0.12)', borderWidth: 1, borderColor: C.accent },
+  pill: { alignSelf: 'flex-start', marginTop: 8, paddingHorizontal: 12, paddingVertical: 6, borderRadius: 999, backgroundColor: 'rgba(56,189,248,0.12)', borderWidth: 1, borderColor: C.accent },
   pillT: { color: C.accent, fontFamily: F.label, fontSize: 12, letterSpacing: 0.5 },
 }));

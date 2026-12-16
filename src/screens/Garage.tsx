@@ -1,7 +1,10 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Platform, Pressable, ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
-import { Button, Chips, SectionTitle } from '../ui/components';
-import { C, F, themed } from '../ui/theme';
+import { Button, Chips, ScreenHeader, SectionTitle, StatPill } from '../ui/components';
+import { watchLastHeard } from '../wear/watchBridge';
+import { listMods } from '../db/trips';
+import Svg, { Path } from 'react-native-svg';
+import { C, F, RADIUS, themed } from '../ui/theme';
 import { fmt } from '../ui/units';
 import { ConnectKind, engine } from '../telemetry/engine';
 import { setSettings, useSettings } from '../telemetry/settings';
@@ -45,8 +48,14 @@ export function Garage({ onConnected }: { onConnected: () => void }) {
 
   return (
     <ScrollView style={{ flex: 1, backgroundColor: C.bg }} contentContainerStyle={{ padding: 16, paddingBottom: 60 }}>
-      <Text style={g.h1}>Garage</Text>
-      <Text style={g.p}>Plug the adapter into the OBD-II port under the dash, left of the steering column, and turn the ignition on. An OBDLink MX+ (Bluetooth Classic) must be paired in Android's Bluetooth settings first. Bluetooth LE adapters like the OBDLink CX show up in the scan.</Text>
+      <ScreenHeader title="GARAGE" />
+      <VehicleCard />
+      <View style={{ flexDirection: 'row', gap: 10, marginTop: 10 }}>
+        <LinkTile title="OBD ADAPTER" sub={st.status === 'live' ? `${st.source}`.replace(/\s*\(.*\)$/, '') : st.status === 'connecting' ? 'Connecting…' : set.lastAdapter ? 'Last used · not connected' : 'Not connected'}
+          on={st.status === 'live'} detail={st.status === 'live' ? `${st.hz.toFixed(0)} Hz · ${st.supported.length} PIDs` : 'OBDLink MX+ / LE'} icon="M7 4h10v6H7zM9 10v4M15 10v4M5 14h14v6H5z" />
+        <WatchTile />
+      </View>
+      <Text style={[g.p, { marginTop: 12 }]}>Plug the adapter into the OBD-II port under the dash, left of the steering column, and turn the ignition on. An OBDLink MX+ (Bluetooth Classic) must be paired in Android's Bluetooth settings first. Bluetooth LE adapters like the OBDLink CX show up in the scan.</Text>
 
       {st.status === 'live' ? (
         <View style={g.card}>
@@ -152,7 +161,16 @@ function Row({ label, children }: { label: string; children: React.ReactNode }) 
 const useS = themed(() => StyleSheet.create({
   h1: { color: C.text, fontSize: 26, fontFamily: F.head, letterSpacing: 2, marginBottom: 6 },
   p: { color: C.dim, fontSize: 14, lineHeight: 20, marginBottom: 10 },
-  card: { backgroundColor: C.panel, borderRadius: 14, borderTopColor: 'rgba(255,255,255,0.14)', padding: 14, borderWidth: 1, borderColor: C.line, marginTop: 10 },
+  card: { backgroundColor: C.panel, borderRadius: RADIUS, borderTopColor: C.highlight, padding: 14, borderWidth: 1, borderColor: C.line, marginTop: 10 },
+  vehicle: { borderColor: 'rgba(56,189,248,0.28)' },
+  carIcon: { width: 60, height: 44, borderRadius: 12, borderWidth: 1, borderColor: C.line, backgroundColor: 'rgba(56,189,248,0.08)', alignItems: 'center', justifyContent: 'center' },
+  vTitle: { color: C.text, fontFamily: F.head, fontSize: 17, letterSpacing: 0.4 },
+  vSub: { color: C.dim, fontFamily: F.label, fontSize: 12, marginTop: 2 },
+  tile: { flex: 1, marginTop: 0, padding: 12 },
+  tileTitle: { color: C.dim, fontFamily: F.head, fontSize: 10, letterSpacing: 1.4, marginTop: 8 },
+  tileSub: { color: C.text, fontFamily: F.label, fontSize: 13, marginTop: 2 },
+  tileDetail: { color: C.faint, fontFamily: F.label, fontSize: 11, marginTop: 1 },
+  dot: { width: 8, height: 8, borderRadius: 4 },
   cardTitle: { color: C.text, fontSize: 16, fontFamily: F.label, marginBottom: 4 },
   err: { color: C.hot, marginTop: 12, fontSize: 14 },
   device: { flexDirection: 'row', alignItems: 'center', backgroundColor: C.panel, padding: 14, borderRadius: 14, borderWidth: 1, borderColor: C.line, marginBottom: 8 },
@@ -162,3 +180,53 @@ const useS = themed(() => StyleSheet.create({
   rowLabel: { color: C.text, fontSize: 14 },
   stepVal: { color: C.text, fontFamily: F.mono, minWidth: 54, textAlign: 'center', fontVariant: ['tabular-nums'] },
 }));
+
+/** Vehicle profile: the car this ZLink is set up for, its gearbox and the mods logged in Garage → Mods. */
+function VehicleCard() {
+  const set = useSettings();
+  const g = useS();
+  const [mods, setMods] = useState<number | null>(null);
+  useEffect(() => { listMods().then((m) => setMods(m.filter((x) => x.kind === 'mod').length)).catch(() => setMods(null)); }, []);
+  return (
+    <View style={[g.card, g.vehicle]}>
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+        <View style={g.carIcon}>
+          <Svg width={44} height={22} viewBox="0 0 48 24"><Path d="M2 18c0-3 2-5 6-6l8-5c4-2 12-2 16 0l7 5c4 1 7 2 7 6v1H2z M10 21a3 3 0 1 0 0.01 0 M38 21a3 3 0 1 0 0.01 0" stroke={C.accent} strokeWidth={1.6} fill="none" strokeLinejoin="round" /></Svg>
+        </View>
+        <View style={{ flex: 1 }}>
+          <Text style={g.vTitle} numberOfLines={1}>2025 Nissan Z Performance</Text>
+          <Text style={g.vSub} numberOfLines={1}>RZ34 · VR30DDTT 3.0 L twin-turbo V6</Text>
+        </View>
+      </View>
+      <View style={{ flexDirection: 'row', gap: 6, marginTop: 12 }}>
+        <StatPill label="GEARBOX" value={set.transmission === 'MT' ? '6MT' : '9AT'} />
+        <StatPill label="MODS" value={mods == null ? '--' : String(mods)} color={C.accent} />
+        <StatPill label="SHIFT AT" value={set.dashShiftRpm.toLocaleString()} unit="rpm" />
+      </View>
+    </View>
+  );
+}
+
+function LinkTile({ title, sub, detail, on, icon }: { title: string; sub: string; detail: string; on: boolean; icon: string }) {
+  const g = useS();
+  return (
+    <View style={[g.card, g.tile, on && { borderColor: 'rgba(56,189,248,0.5)' }]}>
+      <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+        <Svg width={20} height={20} viewBox="0 0 24 24"><Path d={icon} stroke={on ? C.accent : C.dim} strokeWidth={1.7} fill="none" strokeLinejoin="round" strokeLinecap="round" /></Svg>
+        <View style={[g.dot, { backgroundColor: on ? C.good : C.faint }]} />
+      </View>
+      <Text style={g.tileTitle}>{title}</Text>
+      <Text style={g.tileSub} numberOfLines={1}>{sub}</Text>
+      <Text style={g.tileDetail} numberOfLines={1}>{detail}</Text>
+    </View>
+  );
+}
+
+function WatchTile() {
+  const set = useSettings();
+  const [, tick] = useState(0);
+  useEffect(() => { const t = setInterval(() => tick((x) => x + 1), 5000); return () => clearInterval(t); }, []);
+  const h = watchLastHeard();
+  const on = h != null && Date.now() - h < 30000;
+  return <LinkTile title="GALAXY WATCH" sub={on ? 'Linked · live' : set.watch ? 'Paired · not heard' : 'Not set up'} detail={on ? 'Shift ring + haptics' : 'Garage → Watch'} on={on} icon="M8 3h8l1 4v10l-1 4H8l-1-4V7zM12 9v3l2 1" />;
+}

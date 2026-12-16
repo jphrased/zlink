@@ -57,7 +57,10 @@ jobs:
           arch: x86_64
           target: google_apis
           disable-animations: true
-          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot
+          # Galaxy S25 panel (1080 x 2340); webview-probe.sh sets density 450 for its screens (384 x 832 dp)
+          ram-size: 4096M
+          heap-size: 576M
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot -skin 1080x2340
           script: bash scripts/smoke-launch.sh ZLink-x86_64.apk com.jay.zlink 60; R=$?; bash scripts/webview-probe.sh com.jay.zlink 50; exit $R
       - uses: actions/upload-artifact@v4
         if: always()
@@ -66,6 +69,8 @@ jobs:
           if-no-files-found: ignore
           path: |
             probe.png
+            screen-*.png
+            screen-*.xml
             probe-early.png
             probe-summary.txt
             probe-logcat.txt

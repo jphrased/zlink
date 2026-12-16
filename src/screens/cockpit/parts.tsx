@@ -25,7 +25,7 @@ export function RpmStrip({ rpm, target, accent, n = 40, height = 14, dim }: { rp
         {segs.map((sg, i) => (
           <View key={i} style={{
             flex: 1, borderRadius: 1, height: height * (0.42 + 0.58 * ((i + 1) / n)),
-            backgroundColor: !sg.lit ? (sg.zone === 'over' ? '#2A1214' : '#1A1D23') : sg.zone === 'over' ? SEM.crit : sg.zone === 'near' ? accent : '#E6E8EC',
+            backgroundColor: !sg.lit ? (sg.zone === 'over' ? 'rgba(244,63,94,0.16)' : 'rgba(148,163,184,0.13)') : sg.zone === 'over' ? SEM.crit : sg.zone === 'near' ? accent : '#E6E8EC',
             opacity: sg.lit && sg.zone === 'near' ? 0.55 + 0.45 * sg.ramp : 1,
           }} />
         ))}
@@ -124,7 +124,7 @@ export function AccentPicker({ accent, up = true }: { accent: string; up?: boole
         <View style={[x.pop, up ? { bottom: 50 } : { top: 46 }]}>
           <Text style={[x.lab, { paddingHorizontal: 6, paddingBottom: 4 }]}>ACCENT</Text>
           {ACCENTS.map((a) => (
-            <Pressable key={a.key} onPress={() => { setSettings({ accent: a.key }); setOpen(false); }} style={[x.popRow, cur === a.key && { backgroundColor: '#24272B' }]} accessibilityRole="button" accessibilityLabel={a.label}>
+            <Pressable key={a.key} onPress={() => { setSettings({ accent: a.key }); setOpen(false); }} style={[x.popRow, cur === a.key && { backgroundColor: 'rgba(56,189,248,0.14)' }]} accessibilityRole="button" accessibilityLabel={a.label}>
               <View style={{ width: 14, height: 14, borderRadius: 7, backgroundColor: a.color }} />
               <Text style={{ color: K.text, fontFamily: F.label, fontSize: 12 }}>{a.label}</Text>
             </Pressable>
@@ -143,17 +143,17 @@ export const x = StyleSheet.create({
   note: { color: K.faint, fontFamily: F.label, fontSize: 8, letterSpacing: 0.3 },
   num: { color: K.text, fontFamily: F.mono, fontVariant: ['tabular-nums'] },
   gearBox: { alignItems: 'flex-end', justifyContent: 'flex-end', paddingBottom: 2 },
-  tile: { flex: 1, backgroundColor: '#12151B', borderRadius: 10, borderTopWidth: 1, borderTopColor: 'rgba(255,255,255,0.07)', paddingHorizontal: 8, paddingVertical: 6, minWidth: 0 },
-  row: { flexDirection: 'row', alignItems: 'flex-end', gap: 6, paddingVertical: 5, borderBottomWidth: 1, borderBottomColor: 'rgba(255,255,255,0.04)' },
-  barTrack: { height: 2, borderRadius: 1, backgroundColor: 'rgba(255,255,255,0.06)', marginTop: 4, marginRight: 8, overflow: 'hidden' },
-  barFill: { height: 2, borderRadius: 1 },
+  tile: { flex: 1, backgroundColor: K.panel2, borderRadius: 12, borderWidth: 1, borderColor: K.line, borderTopColor: K.top, paddingHorizontal: 8, paddingVertical: 6, minWidth: 0 },
+  row: { flexDirection: 'row', alignItems: 'flex-end', gap: 6, paddingVertical: 5, borderBottomWidth: 1, borderBottomColor: 'rgba(148,163,184,0.10)' },
+  barTrack: { height: 3, borderRadius: 2, backgroundColor: 'rgba(148,163,184,0.14)', marginTop: 4, marginRight: 8, overflow: 'hidden' },
+  barFill: { height: 3, borderRadius: 2 },
   tick: { position: 'absolute', top: 0, color: K.faint, fontFamily: F.mono, fontSize: 8 },
-  seg: { flexDirection: 'row', backgroundColor: '#111214', borderRadius: 6, padding: 2, gap: 2 },
-  segB: { minHeight: 36, paddingHorizontal: 10, borderRadius: 4, alignItems: 'center', justifyContent: 'center', flexGrow: 1 },
-  segT: { color: '#C9CCD1', fontFamily: F.head, fontSize: 10, letterSpacing: 1 },
-  chip: { borderWidth: 1, borderRadius: 3, paddingHorizontal: 6, paddingVertical: 3 },
+  seg: { flexDirection: 'row', backgroundColor: 'rgba(11,17,30,0.7)', borderWidth: 1, borderColor: K.line, borderRadius: 10, padding: 2, gap: 2 },
+  segB: { minHeight: 36, paddingHorizontal: 10, borderRadius: 8, alignItems: 'center', justifyContent: 'center', flexGrow: 1 },
+  segT: { color: K.sub, fontFamily: F.head, fontSize: 10, letterSpacing: 1 },
+  chip: { borderWidth: 1, borderRadius: 999, backgroundColor: 'rgba(11,17,30,0.6)', paddingHorizontal: 6, paddingVertical: 3 },
   chipT: { fontFamily: F.label, fontSize: 8.5, letterSpacing: 0.8 },
-  iconBtn: { width: 44, height: 44, borderRadius: 8, borderWidth: 1, borderColor: K.line2, backgroundColor: '#111214', alignItems: 'center', justifyContent: 'center' },
-  pop: { position: 'absolute', right: 0, width: 150, backgroundColor: '#16181B', borderWidth: 1, borderColor: '#2C2F34', borderRadius: 8, padding: 6, gap: 2, zIndex: 20, elevation: 12 },
+  iconBtn: { width: 44, height: 44, borderRadius: 12, borderWidth: 1, borderColor: K.line2, backgroundColor: K.panel2, alignItems: 'center', justifyContent: 'center' },
+  pop: { position: 'absolute', right: 0, width: 150, backgroundColor: '#131C2E', borderWidth: 1, borderColor: K.line2, borderRadius: 12, padding: 6, gap: 2, zIndex: 20, elevation: 12 },
   popRow: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 6, minHeight: 36, borderRadius: 5 },
 });

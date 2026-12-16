@@ -24,7 +24,8 @@ import {
 } from '../cockpit/replayModel';
 import { AccentPicker, Chip, RpmStrip, Seg, SpeedGear, Tile, x as P } from './cockpit/parts';
 import { RZ34Stage } from './cockpit/RZ34Stage';
-import { replayPacket, TwinView, twinAvailable } from './DigitalTwin';
+import { replayPacket, TwinView, twinAvailable, useViewerControl } from './DigitalTwin';
+import { Showroom, stageModeFor } from '../ui/Showroom';
 import { ReplayMap } from './ReplayMap';
 import { useReplayLifecycle } from './ReplayViews';
 
@@ -243,10 +244,13 @@ function WireStage({ cursor, samples, windows, accent, w, h }: { cursor: ReplayC
   const sh = activeShift(t, windows);
   const stale = snap.inGap;
   const fx = { drive: !!sh && !stale, intake: !stale && smp.boost > 5 ? smp.boost / 110 : 0, wheels: !stale && smp.speed > 3, engine: false };
+  const { control, state: vs } = useViewerControl('wrap');
   return (
     <View style={{ flex: 1 }}>
-      {/* the offline 3D twin plays the sample at the cursor; the old wireframe is kept only where the twin can't run */}
-      {twinAvailable ? <TwinView packet={replayPacket(smp, stale)} /> : <RZ34Stage width={w} height={h} accent={accent} fx={fx} dim={stale} />}
+      {/* the offline 3D twin plays the sample at the cursor, on the same host-drawn showroom stage as the live cockpit */}
+      {twinAvailable ? (
+        <Showroom width={w} height={h} mode={stageModeFor(vs, true)} topInset={72} radius={14} viewer={<TwinView packet={replayPacket(smp, stale)} control={control} />} />
+      ) : <RZ34Stage width={w} height={h} accent={accent} fx={fx} dim={stale} />}
       {sh && <Text pointerEvents="none" style={[P.lab, { position: 'absolute', left: 8, bottom: 6, color: accent, fontFamily: F.head }]}>DRIVETRAIN · {sh.from} → {sh.to}</Text>}
       {stale && <Text pointerEvents="none" style={[P.lab, { position: 'absolute', right: 8, bottom: 6, color: SEM.warn }]}>RECORDING GAP · NO DATA</Text>}
     </View>
@@ -338,7 +342,7 @@ const ReplayChartLanes = memo(function ReplayChartLanes({ cursor, samples, windo
         </Defs>
         <Path d={geo.grid} stroke="#1C1E22" fill="none" />
         {gapRects.map(([a, b], i) => <Rect key={i} x={X(a)} y={4} width={Math.max(2, X(b) - X(a))} height={L.axis - 4} fill="url(#hatch)" />)}
-        {marks.map((w) => <Path key={w.k} d={`M${X(w.tLock).toFixed(1)} 4V${L.axis}`} stroke={pinned?.k === w.k ? accent : '#5B6068'} strokeDasharray="3 3" />)}
+        {marks.map((w) => <Path key={w.k} d={`M${X(w.tLock).toFixed(1)} 4V${L.axis}`} stroke={pinned?.k === w.k ? accent : '#64748B'} strokeDasharray="3 3" />)}
         {pinned && br?.state === 'ok' && <Rect x={X(pinned.tLock)} y={L.boost.y} width={Math.max(1, X(br.tEnd) - X(pinned.tLock))} height={L.boost.h} fill={SEM.boost} fillOpacity={0.12} />}
         {pinned && <Rect x={X(pinned.tStart)} y={L.rpm.y} width={Math.max(1, X(pinned.tLock) - X(pinned.tStart))} height={L.gear.y + L.gear.h - L.rpm.y} fill={accent} fillOpacity={0.1} />}
         <Path d={geo.target} stroke={SEM.crit} strokeOpacity={0.7} strokeDasharray="6 4" fill="none" />
@@ -434,7 +438,7 @@ function Inspector({ trip, samples, windows, pinned, accent, onShift, onSeekT, t
       {report.map((m) => (
         <View key={m.id} style={{ flexDirection: 'row', gap: 6 }}>
           <Pressable onPress={() => onSeekT(m.startTimeMs)} hitSlop={6}><Text style={[P.num, { fontSize: 11, color: accent, textDecorationLine: 'underline' }]}>{fmtClock(m.startTimeMs - t0).replace(/\.\d$/, '')}</Text></Pressable>
-          <Text style={{ color: '#C9CCD1', fontSize: 11, flex: 1 }}>{m.label}</Text>
+          <Text style={{ color: K.sub, fontSize: 11, flex: 1 }}>{m.label}</Text>
         </View>
       ))}
     </ScrollView>
@@ -481,7 +485,7 @@ function PlaybackBar({ cursor, samples, windows, gaps, range, accent, loop, onLo
       <Pressable onPress={() => jump(1)} style={s.ctl} accessibilityLabel="Next shift"><Text style={s.ctlT}>⏭</Text></Pressable>
       <Text style={[P.num, { fontSize: 13, width: 92 }]}>{fmtClock(snap.ms).replace(/\.\d$/, '')} / {fmtClock(dur).replace(/\.\d$/, '')}</Text>
       <View style={{ flex: 1, height: 44, justifyContent: 'center' }} onLayout={(e) => setTrackW(Math.max(1, e.nativeEvent.layout.width))} {...pan.panHandlers}>
-        <View style={{ height: 4, borderRadius: 2, backgroundColor: '#22252A' }} />
+        <View style={{ height: 4, borderRadius: 2, backgroundColor: 'rgba(148,163,184,0.18)' }} />
         <View style={{ position: 'absolute', left: 0, height: 4, borderRadius: 2, width: pct * trackW, backgroundColor: accent }} />
         {gaps.filter(([a, b]) => b >= r0 && a <= r1).map(([a, b], i) => <View key={i} style={{ position: 'absolute', left: Math.max(0, toX(a)), width: Math.max(3, toX(b) - toX(a)), height: 10, backgroundColor: SEM.gap, opacity: 0.45 }} />)}
         {windows.filter((w) => w.tLock >= r0 && w.tLock <= r1).map((w) => (
@@ -514,19 +518,19 @@ const s = StyleSheet.create({
   word: { color: K.text, fontFamily: F.head, fontSize: 15, letterSpacing: 2.5 },
   railBtn: { minHeight: 28, paddingHorizontal: 8, borderRadius: 4, borderWidth: 1, borderColor: K.line2, alignItems: 'center', justifyContent: 'center', maxWidth: 300 },
   railBtnT: { color: K.sub, fontFamily: F.head, fontSize: 10, letterSpacing: 1 },
-  tripPop: { position: 'absolute', top: 32, left: 0, width: 260, backgroundColor: '#16181B', borderWidth: 1, borderColor: '#2C2F34', borderRadius: 8, padding: 4, zIndex: 30, elevation: 14 },
+  tripPop: { position: 'absolute', top: 32, left: 0, width: 260, backgroundColor: '#131C2E', borderWidth: 1, borderColor: K.line2, borderRadius: 12, padding: 4, zIndex: 30, elevation: 14 },
   tripRow: { paddingHorizontal: 8, paddingVertical: 7, borderLeftWidth: 2, borderLeftColor: 'transparent', borderRadius: 4 },
-  left: { paddingLeft: 34, paddingRight: 8, paddingVertical: 6, borderRightWidth: 1, borderRightColor: '#1A1C1F' },
-  right: { paddingHorizontal: 8, paddingVertical: 6, borderLeftWidth: 1, borderLeftColor: '#1A1C1F', backgroundColor: K.bg },
+  left: { paddingLeft: 34, paddingRight: 8, paddingVertical: 6, borderRightWidth: 1, borderRightColor: K.line },
+  right: { paddingHorizontal: 8, paddingVertical: 6, borderLeftWidth: 1, borderLeftColor: K.line, backgroundColor: K.bg },
   drawer: { position: 'absolute', right: 0, top: 0, bottom: 0, paddingRight: 18, elevation: 10, shadowColor: '#000', shadowOpacity: 0.6, shadowRadius: 12 },
-  pane: { flex: 1, backgroundColor: K.rail, borderWidth: 1, borderColor: '#1A1C1F', borderRadius: 8, overflow: 'hidden' },
+  pane: { flex: 1, backgroundColor: K.rail, borderWidth: 1, borderColor: K.line, borderRadius: 14, overflow: 'hidden' },
   mapBtn: { borderWidth: 1, borderRadius: 4, paddingHorizontal: 7, minHeight: 26, justifyContent: 'center', backgroundColor: 'rgba(13,14,16,0.9)' },
   pill: { position: 'absolute', height: 14, paddingHorizontal: 6, borderRadius: 7, borderWidth: 1, backgroundColor: K.rail, justifyContent: 'center' },
   card: { backgroundColor: K.panel, borderWidth: 1, borderColor: K.line2, borderRadius: 8, padding: 8, gap: 6 },
   shiftRow: { flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 36, paddingHorizontal: 6, borderRadius: 5 },
   bar: { height: BAR_H, flexDirection: 'row', alignItems: 'center', gap: 8, paddingLeft: 36, paddingRight: 16, borderTopWidth: 1, borderTopColor: K.line, backgroundColor: K.rail },
   ctl: { width: 40, height: 40, borderRadius: 6, borderWidth: 1, borderColor: K.line2, alignItems: 'center', justifyContent: 'center' },
-  ctlT: { color: '#C9CCD1', fontSize: 13 },
+  ctlT: { color: K.sub, fontSize: 13 },
   play: { width: 46, height: 46, borderRadius: 23, alignItems: 'center', justifyContent: 'center' },
   rate: { minWidth: 40, height: 40, paddingHorizontal: 8, borderRadius: 6, borderWidth: 1, borderColor: K.line2, alignItems: 'center', justifyContent: 'center' },
   rateT: { color: K.sub, fontFamily: F.mono, fontSize: 11 },
