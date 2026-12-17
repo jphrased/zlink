@@ -23,6 +23,8 @@ import { useSettings } from './src/telemetry/settings';
 import { UpdateBanner } from './src/screens/Updates';
 import { startUpdater } from './src/update/updater';
 import { Probe, PROBE_SCHEME } from './src/screens/Probe';
+import { IntroVideo } from './src/screens/IntroVideo';
+import { shouldShowIntro } from './src/ui/introFlag';
 
 type Tab = 'live' | 'coach' | 'data' | 'trips' | 'garage';
 const TABS: { key: Tab; label: string; icon: string }[] = [
@@ -39,11 +41,17 @@ export default function App() {
   const [fontsLoaded, fontError] = useFonts({ ChakraPetch_600SemiBold, ChakraPetch_700Bold, ChakraPetch_700Bold_Italic, JetBrainsMono_500Medium, JetBrainsMono_700Bold });
   // CI device probe: only an explicit adb intent carrying a zlinkprobe:// URL opens it (no intent filter, no UI entry)
   const [probe, setProbe] = useState<string | null>(null);
+  const [intro, setIntro] = useState(shouldShowIntro); // first launch only; a tap skips it
   useEffect(() => { Linking.getInitialURL().then((u) => { if (u?.startsWith(PROBE_SCHEME)) setProbe(u); }).catch(() => undefined); }, []);
   applyTheme(theme);
   if (!fontsLoaded && !fontError) return <View style={{ flex: 1, backgroundColor: '#0B111E' }} />;
   if (probe) return <Probe url={probe} />;
-  return <Shell key={theme} theme={theme} />;
+  return (
+    <View style={{ flex: 1, backgroundColor: '#000' }}>
+      <Shell key={theme} theme={theme} />
+      {intro && <IntroVideo onDone={() => setIntro(false)} />}
+    </View>
+  );
 }
 
 let lastTab: Tab = 'live'; // survives the remount when the theme changes
