@@ -6,14 +6,19 @@
  *   Cruise  deep navy          Get Ready  full amber, "300 RPM TO SHIFT"
  *   Shift   steady bright green, "↑ 4TH", held ≥ 600 ms, cleared on the shift (post) or after 2 s
  *   Over-rev red (red is only used here)        RPM lost  dark, "RPM SIGNAL LOST", no cues
- * No strobe: each colour fades in once (90 ms, native driver) and stays steady.
+ *   Downshift cyan, "↓ 3RD" + the blip rpm (telemetry-core downshift.ts)
+ * The charge-up bar (ShiftChargeBar) fills toward the shift point; at Shift Now the bar strobes and the green
+ * background flashes (Jay, 2026-12-18), over-rev strobes red. Other colours fade in once and stay steady.
  * Layout is fixed (tabular digits, fixed boxes) so nothing jumps while the numbers move.
  * Keep-awake is held only while this tab is on screen; the phone buzz (Phone / Both) only fires while it is.
  */
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Animated, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Animated, Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { activateKeepAwakeAsync, deactivateKeepAwake } from 'expo-keep-awake';
-import { coachView, CoachState, CoachView } from '../../packages/telemetry-core/src/coach';
+import { coachView, CoachState, CoachView, withDownshift } from '../../packages/telemetry-core/src/coach';
+import { ShiftChargeBar } from './ShiftChargeBar';
+import { chargeFill, SEGMENTS } from '../ui/chargeBar';
+import { SHIFT_LIGHT } from '../../packages/telemetry-core/src/shiftLight';
 import { engine } from '../telemetry/engine';
 import { setSettings, settings, useSettings } from '../telemetry/settings';
 import { requestWatchCalibration } from '../wear/watchBridge';
@@ -21,14 +26,14 @@ import { calibStatus, CalibPhase } from '../wear/coachCalib';
 import { fmt } from '../ui/units';
 import { F } from '../ui/theme';
 
-type Pal = { cruise: string; ready: string; shift: string; overRev: string; lost: string; ink: string; inkOn: string; dim: string };
-const DAY: Pal = { cruise: '#0B1B3F', ready: '#FFB000', shift: '#00E676', overRev: '#E0001B', lost: '#050608', ink: '#E8EEF8', inkOn: '#000000', dim: '#7C8AA5' };
-const NIGHT: Pal = { cruise: '#060D20', ready: '#9A6400', shift: '#00843F', overRev: '#8A0010', lost: '#020203', ink: '#B9C3D6', inkOn: '#000000', dim: '#4E5A70' };
+type Pal = { cruise: string; ready: string; shift: string; overRev: string; down: string; lost: string; ink: string; inkOn: string; dim: string };
+const DAY: Pal = { cruise: '#0B1B3F', ready: '#FFB000', shift: '#00E676', overRev: '#E0001B', down: '#0E7490', lost: '#050608', ink: '#E8EEF8', inkOn: '#000000', dim: '#7C8AA5' };
+const NIGHT: Pal = { cruise: '#060D20', ready: '#9A6400', shift: '#00843F', overRev: '#8A0010', down: '#0B4F61', lost: '#020203', ink: '#B9C3D6', inkOn: '#000000', dim: '#4E5A70' };
 
 const SHIFT_MIN_HOLD = 600;
 const SHIFT_TIMEOUT = 2000;
 
-function snapshot(): CoachView & { rpm: number; boost: number | null } {
+function snapshot(): CoachView & { rpm: number; boost: number | null; seg: number; quality: string | null } {
   const st = engine.getSnapshot();
   const s = st.sample;
   const kind = engine.connectKind;
@@ -40,11 +45,13 @@ function snapshot(): CoachView & { rpm: number; boost: number | null } {
     gear: s?.gear ?? null,
     sl: st.shiftLight,
   });
-  return { ...v, rpm: Math.round((s?.rpm ?? 0) / 50) * 50, boost: s && s.v.map != null ? s.boost : null };
+  const view = withDownshift(v, st.downshift);
+  // the bar only re-renders when a whole segment lights or goes out
+  return { ...view, rpm: Math.round((s?.rpm ?? 0) / 50) * 50, boost: s && s.v.map != null ? s.boost : null, seg: Math.round(chargeFill(s?.rpm ?? 0, st.shiftLight.target, st.shiftLight.fill ?? 0, SHIFT_LIGHT.approachRpm) * SEGMENTS), quality: st.shiftLight.quality };
 }
 
 const same = (a: ReturnType<typeof snapshot>, b: ReturnType<typeof snapshot>) =>
-  a.state === b.state && a.gear === b.gear && a.action === b.action && a.detail === b.detail && a.rpm === b.rpm && a.boost === b.boost;
+  a.state === b.state && a.gear === b.gear && a.action === b.action && a.detail === b.detail && a.rpm === b.rpm && a.boost === b.boost && a.seg === b.seg && a.quality === b.quality;
 
 export function Coach() {
   const set = useSettings();
@@ -105,14 +112,24 @@ export function Coach() {
   const night = set.coachBright === 'night' || (set.coachBright === 'auto' && isNight());
   const pal = night ? NIGHT : DAY;
   const state: CoachState = held ?? (view.state === 'shift' && timedOut ? 'cruise' : view.state);
-  const lit = state === 'ready' || state === 'shift' || state === 'overRev';
+  const lit = state === 'ready' || state === 'shift' || state === 'overRev' || state === 'down';
 
   // one native-driver opacity per colour layer: steady fades, no JS-thread animation
-  const layers = useMemo(() => ({ ready: new Animated.Value(0), shift: new Animated.Value(0), overRev: new Animated.Value(0) }), []);
+  const layers = useMemo(() => ({ ready: new Animated.Value(0), shift: new Animated.Value(0), overRev: new Animated.Value(0), down: new Animated.Value(0) }), []);
   useEffect(() => {
     (Object.keys(layers) as (keyof typeof layers)[]).forEach((k) =>
       Animated.timing(layers[k], { toValue: state === k ? 1 : 0, duration: state === k ? 90 : 160, useNativeDriver: true }).start());
+    // Shift Now / over-rev: the background flashes (about 5 Hz) for as long as the cue is held
+    if (state !== 'shift' && state !== 'overRev') return;
+    const v = layers[state];
+    const flash = Animated.loop(Animated.sequence([
+      Animated.timing(v, { toValue: 0.35, duration: 90, useNativeDriver: true }),
+      Animated.timing(v, { toValue: 1, duration: 90, useNativeDriver: true }),
+    ]));
+    flash.start();
+    return () => flash.stop();
   }, [state, layers]);
+  const { width: winW } = useWindowDimensions();
 
   const base = state === 'lost' ? pal.lost : state === 'idle' ? pal.lost : pal.cruise;
   const ink = lit ? pal.inkOn : pal.ink;
@@ -123,6 +140,7 @@ export function Coach() {
       <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: pal.ready, opacity: layers.ready }]} />
       <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: pal.shift, opacity: layers.shift }]} />
       <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: pal.overRev, opacity: layers.overRev }]} />
+      <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: pal.down, opacity: layers.down }]} />
 
       <View style={st.top}>
         <Text style={[st.small, { color: sub }]}>{view.state === 'lost' || view.state === 'idle' ? '' : `${view.rpm.toLocaleString('en-US')} RPM`}</Text>
@@ -136,7 +154,12 @@ export function Coach() {
         <View style={st.actionBox}>
           <Text style={[st.action, { color: ink }]} numberOfLines={1} adjustsFontSizeToFit>{held === 'shift' ? shiftView.current?.action ?? '' : view.action}</Text>
         </View>
-        <Text style={[st.detail, { color: sub }]} numberOfLines={1}>{held === 'shift' ? shiftView.current?.detail ?? '' : view.detail}</Text>
+        <Text style={[st.detail, { color: state === 'down' ? '#E8EEF8' : sub }]} numberOfLines={1}>{held === 'shift' ? shiftView.current?.detail ?? '' : view.detail}</Text>
+        {state !== 'idle' && state !== 'lost' && (
+          <View style={{ marginTop: 18 }}>
+            <ShiftChargeBar state={state} fill={view.seg / SEGMENTS} width={Math.min(winW - 40, 560)} quality={view.quality as any} night={night} />
+          </View>
+        )}
       </View>
 
       {cal && (
@@ -180,7 +203,7 @@ const st = StyleSheet.create({
   top: { height: 44, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingHorizontal: 20 },
   small: { fontFamily: F.mono, fontSize: 18, fontVariant: ['tabular-nums'] },
   center: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 16 },
-  gear: { fontFamily: F.head, fontSize: 220, lineHeight: 230, height: 230, textAlign: 'center', includeFontPadding: false },
+  gear: { fontFamily: F.head, fontSize: 180, lineHeight: 190, height: 190, textAlign: 'center', includeFontPadding: false },
   actionBox: { height: 72, alignSelf: 'stretch', justifyContent: 'center' },
   action: { fontFamily: F.head, fontSize: 52, textAlign: 'center', letterSpacing: 1 },
   detail: { height: 30, fontFamily: F.mono, fontSize: 20, textAlign: 'center', fontVariant: ['tabular-nums'] },

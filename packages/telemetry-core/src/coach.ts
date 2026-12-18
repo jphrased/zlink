@@ -13,7 +13,7 @@
 import T from '../shared/shift-light.json';
 import { ordinal, ShiftLightOut, ShiftQuality, shiftPrompt } from './shiftLight';
 
-export type CoachState = 'idle' | 'lost' | 'cruise' | 'ready' | 'shift' | 'overRev' | 'post';
+export type CoachState = 'idle' | 'lost' | 'cruise' | 'ready' | 'shift' | 'overRev' | 'post' | 'down';
 export type CoachIn = {
   live: boolean;
   /** no rpm source at all (phone-only session) */
@@ -45,6 +45,15 @@ export function coachView(i: CoachIn): CoachView {
     case 'post': return { state: 'post', gear, action: sl.quality ? QUALITY[sl.quality] : 'SHIFTED', detail: '' };
     default: return { state: 'cruise', gear, action: sl.target ? `SHIFT AT ${sl.target.toLocaleString('en-US')}` : 'CRUISE', detail: sl.stage === 'approach' && sl.rpmToShift != null ? `${sl.rpmToShift.toLocaleString('en-US')} TO GO` : '' };
   }
+}
+
+/**
+ * Downshift advice on top of the shift-light view (downshift.ts). Only replaces a calm screen (cruise / approach):
+ * an armed upshift, over-rev, a shift confirmation or a lost signal always win.
+ */
+export function withDownshift(v: CoachView, d: { gear: number; blipRpm: number; reason: 'lugging' | 'braking' } | null): CoachView {
+  if (!d || v.state !== 'cruise') return v;
+  return { state: 'down', gear: v.gear, action: `↓ ${ordinal(d.gear)}`, detail: d.reason === 'lugging' ? `TOO LOW FOR POWER · ${d.blipRpm.toLocaleString('en-US')} RPM` : `BLIP TO ${d.blipRpm.toLocaleString('en-US')} RPM` };
 }
 
 /** Shift event as it goes to every output (phone screen, phone buzz, watch). */

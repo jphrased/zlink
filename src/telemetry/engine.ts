@@ -7,6 +7,7 @@ import { simTransport } from '../obd/sim';
 import { Transport } from '../obd/transport';
 import { SimModel } from './simModel';
 import { PhoneGps, PhoneImu } from './sensors';
+import { DownCue, DownshiftAdvisor } from '../../packages/telemetry-core/src/downshift';
 import { bookmarkBelongs, failureIsKeyOff, fresh, GPS_RESTART_AFTER_MS, GPS_STALE_MS, IMU_RESTART_AFTER_MS, IMU_STALE_MS, shouldCloseForEngineOff, shouldRestartSensor } from './sessionGuard';
 import { Sample, intensityOf } from './types';
 import { setSettings, settings } from './settings';
@@ -101,6 +102,8 @@ export type EngineState = {
   // v0.9
   shiftLight: ShiftLightOut & { target: number | null }; // landscape cockpit strip + watch ring (telemetry-core ShiftLight)
   lastShiftLight: ShiftLightLog | null; // last logged shift (quality + cue → lock time)
+  /** Coach downshift advice (telemetry-core downshift.ts): lower gear + blip rpm, null = none */
+  downshift: DownCue | null;
   /** the trip that just finished: Push Score, best drag result, AI debrief (landscape cockpit's parked summary) */
   lastTrip: { id: number; pushScore: number; best: { kind: string; seconds: number } | null; debrief: string | null; model: string | null } | null;
 };
@@ -112,7 +115,7 @@ const initial: EngineState = {
   knock: { retard: 0, estimated: true }, ic: null, taper: 0,
   soak: null, opc: null, warmupSec: null, cooldownSec: 0, cooldownTotal: 0, parked: null, mil: null, readiness: null, hr: null, phone: null, neutral: false,
   coach: { cue: null, target: null, active: false, learned: false }, weather: null,
-  shiftLight: { stage: 'off', fill: 0, rpmToShift: null, secToShift: null, nextGear: null, event: null, quality: null, log: null, target: null }, lastShiftLight: null, lastTrip: null,
+  shiftLight: { stage: 'off', fill: 0, rpmToShift: null, secToShift: null, nextGear: null, event: null, quality: null, log: null, target: null }, lastShiftLight: null, downshift: null, lastTrip: null,
 };
 
 const PEAK_KEYS = ['rpm', 'speed', 'boost', 'throttle', 'gTot', 'gLat', 'gLon', 'oil', 'coolant', 'iat'] as const;
@@ -223,6 +226,7 @@ class TelemetryEngine {
   private zeroRpmSince: number | null = null;
   private ecuSilentSince: number | null = null;
   private pedal = new PedalScale();
+  private downAdv = new DownshiftAdvisor();
   private tripModeMs = new Map<string, number>();
   private tripModeAt = 0;
   private manualStop = false;
@@ -334,6 +338,7 @@ class TelemetryEngine {
     this.runs = new RunTracker();
     this.shiftT = new ShiftTracker();
     this.knockG = new KnockGuard();
+    this.downAdv = new DownshiftAdvisor();
     this.boostW = new BoostWatch();
     this.gearT = new GearTracker();
     this.wristGear.reset();
@@ -732,7 +737,13 @@ class TelemetryEngine {
     const target = this.kind === 'phone' || mode === 'stealth' || stale ? null : sh.target ?? coachTarget;
     const sl = this.sl.feed({ t: s.t, rpm: s.rpm, gear: s.gear, throttle: s.throttle, kph: s.speed, target, ageMs: rpmAge });
     if (this.sim) this.sim.shiftRpm = target != null && target >= 5000 ? target : 6600; // demo drives shift on the light (one in three late)
-    this.set({ shiftLight: { ...sl, target }, ...(sl.log ? { lastShiftLight: sl.log } : {}) }, sl.event != null);
+    // downshift advice: real rpm only, never while the upshift light is armed, not in Stealth
+    const down = this.kind === 'phone' || stale || mode === 'stealth' || (sl.stage !== 'off' && sl.stage !== 'approach') ? null
+      : this.downAdv.feed({ t: s.t, rpm: s.rpm, gear: s.gear, kph: s.speed, pedal: s.throttle, gLon: s.gLon, mode: set.driveMode, tireCircM: set.tireCircM });
+    const prevDown = this.state.downshift;
+    if (down && (!prevDown || prevDown.gear !== down.gear) && set.shiftHaptics !== 'watch' && this.coachOpen && set.haptics) Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => undefined);
+    const downChanged = (down?.gear ?? null) !== (prevDown?.gear ?? null) || (down != null && Math.abs(down.blipRpm - (prevDown?.blipRpm ?? 0)) >= 50);
+    this.set({ shiftLight: { ...sl, target }, ...(sl.log ? { lastShiftLight: sl.log } : {}), ...(downChanged ? { downshift: down } : {}) }, sl.event != null || downChanged);
     // Drive black box: a shift the light should have called but didn't (the rpm reading reached the target, no cue;
     // shifting below the target is the driver's choice, not a missed cue),
     // or a cue fired while the watch was enabled but unreachable
