@@ -216,10 +216,17 @@ class BookmarkClock {
         recent.addLast(receivedAt - phoneT)
         while (recent.size > WINDOW) recent.removeFirst()
     }
-    /** watch minus phone clock estimate (ms), null before any frame */
-    val skewMs: Long? get() = recent.minOrNull()
+    /** Last skew saved on the watch (WatchPrefs), used until this session's first frame arrives. */
+    var seeded: Long? = null
+    /** watch minus phone clock estimate (ms), null before any frame (and no saved estimate) */
+    val skewMs: Long? get() = recent.minOrNull() ?: seeded
     /** Phone-clock time for a bookmark pressed at watch time t. */
     fun phoneTime(t: Long): Long { val s = skewMs ?: return t; return if (abs(s) > SKEW_FIX_MS) t - s else t }
+    /**
+     * Watch-clock time for a phone timestamp (cue age check). The Dec 17 drive: every cue arrived "2.6 s late" and was
+     * dropped as stale; the steady 2.6 s was the watch clock running ahead of the phone's, not Bluetooth lag.
+     */
+    fun watchTime(phoneT: Long): Long { val s = skewMs ?: return phoneT; return if (abs(s) > SKEW_FIX_MS) phoneT + s else phoneT }
 
     companion object { const val WINDOW = 40; const val SKEW_FIX_MS = 500L }
 }

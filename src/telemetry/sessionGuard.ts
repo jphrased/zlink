@@ -1,0 +1,50 @@
+/**
+ * Session guard rules (pure, Jest-tested in test/session-guard.test.ts). Written after the two Dec 17 drives:
+ *  - After key-off the app kept its Bluetooth session, GPS and IMU subscriptions alive for 3 hours in the
+ *    background (battery drain), then "fast-resumed" the next drive on subscriptions Android had long since paused:
+ *    the GPS position stayed frozen at the start and the G-sensor read 0.15 g on a 30-70 mph pull.
+ *  - The key-off Bluetooth close was filed as an adapter dropout + app error in the NEXT trip's report.
+ */
+
+/** Engine off and no data this long: close the whole session (adapter, GPS, IMU, watch session, keep-awake). */
+export const ENGINE_OFF_CLOSE_MS = 60_000;
+/** Phone IMU events stop when Android pauses sensors: older than this, G falls back to OBD speed change. */
+export const IMU_STALE_MS = 1_500;
+/** A GPS fix older than this is not stamped into samples (no frozen position). */
+export const GPS_STALE_MS = 5_000;
+/** While recording, a sensor that stays silent this long is restarted (at most once per SENSOR_RESTART_MS). */
+export const IMU_RESTART_AFTER_MS = 3_000;
+export const GPS_RESTART_AFTER_MS = 15_000;
+export const SENSOR_RESTART_MS = 30_000;
+/** A watch bookmark sent this long before the trip started is a leftover from an earlier day, not this drive. */
+export const BOOKMARK_PREROLL_MS = 60_000;
+
+export const fresh = (at: number | null | undefined, now: number, maxMs: number) => at != null && now - at <= maxMs;
+
+/** Close the session: the ECU has been silent for ENGINE_OFF_CLOSE_MS and no trip is open. */
+export function shouldCloseForEngineOff(ecuSilentSince: number | null, now: number, recording: boolean): boolean {
+  return !recording && ecuSilentSince != null && now - ecuSilentSince >= ENGINE_OFF_CLOSE_MS;
+}
+
+/**
+ * Poll failures right after key-off are the adapter going to sleep (it drops Bluetooth), not a dropout:
+ * end the session quietly instead of reconnecting (and logging an exception) for minutes or hours.
+ */
+export function failureIsKeyOff(ecuSilentSince: number | null, engineOff: boolean): boolean {
+  // rpm reads 0 before the ECU goes quiet at key-off; a NO DATA blip mid-drive (rpm still up) stays a dropout
+  void ecuSilentSince;
+  return engineOff;
+}
+
+/** Restart a silent sensor while recording? */
+export function shouldRestartSensor(lastAt: number | null, now: number, afterMs: number, lastRestart: number, moving = true): boolean {
+  if (!moving) return false;
+  if (now - lastRestart < SENSOR_RESTART_MS) return false;
+  return lastAt == null || now - lastAt > afterMs;
+}
+
+/** Does a watch bookmark at time t belong to the trip that started at tripStartedAt? */
+export function bookmarkBelongs(t: number, tripStartedAt: number | null, now: number): boolean {
+  if (tripStartedAt == null) return false;
+  return t >= tripStartedAt - BOOKMARK_PREROLL_MS && t <= now + 5_000;
+}

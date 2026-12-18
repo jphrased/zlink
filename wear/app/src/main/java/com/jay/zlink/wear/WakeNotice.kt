@@ -26,7 +26,7 @@ object WakeNotice {
         try { nm.notify(5, n) } catch (_: SecurityException) {}
     }
 
-    /** Phone → "Calibrate shifter": one tap opens the watch straight on Calibrate Shifter. */
+    /** Phone → "Calibrate shifter" (Coach tab): opens the watch straight on Calibrate Shifter (full-screen intent), else one tap. */
     fun showCalibrate(c: Context) {
         val nm = c.getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(NotificationChannel("wake", "Drive started", NotificationManager.IMPORTANCE_HIGH))
@@ -36,6 +36,9 @@ object WakeNotice {
             .setContentTitle("Calibrate shifter")
             .setContentText("Parked? Tap to start (N, 1–6, R, wheel)")
             .setSmallIcon(R.drawable.ic_launcher)
+            .setCategory(Notification.CATEGORY_ALARM)
+            // pops the watch app straight onto Calibrate Shifter (where Wear OS allows it); the tap stays as fallback
+            .setFullScreenIntent(pi, true)
             .setContentIntent(pi).setAutoCancel(true)
             .setTimeoutAfter(300_000)
             .build()

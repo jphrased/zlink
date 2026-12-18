@@ -7,6 +7,8 @@ import { simTransport } from '../obd/sim';
 import { Transport } from '../obd/transport';
 import { SimModel } from './simModel';
 import { PhoneGps, PhoneImu } from './sensors';
+import { DownCue, DownshiftAdvisor } from '../../packages/telemetry-core/src/downshift';
+import { bookmarkBelongs, failureIsKeyOff, fresh, GPS_RESTART_AFTER_MS, GPS_STALE_MS, IMU_RESTART_AFTER_MS, IMU_STALE_MS, shouldCloseForEngineOff, shouldRestartSensor } from './sessionGuard';
 import { Sample, intensityOf } from './types';
 import { setSettings, settings } from './settings';
 import { RunResult, RunTracker } from './runs';
@@ -100,6 +102,8 @@ export type EngineState = {
   // v0.9
   shiftLight: ShiftLightOut & { target: number | null }; // landscape cockpit strip + watch ring (telemetry-core ShiftLight)
   lastShiftLight: ShiftLightLog | null; // last logged shift (quality + cue → lock time)
+  /** Coach downshift advice (telemetry-core downshift.ts): lower gear + blip rpm, null = none */
+  downshift: DownCue | null;
   /** the trip that just finished: Push Score, best drag result, AI debrief (landscape cockpit's parked summary) */
   lastTrip: { id: number; pushScore: number; best: { kind: string; seconds: number } | null; debrief: string | null; model: string | null } | null;
 };
@@ -111,7 +115,7 @@ const initial: EngineState = {
   knock: { retard: 0, estimated: true }, ic: null, taper: 0,
   soak: null, opc: null, warmupSec: null, cooldownSec: 0, cooldownTotal: 0, parked: null, mil: null, readiness: null, hr: null, phone: null, neutral: false,
   coach: { cue: null, target: null, active: false, learned: false }, weather: null,
-  shiftLight: { stage: 'off', fill: 0, rpmToShift: null, secToShift: null, nextGear: null, event: null, quality: null, log: null, target: null }, lastShiftLight: null, lastTrip: null,
+  shiftLight: { stage: 'off', fill: 0, rpmToShift: null, secToShift: null, nextGear: null, event: null, quality: null, log: null, target: null }, lastShiftLight: null, downshift: null, lastTrip: null,
 };
 
 const PEAK_KEYS = ['rpm', 'speed', 'boost', 'throttle', 'gTot', 'gLat', 'gLon', 'oil', 'coolant', 'iat'] as const;
@@ -153,6 +157,11 @@ class TelemetryEngine {
   private imu = new PhoneImu();
   private gps = new PhoneGps();
   private fix: { lat: number; lon: number; alt: number | null; heading: number | null; speed: number | null; t: number } | null = null;
+  /** when the last GPS fix arrived (phone clock); a fix older than GPS_STALE_MS is not stamped into samples */
+  private fixAt: number | null = null;
+  private onFix = (f: NonNullable<TelemetryEngine['fix']>) => { this.fix = f; this.fixAt = Date.now(); };
+  private lastImuRestart = 0;
+  private lastGpsRestart = 0;
   private kind: ConnectKind | null = null;
   private shiftT = new ShiftTracker();
   private knockG = new KnockGuard();
@@ -217,6 +226,7 @@ class TelemetryEngine {
   private zeroRpmSince: number | null = null;
   private ecuSilentSince: number | null = null;
   private pedal = new PedalScale();
+  private downAdv = new DownshiftAdvisor();
   private tripModeMs = new Map<string, number>();
   private tripModeAt = 0;
   private manualStop = false;
@@ -259,7 +269,7 @@ class TelemetryEngine {
         transport = 'ble' in kind ? await connectBle(kind.ble) : await connectClassic(kind.classic);
         setSettings({ lastAdapter: kind });
         await this.imu.start().catch(() => undefined);
-        await this.gps.start((f) => (this.fix = f)).catch(() => undefined);
+        await this.gps.start(this.onFix).catch(() => undefined);
       }
       this.elm = new Elm327(transport);
       this.set({ message: 'Talking to the car…' });
@@ -319,6 +329,7 @@ class TelemetryEngine {
     this.imu.onLon = null;
     stopSoundMeter();
     this.gps.stop();
+    this.fix = null; this.fixAt = null; this.ecuSilentSince = null;
     await this.elm?.close().catch(() => undefined);
     this.elm = null;
     this.values = {};
@@ -327,6 +338,7 @@ class TelemetryEngine {
     this.runs = new RunTracker();
     this.shiftT = new ShiftTracker();
     this.knockG = new KnockGuard();
+    this.downAdv = new DownshiftAdvisor();
     this.boostW = new BoostWatch();
     this.gearT = new GearTracker();
     this.wristGear.reset();
@@ -366,6 +378,8 @@ class TelemetryEngine {
         Object.assign(this.values, fr); this.mark(fr);
         // the ECU stops answering a few seconds after the engine is switched off
         if (fast.length && !Object.keys(fr).length) this.ecuSilentSince ??= cStart; else this.ecuSilentSince = null;
+        // engine off a minute and no trip open: close everything so nothing runs (or drains) in the background
+        if (this.kind !== 'sim' && shouldCloseForEngineOff(this.ecuSilentSince, cStart, this.state.recording)) { await this.closeAfterKeyOff('engine off for 60 s'); return; }
         if (medium.length && cycleN++ % 3 === 0) {
           const r = await this.elm.readAll(medium[mediumIdx++ % medium.length]);
           Object.assign(this.values, r); this.mark(r);
@@ -398,6 +412,13 @@ class TelemetryEngine {
         }
         failures = 0;
       } catch (e) {
+        // key-off: the adapter sleeps and closes Bluetooth a few seconds after the ECU goes quiet. That ends the
+        // session; it is not a dropout to reconnect to (Dec 17: 3 h stuck "reconnecting" in the background).
+        if (this.kind !== 'sim' && failureIsKeyOff(this.ecuSilentSince, blackBox.engineOff)) {
+          if (this.state.recording) await this.stopTrip(false, 'engine_off');
+          await this.closeAfterKeyOff('adapter went to sleep after key-off');
+          return;
+        }
         // timeouts and adapter errors are already in the black box via the wire tap; anything else is a bug
         if (!/^Timeout on /.test((e as Error)?.message ?? '')) blackBox.exception('OBD poll loop', e);
         // Two misses in a row usually means the Bluetooth link dropped (bumps, interference).
@@ -412,7 +433,7 @@ class TelemetryEngine {
       cycles++;
       const now = Date.now();
       // Black box: one cycle took far longer than usual. Keep the raw adapter lines so the slow command shows.
-      if (now - cStart > 1500 && this.kind !== 'sim') {
+      if (now - cStart > 1500 && this.kind !== 'sim' && !blackBox.engineOff) {
         blackBox.event('note', `Slow poll cycle: ${((now - cStart) / 1000).toFixed(1)} s for one round of requests`, cStart);
         blackBox.snapshot(`slow poll cycle (${((now - cStart) / 1000).toFixed(1)} s)`, now, true);
       }
@@ -433,6 +454,8 @@ class TelemetryEngine {
     this.linkEvent(t0, 'obdDrop');
     await prev.close().catch(() => undefined);
     for (let i = 0; i < 25 && this.running; i++) {
+      // wall-clock cap: Android can freeze timers in the background, so 25 tries must never stretch into hours
+      if (Date.now() - t0 > 90_000) break;
       try {
         const tr = 'ble' in kind ? await connectBle(kind.ble) : await connectClassic(kind.classic);
         const elm = new Elm327(tr);
@@ -449,6 +472,38 @@ class TelemetryEngine {
     this.set({ reconnecting: false });
     this.linkEvent(Date.now(), 'obdLost', Date.now() - t0);
     return false;
+  }
+
+  /**
+   * Key-off end of session: adapter, GPS, IMU, heart rate, watch session, foreground notification and keep-awake all
+   * stop. The black box starts fresh here, so the key-off noise doesn't land in the next drive's report. The next
+   * drive starts a clean session (car Bluetooth auto-start, or Connect).
+   */
+  private async closeAfterKeyOff(why: string) {
+    const t = Date.now();
+    await this.disconnect(false);
+    blackBox.rollover(t);
+    blackBox.event('note', `Previous session closed: ${why} (nothing left running in the background)`, t);
+    this.set({ ...initial, status: 'idle', message: 'Engine off: ZLink stopped to save battery. It starts again with the car.' });
+  }
+
+  /** Fresh GPS / IMU subscriptions (trip start, or a sensor Android paused while recording). */
+  private async restartSensors(which: 'gps' | 'imu' | 'both', why: string) {
+    if (this.sim || this.kind == null) return;
+    const now = Date.now();
+    if (which !== 'gps') { this.lastImuRestart = now; this.imu.stop(); await this.imu.start().catch(() => undefined); }
+    if (which !== 'imu') { this.lastGpsRestart = now; this.gps.stop(); await this.gps.start(this.onFix).catch(() => undefined); }
+    if (why !== 'trip start') blackBox.event('note', `Restarted phone ${which === 'both' ? 'GPS + G-sensor' : which === 'gps' ? 'GPS' : 'G-sensor'}: ${why}`, now);
+  }
+
+  /** Watch link at trip start: re-check pairing (a failed send no longer sticks), restart heart rate, wake the watch. */
+  private async refreshWatch() {
+    if (this.sim || !settings().watch) return;
+    if (await initWatch().catch(() => false)) {
+      this.stopHr?.(); this.stopHr = startHeartRate();
+      setWatchSession(true);
+      sendWake();
+    }
   }
 
   /** Adapter link changes, stored with the trip so replay can mark them (obdDrop / obdBack / obdLost / obdConnect). */
@@ -479,12 +534,18 @@ class TelemetryEngine {
     if (this.sim) {
       ({ gLat, gLon, lat, lon, alt, heading } = this.sim.st);
     } else {
-      this.imu.teach(this.gLonObd, speed);
-      this.imu.autoZero(speed, t);
-      if (this.imu.learned > 0.5) { gLat = this.imu.gLat; gLon = this.imu.gLon; }
-      else { gLon = this.gLonObd; gLat = ((speed / 3.6) * this.imu.yawRate) / 9.81; }
+      const now = Date.now();
+      const imuOk = fresh(this.imu.lastAt, now, IMU_STALE_MS);
+      if (imuOk) { this.imu.teach(this.gLonObd, speed); this.imu.autoZero(speed, t); }
+      if (imuOk && this.imu.learned > 0.5) { gLat = this.imu.gLat; gLon = this.imu.gLon; }
+      // IMU paused by Android: OBD speed change for longitudinal, no lateral guess (a frozen yaw rate isn't one)
+      else { gLon = this.gLonObd; gLat = imuOk ? ((speed / 3.6) * this.imu.yawRate) / 9.81 : 0; }
       if (settings().flipLateral) gLat = -gLat;
-      if (this.fix) ({ lat, lon, alt, heading } = this.fix);
+      if (this.fix && fresh(this.fixAt, now, GPS_STALE_MS)) ({ lat, lon, alt, heading } = this.fix);
+      if (this.state.recording) {
+        if (shouldRestartSensor(this.imu.lastAt, now, IMU_RESTART_AFTER_MS, this.lastImuRestart)) this.restartSensors('imu', 'no G-sensor data for 3 s while recording').catch(() => undefined);
+        if (shouldRestartSensor(this.fixAt, now, GPS_RESTART_AFTER_MS, this.lastGpsRestart, speed > 10)) this.restartSensors('gps', 'no GPS fix for 15 s while moving').catch(() => undefined);
+      }
     }
     const gTot = Math.hypot(gLat, gLon);
     if (this.sim) this.mark(v, t);
@@ -500,14 +561,14 @@ class TelemetryEngine {
     s.intensity = intensityOf(s);
 
     // Derived channels (recorded with the trip so playback and summaries can use them)
-    const gpsSpeed = this.sim ? this.sim.st.speed : this.fix && t - this.fix.t < 2000 ? this.fix.speed : null;
+    const gpsSpeed = this.sim ? this.sim.st.speed : this.fix && fresh(this.fixAt, Date.now(), 2000) ? this.fix.speed : null;
     const set = settings();
     const slip = wheelSlip(v, speed, gpsSpeed, set.speedSource);
     if (slip != null) s.v.slip = slip;
     const hr = currentHr(t);
     if (hr != null) s.v.hr = hr;
     if (s.v.ambient == null && this.state.weather) s.v.ambient = this.state.weather.tempC; // car didn't report PID 46
-    if (this.weatherFor != null && this.fix && !this.sim) this.loadWeather(this.weatherFor, this.fix.lat, this.fix.lon);
+    if (this.weatherFor != null && this.fix && fresh(this.fixAt, Date.now(), GPS_STALE_MS) && !this.sim) this.loadWeather(this.weatherFor, this.fix.lat, this.fix.lon);
     const ic = icEfficiency(v, boost, set.iatLocation);
     if (ic) s.v.icEff = ic.eff;
     const knock = this.knockG.feed(s);
@@ -619,6 +680,8 @@ class TelemetryEngine {
     this.zeroRpmSince = null;
     this.tripModeMs = new Map(); this.tripModeAt = 0;
     this.set({ tripId: id });
+    // every drive gets fresh GPS / G-sensor subscriptions and a re-checked watch link
+    if (this.kind !== 'sim') { this.restartSensors('both', 'trip start').catch(() => undefined); this.refreshWatch().catch(() => undefined); }
   }
 
   /** manual = user pressed stop: no auto-restart until reconnect */
@@ -674,7 +737,13 @@ class TelemetryEngine {
     const target = this.kind === 'phone' || mode === 'stealth' || stale ? null : sh.target ?? coachTarget;
     const sl = this.sl.feed({ t: s.t, rpm: s.rpm, gear: s.gear, throttle: s.throttle, kph: s.speed, target, ageMs: rpmAge });
     if (this.sim) this.sim.shiftRpm = target != null && target >= 5000 ? target : 6600; // demo drives shift on the light (one in three late)
-    this.set({ shiftLight: { ...sl, target }, ...(sl.log ? { lastShiftLight: sl.log } : {}) }, sl.event != null);
+    // downshift advice: real rpm only, never while the upshift light is armed, not in Stealth
+    const down = this.kind === 'phone' || stale || mode === 'stealth' || (sl.stage !== 'off' && sl.stage !== 'approach') ? null
+      : this.downAdv.feed({ t: s.t, rpm: s.rpm, gear: s.gear, kph: s.speed, pedal: s.throttle, gLon: s.gLon, mode: set.driveMode, tireCircM: set.tireCircM });
+    const prevDown = this.state.downshift;
+    if (down && (!prevDown || prevDown.gear !== down.gear) && set.shiftHaptics !== 'watch' && this.coachOpen && set.haptics) Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => undefined);
+    const downChanged = (down?.gear ?? null) !== (prevDown?.gear ?? null) || (down != null && Math.abs(down.blipRpm - (prevDown?.blipRpm ?? 0)) >= 50);
+    this.set({ shiftLight: { ...sl, target }, ...(sl.log ? { lastShiftLight: sl.log } : {}), ...(downChanged ? { downshift: down } : {}) }, sl.event != null || downChanged);
     // Drive black box: a shift the light should have called but didn't (the rpm reading reached the target, no cue;
     // shifting below the target is the driver's choice, not a missed cue),
     // or a cue fired while the watch was enabled but unreachable
@@ -739,6 +808,8 @@ class TelemetryEngine {
   bookmark(t: number) {
     const id = this.state.tripId;
     if (id == null) return;
+    // a bookmark the watch saved days ago (pending sync) is not a moment of this drive
+    if (!bookmarkBelongs(t, this.state.tripStartedAt, Date.now())) { blackBox.event('note', `Ignored an old watch bookmark from ${new Date(t).toLocaleString()}`); return; }
     addBookmark(id, t).catch(() => undefined);
     if (settings().haptics) Haptics.selectionAsync().catch(() => undefined);
     this.callout('Bookmark saved');
@@ -791,7 +862,7 @@ class TelemetryEngine {
     this.kind = 'phone';
     this.set({ ...initial, status: 'connecting', message: 'Starting phone sensors…' });
     await this.imu.start().catch(() => undefined);
-    await this.gps.start((f) => (this.fix = f)).catch(() => undefined);
+    await this.gps.start(this.onFix).catch(() => undefined);
     askNotifications();
     this.imu.onLon = (g, t) => this.onImu(g, t);
     try {

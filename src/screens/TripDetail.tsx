@@ -4,7 +4,7 @@ import { ActivityIndicator, Alert, AppState, Pressable, ScrollView, StyleSheet, 
 import { ReplayCursor } from '../replay/playback';
 import { ReplayMap } from './ReplayMap';
 import { LandscapeReplay } from './LandscapeReplay';
-import { fmtT, ReplayChart, ReplayClock, ReplayControls, ReplayEndNote, ReplayGauges, useReplayLifecycle } from './ReplayViews';
+import { fmtT, ReplayChart, ReplayClock, ReplayControls, ReplayEndNote, ReplayGauges, ReplayScrubber, useReplayLifecycle } from './ReplayViews';
 import { deleteTrip, getSamples, getTripEvents, listTrips, reviewShift, TripEvent, TripSummary } from '../db/trips';
 import { Corner, matchCorners } from '../telemetry/corners';
 import { exportCsv, exportGpx } from '../db/export';
@@ -45,7 +45,8 @@ export function TripDetail({ trip, back, landscape, setLandscape, openTrip, ask 
   const [heatMode, setHeatMode] = useState<HeatMode>('aggression');
   const [zoom, setZoom] = useState(1);
   const scroll = useRef<any>(null);
-  const playbackY = useRef(0);
+  /** y of the map + scrubber stage inside the scroll content ("Show me this moment" scrolls here) */
+  const stageY = useRef(0);
   const [focus, setFocus] = useState<{ channels: string[]; range: [number, number] } | null>(null);
   const [hist, setHist] = useState<MetricKey | null>(null);
   const [tab, setTab] = useState<'driving' | 'engine' | 'data' | 'analyze'>('driving');
@@ -106,7 +107,11 @@ export function TripDetail({ trip, back, landscape, setLandscape, openTrip, ask 
     return [...base, ...extraKeys.split(',').filter(Boolean).map((k) => extra[k])];
   }, [u, theme, extraKeys]);
 
-  /** "Show me this moment": scroll to playback, zoom 4× or 16× around the window, highlight lanes, pan the map. */
+  /**
+   * "Show me this moment": move the replay clock to the moment (map dot, gauges, chart), zoom the chart around it,
+   * highlight its lanes, and scroll to the map + scrubber so you see where it happened. It used to scroll to a y
+   * measured inside a nested view, which landed on the AI chat at the top.
+   */
   const showWindow = (a: number, b: number, chans: string[]) => {
     if (!samples) return;
     const len = Math.max(1, b - a);
@@ -115,7 +120,7 @@ export function TripDetail({ trip, back, landscape, setLandscape, openTrip, ask 
     cursor?.pause();
     cursor?.seekIdx(mid);
     setFocus({ channels: chans, range: [a, b] });
-    scroll.current?.scrollTo({ y: Math.max(0, playbackY.current - 12), animated: true });
+    scroll.current?.scrollTo({ y: Math.max(0, stageY.current - 8), animated: true });
   };
   const idxAt = (t: number) => { if (!samples) return 0; let lo = 0, hi = samples.length - 1; while (lo < hi) { const m = (lo + hi) >> 1; if (samples[m].t < t) lo = m + 1; else hi = m; } return lo; };
   const showMoment = (ins: EngineerInsight) => showWindow(idxAt(ins.startTimeMs), idxAt(ins.endTimeMs), ins.focusChannels);
@@ -169,35 +174,39 @@ export function TripDetail({ trip, back, landscape, setLandscape, openTrip, ask 
 
       <View style={{ paddingHorizontal: 16 }}><DebriefCard trip={trip} onShowMoment={showMoment} max={3} ask={ask ?? undefined} onAskLayout={(y) => { if (ask) scroll.current?.scrollTo({ y: Math.max(0, y - 12), animated: true }); }} /></View>
 
-      {/* Pane 1: map */}
-      <View style={{ paddingHorizontal: 16, marginTop: 12 }}>
-        <Chips value={heatMode} options={HEAT} onChange={setHeatMode} />
+      {/* Pane 1: map with the playback controls right under it, so you scrub and see where you are without scrolling */}
+      <View onLayout={(e) => { stageY.current = e.nativeEvent.layout.y; }}>
+        <View style={{ paddingHorizontal: 16, marginTop: 12 }}>
+          <Chips value={heatMode} options={HEAT} onChange={setHeatMode} />
+        </View>
+        <ReplayMap samples={samples} cursor={cursor} heatMode={heatMode} pins={mapPins} corners={mapCorners} onPin={seek} />
+        {cursor && samples && samples.length > 1 && (
+          <View style={{ paddingHorizontal: 16 }}>
+            <ReplayScrubber cursor={cursor} n={samples.length} width={W} events={chartEvents} range={focus?.range} />
+            <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+              <ReplayClock cursor={cursor} />
+              {focus && <Text onPress={() => setFocus(null)} style={{ color: C.accent, fontFamily: F.label, fontSize: 11, letterSpacing: 1 }}>FOCUSED: {focus.channels.join(' · ').toUpperCase()}  ✕</Text>}
+            </View>
+            <ReplayControls cursor={cursor} onJump={jump} loop={set.replayLoop} setLoop={(on) => setSettings({ replayLoop: on })} />
+            <ReplayEndNote cursor={cursor} />
+          </View>
+        )}
       </View>
-      <ReplayMap samples={samples} cursor={cursor} heatMode={heatMode} pins={mapPins} corners={mapCorners} onPin={seek} />
 
       {!samples ? <ActivityIndicator color={C.accent} style={{ marginTop: 30 }} /> : (
         <View style={{ paddingHorizontal: 16 }}>
           {/* Pane 2: G-G + readouts (follow the shared cursor) */}
           {cursor && <ReplayGauges cursor={cursor} samples={samples} width={W} peakG={trip.maxG} unknownGear={trip.source === 'phone' || trip.source === 'watch'} nearEvent={nearEvent} />}
 
-          {/* Pane 3: multi-channel graph */}
-          <View onLayout={(e) => { playbackY.current = e.nativeEvent.layout.y; }} />
+          {/* Pane 3: multi-channel graph (drag to scrub; the controls live under the map) */}
           <SectionTitle>PLAYBACK</SectionTitle>
-          {cursor && <ReplayClock cursor={cursor} />}
           {setLandscape && samples.length > 1 && (
             <Pressable onPress={() => { cursor?.pause(); setLandscape(true); }} style={[x.rate, { alignSelf: 'flex-start', marginVertical: 6, borderColor: C.accent, height: 40, paddingHorizontal: 12 }]} accessibilityLabel="Open landscape replay">
               <Text style={[x.rateT, { color: C.accent }]}>⤢ LANDSCAPE REPLAY</Text>
             </Pressable>
           )}
-          {focus && (
-            <Pressable onPress={() => setFocus(null)} style={{ alignSelf: 'flex-start', marginBottom: 6 }}>
-              <Text style={{ color: C.accent, fontFamily: F.label, fontSize: 11, letterSpacing: 1 }}>FOCUSED: {focus.channels.join(' · ').toUpperCase()}   ✕ CLEAR</Text>
-            </Pressable>
-          )}
           {cursor && <ReplayChart cursor={cursor} samples={samples} channels={channels} zoom={zoom} width={W} highlight={focus?.channels} range={focus?.range} events={chartEvents} />}
           {linkMarks.length > 0 && <Text style={{ color: C.dim, fontSize: 11, marginTop: 4 }}>⚡ {linkMarks.length} OBD-II link marker{linkMarks.length > 1 ? 's' : ''}: {linkMarks.slice(0, 3).map((m) => m.label).join(' · ')}{linkMarks.length > 3 ? ' …' : ''}</Text>}
-          {cursor && <ReplayControls cursor={cursor} onJump={jump} loop={set.replayLoop} setLoop={(on) => setSettings({ replayLoop: on })} />}
-          {cursor && <ReplayEndNote cursor={cursor} />}
           <View style={[x.controls, { marginTop: 8 }]}>
             <Text style={{ color: C.dim, fontSize: 11, fontFamily: F.label, letterSpacing: 1.5 }}>ZOOM</Text>
             {ZOOMS.map((z) => (

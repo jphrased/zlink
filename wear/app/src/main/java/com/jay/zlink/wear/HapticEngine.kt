@@ -49,7 +49,8 @@ object HapticEngine {
         val now = System.currentTimeMillis()
         val sid = o.optString("sid", "").ifEmpty { null }
         val seq = if (o.has("seq")) o.optLong("seq") else -1L
-        val t = if (o.has("t")) o.optLong("t") else now
+        // phone send time on the watch's clock (the two clocks can be seconds apart; see BookmarkClock.watchTime)
+        val t = if (o.has("t")) LiveState.bookmarkClock.watchTime(o.optLong("t")) else now
         SessionLog.cueReceived(sent, if (sid != null) seq else null, if (o.has("t")) now - t else null, now)
         if (!gate.admit(sid, seq, t, now)) { SessionLog.cueDropped(sent, gate.lastDrop ?: "?", now); return }
         // Watch Ultra cockpit: no shift cue while the telemetry feed (LINK LOST) or the rpm reading (RPM STALE) is stale; safety alerts always play

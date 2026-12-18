@@ -1,32 +1,40 @@
 /**
  * Coach: full-screen glance view beside Live. Big gear, one big next action, small rpm (and boost).
  *
- * Colour comes from the same ShiftLight state machine (and the same timestamped event) that drives the
- * watch ring and the shift buzzes, so screen, phone buzz and watch buzz agree:
- *   Cruise  deep navy          Get Ready  full amber, "300 RPM TO SHIFT"
- *   Shift   steady bright green, "↑ 4TH", held ≥ 600 ms, cleared on the shift (post) or after 2 s
- *   Over-rev red (red is only used here)        RPM lost  dark, "RPM SIGNAL LOST", no cues
- * No strobe: each colour fades in once (90 ms, native driver) and stays steady.
- * Layout is fixed (tabular digits, fixed boxes) so nothing jumps while the numbers move.
- * Keep-awake is held only while this tab is on screen; the phone buzz (Phone / Both) only fires while it is.
+ * The state comes from the same ShiftLight state machine (and the same timestamped event) that drives the watch ring
+ * and the shift buzzes, so screen, phone buzz and watch buzz agree. Behind the text, CoachFill (Skia, GPU) draws one
+ * continuous vertical gradient that rises from the bottom edge with rpm (Jay's 5-panel mockup, 2026-12-18):
+ *   Rising    height from rpm to go (≈20 % at 3,400, ⅔ at 750, near the top at 300), emerald → amber-gold
+ *   Get Ready amber-orange, "300 RPM TO SHIFT", the horizon breathes
+ *   Shift     full emerald at once, "↑ 4TH", one pulse; held ≥ 600 ms, cleared on the shift (post) or after 2 s
+ *   Over-rev  red flash             RPM lost  dark, "RPM SIGNAL LOST", no cues
+ *   Downshift full cyan-blue, chevrons travelling down, "↓ 3RD" + the blip rpm (advisory, telemetry-core downshift.ts)
+ * The screen and the buzz share the same cue event; this view never buzzes itself.
+ * Text is always white with a dark shadow so it reads at every fill height. Layout is fixed (tabular digits, fixed
+ * boxes) so nothing jumps while the numbers move. Keep-awake is held only while this tab is on screen; the phone buzz
+ * (Phone / Both) only fires while it is.
  */
-import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Animated, Pressable, StyleSheet, Text, View } from 'react-native';
+import React, { useEffect, useRef, useState } from 'react';
+import { LayoutChangeEvent, Pressable, StyleSheet, Text, View } from 'react-native';
 import { activateKeepAwakeAsync, deactivateKeepAwake } from 'expo-keep-awake';
-import { coachView, CoachState, CoachView } from '../../packages/telemetry-core/src/coach';
+import { coachView, CoachState, CoachView, withDownshift } from '../../packages/telemetry-core/src/coach';
+import { CoachFill } from './CoachFill';
+import { coachLevel } from '../ui/chargeBar';
 import { engine } from '../telemetry/engine';
-import { setSettings, useSettings } from '../telemetry/settings';
+import { setSettings, settings, useSettings } from '../telemetry/settings';
+import { requestWatchCalibration } from '../wear/watchBridge';
+import { calibStatus, CalibPhase } from '../wear/coachCalib';
 import { fmt } from '../ui/units';
 import { F } from '../ui/theme';
 
-type Pal = { cruise: string; ready: string; shift: string; overRev: string; lost: string; ink: string; inkOn: string; dim: string };
-const DAY: Pal = { cruise: '#0B1B3F', ready: '#FFB000', shift: '#00E676', overRev: '#E0001B', lost: '#050608', ink: '#E8EEF8', inkOn: '#000000', dim: '#7C8AA5' };
-const NIGHT: Pal = { cruise: '#060D20', ready: '#9A6400', shift: '#00843F', overRev: '#8A0010', lost: '#020203', ink: '#B9C3D6', inkOn: '#000000', dim: '#4E5A70' };
+const INK = '#FFFFFF';
+const SUB = 'rgba(255,255,255,0.78)';
+const DIM = '#7C8AA5';
 
 const SHIFT_MIN_HOLD = 600;
 const SHIFT_TIMEOUT = 2000;
 
-function snapshot(): CoachView & { rpm: number; boost: number | null } {
+function snapshot(): CoachView & { rpm: number; boost: number | null; level: number; quality: string | null } {
   const st = engine.getSnapshot();
   const s = st.sample;
   const kind = engine.connectKind;
@@ -38,11 +46,16 @@ function snapshot(): CoachView & { rpm: number; boost: number | null } {
     gear: s?.gear ?? null,
     sl: st.shiftLight,
   });
-  return { ...v, rpm: Math.round((s?.rpm ?? 0) / 50) * 50, boost: s && s.v.map != null ? s.boost : null };
+  let view = withDownshift(v, st.downshift);
+  // presentation only: show rpm to go under "SHIFT AT" the whole way up, like the reference board
+  const tgt = st.shiftLight.target;
+  if (view.state === 'cruise' && tgt && s && s.rpm < tgt) view = { ...view, detail: `${(Math.round((tgt - s.rpm) / 50) * 50).toLocaleString('en-US')} TO GO` };
+  // the level is rounded to 1 %: the fill glides between values on the UI thread anyway
+  return { ...view, rpm: Math.round((s?.rpm ?? 0) / 50) * 50, boost: s && s.v.map != null ? s.boost : null, level: Math.round(coachLevel(view.state, s?.rpm ?? 0, st.shiftLight.target) * 100) / 100, quality: st.shiftLight.quality };
 }
 
 const same = (a: ReturnType<typeof snapshot>, b: ReturnType<typeof snapshot>) =>
-  a.state === b.state && a.gear === b.gear && a.action === b.action && a.detail === b.detail && a.rpm === b.rpm && a.boost === b.boost;
+  a.state === b.state && a.gear === b.gear && a.action === b.action && a.detail === b.detail && a.rpm === b.rpm && a.boost === b.boost && a.level === b.level && a.quality === b.quality;
 
 export function Coach() {
   const set = useSettings();
@@ -82,58 +95,98 @@ export function Coach() {
     return () => clearTimeout(t);
   }, [view.state]);
 
-  const night = set.coachBright === 'night' || (set.coachBright === 'auto' && isNight());
-  const pal = night ? NIGHT : DAY;
-  const state: CoachState = held ?? (view.state === 'shift' && timedOut ? 'cruise' : view.state);
-  const lit = state === 'ready' || state === 'shift' || state === 'overRev';
-
-  // one native-driver opacity per colour layer: steady fades, no JS-thread animation
-  const layers = useMemo(() => ({ ready: new Animated.Value(0), shift: new Animated.Value(0), overRev: new Animated.Value(0) }), []);
+  // Calibrate the watch's shifter from here: the watch opens Calibrate Shifter, the phone waits for the saved profile
+  const [cal, setCal] = useState<{ phase: CalibPhase; msg: string; sentAt: number } | null>(null);
+  const moving = (engine.getSnapshot().sample?.speed ?? 0) > 3;
+  const startCalib = async () => {
+    if (moving) { setCal({ phase: 'blocked', msg: 'Park first: calibration needs the car stopped, engine off.', sentAt: Date.now() }); return; }
+    setCal({ phase: 'sending', msg: 'Sending to your watch…', sentAt: Date.now() });
+    const r = await requestWatchCalibration();
+    setCal({ phase: r.ok ? 'waiting' : 'failed', msg: r.ok ? 'Calibrate Shifter is opening on your watch. Follow it there: N, 1–6, R, then the wheel.' : r.msg, sentAt: Date.now() });
+  };
   useEffect(() => {
-    (Object.keys(layers) as (keyof typeof layers)[]).forEach((k) =>
-      Animated.timing(layers[k], { toValue: state === k ? 1 : 0, duration: state === k ? 90 : 160, useNativeDriver: true }).start());
-  }, [state, layers]);
+    if (cal?.phase !== 'waiting') return;
+    const t = setInterval(() => {
+      const next = calibStatus(cal.sentAt, settings().gateProfile, Date.now());
+      if (next) { setCal({ ...cal, ...next }); }
+    }, 1000);
+    return () => clearInterval(t);
+  }, [cal?.phase, cal?.sentAt]);
 
-  const base = state === 'lost' ? pal.lost : state === 'idle' ? pal.lost : pal.cruise;
-  const ink = lit ? pal.inkOn : pal.ink;
-  const sub = lit ? 'rgba(0,0,0,0.65)' : pal.dim;
+  const night = set.coachBright === 'night' || (set.coachBright === 'auto' && isNight());
+  const state: CoachState = held ?? (view.state === 'shift' && timedOut ? 'cruise' : view.state);
+  const shown = held === 'shift' && shiftView.current ? shiftView.current : view;
   const u = set.units;
+  const top = view.state === 'lost' || view.state === 'idle' ? '' : `${view.rpm.toLocaleString('en-US')} RPM`;
+  const boost = set.coachBoost && view.boost != null && view.state !== 'lost' ? `${fmt.boost(view.boost, u).toFixed(u === 'imperial' ? 1 : 2)} ${fmt.boostUnit(u)}` : null;
   return (
-    <View style={[st.root, { backgroundColor: base }]}>
-      <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: pal.ready, opacity: layers.ready }]} />
-      <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: pal.shift, opacity: layers.shift }]} />
-      <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: pal.overRev, opacity: layers.overRev }]} />
+    <CoachFace state={state} gear={view.gear} action={shown.action} detail={shown.detail} level={held === 'shift' ? 1 : view.level}
+      topLeft={top} topRight={boost} night={night}>
+      {cal && (
+        <Pressable onPress={() => cal.phase !== 'waiting' && setCal(null)} style={st.calCard} accessibilityLabel="Watch calibration status">
+          <Text style={[st.calT, { color: cal.phase === 'done' ? '#00E676' : cal.phase === 'failed' || cal.phase === 'blocked' ? '#FFB000' : '#E8EEF8' }]}>
+            {cal.phase === 'done' ? '✓ WATCH CALIBRATED' : cal.phase === 'waiting' ? 'CALIBRATING ON WATCH…' : cal.phase === 'sending' ? 'SENDING…' : 'WATCH CALIBRATION'}
+          </Text>
+          <Text style={st.calM}>{cal.msg}</Text>
+          {cal.phase === 'waiting' && <Text style={st.calX} onPress={() => setCal(null)}>CANCEL</Text>}
+        </Pressable>
+      )}
+
+      <View style={st.opts}>
+        <Opt label="BUZZ" value={set.shiftHaptics} options={['watch', 'phone', 'both']} onPick={(v) => setSettings({ shiftHaptics: v as any })} />
+        <Opt label="SCREEN" value={set.coachBright} options={['auto', 'day', 'night']} onPick={(v) => setSettings({ coachBright: v as any })} />
+        <Opt label="BOOST" value={set.coachBoost ? 'on' : 'off'} options={['on', 'off']} onPick={(v) => setSettings({ coachBoost: v === 'on' })} />
+        <Pressable onPress={startCalib} hitSlop={8} style={[st.opt, moving && { opacity: 0.4 }]} accessibilityLabel="Calibrate watch shifter">
+          <Text style={st.optL}>WATCH</Text>
+          <Text style={st.optV}>CALIBRATE</Text>
+        </Pressable>
+      </View>
+    </CoachFace>
+  );
+}
+
+/**
+ * The Coach face without the engine: fill + readout. Coach feeds it live; the device probe (Probe.tsx) feeds it the
+ * five fixed mockup states so CI can screenshot them on the emulator.
+ */
+export function CoachFace({ state, gear, action, detail, level, topLeft, topRight, night, reduceMotion, children }: {
+  state: CoachState; gear: string; action: string; detail: string; level: number;
+  topLeft: string; topRight: string | null; night: boolean; reduceMotion?: boolean; children?: React.ReactNode;
+}) {
+  const [size, setSize] = useState<{ w: number; h: number } | null>(null);
+  const onLayout = (e: LayoutChangeEvent) => {
+    const { width, height } = e.nativeEvent.layout;
+    if (!size || Math.abs(size.w - width) > 0.5 || Math.abs(size.h - height) > 0.5) setSize({ w: width, h: height });
+  };
+  const off = state === 'lost' || state === 'idle';
+  return (
+    <View style={st.root} onLayout={onLayout}>
+      {size && <CoachFill state={state} level={level} width={size.w} height={size.h} dim={night} reduceMotion={reduceMotion} />}
 
       <View style={st.top}>
-        <Text style={[st.small, { color: sub }]}>{view.state === 'lost' || view.state === 'idle' ? '' : `${view.rpm.toLocaleString('en-US')} RPM`}</Text>
-        {set.coachBoost && view.boost != null && view.state !== 'lost' && (
-          <Text style={[st.small, { color: sub }]}>{`${fmt.boost(view.boost, u).toFixed(u === 'imperial' ? 1 : 2)} ${fmt.boostUnit(u)}`}</Text>
-        )}
+        <Text style={[st.small, st.shadow]}>{topLeft}</Text>
+        {topRight != null && <Text style={[st.small, st.shadow]}>{topRight}</Text>}
       </View>
 
       <View style={st.center}>
-        <Text style={[st.gear, { color: state === 'lost' || state === 'idle' ? pal.dim : ink }]} numberOfLines={1} adjustsFontSizeToFit>{view.gear}</Text>
+        <Text style={[st.gear, st.shadow, off && { color: DIM }]} numberOfLines={1} adjustsFontSizeToFit>{gear}</Text>
         <View style={st.actionBox}>
-          <Text style={[st.action, { color: ink }]} numberOfLines={1} adjustsFontSizeToFit>{held === 'shift' ? shiftView.current?.action ?? '' : view.action}</Text>
+          <Text style={[st.action, st.shadow]} numberOfLines={1} adjustsFontSizeToFit>{action}</Text>
         </View>
-        <Text style={[st.detail, { color: sub }]} numberOfLines={1}>{held === 'shift' ? shiftView.current?.detail ?? '' : view.detail}</Text>
+        <Text style={[st.detail, st.shadow, off && { color: DIM }]} numberOfLines={1} adjustsFontSizeToFit>{detail}</Text>
       </View>
 
-      <View style={st.opts}>
-        <Opt label="BUZZ" value={set.shiftHaptics} options={['watch', 'phone', 'both']} onPick={(v) => setSettings({ shiftHaptics: v as any })} color={sub} />
-        <Opt label="SCREEN" value={set.coachBright} options={['auto', 'day', 'night']} onPick={(v) => setSettings({ coachBright: v as any })} color={sub} />
-        <Opt label="BOOST" value={set.coachBoost ? 'on' : 'off'} options={['on', 'off']} onPick={(v) => setSettings({ coachBoost: v === 'on' })} color={sub} />
-      </View>
+      {children}
     </View>
   );
 }
 
-function Opt({ label, value, options, onPick, color }: { label: string; value: string; options: string[]; onPick: (v: string) => void; color: string }) {
+function Opt({ label, value, options, onPick }: { label: string; value: string; options: string[]; onPick: (v: string) => void }) {
   const next = options[(options.indexOf(value) + 1) % options.length];
   return (
     <Pressable onPress={() => onPick(next)} hitSlop={8} style={st.opt}>
-      <Text style={[st.optL, { color }]}>{label}</Text>
-      <Text style={[st.optV, { color }]}>{value.toUpperCase()}</Text>
+      <Text style={st.optL}>{label}</Text>
+      <Text style={st.optV}>{value.toUpperCase()}</Text>
     </Pressable>
   );
 }
@@ -142,16 +195,21 @@ function Opt({ label, value, options, onPick, color }: { label: string; value: s
 function isNight(d = new Date()) { const h = d.getHours(); return h >= 19 || h < 7; }
 
 const st = StyleSheet.create({
-  root: { flex: 1, overflow: 'hidden' },
+  root: { flex: 1, overflow: 'hidden', backgroundColor: '#0B111E' },
+  shadow: { textShadowColor: 'rgba(0,0,0,0.55)', textShadowOffset: { width: 0, height: 2 }, textShadowRadius: 8 },
   top: { height: 44, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingHorizontal: 20 },
-  small: { fontFamily: F.mono, fontSize: 18, fontVariant: ['tabular-nums'] },
+  small: { color: SUB, fontFamily: F.mono, fontSize: 18, fontVariant: ['tabular-nums'] },
   center: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 16 },
-  gear: { fontFamily: F.head, fontSize: 220, lineHeight: 230, height: 230, textAlign: 'center', includeFontPadding: false },
+  gear: { color: INK, fontFamily: F.head, fontSize: 180, lineHeight: 190, height: 190, textAlign: 'center', includeFontPadding: false },
   actionBox: { height: 72, alignSelf: 'stretch', justifyContent: 'center' },
-  action: { fontFamily: F.head, fontSize: 52, textAlign: 'center', letterSpacing: 1 },
-  detail: { height: 30, fontFamily: F.mono, fontSize: 20, textAlign: 'center', fontVariant: ['tabular-nums'] },
+  action: { color: INK, fontFamily: F.head, fontSize: 52, textAlign: 'center', letterSpacing: 1 },
+  detail: { color: INK, height: 30, fontFamily: F.mono, fontSize: 20, textAlign: 'center', fontVariant: ['tabular-nums'] },
   opts: { height: 52, flexDirection: 'row', justifyContent: 'space-around', alignItems: 'center', paddingHorizontal: 12 },
-  opt: { alignItems: 'center', minWidth: 80 },
-  optL: { fontFamily: F.label, fontSize: 10, letterSpacing: 1.5 },
-  optV: { fontFamily: F.mono, fontSize: 13 },
+  opt: { alignItems: 'center', minWidth: 70 },
+  calCard: { position: 'absolute', left: 16, right: 16, bottom: 64, backgroundColor: 'rgba(5,8,14,0.92)', borderRadius: 14, borderWidth: 1, borderColor: 'rgba(148,163,184,0.3)', padding: 14 },
+  calT: { fontFamily: F.label, fontSize: 13, letterSpacing: 1.5 },
+  calM: { color: '#B9C3D6', fontFamily: F.label, fontSize: 14, marginTop: 6, lineHeight: 19 },
+  calX: { color: '#7C8AA5', fontFamily: F.label, fontSize: 11, letterSpacing: 1.5, marginTop: 10 },
+  optL: { color: SUB, fontFamily: F.label, fontSize: 10, letterSpacing: 1.5 },
+  optV: { color: SUB, fontFamily: F.mono, fontSize: 13 },
 });

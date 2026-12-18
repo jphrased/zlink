@@ -63,6 +63,7 @@ class MainActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         SessionLog.add("activity", "on screen")
+        LiveState.onScreen.value = true
         WatchPrefs.init(this)
         val granted = has(Manifest.permission.BODY_SENSORS)
         vm.locationAllowed = has(Manifest.permission.ACCESS_FINE_LOCATION)
@@ -90,6 +91,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onStop() {
         SessionLog.add("activity", if (isFinishing) "closed (finishing)" else "left the screen (watch face / other app)")
+        LiveState.onScreen.value = false
         vm.onStop()
         super.onStop()
     }

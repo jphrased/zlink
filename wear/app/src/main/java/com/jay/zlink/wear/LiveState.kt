@@ -89,6 +89,10 @@ object LiveState {
     val bookmarkPending = MutableStateFlow(false)
     /** parked recap of the last drive */
     val recap = MutableStateFlow<DriveRecap?>(null)
+    /** the watch app's screen is in front (MainActivity started): phone requests can open things directly */
+    val onScreen = MutableStateFlow(false)
+    /** phone asked for Calibrate Shifter (Coach / Garage): watch time of the request, 0 = none */
+    val calibrateRequest = MutableStateFlow(0L)
     /** phone → watch clock offset from frame timestamps (bookmarks land on the right replay moment) */
     val bookmarkClock = BookmarkClock()
     /** how many places are listening for phone frames right now (cockpit screen, linked service, demo) */

@@ -175,6 +175,20 @@ class CockpitTest {
         assertEquals(2_050L, d.skewMs); assertEquals(17_950, d.phoneTime(20_000))
     }
 
+    @Test fun cueAgeUsesTheClockOffset() {
+        // Dec 17: watch clock ~2.6 s ahead of the phone; every cue looked 2.6 s old and was dropped as stale
+        val c = BookmarkClock()
+        assertEquals("no frames yet: unchanged", 10_000, c.watchTime(10_000))
+        c.frame(12_640, 10_000); c.frame(12_900, 10_250)
+        assertEquals(2_640L, c.skewMs)
+        val g = CueGate()
+        assertTrue("fresh cue passes once the offset is applied", g.admit("s", 1, c.watchTime(20_000), 22_700))
+        assertFalse("a cue really queued for 3 s is still stale", g.admit("s", 2, c.watchTime(20_000), 25_700))
+        val seeded = BookmarkClock().apply { seeded = 2_600L }
+        assertEquals("saved offset until the first frame", 12_600, seeded.watchTime(10_000))
+        assertEquals("latency only: unchanged", 10_000, BookmarkClock().apply { frame(10_080, 10_000) }.watchTime(10_000))
+    }
+
     // ---- parked recap ----
     @Test fun recapCountsShiftsAndPicksOneTimestampedHighlight() {
         val tr = DriveTracker(0, demo = false)

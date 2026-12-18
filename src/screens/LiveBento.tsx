@@ -4,7 +4,7 @@
  * measured; phone-only GPS speed and G stay visible with their source named; Demo Pull is labelled simulated.
  */
 import React, { useEffect, useMemo, useState } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import Svg, { Circle, Defs, G, Line, LinearGradient, Path, Polyline, Stop, Text as SvgText } from 'react-native-svg';
 import { GCircle } from '../ui/components';
 import { C, F, RADIUS, SLATE, themed } from '../ui/theme';
@@ -14,7 +14,9 @@ import { useSettings } from '../telemetry/settings';
 import { REDLINE } from '../telemetry/simModel';
 import { useEngineSel } from './useEngine';
 import { gearLabel } from '../telemetry/gearSelect';
-import { getDebrief, listTrips } from '../db/trips';
+import { getDebrief, listMods, listTrips } from '../db/trips';
+import { askYourZ } from '../ai/raceEngineer';
+import type { ChatTurn } from '../../packages/telemetry-core/src/llm';
 import type { Sample } from '../telemetry/types';
 import { traceSeries } from '../ui/trace';
 
@@ -366,15 +368,20 @@ export function TraceCard({ width, height }: { width: number; height: number }) 
 
 // ---------------------------------------------------------------------------------------------- AI coach
 
-const QUICK = ['How was my last drive?', 'Any heat soak?', 'Rate my shifts'];
-
-/** Docked AI Coach: the last drive's debrief line, quick prompts and a composer that opens Ask Your Z on that trip. */
+/**
+ * Docked AI Coach: tap the box, type any question, get the answer right here (no canned prompts). The model sees your
+ * latest drive (stats, debrief, moments, trends; never GPS) plus, while connected, a one-line snapshot of the car now.
+ */
 export function CoachCard({ width, height, ask }: { width: number; height: number; ask?: (q?: string) => void }) {
   const set = useSettings();
   const d = useS();
   const lastTrip = useEngineSel((e) => e.lastTrip, 2000);
   const [line, setLine] = useState<string | null>(null);
   const [has, setHas] = useState<boolean | null>(null);
+  const [q, setQ] = useState('');
+  const [turns, setTurns] = useState<ChatTurn[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
   useEffect(() => {
     let off = false;
     (async () => {
@@ -387,28 +394,70 @@ export function CoachCard({ width, height, ask }: { width: number; height: numbe
     })().catch(() => setHas(false));
     return () => { off = true; };
   }, [lastTrip?.id]);
-  const enabled = set.ai !== 'off' && !!ask && has !== false;
+  useEffect(() => { setTurns([]); setErr(null); }, [lastTrip?.id]);
+  const enabled = set.ai !== 'off' && has === true;
+  const send = async () => {
+    const text = q.trim();
+    if (!text || busy || !enabled) return;
+    const shown: ChatTurn[] = [...turns, { role: 'user', text }];
+    setTurns(shown); setQ(''); setBusy(true); setErr(null);
+    try {
+      const [recent, mods] = await Promise.all([listTrips(false), listMods()]);
+      const trip = recent[0];
+      if (!trip) throw new Error('Record a drive first.');
+      const debrief = lastTrip?.id === trip.id && lastTrip.debrief ? lastTrip.debrief : (await getDebrief(trip.id))?.text ?? null;
+      const st = engine.getSnapshot();
+      const now = liveSnapshotLine(st.status === 'live' ? st.sample : null, set.units === 'imperial');
+      // the snapshot rides on the latest question only; the chat shows what you typed
+      const sent = shown.map((t, i) => (i === shown.length - 1 && now ? { ...t, text: `${t.text}\n\n(${now})` } : t));
+      const r = await askYourZ(trip, sent, { recent, debrief, mods });
+      setTurns([...shown, { role: 'assistant', text: r.text }]);
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : String(e));
+    } finally { setBusy(false); }
+  };
+  const last = [...turns].reverse().find((t) => t.role === 'assistant');
+  const lastQ = [...turns].reverse().find((t) => t.role === 'user');
   return (
     <Card title="AI Coach" right={<View style={[d.dot, { backgroundColor: enabled ? C.good : C.faint }]} />} style={{ width, height }}>
-      <View style={d.bubble}>
-        <Text style={d.bubbleT} numberOfLines={4}>
-          {set.ai === 'off' ? 'AI Race Engineer is off. Turn it on in Garage.' : has === false ? 'Record a drive and your debrief shows up here.' : line ?? 'Your last drive has no debrief yet. Ask for one.'}
-        </Text>
-      </View>
-      {enabled && (
-        <View style={{ gap: 5, marginTop: 6 }}>
-          {QUICK.slice(0, height > 230 ? 3 : 2).map((q) => (
-            <Pressable key={q} onPress={() => ask!(q)} style={d.userBubble} hitSlop={3}><Text style={d.userT} numberOfLines={1}>{q}</Text></Pressable>
-          ))}
+      <ScrollView style={{ flex: 1 }} contentContainerStyle={{ gap: 6 }} nestedScrollEnabled>
+        {lastQ && <View style={d.userBubble}><Text style={d.userT}>{lastQ.text}</Text></View>}
+        <View style={d.bubble}>
+          {busy ? <ActivityIndicator color={C.accent} /> : (
+            <Text style={d.bubbleT}>
+              {set.ai === 'off' ? 'AI Race Engineer is off. Turn it on in Garage.'
+                : has === false ? 'Record a drive, then ask me anything about it here.'
+                : err ? err
+                : last ? last.text.replace(/\[(\d+:\d{2})\]/g, '$1')
+                : line ?? 'Ask me anything about your last drive or the car right now.'}
+            </Text>
+          )}
         </View>
-      )}
-      <View style={{ flex: 1 }} />
-      <Pressable disabled={!enabled} onPress={() => ask?.()} style={[d.composer, !enabled && { opacity: 0.5 }]} accessibilityLabel="Ask AI Coach about your last drive">
-        <Text style={d.composerT} numberOfLines={1}>Ask AI Coach…</Text>
-        <Svg width={18} height={18} viewBox="0 0 24 24"><Path d="M3 11l18-8-8 18-2-8z" fill={C.accent} /></Svg>
-      </Pressable>
+      </ScrollView>
+      <View style={[d.composer, !enabled && { opacity: 0.5 }]}>
+        <TextInput value={q} onChangeText={setQ} editable={enabled && !busy} placeholder="Tap to ask AI Coach…" placeholderTextColor={C.faint}
+          style={d.composerIn} returnKeyType="send" onSubmitEditing={send} blurOnSubmit accessibilityLabel="Ask AI Coach a question" />
+        <Pressable onPress={send} disabled={!enabled || busy || !q.trim()} hitSlop={8} accessibilityLabel="Send question">
+          <Svg width={18} height={18} viewBox="0 0 24 24"><Path d="M3 11l18-8-8 18-2-8z" fill={q.trim() ? C.accent : C.faint} /></Svg>
+        </Pressable>
+      </View>
+      {turns.length > 0 && ask && <Text style={d.legendDim} onPress={() => ask()}>Open the full chat on that drive ›</Text>}
     </Card>
   );
+}
+
+/** One line about the car right now for the Coach (no GPS). Null when not connected. */
+export function liveSnapshotLine(s: Sample | null, imperial: boolean): string | null {
+  if (!s) return null;
+  const parts: string[] = [];
+  if (s.gear != null) parts.push(`gear ${s.gear}`);
+  parts.push(`${Math.round(s.rpm)} rpm`);
+  parts.push(imperial ? `${Math.round(s.speed * 0.621371)} mph` : `${Math.round(s.speed)} km/h`);
+  if (s.v.map != null) parts.push(imperial ? `boost ${(s.boost * 0.145038).toFixed(1)} psi` : `boost ${Math.round(s.boost)} kPa`);
+  const T = (c: number) => (imperial ? `${Math.round(c * 1.8 + 32)} °F` : `${Math.round(c)} °C`);
+  if (s.v.oil != null) parts.push(`oil ${T(s.v.oil)}`);
+  if (s.v.coolant != null) parts.push(`coolant ${T(s.v.coolant)}`);
+  return `Car right now: ${parts.join(', ')}`;
 }
 
 const useS = themed(() => StyleSheet.create({
@@ -457,4 +506,5 @@ const useS = themed(() => StyleSheet.create({
   userT: { color: C.text, fontFamily: F.label, fontSize: 11 },
   composer: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', borderWidth: 1, borderColor: C.line, borderRadius: 999, paddingHorizontal: 12, minHeight: 38, marginTop: 8, backgroundColor: 'rgba(8,13,24,0.6)' },
   composerT: { color: C.faint, fontFamily: F.label, fontSize: 12, flex: 1 },
+  composerIn: { color: C.text, fontFamily: F.label, fontSize: 13, flex: 1, paddingVertical: 6 },
 }));

@@ -135,10 +135,24 @@ let diagHandler: ((kind: 'watchSendFail', detail: string, stack: string | null) 
 /** Drive black box: watch link failures (a send rejected, the native Data Layer reporting an error). */
 export function onWatchDiag(fn: typeof diagHandler) { diagHandler = fn; }
 
+let lastRecheck = 0;
+/**
+ * One failed send used to mark the watch unpaired for the rest of the app's life: on Dec 17 a send failed during
+ * the 3 h the phone sat parked, and the next drive sent the watch nothing (15 shift cues "not delivered", no heart
+ * rate). Now a lost link is re-checked at most every RECHECK_MS while there is something to send.
+ */
+export const RECHECK_MS = 10_000;
+export function shouldRecheck(isPaired: boolean, now: number, last: number): boolean { return !isPaired && now - last >= RECHECK_MS; }
 function send(path: string, body: object) {
-  if (!native || !paired) return;
+  if (!native) return;
+  if (!paired) {
+    const now = Date.now();
+    if (shouldRecheck(paired, now, lastRecheck)) { lastRecheck = now; initWatch().catch(() => undefined); }
+    return;
+  }
   native.sendMessage(path, JSON.stringify(body)).catch((e) => {
     paired = false;
+    lastRecheck = Date.now();
     diagHandler?.('watchSendFail', `${path}: ${e?.message ?? e}`, e?.stack ? String(e.stack) : null);
   });
 }

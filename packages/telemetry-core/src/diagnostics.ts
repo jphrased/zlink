@@ -118,8 +118,9 @@ export class DiagRecorder {
     const kind = classifyReply(reply, timedOut);
     // AT/ST setup commands answering '?' (an ELM clone not knowing STI) aren't faults
     if (/^(AT|ST)/i.test(cmd) && (kind === 'unknown' || kind === 'ok')) return kind;
-    // engine switched off: the ECU goes quiet. Expected, so neither counted nor logged (first drive: 69 "failures")
-    if (this.engineOff && (kind === 'noData' || kind === 'timeout')) return kind;
+    // engine switched off: the ECU goes quiet and the adapter sleeps (Bluetooth closes). Expected, so neither counted
+    // nor logged (first drive: 69 "failures"; Dec 17: the key-off socket close was filed as an adapter error)
+    if (this.engineOff && (kind === 'noData' || kind === 'timeout' || kind === 'error')) return kind;
     const key = cmdKey(cmd.toUpperCase(), this.header);
     const st = this.cmds.get(key) ?? { cmd: key, ok: 0, noData: 0, unknown: 0, timeout: 0, error: 0, lastError: null, lastAt: null };
     this.cmds.set(key, st);

@@ -196,11 +196,13 @@ class PhoneLink(private val context: Context) {
 
     companion object {
         const val VERSION = "0.8.0"
+        private var savedSkew: Long? = null
         fun onFrame(data: ByteArray) {
             LiveState.heard()
             TelemetryFrame.parse(String(data, Charsets.UTF_8))?.let {
                 if (DemoDrive.running) DemoDrive.stop("phone session started")
                 LiveState.bookmarkClock.frame(it.receivedAt, it.t)
+                LiveState.bookmarkClock.skewMs?.let { sk -> if (savedSkew == null || kotlin.math.abs(sk - savedSkew!!) > 200) { savedSkew = sk; WatchPrefs.setClockSkew(sk) } }
                 LiveState.frame.value = it
                 DriveSession.onFrame(it)
                 LiveState.onFrameShiftLight(it)
