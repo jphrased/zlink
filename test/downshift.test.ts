@@ -5,7 +5,7 @@ import { describe, expect, test } from '@jest/globals';
  */
 import { DOWN, DownshiftAdvisor, downshiftNow, safeLowerGears } from '../packages/telemetry-core/src/downshift';
 import { withDownshift } from '../packages/telemetry-core/src/coach';
-import { coachLevel, FILL, stateLabel } from '../src/ui/chargeBar';
+import { coachLevel, displayLevel, FILL, stateLabel } from '../src/ui/chargeBar';
 import { REDLINE, rpmAt } from '../packages/telemetry-core/src/gearRatio';
 
 const C = 2.12;
@@ -56,19 +56,28 @@ describe('Coach view + charge bar', () => {
     const shift = { state: 'shift' as const, gear: '4', action: '↑ 5TH', detail: 'SHIFT NOW' };
     expect(withDownshift(shift, { gear: 3, blipRpm: 3878, reason: 'braking' })).toBe(shift);
   });
-  test('fill: emerald up to the approach, amber/red through it, full screen for shift/over-rev/downshift', () => {
-    expect(coachLevel('cruise', 800, 6400, 0)).toBe(0);
-    expect(coachLevel('cruise', 2950, 6400, 0)).toBeCloseTo(FILL.charge * 0.5, 2); // halfway from 1,000 to 4,900
-    expect(coachLevel('cruise', 4900, 6400, 0)).toBeCloseTo(FILL.charge, 2); // approach starts at 4,900
-    expect(coachLevel('cruise', 5650, 6400, 0.5)).toBeCloseTo((FILL.charge + FILL.ready) / 2, 2);
-    expect(coachLevel('ready', 6100, 6400, 0.3)).toBeGreaterThanOrEqual(FILL.build); // Get Ready is always in the amber/red band
-    expect(coachLevel('cruise', 6400, 6400, 1)).toBeCloseTo(FILL.ready, 3); // 100 % only on the shift event
-    for (const s of ['shift', 'overRev', 'down'] as const) expect(coachLevel(s, 2000, 6400, 0)).toBe(1);
-    expect(coachLevel('cruise', 3000, null, 0)).toBe(0);
-    expect(coachLevel('lost', 5000, 6400, 0.5)).toBe(0);
-    expect(coachLevel('idle', 5000, 6400, 0.5)).toBe(0);
+  test('fill: height from rpm to go matches the reference anchors (6,400 rpm example)', () => {
+    expect(coachLevel('cruise', 3000, 6400)).toBeCloseTo(0.2, 2); // 3,400 to go ≈ 20 %
+    expect(coachLevel('cruise', 5650, 6400)).toBeCloseTo(0.667, 2); // 750 to go ≈ two-thirds
+    expect(coachLevel('ready', 6100, 6400)).toBeCloseTo(0.93, 2); // 300 to go, near the top
+    expect(coachLevel('cruise', 800, 6400)).toBe(0);
+    expect(coachLevel('cruise', 6400, 6400)).toBe(FILL.ready); // 100 % only on the shift event
+    expect(coachLevel('cruise', 7000, 6400)).toBe(FILL.ready); // clamped
+    for (const s of ['shift', 'overRev', 'down'] as const) expect(coachLevel(s, 2000, 6400)).toBe(1);
+    expect(coachLevel('cruise', 3000, null)).toBe(0);
+    expect(coachLevel('lost', 5000, 6400)).toBe(0);
+    expect(coachLevel('idle', 5000, 6400)).toBe(0);
   });
-  test('fill: bottom labels match the mockup', () => {
+  test('fill: continuous and rising with rpm (no steps between anchors)', () => {
+    let prev = -1;
+    for (let rpm = 900; rpm <= 6400; rpm += 10) {
+      const l = displayLevel(6400 - rpm);
+      expect(l).toBeGreaterThanOrEqual(prev);
+      if (prev >= 0) expect(l - prev).toBeLessThan(0.01);
+      prev = l;
+    }
+  });
+  test('fill: preview-board headings', () => {
     expect(stateLabel('cruise')).toBe('CHARGE ▲');
     expect(stateLabel('ready')).toBe('GET READY');
     expect(stateLabel('shift')).toBe('SHIFT ▲');

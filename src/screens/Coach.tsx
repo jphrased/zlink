@@ -4,11 +4,12 @@
  * The state comes from the same ShiftLight state machine (and the same timestamped event) that drives the watch ring
  * and the shift buzzes, so screen, phone buzz and watch buzz agree. Behind the text, CoachFill (Skia, GPU) draws one
  * continuous vertical gradient that rises from the bottom edge with rpm (Jay's 5-panel mockup, 2026-12-18):
- *   Charging  emerald, low          Building  emerald → amber, "750 TO GO"
- *   Get Ready amber → red-orange near the top, "300 RPM TO SHIFT", the edge breathes
- *   Shift     edge-to-edge emerald, "↑ 4TH", pulsing; held ≥ 600 ms, cleared on the shift (post) or after 2 s
+ *   Rising    height from rpm to go (≈20 % at 3,400, ⅔ at 750, near the top at 300), emerald → amber-gold
+ *   Get Ready amber-orange, "300 RPM TO SHIFT", the horizon breathes
+ *   Shift     full emerald at once, "↑ 4TH", one pulse; held ≥ 600 ms, cleared on the shift (post) or after 2 s
  *   Over-rev  red flash             RPM lost  dark, "RPM SIGNAL LOST", no cues
- *   Downshift full cyan with chevrons sweeping down, "↓ 3RD" + the blip rpm (telemetry-core downshift.ts)
+ *   Downshift full cyan-blue, chevrons travelling down, "↓ 3RD" + the blip rpm (advisory, telemetry-core downshift.ts)
+ * The screen and the buzz share the same cue event; this view never buzzes itself.
  * Text is always white with a dark shadow so it reads at every fill height. Layout is fixed (tabular digits, fixed
  * boxes) so nothing jumps while the numbers move. Keep-awake is held only while this tab is on screen; the phone buzz
  * (Phone / Both) only fires while it is.
@@ -18,8 +19,7 @@ import { LayoutChangeEvent, Pressable, StyleSheet, Text, View } from 'react-nati
 import { activateKeepAwakeAsync, deactivateKeepAwake } from 'expo-keep-awake';
 import { coachView, CoachState, CoachView, withDownshift } from '../../packages/telemetry-core/src/coach';
 import { CoachFill } from './CoachFill';
-import { coachLevel, stateLabel } from '../ui/chargeBar';
-import { SHIFT_LIGHT } from '../../packages/telemetry-core/src/shiftLight';
+import { coachLevel } from '../ui/chargeBar';
 import { engine } from '../telemetry/engine';
 import { setSettings, settings, useSettings } from '../telemetry/settings';
 import { requestWatchCalibration } from '../wear/watchBridge';
@@ -46,9 +46,12 @@ function snapshot(): CoachView & { rpm: number; boost: number | null; level: num
     gear: s?.gear ?? null,
     sl: st.shiftLight,
   });
-  const view = withDownshift(v, st.downshift);
+  let view = withDownshift(v, st.downshift);
+  // presentation only: show rpm to go under "SHIFT AT" the whole way up, like the reference board
+  const tgt = st.shiftLight.target;
+  if (view.state === 'cruise' && tgt && s && s.rpm < tgt) view = { ...view, detail: `${(Math.round((tgt - s.rpm) / 50) * 50).toLocaleString('en-US')} TO GO` };
   // the level is rounded to 1 %: the fill glides between values on the UI thread anyway
-  return { ...view, rpm: Math.round((s?.rpm ?? 0) / 50) * 50, boost: s && s.v.map != null ? s.boost : null, level: Math.round(coachLevel(view.state, s?.rpm ?? 0, st.shiftLight.target, st.shiftLight.fill ?? 0, SHIFT_LIGHT.approachRpm) * 100) / 100, quality: st.shiftLight.quality };
+  return { ...view, rpm: Math.round((s?.rpm ?? 0) / 50) * 50, boost: s && s.v.map != null ? s.boost : null, level: Math.round(coachLevel(view.state, s?.rpm ?? 0, st.shiftLight.target) * 100) / 100, quality: st.shiftLight.quality };
 }
 
 const same = (a: ReturnType<typeof snapshot>, b: ReturnType<typeof snapshot>) =>
@@ -146,9 +149,9 @@ export function Coach() {
  * The Coach face without the engine: fill + readout. Coach feeds it live; the device probe (Probe.tsx) feeds it the
  * five fixed mockup states so CI can screenshot them on the emulator.
  */
-export function CoachFace({ state, gear, action, detail, level, topLeft, topRight, night, children }: {
+export function CoachFace({ state, gear, action, detail, level, topLeft, topRight, night, reduceMotion, children }: {
   state: CoachState; gear: string; action: string; detail: string; level: number;
-  topLeft: string; topRight: string | null; night: boolean; children?: React.ReactNode;
+  topLeft: string; topRight: string | null; night: boolean; reduceMotion?: boolean; children?: React.ReactNode;
 }) {
   const [size, setSize] = useState<{ w: number; h: number } | null>(null);
   const onLayout = (e: LayoutChangeEvent) => {
@@ -156,10 +159,9 @@ export function CoachFace({ state, gear, action, detail, level, topLeft, topRigh
     if (!size || Math.abs(size.w - width) > 0.5 || Math.abs(size.h - height) > 0.5) setSize({ w: width, h: height });
   };
   const off = state === 'lost' || state === 'idle';
-  const label = stateLabel(state);
   return (
     <View style={st.root} onLayout={onLayout}>
-      {size && <CoachFill state={state} level={level} width={size.w} height={size.h} dim={night} />}
+      {size && <CoachFill state={state} level={level} width={size.w} height={size.h} dim={night} reduceMotion={reduceMotion} />}
 
       <View style={st.top}>
         <Text style={[st.small, st.shadow]}>{topLeft}</Text>
@@ -174,7 +176,6 @@ export function CoachFace({ state, gear, action, detail, level, topLeft, topRigh
         <Text style={[st.detail, st.shadow, off && { color: DIM }]} numberOfLines={1} adjustsFontSizeToFit>{detail}</Text>
       </View>
 
-      <Text style={[st.state, st.shadow]}>{label}</Text>
       {children}
     </View>
   );
@@ -203,7 +204,6 @@ const st = StyleSheet.create({
   actionBox: { height: 72, alignSelf: 'stretch', justifyContent: 'center' },
   action: { color: INK, fontFamily: F.head, fontSize: 52, textAlign: 'center', letterSpacing: 1 },
   detail: { color: INK, height: 30, fontFamily: F.mono, fontSize: 20, textAlign: 'center', fontVariant: ['tabular-nums'] },
-  state: { color: INK, height: 34, fontFamily: F.head, fontSize: 24, letterSpacing: 3, textAlign: 'center' },
   opts: { height: 52, flexDirection: 'row', justifyContent: 'space-around', alignItems: 'center', paddingHorizontal: 12 },
   opt: { alignItems: 'center', minWidth: 70 },
   calCard: { position: 'absolute', left: 16, right: 16, bottom: 64, backgroundColor: 'rgba(5,8,14,0.92)', borderRadius: 14, borderWidth: 1, borderColor: 'rgba(148,163,184,0.3)', padding: 14 },

@@ -20,31 +20,62 @@ import { Cockpit } from './Cockpit';
 import { RouteCard } from './LiveBento';
 import { useEngineSel } from './useEngine';
 import { CoachFace } from './Coach';
+import { coachLevel } from '../ui/chargeBar';
 import type { CoachState } from '../../packages/telemetry-core/src/coach';
 
 /**
  * Screen routes for the redesign check (scripts/webview-probe.sh screenshots each one on the emulator):
  *   zlinkprobe://live-offline · live-demo · live-cockpitcam · cockpit-offline · cockpit-demo · cockpit-xray · live-route
- *   coach-charge · coach-build · coach-ready · coach-shift · coach-down (the five Coach fill states, fixed values, no engine)
+ *   coach-charge · coach-build · coach-ready · coach-shift · coach-down (the five reference states), coach-overrev,
+ *   coach-stale, coach-reduced (downshift with reduced motion), coach-sweep (scripted rise/shift/fall/downshift loop for
+ *   the screen recording). Fixed test values fed to the Coach face; no engine, no car, no haptics.
  * "demo" connects the built-in Demo Drive (simulated, labelled as such on screen); nothing here touches a car.
  * "live-route" starts a phone-only GPS session through the app's real location pipeline (expo-location); the CI
  * script drives the emulator's GPS along a route (adb emu geo fix) while it records, then shoots the route card.
  */
 const SCREENS = ['live-offline', 'live-demo', 'live-cockpitcam', 'cockpit-offline', 'cockpit-demo', 'cockpit-xray', 'live-route',
-  'coach-charge', 'coach-build', 'coach-ready', 'coach-shift', 'coach-down'] as const;
+  'coach-charge', 'coach-build', 'coach-ready', 'coach-shift', 'coach-down', 'coach-overrev', 'coach-stale', 'coach-reduced', 'coach-sweep'] as const;
 type ProbeScreen = typeof SCREENS[number];
-/** Jay's 5-panel mockup states, fed straight into the Coach face (Skia fill + readout); fixed values, test pattern */
-const COACH: Record<string, { state: CoachState; gear: string; action: string; detail: string; level: number; rpm: number }> = {
-  'coach-charge': { state: 'cruise', gear: '3', action: 'SHIFT AT 6,400', detail: '', level: 0.24, rpm: 3000 },
-  'coach-build': { state: 'cruise', gear: '3', action: 'SHIFT AT 6,400', detail: '750 TO GO', level: 0.62, rpm: 5650 },
-  'coach-ready': { state: 'ready', gear: '3', action: '300 RPM TO SHIFT', detail: 'NEXT 4TH', level: 0.88, rpm: 6100 },
+/** Reference-board states fed straight into the Coach face (Skia fill + readout); fixed test values, 6,400 rpm target */
+type Face = { state: CoachState; gear: string; action: string; detail: string; level: number; rpm: number; reduce?: boolean };
+const T = 6400;
+const COACH: Record<string, Face> = {
+  'coach-charge': { state: 'cruise', gear: '3', action: 'SHIFT AT 6,400', detail: '3,400 TO GO', level: coachLevel('cruise', 3000, T), rpm: 3000 },
+  'coach-build': { state: 'cruise', gear: '3', action: 'SHIFT AT 6,400', detail: '750 TO GO', level: coachLevel('cruise', 5650, T), rpm: 5650 },
+  'coach-ready': { state: 'ready', gear: '3', action: '300 RPM TO SHIFT', detail: 'NEXT 4TH', level: coachLevel('ready', 6100, T), rpm: 6100 },
   'coach-shift': { state: 'shift', gear: '3', action: '↑ 4TH', detail: 'SHIFT NOW', level: 1, rpm: 6400 },
   'coach-down': { state: 'down', gear: '4', action: '↓ 3RD', detail: 'BLIP TO 3,878 RPM', level: 1, rpm: 2100 },
+  'coach-overrev': { state: 'overRev', gear: '3', action: 'OVER-REV ↑ 4TH', detail: 'PAST 6,400', level: 1, rpm: 6900 },
+  'coach-stale': { state: 'lost', gear: '3', action: 'RPM SIGNAL LOST', detail: 'Shift cues paused until fresh rpm returns', level: 0, rpm: 0 },
+  'coach-reduced': { state: 'down', gear: '4', action: '↓ 3RD', detail: 'BLIP TO 3,878 RPM', level: 1, rpm: 2100, reduce: true },
 };
+
+/** Scripted 16 s loop at ~7 Hz (OBD-like ticks): rise in 3rd, Get Ready, Shift Now, fall in 4th, downshift advisory, 3rd */
+function sweepAt(t: number): Face {
+  const cruise = (gear: string, rpm: number): Face => {
+    const r = Math.round(rpm / 50) * 50, rem = T - r;
+    return rem <= 500
+      ? { state: 'ready', gear, action: `${rem.toLocaleString('en-US')} RPM TO SHIFT`, detail: 'NEXT 4TH', level: coachLevel('ready', r, T), rpm: r }
+      : { state: 'cruise', gear, action: 'SHIFT AT 6,400', detail: `${rem.toLocaleString('en-US')} TO GO`, level: coachLevel('cruise', r, T), rpm: r };
+  };
+  if (t < 5.5) return cruise('3', 1800 + (4600 * t) / 5.5);
+  if (t < 6.4) return { state: 'shift', gear: '3', action: '↑ 4TH', detail: 'SHIFT NOW', level: 1, rpm: 6400 };
+  if (t < 10) return cruise('4', 4400 - ((t - 6.4) / 3.6) * 2500);
+  if (t < 13.5) return { state: 'down', gear: '4', action: '↓ 3RD', detail: 'BLIP TO 3,878 RPM', level: 1, rpm: 1900 };
+  return cruise('3', 3700 + ((t - 13.5) / 2.5) * 300);
+}
+
 function CoachProbe({ screen }: { screen: string }) {
-  const c = COACH[screen];
-  return <CoachFace state={c.state} gear={c.gear} action={c.action} detail={c.detail} level={c.level}
-    topLeft={`${c.rpm.toLocaleString('en-US')} RPM`} topRight={null} night={false} />;
+  const [t, setT] = useState(0);
+  useEffect(() => {
+    if (screen !== 'coach-sweep') return;
+    const t0 = Date.now();
+    const id = setInterval(() => setT(((Date.now() - t0) / 1000) % 16), 140);
+    return () => clearInterval(id);
+  }, [screen]);
+  const c = screen === 'coach-sweep' ? sweepAt(t) : COACH[screen];
+  return <CoachFace state={c.state} gear={c.gear} action={c.action} detail={c.detail} level={c.level} reduceMotion={c.reduce}
+    topLeft={c.rpm ? `${c.rpm.toLocaleString('en-US')} RPM` : ''} topRight={null} night={false} />;
 }
 
 function ScreenProbe({ screen }: { screen: ProbeScreen }) {

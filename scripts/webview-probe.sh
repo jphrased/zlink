@@ -66,11 +66,21 @@ for i in range(75):
     print("%.6f %.6f" % (lon, lat))
 PY
 }
-for SCREEN in live-offline live-demo live-cockpitcam cockpit-offline cockpit-demo cockpit-xray live-route coach-charge coach-build coach-ready coach-shift coach-down; do
+for SCREEN in live-offline live-demo live-cockpitcam cockpit-offline cockpit-demo cockpit-xray live-route coach-charge coach-build coach-ready coach-shift coach-down coach-overrev coach-stale coach-reduced coach-sweep; do
   adb shell am force-stop "$PKG"
   adb logcat -c
   adb shell am start -W -n "$PKG/.MainActivity" -a android.intent.action.VIEW -d "zlinkprobe://$SCREEN" >/dev/null 2>&1 || true
-  if [ "$SCREEN" = live-route ]; then
+  if [ "$SCREEN" = coach-sweep ]; then
+    # Android screen recording of the scripted loop: rise, Shift Now, fall, downshift chevrons (base64 in chunks)
+    sleep 8
+    adb shell screenrecord --time-limit 18 --bit-rate 2000000 --size 540x1170 /sdcard/coach.mp4 || true
+    adb pull /sdcard/coach.mp4 coach-sweep.mp4 >/dev/null 2>&1 || true
+    if [ -s coach-sweep.mp4 ]; then
+      echo "PROBE_MP4_BEGIN coach-sweep.mp4 $(stat -c %s coach-sweep.mp4)"
+      base64 -w 60000 coach-sweep.mp4
+      echo "PROBE_MP4_END"
+    fi
+  elif [ "$SCREEN" = live-route ]; then
     sleep 6
     route | while read -r LON LAT; do adb emu geo fix "$LON" "$LAT" </dev/null >/dev/null 2>&1; sleep 1; done
     adb logcat -d | grep -o "ZLINKPROBE route.*" | tail -3
