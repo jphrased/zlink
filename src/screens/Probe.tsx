@@ -19,16 +19,34 @@ import { Dashboard } from './Dashboard';
 import { Cockpit } from './Cockpit';
 import { RouteCard } from './LiveBento';
 import { useEngineSel } from './useEngine';
+import { CoachFace } from './Coach';
+import type { CoachState } from '../../packages/telemetry-core/src/coach';
 
 /**
  * Screen routes for the redesign check (scripts/webview-probe.sh screenshots each one on the emulator):
  *   zlinkprobe://live-offline · live-demo · live-cockpitcam · cockpit-offline · cockpit-demo · cockpit-xray · live-route
+ *   coach-charge · coach-build · coach-ready · coach-shift · coach-down (the five Coach fill states, fixed values, no engine)
  * "demo" connects the built-in Demo Drive (simulated, labelled as such on screen); nothing here touches a car.
  * "live-route" starts a phone-only GPS session through the app's real location pipeline (expo-location); the CI
  * script drives the emulator's GPS along a route (adb emu geo fix) while it records, then shoots the route card.
  */
-const SCREENS = ['live-offline', 'live-demo', 'live-cockpitcam', 'cockpit-offline', 'cockpit-demo', 'cockpit-xray', 'live-route'] as const;
+const SCREENS = ['live-offline', 'live-demo', 'live-cockpitcam', 'cockpit-offline', 'cockpit-demo', 'cockpit-xray', 'live-route',
+  'coach-charge', 'coach-build', 'coach-ready', 'coach-shift', 'coach-down'] as const;
 type ProbeScreen = typeof SCREENS[number];
+/** Jay's 5-panel mockup states, fed straight into the Coach face (Skia fill + readout); fixed values, test pattern */
+const COACH: Record<string, { state: CoachState; gear: string; action: string; detail: string; level: number; rpm: number }> = {
+  'coach-charge': { state: 'cruise', gear: '3', action: 'SHIFT AT 6,400', detail: '', level: 0.24, rpm: 3000 },
+  'coach-build': { state: 'cruise', gear: '3', action: 'SHIFT AT 6,400', detail: '750 TO GO', level: 0.62, rpm: 5650 },
+  'coach-ready': { state: 'ready', gear: '3', action: '300 RPM TO SHIFT', detail: 'NEXT 4TH', level: 0.88, rpm: 6100 },
+  'coach-shift': { state: 'shift', gear: '3', action: '↑ 4TH', detail: 'SHIFT NOW', level: 1, rpm: 6400 },
+  'coach-down': { state: 'down', gear: '4', action: '↓ 3RD', detail: 'BLIP TO 3,878 RPM', level: 1, rpm: 2100 },
+};
+function CoachProbe({ screen }: { screen: string }) {
+  const c = COACH[screen];
+  return <CoachFace state={c.state} gear={c.gear} action={c.action} detail={c.detail} level={c.level}
+    topLeft={`${c.rpm.toLocaleString('en-US')} RPM`} topRight={null} night={false} />;
+}
+
 function ScreenProbe({ screen }: { screen: ProbeScreen }) {
   const [ready, setReady] = useState(false);
   useEffect(() => {
@@ -42,8 +60,8 @@ function ScreenProbe({ screen }: { screen: ProbeScreen }) {
   if (!ready) return null;
   return (
     <SafeAreaProvider>
-      <View style={{ flex: 1, backgroundColor: '#0B111E', paddingTop: screen.startsWith('live') ? 32 : 0 }}>
-        {screen === 'live-route' ? <RouteProbe /> : screen.startsWith('live') ? <Dashboard goGarage={() => undefined} /> : <Cockpit exit={() => undefined} />}
+      <View style={{ flex: 1, backgroundColor: '#0B111E', paddingTop: screen.startsWith('live') || screen.startsWith('coach') ? 32 : 0 }}>
+        {screen.startsWith('coach') ? <CoachProbe screen={screen} /> : screen === 'live-route' ? <RouteProbe /> : screen.startsWith('live') ? <Dashboard goGarage={() => undefined} /> : <Cockpit exit={() => undefined} />}
       </View>
     </SafeAreaProvider>
   );

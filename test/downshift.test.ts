@@ -1,11 +1,11 @@
 import { describe, expect, test } from '@jest/globals';
 /**
- * Coach downshift advice (telemetry-core downshift.ts) and the charge-up bar rules (src/ui/chargeBar.ts).
+ * Coach downshift advice (telemetry-core downshift.ts) and the full-screen Coach fill rules (src/ui/chargeBar.ts).
  * RZ34 6MT (FS6R31A, 3.538 final, 2.12 m tyre): 6th at 50 km/h ≈ 1,100 rpm, 3rd ≈ 2,260 rpm.
  */
 import { DOWN, DownshiftAdvisor, downshiftNow, safeLowerGears } from '../packages/telemetry-core/src/downshift';
 import { withDownshift } from '../packages/telemetry-core/src/coach';
-import { chargeFill, litFor, segColor, SEGMENTS } from '../src/ui/chargeBar';
+import { coachLevel, FILL, stateLabel } from '../src/ui/chargeBar';
 import { REDLINE, rpmAt } from '../packages/telemetry-core/src/gearRatio';
 
 const C = 2.12;
@@ -56,16 +56,23 @@ describe('Coach view + charge bar', () => {
     const shift = { state: 'shift' as const, gear: '4', action: '↑ 5TH', detail: 'SHIFT NOW' };
     expect(withDownshift(shift, { gear: 3, blipRpm: 3878, reason: 'braking' })).toBe(shift);
   });
-  test('bar: green up to the approach, amber/red through it, full at Get Ready', () => {
-    expect(chargeFill(800, 6400, 0)).toBe(0);
-    expect(chargeFill(4900, 6400, 0)).toBeCloseTo(0.6, 2); // approach starts at 4,900
-    expect(chargeFill(5650, 6400, 0.5)).toBeCloseTo(0.8, 2);
-    expect(chargeFill(6400, 6400, 1)).toBe(1);
-    expect(chargeFill(3000, null, 0)).toBe(0);
-    expect(litFor('ready', 0)).toBe(SEGMENTS);
-    expect(litFor('down', 1)).toBe(0);
-    expect(segColor(0)).toBe('#00E676');
-    expect(segColor(13)).toBe('#FFB000');
-    expect(segColor(SEGMENTS - 1)).toBe('#FF2A3C');
+  test('fill: emerald up to the approach, amber/red through it, full screen for shift/over-rev/downshift', () => {
+    expect(coachLevel('cruise', 800, 6400, 0)).toBe(0);
+    expect(coachLevel('cruise', 2950, 6400, 0)).toBeCloseTo(FILL.charge * 0.5, 2); // halfway from 1,000 to 4,900
+    expect(coachLevel('cruise', 4900, 6400, 0)).toBeCloseTo(FILL.charge, 2); // approach starts at 4,900
+    expect(coachLevel('cruise', 5650, 6400, 0.5)).toBeCloseTo((FILL.charge + FILL.ready) / 2, 2);
+    expect(coachLevel('ready', 6100, 6400, 0.3)).toBeGreaterThanOrEqual(FILL.build); // Get Ready is always in the amber/red band
+    expect(coachLevel('cruise', 6400, 6400, 1)).toBeCloseTo(FILL.ready, 3); // 100 % only on the shift event
+    for (const s of ['shift', 'overRev', 'down'] as const) expect(coachLevel(s, 2000, 6400, 0)).toBe(1);
+    expect(coachLevel('cruise', 3000, null, 0)).toBe(0);
+    expect(coachLevel('lost', 5000, 6400, 0.5)).toBe(0);
+    expect(coachLevel('idle', 5000, 6400, 0.5)).toBe(0);
+  });
+  test('fill: bottom labels match the mockup', () => {
+    expect(stateLabel('cruise')).toBe('CHARGE ▲');
+    expect(stateLabel('ready')).toBe('GET READY');
+    expect(stateLabel('shift')).toBe('SHIFT ▲');
+    expect(stateLabel('down')).toBe('▼ DOWNSHIFT');
+    expect(stateLabel('idle')).toBe('');
   });
 });
