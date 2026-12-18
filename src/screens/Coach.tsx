@@ -15,7 +15,9 @@ import { Animated, Pressable, StyleSheet, Text, View } from 'react-native';
 import { activateKeepAwakeAsync, deactivateKeepAwake } from 'expo-keep-awake';
 import { coachView, CoachState, CoachView } from '../../packages/telemetry-core/src/coach';
 import { engine } from '../telemetry/engine';
-import { setSettings, useSettings } from '../telemetry/settings';
+import { setSettings, settings, useSettings } from '../telemetry/settings';
+import { requestWatchCalibration } from '../wear/watchBridge';
+import { calibStatus, CalibPhase } from '../wear/coachCalib';
 import { fmt } from '../ui/units';
 import { F } from '../ui/theme';
 
@@ -82,6 +84,24 @@ export function Coach() {
     return () => clearTimeout(t);
   }, [view.state]);
 
+  // Calibrate the watch's shifter from here: the watch opens Calibrate Shifter, the phone waits for the saved profile
+  const [cal, setCal] = useState<{ phase: CalibPhase; msg: string; sentAt: number } | null>(null);
+  const moving = (engine.getSnapshot().sample?.speed ?? 0) > 3;
+  const startCalib = async () => {
+    if (moving) { setCal({ phase: 'blocked', msg: 'Park first: calibration needs the car stopped, engine off.', sentAt: Date.now() }); return; }
+    setCal({ phase: 'sending', msg: 'Sending to your watch…', sentAt: Date.now() });
+    const r = await requestWatchCalibration();
+    setCal({ phase: r.ok ? 'waiting' : 'failed', msg: r.ok ? 'Calibrate Shifter is opening on your watch. Follow it there: N, 1–6, R, then the wheel.' : r.msg, sentAt: Date.now() });
+  };
+  useEffect(() => {
+    if (cal?.phase !== 'waiting') return;
+    const t = setInterval(() => {
+      const next = calibStatus(cal.sentAt, settings().gateProfile, Date.now());
+      if (next) { setCal({ ...cal, ...next }); }
+    }, 1000);
+    return () => clearInterval(t);
+  }, [cal?.phase, cal?.sentAt]);
+
   const night = set.coachBright === 'night' || (set.coachBright === 'auto' && isNight());
   const pal = night ? NIGHT : DAY;
   const state: CoachState = held ?? (view.state === 'shift' && timedOut ? 'cruise' : view.state);
@@ -119,10 +139,24 @@ export function Coach() {
         <Text style={[st.detail, { color: sub }]} numberOfLines={1}>{held === 'shift' ? shiftView.current?.detail ?? '' : view.detail}</Text>
       </View>
 
+      {cal && (
+        <Pressable onPress={() => cal.phase !== 'waiting' && setCal(null)} style={st.calCard} accessibilityLabel="Watch calibration status">
+          <Text style={[st.calT, { color: cal.phase === 'done' ? '#00E676' : cal.phase === 'failed' || cal.phase === 'blocked' ? '#FFB000' : '#E8EEF8' }]}>
+            {cal.phase === 'done' ? '✓ WATCH CALIBRATED' : cal.phase === 'waiting' ? 'CALIBRATING ON WATCH…' : cal.phase === 'sending' ? 'SENDING…' : 'WATCH CALIBRATION'}
+          </Text>
+          <Text style={st.calM}>{cal.msg}</Text>
+          {cal.phase === 'waiting' && <Text style={st.calX} onPress={() => setCal(null)}>CANCEL</Text>}
+        </Pressable>
+      )}
+
       <View style={st.opts}>
         <Opt label="BUZZ" value={set.shiftHaptics} options={['watch', 'phone', 'both']} onPick={(v) => setSettings({ shiftHaptics: v as any })} color={sub} />
         <Opt label="SCREEN" value={set.coachBright} options={['auto', 'day', 'night']} onPick={(v) => setSettings({ coachBright: v as any })} color={sub} />
         <Opt label="BOOST" value={set.coachBoost ? 'on' : 'off'} options={['on', 'off']} onPick={(v) => setSettings({ coachBoost: v === 'on' })} color={sub} />
+        <Pressable onPress={startCalib} hitSlop={8} style={[st.opt, moving && { opacity: 0.4 }]} accessibilityLabel="Calibrate watch shifter">
+          <Text style={[st.optL, { color: sub }]}>WATCH</Text>
+          <Text style={[st.optV, { color: sub }]}>CALIBRATE</Text>
+        </Pressable>
       </View>
     </View>
   );
@@ -151,7 +185,11 @@ const st = StyleSheet.create({
   action: { fontFamily: F.head, fontSize: 52, textAlign: 'center', letterSpacing: 1 },
   detail: { height: 30, fontFamily: F.mono, fontSize: 20, textAlign: 'center', fontVariant: ['tabular-nums'] },
   opts: { height: 52, flexDirection: 'row', justifyContent: 'space-around', alignItems: 'center', paddingHorizontal: 12 },
-  opt: { alignItems: 'center', minWidth: 80 },
+  opt: { alignItems: 'center', minWidth: 70 },
+  calCard: { position: 'absolute', left: 16, right: 16, bottom: 64, backgroundColor: 'rgba(5,8,14,0.92)', borderRadius: 14, borderWidth: 1, borderColor: 'rgba(148,163,184,0.3)', padding: 14 },
+  calT: { fontFamily: F.label, fontSize: 13, letterSpacing: 1.5 },
+  calM: { color: '#B9C3D6', fontFamily: F.label, fontSize: 14, marginTop: 6, lineHeight: 19 },
+  calX: { color: '#7C8AA5', fontFamily: F.label, fontSize: 11, letterSpacing: 1.5, marginTop: 10 },
   optL: { fontFamily: F.label, fontSize: 10, letterSpacing: 1.5 },
   optV: { fontFamily: F.mono, fontSize: 13 },
 });

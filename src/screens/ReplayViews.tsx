@@ -2,8 +2,8 @@
  * Trip Replay pieces that follow the shared playback cursor (src/replay/playback.ts). Each one subscribes
  * on its own, so a playing replay re-renders only these, not the whole trip screen.
  */
-import React, { useEffect, useSyncExternalStore } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import React, { useEffect, useMemo, useRef, useSyncExternalStore } from 'react';
+import { PanResponder, Pressable, StyleSheet, Text, View } from 'react-native';
 import { ReplayCursor, RATES } from '../replay/playback';
 import { Sample } from '../telemetry/types';
 import { BarMeter, GCircle, GearBadge, Icon } from '../ui/components';
@@ -117,6 +117,39 @@ export function ReplayControls({ cursor, onJump, loop, setLoop }: { cursor: Repl
   );
 }
 
+/** Fraction 0..1 along the scrubber for a sample index, and back (tested in test/dec17.test.ts). */
+export const scrubFrac = (idx: number, n: number) => (n > 1 ? Math.max(0, Math.min(1, idx / (n - 1))) : 0);
+export const scrubIdx = (x: number, width: number, n: number) => (n > 1 && width > 0 ? Math.round(Math.max(0, Math.min(1, x / width)) * (n - 1)) : 0);
+
+/**
+ * Whole-trip scrubber that sits right under the map in portrait replay: drag anywhere on it to move the shared clock
+ * (map dot, gauges and chart follow). Event ticks and a focused moment are drawn on the track.
+ */
+export function ReplayScrubber({ cursor, n, width, events, range }: {
+  cursor: ReplayCursor; n: number; width: number; events: { idx: number; color: string }[]; range?: [number, number] | null;
+}) {
+  const { idx } = useCursor(cursor);
+  const x = useS();
+  const w = useRef(width); w.current = width;
+  const pan = useMemo(() => PanResponder.create({
+    onStartShouldSetPanResponder: () => true,
+    onMoveShouldSetPanResponder: () => true,
+    onPanResponderTerminationRequest: () => false,
+    onPanResponderGrant: (e) => cursor.seekIdx(scrubIdx(e.nativeEvent.locationX, w.current, n)),
+    onPanResponderMove: (e) => cursor.seekIdx(scrubIdx(e.nativeEvent.locationX, w.current, n)),
+  }), [cursor, n]);
+  const f = scrubFrac(idx, n);
+  return (
+    <View style={[x.scrub, { width }]} {...pan.panHandlers} accessibilityRole="adjustable" accessibilityLabel="Replay position">
+      <View style={x.scrubTrack} />
+      {range && <View style={[x.scrubRange, { left: scrubFrac(range[0], n) * width, width: Math.max(4, (scrubFrac(range[1], n) - scrubFrac(range[0], n)) * width) }]} />}
+      <View style={[x.scrubFill, { width: f * width }]} />
+      {events.map((e, i) => <View key={i} style={[x.scrubTick, { left: scrubFrac(e.idx, n) * width - 1, backgroundColor: e.color }]} />)}
+      <View style={[x.scrubThumb, { left: f * width - 9 }]} />
+    </View>
+  );
+}
+
 /** A label that shows "REPLAY" when the trip finished playing. */
 export function ReplayEndNote({ cursor }: { cursor: ReplayCursor }) {
   const s = useCursor(cursor);
@@ -142,5 +175,11 @@ const useS = themed(() => {
     rate: { paddingHorizontal: 9, height: 34, borderRadius: 10, borderWidth: 1, borderColor: C.line, justifyContent: 'center' },
     rateT: { color: C.dim, fontFamily: F.mono, fontSize: 11 },
     endNote: { color: C.accent, fontFamily: F.label, fontSize: 11, marginTop: 6, letterSpacing: 0.5 },
+    scrub: { height: 34, justifyContent: 'center', marginTop: 8 },
+    scrubTrack: { position: 'absolute', left: 0, right: 0, height: 6, borderRadius: 3, backgroundColor: C.line },
+    scrubFill: { position: 'absolute', left: 0, height: 6, borderRadius: 3, backgroundColor: C.accent },
+    scrubRange: { position: 'absolute', height: 14, borderRadius: 4, backgroundColor: C.accent, opacity: 0.25 },
+    scrubTick: { position: 'absolute', width: 2, height: 14, borderRadius: 1, opacity: 0.9 },
+    scrubThumb: { position: 'absolute', width: 18, height: 18, borderRadius: 9, backgroundColor: C.accent, borderWidth: 2, borderColor: C.bg },
   });
 });

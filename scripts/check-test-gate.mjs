@@ -29,6 +29,7 @@ const REQUIRED_JEST = [
   'test/showroom.test.ts', // slate-glass stage: floor ring projection/occlusion, trace gaps, accent migration
   'test/studio-map.test.ts', // Studio street map: MapLibre/WebGL start-up failure falls back, never throws
   'test/studio-replay.test.ts', // Studio Replay shifts: same gear answer / rev-match / boost recovery as the phone
+  'test/dec17.test.ts', // Dec 17 drives: key-off closes the session, no stale GPS/IMU, watch relink + clock offset, Coach calibrate, replay stage
 ];
 const REQUIRED_JUNIT = [
   'com.jay.zlink.wear.BridgeContractTest',

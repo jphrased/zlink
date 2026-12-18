@@ -166,6 +166,11 @@ class ZLinkWatchViewModel(app: Application) : AndroidViewModel(app) {
     private var lastFresh = false
     fun requestCalibration() { openCalibAt = System.currentTimeMillis(); refresh() }
 
+    init {
+        // the phone's "Calibrate watch" (Coach tab): open Calibrate Shifter right away when the app is on screen
+        viewModelScope.launch { LiveState.calibrateRequest.collect { if (it > 0L) { LiveState.calibrateRequest.value = 0L; requestCalibration() } } }
+    }
+
     /** Manual mode: start solo on demand. */
     fun startSolo() { if (locationAllowed || WatchPrefs.directObd()) WearBackgroundSessionService.start(getApplication()) }
     fun endSolo() = WearBackgroundSessionService.stop(getApplication(), "you ended solo mode")

@@ -16,6 +16,10 @@ object WatchPrefs {
     fun linkMode(): String = prefs?.getString("linkMode", "auto") ?: "auto"
     fun setLinkMode(v: String) = prefs?.edit()?.putString("linkMode", v)?.apply()
 
+    /** Last measured watch-minus-phone clock difference (ms), so the first cues of a drive are aged correctly. */
+    fun clockSkew(): Long? = prefs?.let { if (it.contains("clockSkew")) it.getLong("clockSkew", 0L) else null }
+    fun setClockSkew(v: Long) = prefs?.edit()?.putLong("clockSkew", v)?.apply()
+
     fun gateJson(): String? = prefs?.getString("gates", null)
     fun setGateJson(v: String?) = prefs?.edit()?.putString("gates", v)?.apply()
 

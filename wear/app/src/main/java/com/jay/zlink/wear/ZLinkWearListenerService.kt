@@ -14,6 +14,7 @@ class ZLinkWearListenerService : WearableListenerService() {
     override fun onMessageReceived(e: MessageEvent) {
         val json = String(e.data, Charsets.UTF_8)
         WatchPrefs.init(this)
+        if (LiveState.bookmarkClock.seeded == null) LiveState.bookmarkClock.seeded = WatchPrefs.clockSkew()
         LiveState.heard()
         when (e.path) {
             // shift / alert cue: CueGate (once, not stale) → ring + buzz, all inside playJson
@@ -22,7 +23,12 @@ class ZLinkWearListenerService : WearableListenerService() {
             // parked Test on Watch from the phone: Get Ready then Shift Now with that preset
             "/zlink/haptic_test" -> { HapticEngine.testPreset(this, (try { JSONObject(json).optString("preset") } catch (_: Exception) { "" }).ifEmpty { WatchPrefs.hapticPreset() }) }
             // the phone asks for Calibrate Shifter: a notification to tap (apps can't open themselves from the background)
-            "/zlink/calibrate" -> WakeNotice.showCalibrate(this)
+            // on screen: open it straight away; otherwise a full-screen notification pops the app up (tap fallback)
+            "/zlink/calibrate" -> {
+                SessionLog.add("link", "phone asked for Calibrate Shifter")
+                HapticEngine.play(this, "calibLock")
+                if (LiveState.onScreen.value) LiveState.calibrateRequest.value = System.currentTimeMillis() else WakeNotice.showCalibrate(this)
+            }
             // Garage health check: echo straight back so the phone can time the round trip
             "/zlink/ping" -> com.google.android.gms.wearable.Wearable.getMessageClient(this).sendMessage(e.sourceNodeId, "/zlink/pong", e.data)
             "/zlink/handshake_ack" -> LiveState.onAck(json)

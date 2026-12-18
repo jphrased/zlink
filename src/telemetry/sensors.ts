@@ -19,6 +19,7 @@ export interface GpsSource {
 export class PhoneGps implements GpsSource {
   private sub: Location.LocationSubscription | null = null;
   async start(cb: Parameters<GpsSource['start']>[0]) {
+    if (this.sub) return;
     const { status } = await Location.requestForegroundPermissionsAsync();
     if (status !== 'granted') return;
     this.sub = await Location.watchPositionAsync(
@@ -62,10 +63,15 @@ export class PhoneImu {
   private lastAutoZero = 0;
   private rawLin: V3 = { x: 0, y: 0, z: 0 };
 
+  /** Date.now() of the last IMU event (Android pauses sensors for background apps; see sessionGuard.ts). */
+  lastAt: number | null = null;
+
   async start() {
+    if (this.sub) return;
     if (!(await DeviceMotion.isAvailableAsync())) return;
     DeviceMotion.setUpdateInterval(10);
     this.sub = DeviceMotion.addListener((m) => {
+      this.lastAt = Date.now();
       const ag = m.accelerationIncludingGravity;
       const lin = m.acceleration;
       if (ag) this.grav = add(this.grav, mul(sub(lin ? sub(ag, lin) : ag, this.grav), 0.02));
@@ -137,5 +143,5 @@ export class PhoneImu {
     this.latSign = 0;
   }
 
-  stop() { this.sub?.remove(); this.sub = null; }
+  stop() { this.sub?.remove(); this.sub = null; this.lastAt = null; }
 }
