@@ -44,6 +44,13 @@ export class PhoneGps implements GpsSource {
  * Calibrate (zero) once mounted, while parked: it removes sensor bias and restarts learning.
  * Until forward is learned, G falls back to OBD speed change + gyro yaw.
  */
+/** Ignore linear acceleration this long after (re)subscribing. */
+export const IMU_SETTLE_MS = 1_000;
+/** 2.5 g: beyond any road car's grip; a phone reading above it is a sensor glitch or the phone being handled. */
+export const IMU_MAX_MS2 = 2.5 * 9.81;
+/** Car-frame G beyond this is not used (falls back to OBD speed change). */
+export const MAX_PLAUSIBLE_G = 2;
+
 export class PhoneImu {
   gLat = 0;
   gLon = 0;
@@ -65,17 +72,30 @@ export class PhoneImu {
 
   /** Date.now() of the last IMU event (Android pauses sensors for background apps; see sessionGuard.ts). */
   lastAt: number | null = null;
+  /** After (re)subscribing, the first readings aren't settled (Dec 19 drive: "4.99 g peak cornering" 3 s in). */
+  private settleUntil = 0;
+  private fresh = true;
 
   async start() {
     if (this.sub) return;
     if (!(await DeviceMotion.isAvailableAsync())) return;
     DeviceMotion.setUpdateInterval(10);
+    this.settleUntil = Date.now() + IMU_SETTLE_MS;
+    this.fresh = true;
     this.sub = DeviceMotion.addListener((m) => {
-      this.lastAt = Date.now();
+      const now = Date.now();
+      this.lastAt = now;
       const ag = m.accelerationIncludingGravity;
       const lin = m.acceleration;
-      if (ag) this.grav = add(this.grav, mul(sub(lin ? sub(ag, lin) : ag, this.grav), 0.02));
+      if (ag) {
+        const g = lin ? sub(ag, lin) : ag;
+        // first event after (re)start: take gravity as measured (the phone may sit differently than last drive)
+        this.grav = this.fresh && Math.abs(norm(g) - 9.81) < 3 ? g : add(this.grav, mul(sub(g, this.grav), now < this.settleUntil ? 0.2 : 0.02));
+        this.fresh = false;
+      }
       const down = unit(this.grav);
+      // settling, or a reading no car can produce: keep the last good G instead of a spike
+      if (lin && (now < this.settleUntil || norm(lin) > IMU_MAX_MS2)) return;
       if (lin) {
         this.rawLin = lin;
         if (this.stillSince != null) { this.still.push(lin); if (this.still.length > 200) this.still.shift(); }

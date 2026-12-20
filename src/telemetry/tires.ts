@@ -23,4 +23,4 @@ export const TIRE_PRESETS: TirePreset[] = [
 export const DEFAULT_TIRES = TIRE_PRESETS[0].setup;
 
 /** Settings patch for a new tire setup: the gear math follows the driven (rear) axle. */
-export const tirePatch = (s: TireSetup) => ({ tires: s, tireCircM: Math.round(circumferenceM(s.rear) * 1000) / 1000 });
+export const tirePatch = (s: TireSetup) => ({ tires: s, tireCircM: Math.round(circumferenceM(s.rear) * 1000) / 1000, tireCircSource: 'tires' as const });

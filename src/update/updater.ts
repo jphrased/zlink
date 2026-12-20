@@ -48,6 +48,12 @@ let native: NativeUpdate | null = requireOptionalNativeModule<NativeUpdate>('ZLi
 /** tests swap in a fake */
 export function __setUpdateNative(n: NativeUpdate | null) { native = n; }
 
+/** App version + CI build number for trip files and reports, e.g. "0.11.0 (build 147)". */
+export function appVersionLabel(fallback = 'unknown'): string {
+  try { const b = native?.buildInfo(); if (b && b.build > 0) return `${b.version} (build ${b.build})`; if (b?.version) return b.version; } catch {}
+  return fallback;
+}
+
 // ---------------------------------------------------------------- pure rules (unit-tested)
 
 const HEX64 = /^[0-9a-f]{64}$/i;

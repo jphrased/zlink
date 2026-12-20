@@ -58,6 +58,10 @@ class HoldCapture(private val needsMove: Boolean, private val neutral: FloatArra
     private var restarts = 0
     private val qs = ArrayList<FloatArray>()
     private val gyros = ArrayList<Double>()
+    // Smoothed motion: an idling engine shakes the shift knob (Dec 20: three Neutral holds in a row timed out while
+    // parked with the engine running). Vibration is fast and averages out; a real hand movement doesn't.
+    private var gyroS = -1.0
+    private var accS = -1.0
     /** 0..1 progress of the still hold (for the ring on screen) */
     var holdProgress = 0f; private set
 
@@ -69,8 +73,10 @@ class HoldCapture(private val needsMove: Boolean, private val neutral: FloatArra
             return if (neverMoved) CaptureResult.Failed("noMove", "No movement out of Neutral seen. Start in Neutral, tap GO, then shift.")
             else CaptureResult.Failed("timeout", "Couldn't get a steady hold. Rest your hand on the knob and keep still.")
         }
-        val moving = gyro > MOVE_GYRO || acc > MOVE_ACC
-        val calm = gyro < CALM_GYRO && acc < CALM_ACC
+        gyroS = if (gyroS < 0) gyro else gyroS + (gyro - gyroS) * SMOOTH
+        accS = if (accS < 0) acc else accS + (acc - accS) * SMOOTH
+        val moving = gyro > MOVE_GYRO || acc > MOVE_ACC // a real twitch shows at once (raw)
+        val calm = gyroS < CALM_GYRO && accS < CALM_ACC // still enough, averaged over idle vibration
         when (phase) {
             Phase.WAIT_MOVE -> if (moving) { phase = Phase.MOVING; moveStart = t; peak = gyro; calmSince = null }
             Phase.MOVING -> {
@@ -93,7 +99,7 @@ class HoldCapture(private val needsMove: Boolean, private val neutral: FloatArra
                     return CaptureResult.Running
                 }
                 if (q != null) qs.add(q.copyOf())
-                gyros.add(gyro)
+                gyros.add(gyroS)
                 holdProgress = ((t - holdStart).toFloat() / HOLD_MS).coerceIn(0f, 1f)
                 if (t - holdStart >= HOLD_MS) { phase = Phase.DONE; return finishHold(t) }
             }
@@ -115,6 +121,8 @@ class HoldCapture(private val needsMove: Boolean, private val neutral: FloatArra
     }
 
     companion object {
+        /** EMA weight per sensor event (~50-100 Hz): about 80 ms of averaging, enough to cancel idle vibration */
+        const val SMOOTH = 0.25
         const val TIMEOUT_MS = 12_000L
         const val HOLD_MS = 1_500L
         const val SETTLE_MS = 150L

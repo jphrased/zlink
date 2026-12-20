@@ -216,10 +216,21 @@ class BookmarkClock {
         recent.addLast(receivedAt - phoneT)
         while (recent.size > WINDOW) recent.removeFirst()
     }
+    /**
+     * Shift cues carry the phone send time too. With the watch app closed no frames arrive (only the background
+     * listener runs), so cues are the only clock samples. Used once CUE_MIN_SAMPLES are in, so one cue that really
+     * was queued over a Bluetooth gap can't pass as "on time" by itself.
+     */
+    private val cueRecent = ArrayDeque<Long>()
+    fun cue(receivedAt: Long, phoneT: Long?) {
+        if (phoneT == null || phoneT <= 0) return
+        cueRecent.addLast(receivedAt - phoneT)
+        while (cueRecent.size > WINDOW) cueRecent.removeFirst()
+    }
     /** Last skew saved on the watch (WatchPrefs), used until this session's first frame arrives. */
     var seeded: Long? = null
     /** watch minus phone clock estimate (ms), null before any frame (and no saved estimate) */
-    val skewMs: Long? get() = recent.minOrNull() ?: seeded
+    val skewMs: Long? get() = recent.minOrNull() ?: seeded ?: (if (cueRecent.size >= CUE_MIN_SAMPLES) cueRecent.minOrNull() else null)
     /** Phone-clock time for a bookmark pressed at watch time t. */
     fun phoneTime(t: Long): Long { val s = skewMs ?: return t; return if (abs(s) > SKEW_FIX_MS) t - s else t }
     /**
@@ -228,5 +239,5 @@ class BookmarkClock {
      */
     fun watchTime(phoneT: Long): Long { val s = skewMs ?: return phoneT; return if (abs(s) > SKEW_FIX_MS) phoneT + s else phoneT }
 
-    companion object { const val WINDOW = 40; const val SKEW_FIX_MS = 500L }
+    companion object { const val WINDOW = 40; const val SKEW_FIX_MS = 500L; const val CUE_MIN_SAMPLES = 3 }
 }

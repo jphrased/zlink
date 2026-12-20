@@ -6,15 +6,15 @@ import { connectClassic } from '../obd/classic';
 import { simTransport } from '../obd/sim';
 import { Transport } from '../obd/transport';
 import { SimModel } from './simModel';
-import { PhoneGps, PhoneImu } from './sensors';
+import { MAX_PLAUSIBLE_G, PhoneGps, PhoneImu } from './sensors';
 import { DownCue, DownshiftAdvisor } from '../../packages/telemetry-core/src/downshift';
-import { bookmarkBelongs, failureIsKeyOff, fresh, GPS_RESTART_AFTER_MS, GPS_STALE_MS, IMU_RESTART_AFTER_MS, IMU_STALE_MS, shouldCloseForEngineOff, shouldRestartSensor } from './sessionGuard';
+import { bookmarkBelongs, failureAfterPause, failureIsKeyOff, fresh, GPS_RESTART_AFTER_MS, GPS_STALE_MS, IMU_RESTART_AFTER_MS, IMU_STALE_MS, pauseNote, RuntimeState, runtimeText, serviceRunning, shouldCloseForEngineOff, shouldRestartSensor } from './sessionGuard';
 import { Sample, intensityOf } from './types';
 import { setSettings, settings } from './settings';
 import { RunResult, RunTracker } from './runs';
 import { customChannels, evalFormula } from './custom';
-import { BoostWatch, HeatSoakPredictor, icEfficiency, isWheelSlot, KnockGuard, PedalScale, ShiftEvent, ShiftHud, ShiftTracker, turboCooldownSec, warmupEta, wheelSlip } from './derived';
-import { recordDtcScan } from '../db/trips';
+import { BoostWatch, HeatSoakPredictor, icEfficiency, isWheelSlot, KnockGuard, PedalScale, ShiftEvent, ShiftHud, ShiftTracker, turboCooldownSec, warmupEta, wheelSlip, wheelSpeedSlip } from './derived';
+import { getSamples, recordDtcScan } from '../db/trips';
 import { notifyCaution } from './phoneNative';
 import { ParkedCheck, parkedVerdict } from './parked';
 import { raceShiftTarget } from './shiftCoach';
@@ -32,9 +32,13 @@ import { toCoachFrame, WatchAlerts, WatchShiftCues, watchTempLimits } from '../w
 import { onTripFinished } from '../sync/driveSync';
 import { SHIFT_LIGHT, ShiftLight, ShiftLightLog, ShiftLightOut } from '../../packages/telemetry-core/src/shiftLight';
 import { GearTracker } from './gearRatio';
+import { learnTireCirc, nextTireCirc } from '../../packages/telemetry-core/src/gearRatio';
 import { selectGear } from './gearSelect';
 import { BaroGrade, StandaloneShiftDetector } from './standalone';
-import { askNotifications, carConnected, consumeAutoStart, soundLevel, startSoundMeter, stopSoundMeter } from './phoneNative';
+import { askNotifications, backgroundRestricted, batteryUnrestricted, carConnected, consumeAutoStart, screenOn, soundLevel, startSoundMeter, stopSoundMeter, tripServiceState } from './phoneNative';
+import { AppState } from 'react-native';
+import { appVersionLabel } from '../update/updater';
+import { watchAppBuild } from '../wear/watchBridge';
 import { Barometer } from 'expo-sensors';
 import { phoneTopology, Topology } from './topology';
 import { ChannelMeta, channelMeta, Setup } from './sources';
@@ -419,8 +423,11 @@ class TelemetryEngine {
           await this.closeAfterKeyOff('adapter went to sleep after key-off');
           return;
         }
-        // timeouts and adapter errors are already in the black box via the wire tap; anything else is a bug
-        if (!/^Timeout on /.test((e as Error)?.message ?? '')) blackBox.exception('OBD poll loop', e);
+        // the app was frozen by Android and the adapter is gone now (the car may have been switched off meanwhile):
+        // say so instead of filing an app error (Dec 18 9:56 PM drive)
+        if (this.kind !== 'sim' && failureAfterPause(this.lastPause, Date.now())) {
+          if (!this.pauseFailNoted) { this.pauseFailNoted = true; blackBox.event('note', `Adapter not answering after Android paused ZLink for ${Math.round(this.lastPause!.ms / 1000)} s (the car may have been switched off meanwhile)`); }
+        } else if (!/^Timeout on /.test((e as Error)?.message ?? '')) blackBox.exception('OBD poll loop', e); // timeouts/adapter errors are already in via the wire tap; anything else is a bug
         // Two misses in a row usually means the Bluetooth link dropped (bumps, interference).
         // Reconnect in the background; the trip stays open and simply has a short gap.
         if (++failures >= 2 && this.kind !== 'sim') {
@@ -433,7 +440,13 @@ class TelemetryEngine {
       cycles++;
       const now = Date.now();
       // Black box: one cycle took far longer than usual. Keep the raw adapter lines so the slow command shows.
-      if (now - cStart > 1500 && this.kind !== 'sim' && !blackBox.engineOff) {
+      const paused = this.kind !== 'sim' ? pauseNote(now - cStart, this.runtime()) : null;
+      if (paused) {
+        // timers stopped: Android froze the app (not the adapter being slow)
+        this.lastPause = { endedAt: now, ms: now - cStart }; this.pauseFailNoted = false;
+        blackBox.event('note', paused, cStart);
+        if (!serviceRunning(tripServiceState())) setWatchSession(true); // retry the foreground service
+      } else if (now - cStart > 1500 && this.kind !== 'sim' && !blackBox.engineOff) {
         blackBox.event('note', `Slow poll cycle: ${((now - cStart) / 1000).toFixed(1)} s for one round of requests`, cStart);
         blackBox.snapshot(`slow poll cycle (${((now - cStart) / 1000).toFixed(1)} s)`, now, true);
       }
@@ -487,6 +500,21 @@ class TelemetryEngine {
     this.set({ ...initial, status: 'idle', message: 'Engine off: ZLink stopped to save battery. It starts again with the car.' });
   }
 
+  /** Last time Android froze the app (a poll cycle over APP_PAUSE_MS), for telling a frozen app from a dropout. */
+  private lastPause: { endedAt: number; ms: number } | null = null;
+  private pauseFailNoted = false;
+  /** App on screen? Screen on? Is the "Recording drive" foreground service running? Battery restrictions? */
+  runtime(): RuntimeState {
+    return { appState: AppState.currentState ?? null, screenOn: screenOn(), service: tripServiceState(), batteryUnrestricted: batteryUnrestricted(), backgroundRestricted: backgroundRestricted() };
+  }
+  /** AppState change while a session runs: logged, and a foreground service Android refused gets another try. */
+  onAppState(next: string) {
+    if (!this.running || this.kind === 'sim') return;
+    const service = tripServiceState();
+    if (next === 'active' && !serviceRunning(service)) setWatchSession(true);
+    if (this.state.recording) blackBox.event('note', `${next === 'active' ? 'App back on screen' : 'App left the screen'} (${runtimeText({ ...this.runtime(), appState: null })})`);
+  }
+
   /** Fresh GPS / IMU subscriptions (trip start, or a sensor Android paused while recording). */
   private async restartSensors(which: 'gps' | 'imu' | 'both', why: string) {
     if (this.sim || this.kind == null) return;
@@ -537,14 +565,14 @@ class TelemetryEngine {
       const now = Date.now();
       const imuOk = fresh(this.imu.lastAt, now, IMU_STALE_MS);
       if (imuOk) { this.imu.teach(this.gLonObd, speed); this.imu.autoZero(speed, t); }
-      if (imuOk && this.imu.learned > 0.5) { gLat = this.imu.gLat; gLon = this.imu.gLon; }
+      if (imuOk && this.imu.learned > 0.5 && Math.abs(this.imu.gLat) <= MAX_PLAUSIBLE_G && Math.abs(this.imu.gLon) <= MAX_PLAUSIBLE_G) { gLat = this.imu.gLat; gLon = this.imu.gLon; }
       // IMU paused by Android: OBD speed change for longitudinal, no lateral guess (a frozen yaw rate isn't one)
       else { gLon = this.gLonObd; gLat = imuOk ? ((speed / 3.6) * this.imu.yawRate) / 9.81 : 0; }
       if (settings().flipLateral) gLat = -gLat;
       if (this.fix && fresh(this.fixAt, now, GPS_STALE_MS)) ({ lat, lon, alt, heading } = this.fix);
       if (this.state.recording) {
-        if (shouldRestartSensor(this.imu.lastAt, now, IMU_RESTART_AFTER_MS, this.lastImuRestart)) this.restartSensors('imu', 'no G-sensor data for 3 s while recording').catch(() => undefined);
-        if (shouldRestartSensor(this.fixAt, now, GPS_RESTART_AFTER_MS, this.lastGpsRestart, speed > 10)) this.restartSensors('gps', 'no GPS fix for 15 s while moving').catch(() => undefined);
+        if (shouldRestartSensor(this.imu.lastAt, now, IMU_RESTART_AFTER_MS, this.lastImuRestart, speed > 3)) this.restartSensors('imu', `no G-sensor data for 3 s while moving (${runtimeText({ appState: AppState.currentState, screenOn: screenOn() })})`).catch(() => undefined);
+        if (shouldRestartSensor(this.fixAt, now, GPS_RESTART_AFTER_MS, this.lastGpsRestart, speed > 10)) this.restartSensors('gps', `no GPS fix for 15 s while moving (${runtimeText({ appState: AppState.currentState, screenOn: screenOn() })})`).catch(() => undefined);
       }
     }
     const gTot = Math.hypot(gLat, gLon);
@@ -587,7 +615,9 @@ class TelemetryEngine {
       knock: knock >= 2, oilPressure: !!opc && opc.kind !== 'lag' && (this.kind === 'sim' || set.verifiedSensors.includes('oilPress')), heatSoak: !!soak && soak.pullsLeft === 0 && soak.delta > 15,
       reconnect: this.state.reconnecting,
     }, t);
-    this.feedWatch(s, v, coach.target, knock, slip, set);
+    // wrist wheelspin buzz only from real wheel speeds: PID 0D vs GPS reads 15-20% "slip" on any brisk pull because
+    // GPS speed lags ~1 s (Dec 18 drive: every watch "knock" buzz was one of these; real knock was 0)
+    this.feedWatch(s, v, coach.target, knock, wheelSpeedSlip(v) ? slip : null, set);
     const slowTick = Math.floor(t / 1000) !== Math.floor((this.lastSlowTick ?? 0) / 1000);
     if (slowTick) { this.lastSlowTick = t; this.watchHealth(t, set.watch); }
     const cd = this.cool.feed({ t, kph: speed, rpm, boostKpa: boost, oilC: v.oil ?? null });
@@ -681,7 +711,13 @@ class TelemetryEngine {
     this.tripModeMs = new Map(); this.tripModeAt = 0;
     this.set({ tripId: id });
     // every drive gets fresh GPS / G-sensor subscriptions and a re-checked watch link
-    if (this.kind !== 'sim') { this.restartSensors('both', 'trip start').catch(() => undefined); this.refreshWatch().catch(() => undefined); }
+    if (this.kind !== 'sim') {
+      this.restartSensors('both', 'trip start').catch(() => undefined); this.refreshWatch().catch(() => undefined);
+      // which build recorded this, and whether Android is set up to let it run in the background
+      blackBox.app = appVersionLabel();
+      const wb = watchAppBuild();
+      blackBox.event('note', `Recording with ZLink ${blackBox.app}${wb != null && wb > 0 ? `, watch app build ${wb}` : ''}: ${runtimeText(this.runtime())}`, t);
+    }
   }
 
   /** manual = user pressed stop: no auto-restart until reconnect */
@@ -703,6 +739,7 @@ class TelemetryEngine {
     const endedAt = Date.now();
     const mode = [...this.tripModeMs.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? settings().driveMode;
     const summary = await finishTrip(id, endedAt, mode, this.tripKind, { restingV }).catch(() => null);
+    if (this.tripKind === 'obd' && settings().transmission === 'MT' && summary && !summary.short) await this.learnTires(id).catch(() => undefined);
     await finishTripDiagnostics(id, startedAt ?? endedAt, endedAt); // before the Drive upload below picks it up
     this.zeroRpmSince = null;
     if (summary && !summary.short) {
@@ -717,6 +754,17 @@ class TelemetryEngine {
       onTripFinished(id); // Google Drive inbox: queue the .zlink-trip upload (no-op unless Drive sync is on)
       if (settings().voiceCues) Speech.speak(spokenRecap(buildDebriefInput(summary)), { rate: 1.05 });
     }
+  }
+
+  /** Effective tire circumference from this drive's steady 4th-6th cruising (rpm targets were ~3.5 % low, Dec 20). */
+  private async learnTires(id: number) {
+    const got = learnTireCirc(await getSamples(id));
+    if (!got) return;
+    const cur = settings().tireCircM;
+    const next = nextTireCirc(cur, got.circM);
+    if (next == null) return;
+    setSettings({ tireCircM: next, tireCircSource: 'learned' });
+    blackBox.event('note', `Tire circumference ${cur.toFixed(3)} m → ${next.toFixed(3)} m (this drive's 4th-6th cruising says ${got.circM.toFixed(3)} m, ${got.samples} samples)`);
   }
 
   /** Galaxy Watch: shift-mode cues, eyes-free alerts, cool-down prompt and the live cockpit frame. */
@@ -751,7 +799,9 @@ class TelemetryEngine {
       blackBox.event('shiftCueMissed', `${sl.log.from}→${sl.log.to} at ${sl.log.peakRpm} rpm: no SHIFT cue (target ${sl.log.target}; rpm reading ${rpmAge != null ? `${Math.round(rpmAge)} ms old` : 'age unknown'}, loop ${this.state.hz.toFixed(1)} Hz)`, s.t);
     }
     if (sl.event === 'shift' && set.watch && this.watchUp === false && mode !== 'stealth') {
-      blackBox.event('shiftCueMissed', `SHIFT cue at ${Math.round(s.rpm)} rpm not delivered: watch link down`, s.t);
+      // the cue is still sent (the watch's background listener often plays it); this only says the watch app is quiet
+      const h = watchLastHeard();
+      blackBox.event('note', `SHIFT cue at ${Math.round(s.rpm)} rpm sent while the watch app was quiet (${h == null ? 'not heard from this session' : `last heard ${Math.round((s.t - h) / 1000)} s ago`}; watch app probably not open)`, s.t);
     }
     if (sl.log && this.state.tripId != null) {
       // logged into the trip: quality + cue→lock time (boost recovery for the same shift comes from the samples at trip end)
@@ -765,9 +815,10 @@ class TelemetryEngine {
       if (set.shiftHaptics !== 'watch' && this.coachOpen && mode !== 'stealth' && this.phoneGate.admit(cue, Date.now())) phoneShiftBuzz(cue.stage, set.haptics);
     }
     if (!set.watch) return;
-    // safety first: knock/heat beat a shift cue in the same frame
+    // safety first: a knock/heat buzz goes out before a shift cue in the same frame. The shift cue is still sent
+    // (the watch ring updates; the watch's haptic policy decides whether its buzz plays over the alert)
     if (al.cues.length) watchBuzz(al.cues[0]);
-    else if (cue && set.shiftHaptics !== 'phone') shiftLightCue(cue.stage, sh.eff, cue.next, sl.quality, cue);
+    if (cue && set.shiftHaptics !== 'phone') shiftLightCue(cue.stage, sh.eff, cue.next, sl.quality, cue);
     if (al.cooldownSec) cooldownPrompt(al.cooldownSec);
     sendFrame({
       rpm: v.rpm ?? null, gear: s.gear, kph: v.speed ?? null, oilC: v.oil ?? null, coolC: v.coolant ?? null, iatC: v.iat ?? null,
@@ -1072,6 +1123,7 @@ export const engine = new TelemetryEngine();
 // Watch hub: always listening; opening the watch app turns the watch link on by itself.
 initWatchHub();
 onWatchBookmark((t) => engine.bookmark(t));
+AppState.addEventListener('change', (st) => engine.onAppState(st));
 // Drive black box: watch MARK ISSUE, watch link failures, adapter wire tap, uncaught JS errors
 onWatchMarkIssue((t) => engine.markIssue('watch', t));
 onWatchDiag((kind, detail, stack) => {

@@ -59,6 +59,10 @@ class ZLinkWearModule : Module() {
         .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
       context.startActivity(i)
     }
+    /** "running (location+connectedDevice)", "starting", "refused by Android: …", "stopped", "never started". */
+    Function("tripServiceState") { ZLinkTripService.state }
+    /** true while the screen is on (interactive). */
+    Function("screenOn") { context.getSystemService(android.os.PowerManager::class.java)?.isInteractive ?: true }
     // ---- Android system readiness (Garage → Reliability) ----
     /** true = battery "Unrestricted" (exempt from Doze / App Standby for ZLink). */
     Function("ignoresBatteryOptimizations") {

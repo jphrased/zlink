@@ -249,6 +249,9 @@ export class BoostWatch {
  * ABS wheel sensors) vs GPS ground speed, which reacts slower and only works
  * with a good GPS fix.
  */
+/** Slip comes from real wheel speeds (rear ws_rl/ws_rr, Drag mode), not the PID 0D vs GPS fallback. */
+export const wheelSpeedSlip = (v: Record<string, number>) => v.ws_rl != null && v.ws_rr != null;
+
 export function wheelSlip(v: Record<string, number>, speed: number, gpsSpeed: number | null, source: Settings['speedSource'] = 'rear'): number | null {
   if (v.ws_rl != null && v.ws_rr != null) {
     const rear = (v.ws_rl + v.ws_rr) / 2;

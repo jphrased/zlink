@@ -90,11 +90,22 @@ class ShifterCalibrationTest {
 
     @Test fun neutralNeedsNoMovement() { assertTrue(capture(pose.getValue("N"), move = false) is CaptureResult.Done) }
 
+    @Test fun idleEngineVibrationStillAllowsAHold() {
+        // Dec 20: three Neutral holds in a row timed out while parked with the engine idling. The knob shakes: every
+        // other reading is above the calm limits, but the hand isn't moving.
+        val q = pose.getValue("N")
+        val c = HoldCapture(false, q, 0)
+        var t = 0L; var r: CaptureResult = CaptureResult.Running; var i = 0
+        while (r is CaptureResult.Running && t < 13_000) { t += 20; i++; val hi = i % 2 == 0; r = c.feed(t, if (hi) 0.45 else 0.05, if (hi) 0.8 else 0.1, jitter(q, i)) }
+        assertTrue("vibration averages out: $r", r is CaptureResult.Done)
+    }
+
     @Test fun movingDuringTheHoldAsksForARetry() {
-        // one settle twitch right after the shift is forgiven, a second one fails the capture
-        val ok = capture(pose.getValue("2"), move = true, twitchAt = listOf(700))
+        // one settle twitch after the hold began is forgiven, a second one fails the capture
+        // (the calm check is averaged over ~80 ms for idle vibration, so the hold starts ~0.3 s after the shift)
+        val ok = capture(pose.getValue("2"), move = true, twitchAt = listOf(900))
         assertTrue("one restart allowed: $ok", ok is CaptureResult.Done)
-        val r = capture(pose.getValue("2"), move = true, twitchAt = listOf(700, 1500))
+        val r = capture(pose.getValue("2"), move = true, twitchAt = listOf(900, 1700))
         assertEquals("moved", (r as CaptureResult.Failed).reason)
     }
 

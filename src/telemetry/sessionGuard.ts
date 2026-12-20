@@ -48,3 +48,43 @@ export function bookmarkBelongs(t: number, tripStartedAt: number | null, now: nu
   if (tripStartedAt == null) return false;
   return t >= tripStartedAt - BOOKMARK_PREROLL_MS && t <= now + 5_000;
 }
+
+// ---- Dec 18-20 drives: is Android letting ZLink run? ----
+// Dec 18 9:56 PM: no samples for 571 s while idling (even the poll timers stopped), then the adapter was gone and the
+// report filed it as a dropout + app error. GPS and the G-sensor also went quiet together for 9-20 s in three drives.
+// The black box couldn't say whether the app was on screen or whether the foreground service was running.
+
+/** A poll cycle this long means Android paused the app (timers didn't fire), not a slow adapter. */
+export const APP_PAUSE_MS = 10_000;
+/** After a pause at least this long, a failed poll is "the adapter went away while we were frozen", not a dropout. */
+export const LONG_PAUSE_MS = 60_000;
+
+export type RuntimeState = { appState?: string | null; screenOn?: boolean | null; service?: string | null; batteryUnrestricted?: boolean | null; backgroundRestricted?: boolean | null };
+
+const yn = (b: boolean | null | undefined, yes: string, no: string) => (b == null ? null : b ? yes : no);
+
+/** "app in background, screen off, recording service: running (location+connectedDevice)" */
+export function runtimeText(r: RuntimeState): string {
+  return [
+    r.appState ? (r.appState === 'active' ? 'app on screen' : `app in ${r.appState}`) : null,
+    yn(r.screenOn, 'screen on', 'screen off'),
+    r.service ? `recording service: ${r.service}` : null,
+    yn(r.batteryUnrestricted, 'battery: unrestricted', 'battery: optimized (Android may pause ZLink)'),
+    r.backgroundRestricted ? 'background use: RESTRICTED' : null,
+  ].filter(Boolean).join(', ');
+}
+
+/** Black-box note for a poll cycle that took pauseMs (null = an ordinary slow cycle, use the old note). */
+export function pauseNote(pauseMs: number, r: RuntimeState): string | null {
+  if (pauseMs < APP_PAUSE_MS) return null;
+  const s = runtimeText(r);
+  return `Android paused ZLink for ${(pauseMs / 1000).toFixed(1)} s: nothing was recorded${s ? ` (${s})` : ''}`;
+}
+
+/** A failed poll right after a long pause: the adapter (or car) went away while the app was frozen. */
+export function failureAfterPause(lastPause: { endedAt: number; ms: number } | null, now: number): boolean {
+  return !!lastPause && lastPause.ms >= LONG_PAUSE_MS && now - lastPause.endedAt <= 30_000;
+}
+
+/** The foreground service should be running while a session is: anything else is worth retrying and logging. */
+export const serviceRunning = (state: string | null | undefined) => state == null || state.startsWith('running') || state === 'starting';
