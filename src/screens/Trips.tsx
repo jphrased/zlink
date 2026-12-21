@@ -64,7 +64,7 @@ export function Trips({ open }: { open: (t: TripSummary, moment?: DriveMoment) =
               </View>
               <View style={{ flex: 1 }}>
                 <Text style={t.date}>{d.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' }).toUpperCase()}</Text>
-                <Text style={t.time}>{d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })} · {mins} MIN · {(trip.mode ?? 'daily').toUpperCase()}{trip.short ? ' · ERRAND' : ''}</Text>
+                <Text style={t.time}>{d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })} · {mins} MIN · {(trip.mode ?? 'daily').toUpperCase()}{trip.short ? ' · ERRAND' : ''}{trip.source === 'sim' ? <Text style={{ color: C.warn }}> · DEMO · SIMULATED</Text> : null}</Text>
                 {best60 ? <Text style={[t.time, { color: C.accent }]}>0-60 {best60.seconds.toFixed(2)}s</Text> : null}
               </View>
               <PushRing score={trip.hardScore} size={56} />

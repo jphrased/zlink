@@ -196,3 +196,18 @@ describe('settings compatibility', () => {
     expect(migrateSaved({ ...saved, liveFollowMotion: false }).liveFollowMotion).toBe(false);
   });
 });
+
+describe('Live view: session end without a trip', () => {
+  test('an automatic Drive returns to Showroom once the session ends with no trip; a reconnect holds it', () => {
+    let { s } = run(every(0, 5000, 40, { trip: null }));
+    expect(s.view).toBe('drive');
+    s = stepLiveView(s, { now: T0 + 6000, follow: true, tripKey: null, speed: null, sampleT: null, connected: true }); // reconnecting
+    expect(s.view).toBe('drive');
+    s = stepLiveView(s, { now: T0 + 7000, follow: true, tripKey: null, speed: null, sampleT: null, connected: false });
+    expect(s.view).toBe('showroom');
+    // with a trip still open, a lost connection never flips the view (the trip lifecycle decides)
+    let r = run(every(0, 5000, 40)).s;
+    r = stepLiveView(r, { now: T0 + 6000, follow: true, tripKey: T0, speed: null, sampleT: null, connected: false });
+    expect(r.view).toBe('drive');
+  });
+});

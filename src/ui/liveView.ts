@@ -10,6 +10,7 @@
  *   or a reconnect never flip it back to Showroom.
  * - A manual pick wins for the rest of that trip.
  * - Only the trip ending (tripKey goes from a trip to none) returns Drive to Showroom, and clears the manual pick.
+ *   With no trip open, the session ending (not connected and not reconnecting) does the same for an automatic Drive.
  */
 export type LiveView = 'showroom' | 'drive' | 'telemetry';
 export const LIVE_VIEWS: { key: LiveView; label: string }[] = [
@@ -42,6 +43,8 @@ export type LiveViewInput = {
   /** latest sample's speed and time; null = no sample */
   speed: number | null;
   sampleT: number | null;
+  /** a session is up or being restored (live, connecting or reconnecting). Default true. */
+  connected?: boolean;
 };
 
 export function stepLiveView(s: LiveViewState, i: LiveViewInput): LiveViewState {
@@ -55,6 +58,10 @@ export function stepLiveView(s: LiveViewState, i: LiveViewInput): LiveViewState 
   if (fresh) {
     if (i.speed! >= MOTION_KMH) { if (next.motionSince == null) next = { ...next, motionSince: i.sampleT }; }
     else if (i.speed! < STOP_KMH && next.motionSince != null) next = { ...next, motionSince: null };
+  }
+  if (i.tripKey == null && i.connected === false && (next.motionSince != null || next.autoEntered || next.manual)) {
+    // no trip and the session is over: parked. An automatic Drive goes back to Showroom; the next session starts fresh.
+    next = { ...next, motionSince: null, autoEntered: false, manual: false, view: i.follow && !next.manual && next.view === 'drive' ? 'showroom' : next.view };
   }
   // stale or missing samples hold motionSince as it is but can't confirm motion on their own
   const confirmed = fresh && next.motionSince != null && i.sampleT! - next.motionSince >= MOTION_HOLD_MS && i.speed! >= MOTION_KMH;

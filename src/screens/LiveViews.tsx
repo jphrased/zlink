@@ -153,7 +153,7 @@ export function DriveView({ width, openCoach, onSheet }: { width: number; openCo
   const [flash, setFlash] = useState<{ k: string; t: number } | null>(null);
   const live = n.status === 'live' && !n.rec;
   const phone = engine.connectKind === 'phone';
-  const sim = engine.connectKind === 'sim';
+  const sim = engine.connectKind === 'sim' && n.status === 'live';
   const s = n.s, v = s?.v ?? {};
   const speed = live && s ? String(Math.round(fmt.speed(s.speed, u))) : '--';
   const rpmOk = live && !phone && sl.rpm != null;

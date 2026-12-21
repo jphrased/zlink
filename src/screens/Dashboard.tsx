@@ -82,7 +82,7 @@ export function Dashboard({ goGarage, openCockpit, askCoach, openCoach, openTrip
   useEffect(() => {
     const step = () => {
       const e = engine.getSnapshot(), cur = liveViewState();
-      const next = stepLiveView(cur, { now: Date.now(), follow: set.liveFollowMotion, tripKey: e.tripStartedAt, speed: e.status === 'live' && e.sample ? e.sample.speed : null, sampleT: e.sample?.t ?? null });
+      const next = stepLiveView(cur, { now: Date.now(), follow: set.liveFollowMotion, tripKey: e.tripStartedAt, speed: e.status === 'live' && e.sample ? e.sample.speed : null, sampleT: e.sample?.t ?? null, connected: e.status === 'live' || e.status === 'connecting' || e.reconnecting });
       if (next !== cur) { setLiveViewState(next); setLv(next); }
     };
     step();
