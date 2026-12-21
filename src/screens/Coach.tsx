@@ -18,12 +18,13 @@ import React, { useEffect, useRef, useState } from 'react';
 import { LayoutChangeEvent, Pressable, StyleSheet, Text, View } from 'react-native';
 import { activateKeepAwakeAsync, deactivateKeepAwake } from 'expo-keep-awake';
 import { coachView, CoachState, CoachView, withDownshift } from '../../packages/telemetry-core/src/coach';
-import { CoachFill } from './CoachFill';
+import { CoachFill, FillDriver } from './CoachFill';
+import { coachLag, lagText } from '../telemetry/lagProbe';
+import { blackBox } from '../telemetry/blackBox';
 import { coachLevel } from '../ui/chargeBar';
 import { engine } from '../telemetry/engine';
-import { setSettings, settings, useSettings } from '../telemetry/settings';
-import { requestWatchCalibration } from '../wear/watchBridge';
-import { calibStatus, CalibPhase } from '../wear/coachCalib';
+import { setSettings, useSettings } from '../telemetry/settings';
+import { CalibWizard } from './CalibWizard';
 import { fmt } from '../ui/units';
 import { F } from '../ui/theme';
 
@@ -66,15 +67,41 @@ export function Coach() {
 
   // Subscribe directly (not useEngine): the shift colour is evaluated on every fresh sample, but the
   // component only re-renders when what it shows changes. A 4 Hz tick catches rpm going stale (no samples).
+  // The fill is driven straight from each fresh sample (raw rpm, no rounding, no React render in between); the text
+  // re-renders only when what it shows changes. Cue states come from the engine's shift light on raw rpm, untouched.
+  const fill = useRef<FillDriver>(null);
   useEffect(() => {
     let cur = snapshot();
-    const on = () => { const n = snapshot(); if (!same(cur, n)) { cur = n; setView(n); } };
+    let lastT = -1, lastStep: number | null = null;
+    const on = () => {
+      const st = engine.getSnapshot(), smp = st.sample;
+      if (smp && smp.t !== lastT) {
+        coachLag.mark('coach', smp.t, Date.now());
+        if (lastT > 0 && smp.t - lastT < 2000) lastStep = smp.t - lastT;
+        lastT = smp.t;
+        fill.current?.set(coachLevel(cur.state, smp.rpm, st.shiftLight.target), smp.t, lastStep);
+      }
+      const n = snapshot(); if (!same(cur, n)) { cur = n; setView(n); }
+    };
     const off = engine.subscribe(on);
     const tick = setInterval(on, 250);
     engine.coachOpen = true;
+    coachLag.reset();
     activateKeepAwakeAsync('coach').catch(() => undefined);
-    return () => { off(); clearInterval(tick); engine.coachOpen = false; deactivateKeepAwake('coach'); };
+    return () => {
+      off(); clearInterval(tick); engine.coachOpen = false; deactivateKeepAwake('coach');
+      const ls = coachLag.stats();
+      if (ls.samples >= 20 && engine.connectKind !== 'sim') blackBox.event('note', `Coach lag: ${lagText(ls)}`);
+    };
   }, []);
+  const [showLag, setShowLag] = useState(false);
+  const [lagLine, setLagLine] = useState('');
+  useEffect(() => {
+    if (!showLag) return;
+    const upd = () => setLagLine(lagText(coachLag.stats()));
+    upd(); const t = setInterval(upd, 1000);
+    return () => clearInterval(t);
+  }, [showLag]);
 
   // Shift Now hold: at least 600 ms, cleared by the shift itself (post) or after 2 s
   useEffect(() => {
@@ -95,23 +122,9 @@ export function Coach() {
     return () => clearTimeout(t);
   }, [view.state]);
 
-  // Calibrate the watch's shifter from here: the watch opens Calibrate Shifter, the phone waits for the saved profile
-  const [cal, setCal] = useState<{ phase: CalibPhase; msg: string; sentAt: number } | null>(null);
+  // Calibrate the watch's shifter from here: the guided wizard (the watch captures and saves, the phone mirrors it)
+  const [wizard, setWizard] = useState(false);
   const moving = (engine.getSnapshot().sample?.speed ?? 0) > 3;
-  const startCalib = async () => {
-    if (moving) { setCal({ phase: 'blocked', msg: 'Park first: calibration needs the car stopped, engine off.', sentAt: Date.now() }); return; }
-    setCal({ phase: 'sending', msg: 'Sending to your watch…', sentAt: Date.now() });
-    const r = await requestWatchCalibration();
-    setCal({ phase: r.ok ? 'waiting' : 'failed', msg: r.ok ? 'Calibrate Shifter is opening on your watch. Follow it there: N, 1–6, R, then the wheel.' : r.msg, sentAt: Date.now() });
-  };
-  useEffect(() => {
-    if (cal?.phase !== 'waiting') return;
-    const t = setInterval(() => {
-      const next = calibStatus(cal.sentAt, settings().gateProfile, Date.now());
-      if (next) { setCal({ ...cal, ...next }); }
-    }, 1000);
-    return () => clearInterval(t);
-  }, [cal?.phase, cal?.sentAt]);
 
   const night = set.coachBright === 'night' || (set.coachBright === 'auto' && isNight());
   const state: CoachState = held ?? (view.state === 'shift' && timedOut ? 'cruise' : view.state);
@@ -121,22 +134,20 @@ export function Coach() {
   const boost = set.coachBoost && view.boost != null && view.state !== 'lost' ? `${fmt.boost(view.boost, u).toFixed(u === 'imperial' ? 1 : 2)} ${fmt.boostUnit(u)}` : null;
   return (
     <CoachFace state={state} gear={view.gear} action={shown.action} detail={shown.detail} level={held === 'shift' ? 1 : view.level}
-      topLeft={top} topRight={boost} night={night}>
-      {cal && (
-        <Pressable onPress={() => cal.phase !== 'waiting' && setCal(null)} style={st.calCard} accessibilityLabel="Watch calibration status">
-          <Text style={[st.calT, { color: cal.phase === 'done' ? '#00E676' : cal.phase === 'failed' || cal.phase === 'blocked' ? '#FFB000' : '#E8EEF8' }]}>
-            {cal.phase === 'done' ? '✓ WATCH CALIBRATED' : cal.phase === 'waiting' ? 'CALIBRATING ON WATCH…' : cal.phase === 'sending' ? 'SENDING…' : 'WATCH CALIBRATION'}
-          </Text>
-          <Text style={st.calM}>{cal.msg}</Text>
-          {cal.phase === 'waiting' && <Text style={st.calX} onPress={() => setCal(null)}>CANCEL</Text>}
+      topLeft={top} topRight={boost} night={night} driver={fill} onLongPressTop={() => setShowLag((x) => !x)}>
+      {showLag && (
+        <Pressable onPress={() => setShowLag(false)} style={st.lagCard} accessibilityLabel="Coach lag readout, tap to close">
+          <Text style={[st.calT, { color: '#E8EEF8' }]}>COACH LAG · MEASURED ON THIS PHONE</Text>
+          <Text style={st.calM}>{lagLine || 'Waiting for rpm samples…'}</Text>
         </Pressable>
       )}
+      <CalibWizard visible={wizard} onClose={() => setWizard(false)} />
 
       <View style={st.opts}>
         <Opt label="BUZZ" value={set.shiftHaptics} options={['watch', 'phone', 'both']} onPick={(v) => setSettings({ shiftHaptics: v as any })} />
         <Opt label="SCREEN" value={set.coachBright} options={['auto', 'day', 'night']} onPick={(v) => setSettings({ coachBright: v as any })} />
         <Opt label="BOOST" value={set.coachBoost ? 'on' : 'off'} options={['on', 'off']} onPick={(v) => setSettings({ coachBoost: v === 'on' })} />
-        <Pressable onPress={startCalib} hitSlop={8} style={[st.opt, moving && { opacity: 0.4 }]} accessibilityLabel="Calibrate watch shifter">
+        <Pressable onPress={() => setWizard(true)} hitSlop={8} style={[st.opt, moving && { opacity: 0.4 }]} accessibilityLabel="Calibrate watch shifter (guided)">
           <Text style={st.optL}>WATCH</Text>
           <Text style={st.optV}>CALIBRATE</Text>
         </Pressable>
@@ -149,9 +160,10 @@ export function Coach() {
  * The Coach face without the engine: fill + readout. Coach feeds it live; the device probe (Probe.tsx) feeds it the
  * five fixed mockup states so CI can screenshot them on the emulator.
  */
-export function CoachFace({ state, gear, action, detail, level, topLeft, topRight, night, reduceMotion, children }: {
+export function CoachFace({ state, gear, action, detail, level, topLeft, topRight, night, reduceMotion, children, driver, onLongPressTop }: {
   state: CoachState; gear: string; action: string; detail: string; level: number;
   topLeft: string; topRight: string | null; night: boolean; reduceMotion?: boolean; children?: React.ReactNode;
+  driver?: React.Ref<FillDriver>; onLongPressTop?: () => void;
 }) {
   const [size, setSize] = useState<{ w: number; h: number } | null>(null);
   const onLayout = (e: LayoutChangeEvent) => {
@@ -161,10 +173,10 @@ export function CoachFace({ state, gear, action, detail, level, topLeft, topRigh
   const off = state === 'lost' || state === 'idle';
   return (
     <View style={st.root} onLayout={onLayout}>
-      {size && <CoachFill state={state} level={level} width={size.w} height={size.h} dim={night} reduceMotion={reduceMotion} />}
+      {size && <CoachFill state={state} level={level} width={size.w} height={size.h} dim={night} reduceMotion={reduceMotion} driver={driver} />}
 
       <View style={st.top}>
-        <Text style={[st.small, st.shadow]}>{topLeft}</Text>
+        <Text style={[st.small, st.shadow]} onLongPress={onLongPressTop} suppressHighlighting>{topLeft || ' '}</Text>
         {topRight != null && <Text style={[st.small, st.shadow]}>{topRight}</Text>}
       </View>
 
@@ -207,6 +219,7 @@ const st = StyleSheet.create({
   opts: { height: 52, flexDirection: 'row', justifyContent: 'space-around', alignItems: 'center', paddingHorizontal: 12 },
   opt: { alignItems: 'center', minWidth: 70 },
   calCard: { position: 'absolute', left: 16, right: 16, bottom: 64, backgroundColor: 'rgba(5,8,14,0.92)', borderRadius: 14, borderWidth: 1, borderColor: 'rgba(148,163,184,0.3)', padding: 14 },
+  lagCard: { position: 'absolute', left: 16, right: 16, top: 48, backgroundColor: 'rgba(5,8,14,0.92)', borderRadius: 14, borderWidth: 1, borderColor: 'rgba(148,163,184,0.3)', padding: 12 },
   calT: { fontFamily: F.label, fontSize: 13, letterSpacing: 1.5 },
   calM: { color: '#B9C3D6', fontFamily: F.label, fontSize: 14, marginTop: 6, lineHeight: 19 },
   calX: { color: '#7C8AA5', fontFamily: F.label, fontSize: 11, letterSpacing: 1.5, marginTop: 10 },

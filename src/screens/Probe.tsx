@@ -20,12 +20,13 @@ import { Cockpit } from './Cockpit';
 import { RouteCard } from './LiveBento';
 import { useEngineSel } from './useEngine';
 import { CoachFace } from './Coach';
+import { setShowroomProbe } from '../ui/Showroom';
 import { coachLevel } from '../ui/chargeBar';
 import type { CoachState } from '../../packages/telemetry-core/src/coach';
 
 /**
  * Screen routes for the redesign check (scripts/webview-probe.sh screenshots each one on the emulator):
- *   zlinkprobe://live-offline · live-demo · live-cockpitcam · cockpit-offline · cockpit-demo · cockpit-xray · live-route
+ *   zlinkprobe://live-offline · live-bloom-before / live-bloom-after (old spotlight cone vs now) · live-demo · live-cockpitcam · cockpit-offline · cockpit-demo · cockpit-xray · live-route
  *   coach-charge · coach-build · coach-ready · coach-shift · coach-down (the five reference states), coach-overrev,
  *   coach-stale, coach-reduced (downshift with reduced motion), coach-sweep (scripted rise/shift/fall/downshift loop for
  *   the screen recording). Fixed test values fed to the Coach face; no engine, no car, no haptics.
@@ -33,7 +34,7 @@ import type { CoachState } from '../../packages/telemetry-core/src/coach';
  * "live-route" starts a phone-only GPS session through the app's real location pipeline (expo-location); the CI
  * script drives the emulator's GPS along a route (adb emu geo fix) while it records, then shoots the route card.
  */
-const SCREENS = ['live-offline', 'live-demo', 'live-cockpitcam', 'cockpit-offline', 'cockpit-demo', 'cockpit-xray', 'live-route',
+const SCREENS = ['live-offline', 'live-bloom-before', 'live-bloom-after', 'live-demo', 'live-cockpitcam', 'cockpit-offline', 'cockpit-demo', 'cockpit-xray', 'live-route',
   'coach-charge', 'coach-build', 'coach-ready', 'coach-shift', 'coach-down', 'coach-overrev', 'coach-stale', 'coach-reduced', 'coach-sweep'] as const;
 type ProbeScreen = typeof SCREENS[number];
 /** Reference-board states fed straight into the Coach face (Skia fill + readout); fixed test values, 6,400 rpm target */
@@ -81,6 +82,8 @@ function CoachProbe({ screen }: { screen: string }) {
 function ScreenProbe({ screen }: { screen: ProbeScreen }) {
   const [ready, setReady] = useState(false);
   useEffect(() => {
+    // white bloom check: same screen, same camera, offline; only the host's old spotlight cone differs
+    setShowroomProbe({ legacyCone: screen === 'live-bloom-before' });
     if (screen.endsWith('cockpitcam')) setProbeViewerStart('camera', 'cockpit');
     if (screen.endsWith('xray')) setProbeViewerStart('camera', 'drivetrain');
     if (screen.endsWith('demo') || screen.endsWith('xray')) engine.connect('sim').catch(() => undefined);

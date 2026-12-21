@@ -173,3 +173,16 @@ export function heroLayout(sw: number) {
   const viewerTop = Math.max(0, Math.round(hudBottom + 4 - roof));
   return { fit, dial, hudTop, viewerTop, height: viewerTop + vh, badgeW: Math.round(Math.min(150, sw * 0.4)) };
 }
+
+/**
+ * Portrait Live white bloom (Jay 2026-12-20): the overhead spotlight "cone" was a full-stage radial wash of near-white
+ * #BAE6FD (16 % at the top centre, reaching 80 % of the stage height), drawn OVER the opaque 3D view, so it greyed the
+ * car's roof, glass and bonnet. The cone now stops at the top of the viewer box (it lights the halo band only) and
+ * never covers the car. The device probe can draw the old cone for the before/after screenshot (Showroom setShowroomProbe).
+ */
+/** how far down the stage the spotlight cone may reach: never into the viewer box (the car) */
+export function coneHeight(height: number, topInset: number, viewerTop: number, legacy = false): number {
+  // landscape cockpit / replay (no hero band, viewerTop 0) keep their lighting as it was: only Portrait Live changed
+  if (legacy || viewerTop <= 0) return height - topInset;
+  return Math.max(0, viewerTop - topInset);
+}

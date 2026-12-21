@@ -79,6 +79,7 @@
                 <data android:scheme="wear" android:host="*" android:path="/zlink/haptic_preset" />
                 <data android:scheme="wear" android:host="*" android:path="/zlink/haptic_test" />
                 <data android:scheme="wear" android:host="*" android:path="/zlink/calibrate" />
+                <data android:scheme="wear" android:host="*" android:path="/zlink/calib_cmd" />
             </intent-filter>
             <!-- watch app update streamed from the phone: /zlink/update_apk/<build> -->
             <intent-filter>

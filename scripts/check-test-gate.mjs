@@ -32,6 +32,7 @@ const REQUIRED_JEST = [
   'test/downshift.test.ts', // Coach downshift advice (lugging / braking, never a money shift) + charge-up bar rules
   'test/dec17.test.ts', // Dec 17 drives: key-off closes the session, no stale GPS/IMU, watch relink + clock offset, Coach calibrate, replay stage
   'test/dec20.test.ts', // Dec 18-20 drives: app-pause logging, no GPS-lag knock buzz, shift cue not swallowed, G clamp, tire circ learning, recording build
+  'test/polish.test.ts', // Dec 21 polish: Coach lag path, fill motion, AUTO mode, auto-connect, guided calibration wizard, PSAS4 tires, bloom cone
 ];
 const REQUIRED_JUNIT = [
   'com.jay.zlink.wear.BridgeContractTest',
@@ -42,6 +43,7 @@ const REQUIRED_JUNIT = [
   'com.jay.zlink.wear.CockpitTest', // Watch Ultra cockpit states, link-lost cue suspension, Demo Drive sequence, recap
   'com.jay.zlink.wear.ShifterCalibrationTest', // two-pass calibration, ambiguity, Unknown, profile v2 fixture
   'com.jay.zlink.wear.WristAgreementTest', // wrist-vs-OBD agreement vectors shared with TypeScript
+  'com.jay.zlink.wear.CalibRemoteTest', // phone-guided calibration protocol (commands, state mirror, heartbeat)
 ];
 
 const arg = (name) => {

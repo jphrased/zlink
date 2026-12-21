@@ -24,7 +24,8 @@ import { F } from '../ui/theme';
 import { fmt, useUnits } from '../ui/units';
 import { connectionPill, engine, EngineState } from '../telemetry/engine';
 import { useEngineSel } from './useEngine';
-import { DriveMode, setSettings, useSettings } from '../telemetry/settings';
+import { ModeChoice, setSettings, useSettings } from '../telemetry/settings';
+import { autoLabel } from '../../packages/telemetry-core/src/autoMode';
 import { isHeatSoak, KIND_LABEL, liveAlerts } from '../telemetry/alerts';
 import { shiftPrompt } from '../../packages/telemetry-core/src/shiftLight';
 import { cycleSmodeOverride } from './LiveWidgets';
@@ -34,8 +35,8 @@ import { AccentPicker, Chip, Row, RpmStrip, Seg, SpeedGear, Tile, x as P } from 
 import { RZ34Stage } from './cockpit/RZ34Stage';
 import type { Sample } from '../telemetry/types';
 
-const MODES: { key: DriveMode; label: string }[] = [
-  { key: 'daily', label: 'DAILY' }, { key: 'backroad', label: 'BACKROAD' }, { key: 'circuit', label: 'CIRCUIT' }, { key: 'drag', label: 'DRAG' },
+const MODES: { key: ModeChoice; label: string }[] = [
+  { key: 'auto', label: 'AUTO' }, { key: 'daily', label: 'DAILY' }, { key: 'backroad', label: 'BACKROAD' }, { key: 'circuit', label: 'CIRCUIT' }, { key: 'drag', label: 'DRAG' },
 ];
 type Tab = 'drive' | 'shifts' | 'thermals' | 'diag';
 const QUALITY: Record<string, { label: string; color: string }> = {
@@ -88,7 +89,7 @@ export function Cockpit({ exit, openCoach }: { exit: () => void; openCoach?: () 
 }
 
 function TopRail({ accent, exit, openCoach }: { accent: string; exit: () => void; openCoach?: () => void }) {
-  const r = useEngineSel((e) => ({ status: e.status, source: e.source, hz: e.hz, reconnecting: e.reconnecting, recording: e.recording, hr: e.hr }), 500);
+  const r = useEngineSel((e) => ({ status: e.status, source: e.source, hz: e.hz, reconnecting: e.reconnecting, recording: e.recording, hr: e.hr, auto: e.auto?.eff ?? null }), 500);
   const set = useSettings();
   const pill = connectionPill(r, kindOf());
   const pc = pill.tone === 'good' ? SEM.ok : pill.tone === 'warn' ? SEM.warn : K.faint;
@@ -105,7 +106,7 @@ function TopRail({ accent, exit, openCoach }: { accent: string; exit: () => void
       {r.hr != null && <View style={[s.railChip, { borderColor: K.line2 }]}><Text style={[P.chipT, { color: K.text }]}>WATCH · ♥ {Math.round(r.hr)}</Text></View>}
       {r.recording && <View style={[s.railChip, { borderColor: SEM.crit }]}><View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: SEM.crit }} /><Text style={[P.chipT, { color: SEM.crit }]}>REC</Text></View>}
       <Pressable onPress={nextMode} hitSlop={6} style={[s.railChip, { borderColor: accent }]} accessibilityLabel="Drive mode, tap to change">
-        <Text style={[P.chipT, { color: accent, fontFamily: F.head }]}>{(MODES.find((m) => m.key === set.driveMode)?.label ?? 'DAILY')}</Text>
+        <Text style={[P.chipT, { color: accent, fontFamily: F.head }]}>{set.driveMode === 'auto' ? autoLabel(r.auto ?? 'daily') : (MODES.find((m) => m.key === set.driveMode)?.label ?? 'DAILY')}</Text>
       </Pressable>
       {openCoach && (
         <Pressable onPress={openCoach} style={[s.railBtn, { backgroundColor: accent, shadowColor: accent, shadowOpacity: 0.8, shadowRadius: 10, elevation: 6 }]} accessibilityLabel="Open Coach">

@@ -14,10 +14,14 @@
 import React, { useMemo } from 'react';
 import { StyleSheet, View, ViewStyle } from 'react-native';
 import Svg, { Defs, Ellipse, G, LinearGradient, Path, RadialGradient, Rect, Stop } from 'react-native-svg';
-import { arcPath, dollyCam, pedestalFace, PEDESTAL, ringArcs } from './stageGeometry';
+import { arcPath, coneHeight, dollyCam, pedestalFace, PEDESTAL, ringArcs } from './stageGeometry';
 import { SLATE } from './theme';
 
 export type StageMode = 'exterior' | 'subdued' | 'off';
+
+/** Probe only: draw the old full-stage spotlight cone for the before/after screenshot (stageGeometry.coneHeight). */
+let legacyCone = false;
+export function setShowroomProbe(o: { legacyCone: boolean }) { legacyCone = o.legacyCone; }
 
 export function Showroom({ width, height, mode, topInset = 0, viewerTop = 0, fit = 1, radius = 18, viewer, children, style }: {
   width: number; height: number;
@@ -91,7 +95,7 @@ export function Showroom({ width, height, mode, topInset = 0, viewerTop = 0, fit
           {/* the viewer box's top edge melts into the stage backdrop */}
           {viewerTop > 0 && <Rect x={0} y={viewerTop} width={width} height={28} fill="url(#seam)" />}
           {/* overhead light: spotlight cone and the ceiling halo */}
-          <Rect x={0} y={topInset} width={width} height={height - topInset} fill="url(#cone)" />
+          {coneHeight(height, topInset, viewerTop, legacyCone) > 0 && <Rect x={0} y={topInset} width={width} height={coneHeight(height, topInset, viewerTop, legacyCone)} fill="url(#cone)" />}
           <Ellipse cx={width / 2} cy={haloY} rx={haloW / 2 + 30} ry={20} fill="url(#halo)" opacity={subdued ? 0.2 : 0.4} />
           <Ellipse cx={width / 2} cy={haloY} rx={haloW / 2} ry={10} fill="url(#halo)" />
           <Ellipse cx={width / 2} cy={haloY} rx={haloW / 2 - 14} ry={6} fill="#F8FCFF" opacity={subdued ? 0.3 : 0.95} />

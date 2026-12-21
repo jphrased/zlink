@@ -12,17 +12,28 @@
  * Reduced motion (system setting, or the reduceMotion prop): steady colours, no breathing/pulse/flash, static chevrons.
  * This component never buzzes: haptics fire in the engine on the cue event, so animation or re-renders can't repeat one.
  */
-import React, { useEffect, useMemo } from 'react';
+import React, { useEffect, useImperativeHandle, useMemo, useRef } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { BlurMask, Canvas, Group, LinearGradient, Path, Rect, vec } from '@shopify/react-native-skia';
-import { Easing, interpolateColor, ReduceMotion, useDerivedValue, useReducedMotion, useSharedValue, withRepeat, withSequence, withTiming, cancelAnimation } from 'react-native-reanimated';
+import { Easing, interpolateColor, ReduceMotion, useAnimatedReaction, useDerivedValue, useReducedMotion, useSharedValue, withRepeat, withSequence, withTiming, cancelAnimation } from 'react-native-reanimated';
+import { scheduleOnRN } from 'react-native-worklets';
 import type { CoachState } from '../../packages/telemetry-core/src/coach';
-import { FILL } from '../ui/chargeBar';
+import { FILL, fillDuration } from '../ui/chargeBar';
+import { coachLag } from '../telemetry/lagProbe';
+
+/**
+ * Coach drives the fill straight from each rpm sample (no React render in between): set(level, sampleId).
+ * The sample id is the sample's timestamp, so the lag probe can tell when the UI thread started moving toward it.
+ */
+export type FillDriver = { set: (level: number, sampleId: number | null, sampleMs: number | null) => void };
+const markFill = (id: number, t: number) => coachLag.mark('fill', id, t);
 
 const BG = '#0B111E';
 
-export function CoachFill({ state, level, width, height, dim = false, reduceMotion }: {
+export function CoachFill({ state, level, width, height, dim = false, reduceMotion, driver }: {
   state: CoachState; level: number; width: number; height: number; dim?: boolean; reduceMotion?: boolean;
+  /** live Coach: the level comes through this handle per sample; `level` then only matters for full/empty states */
+  driver?: React.Ref<FillDriver>;
 }) {
   const sysReduced = useReducedMotion();
   const still = reduceMotion ?? sysReduced;
@@ -34,11 +45,36 @@ export function CoachFill({ state, level, width, height, dim = false, reduceMoti
   const mode = useSharedValue(0);
   const rm = ReduceMotion.Never; // `still` decides; don't let the system setting double-handle it
 
-  // fill: full states land at once, the rising fill eases (also when it falls)
+  // fill: full states land at once; otherwise ONE short timing toward the newest level (chargeBar.fillDuration):
+  // no EMA or spring stacked on it, faster on the way down. Colour/state switches never wait for it.
+  const fullRef = useRef(full); fullRef.current = full;
+  const stillRef = useRef(still); stillRef.current = still;
+  const lastDriven = useRef<number | null>(null);
+  const pendingId = useSharedValue(-1);
+  const goTo = (to: number, sampleMs: number | null) => {
+    const v = Math.max(0, Math.min(1, to));
+    if (stillRef.current) { lvl.value = v; return; }
+    lvl.value = withTiming(v, { duration: fillDuration(lvl.value, v, sampleMs), easing: Easing.out(Easing.quad), reduceMotion: rm });
+  };
+  useImperativeHandle(driver, () => ({
+    set: (to, id, sampleMs) => {
+      lastDriven.current = to;
+      if (fullRef.current) return;
+      if (id != null) pendingId.value = id;
+      goTo(to, sampleMs);
+    },
+  }), []);
   useEffect(() => {
-    const to = full ? 1 : Math.max(0, Math.min(1, level));
-    lvl.value = full || still ? to : withTiming(to, { duration: 90, easing: Easing.out(Easing.quad), reduceMotion: rm });
-  }, [level, full, still]);
+    if (full) { lvl.value = 1; return; }
+    if (state === 'idle' || state === 'lost') { lvl.value = 0; return; }
+    // leaving a full state on the live Coach: back to the newest sample's level at once (no wait for the next sample)
+    if (driver) { if (lastDriven.current != null) goTo(lastDriven.current, null); return; }
+    goTo(level, null);
+  }, [level, full, still, state]);
+  // lag probe: the first UI-thread frame where the fill moves after a new sample was handed over
+  useAnimatedReaction(() => lvl.value, (cur, prev) => {
+    if (pendingId.value >= 0 && prev != null && cur !== prev) { const id = pendingId.value; pendingId.value = -1; scheduleOnRN(markFill, id, Date.now()); }
+  });
   useEffect(() => {
     mode.value = state === 'shift' ? 1 : state === 'overRev' ? 2 : state === 'down' ? 3 : state === 'ready' ? 4 : 0;
     cancelAnimation(pulse); cancelAnimation(chev);

@@ -311,6 +311,7 @@ private fun CalibrationScreen(s: WatchUi, vm: ZLinkWatchViewModel, openProfile: 
         Scaffold(positionIndicator = { PositionIndicator(scalingLazyListState = list) }) {
             ScalingLazyColumn(state = list, modifier = Modifier.fillMaxSize().padding(horizontal = 14.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 item { Text("CALIBRATE SHIFTER", color = ZYellow, fontSize = 13.sp, fontWeight = FontWeight.Bold, fontFamily = Mono) }
+                if (c.guided) item { Text("GUIDED FROM YOUR PHONE", color = Dim, fontSize = 9.sp, fontFamily = Mono) }
                 when (c.phase) {
                     "idle", "intro" -> {
                         item { Text("Parked, engine off, parking brake on. Sit as you drive, right hand on the knob.\n\nNeutral, then 1st to 6th, Reverse and hand-on-wheel (both optional), and the whole round a second time to check repeatability. For each gear: start in Neutral, tap GO, shift, then rest your hand on the knob and keep still about 1.5 s.", color = Dim, fontSize = 10.sp, textAlign = TextAlign.Center) }
