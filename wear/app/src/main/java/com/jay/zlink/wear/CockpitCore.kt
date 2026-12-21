@@ -109,6 +109,19 @@ class CriticalWatch {
     }
 }
 
+/**
+ * Parked view: what happened to watch-only (Watch Solo) trips, from the store's own count and the last sync note.
+ * Saved-and-waiting is said plainly; "saved on phone" only after the phone acknowledged the import (SoloSync.onAck).
+ */
+object SoloStatus {
+    data class Line(val text: String, val waiting: Boolean)
+    fun line(pending: Int, note: String?): Line? = when {
+        pending > 0 -> Line("$pending watch trip${if (pending == 1) "" else "s"} saved · waiting for the phone", true)
+        note != null -> Line(note, false)
+        else -> null
+    }
+}
+
 /** What the cockpit says about the last bookmark. */
 enum class BookmarkMark { NONE, SENT, PENDING }
 
