@@ -66,7 +66,7 @@ for i in range(75):
     print("%.6f %.6f" % (lon, lat))
 PY
 }
-for SCREEN in live-offline live-demo live-cockpitcam cockpit-offline cockpit-demo cockpit-xray live-route coach-charge coach-build coach-ready coach-shift coach-down coach-overrev coach-stale coach-reduced coach-sweep; do
+for SCREEN in live-offline live-bloom-before live-bloom-after live-demo live-cockpitcam cockpit-offline cockpit-demo cockpit-xray live-route coach-charge coach-build coach-ready coach-shift coach-down coach-overrev coach-stale coach-reduced coach-sweep; do
   adb shell am force-stop "$PKG"
   adb logcat -c
   adb shell am start -W -n "$PKG/.MainActivity" -a android.intent.action.VIEW -d "zlinkprobe://$SCREEN" >/dev/null 2>&1 || true

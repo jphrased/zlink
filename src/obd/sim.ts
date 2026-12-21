@@ -2,6 +2,9 @@ import { Transport } from './transport';
 import { SimModel } from '../telemetry/simModel';
 import { hex2 } from './pids';
 
+/** Reply delay of the fake adapter (ms). Tests set it to a real adapter's timing to measure the poll loop. */
+export const SIM_REPLY_MS = { min: 8, spread: 10 };
+
 /** A fake ELM327 that answers from SimModel, so the real parsing code runs in demo mode. */
 export function simTransport(model: SimModel): Transport {
   let cb: (s: string) => void = () => {};
@@ -67,7 +70,7 @@ export function simTransport(model: SimModel): Transport {
     name: 'Simulator',
     async write(text) {
       const out = reply(text.replace(/\r/g, ''));
-      setTimeout(() => cb(out + '\r\r>'), 8 + Math.random() * 10);
+      setTimeout(() => cb(out + '\r\r>'), SIM_REPLY_MS.min + Math.random() * SIM_REPLY_MS.spread);
     },
     onData(c) { cb = c; },
     async close() {},

@@ -93,6 +93,10 @@ object LiveState {
     val onScreen = MutableStateFlow(false)
     /** phone asked for Calibrate Shifter (Coach / Garage): watch time of the request, 0 = none */
     val calibrateRequest = MutableStateFlow(0L)
+    /** phone-guided calibration session id from /zlink/calibrate {guided, sid} (CalibRemote) */
+    val calibGuidedSid = MutableStateFlow<String?>(null)
+    /** latest /zlink/calib_cmd from the phone (raw JSON, with a counter so the same command twice still arrives) */
+    val calibCmd = MutableStateFlow<Pair<Long, String>?>(null)
     /** phone → watch clock offset from frame timestamps (bookmarks land on the right replay moment) */
     val bookmarkClock = BookmarkClock()
     /** how many places are listening for phone frames right now (cockpit screen, linked service, demo) */

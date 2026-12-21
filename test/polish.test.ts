@@ -1,0 +1,408 @@
+import { describe, expect, test } from '@jest/globals';
+/**
+ * Jay's 2026-12-20 polish batch: Coach lag + fill motion, phone-guided watch calibration, auto-connect to the saved
+ * OBDLink MX+, the AUTO driving mode, the Portrait Live bloom, and the Pilot Sport All Season 4 Garage preset.
+ * Everything here is simulation (no phone, watch, adapter or car): the last block replays a scripted drive through
+ * the same classes the engine wires together for the shift light and the watch cue.
+ */
+import { axleCircM, migrateTires, PSAS4, samePreset, TIRE_PRESETS, tirePatch } from '../src/telemetry/tires';
+import { migrateSaved, concreteMode } from '../src/telemetry/settings';
+import { AUTO_MODE, AutoMode, autoLabel, ShiftTargetHold } from '../packages/telemetry-core/src/autoMode';
+import { ATTEMPTS_PER_WINDOW, AutoConnector, autoConnectText, backoffMs } from '../src/telemetry/autoConnect';
+import { LagProbe, lagText } from '../src/telemetry/lagProbe';
+import { coachLevel, fillDuration, FILL_MOTION } from '../src/ui/chargeBar';
+import { instruction, onProfile, onWatchState, pressed, startWizard, stepRows, tickWizard, LINK_LOST_MS, OPEN_WAIT_MS } from '../src/wear/calibWizard';
+import { coneHeight } from '../src/ui/stageGeometry';
+import { ShiftLight } from '../packages/telemetry-core/src/shiftLight';
+import { toCoachFrame, WatchShiftCues } from '../src/wear/watchCoach';
+import { shiftPoint } from '../src/telemetry/derived';
+import fs from 'fs';
+import path from 'path';
+
+const read = (p: string) => fs.readFileSync(path.join(__dirname, '..', p), 'utf8');
+
+// ---------------------------------------------------------------- Garage preset
+describe('Pilot Sport All Season 4 preset (265/40ZR19 front, 285/35ZR19 rear, 20 mm spacers)', () => {
+  test('maker rolling circumference: 760 / 774 revolutions per mile', () => {
+    expect(PSAS4.front).toEqual({ w: 265, a: 40, r: 19 });
+    expect(PSAS4.rear).toEqual({ w: 285, a: 35, r: 19 });
+    expect(PSAS4.rollingCircM).toEqual({ front: 2.118, rear: 2.079 });
+    expect(axleCircM(PSAS4, 'rear')).toBe(2.079);
+    expect(tirePatch(PSAS4).tireCircM).toBe(2.079); // gear math: the rear (driven) axle
+    expect(TIRE_PRESETS.some((p) => p.id === 'psas4')).toBe(true);
+    // geometric sizes without a maker figure keep the old circumference
+    expect(tirePatch(TIRE_PRESETS.find((x) => x.id === 'wide')!.setup).tireCircM).toBe(2.143);
+  });
+  test('one-time update: becomes the active setup, keeps pressures, uses the rear rolling circumference', () => {
+    const saved = { tires: { front: { w: 265, a: 40, r: 19 }, rear: { w: 285, a: 35, r: 19 }, frontPsi: 33, rearPsi: 30 }, tireCircM: 2.143, tireCircSource: 'tires' as const, units: 'imperial', driveMode: 'drag', gateProfile: { at: 1, confidence: 50, gates: { N: [1, 0, 0, 0] } } };
+    const m = migrateTires(saved);
+    expect(m.tires.model).toBe('Michelin Pilot Sport All Season 4');
+    expect([m.tires.frontPsi, m.tires.rearPsi]).toEqual([33, 30]);
+    expect(m.tireCircM).toBe(2.079);
+    expect(m.wheelSetup).toEqual({ spacerFrontMm: 20, spacerRearMm: 20 });
+    // nothing unrelated touched
+    expect({ units: m.units, driveMode: m.driveMode, gateProfile: m.gateProfile }).toEqual({ units: saved.units, driveMode: saved.driveMode, gateProfile: saved.gateProfile });
+    expect(migrateTires(m)).toBe(m); // once only
+  });
+  test('a measured (learned) circumference override is kept', () => {
+    const m = migrateTires({ tires: TIRE_PRESETS[0].setup, tireCircM: 2.071, tireCircSource: 'learned' as const });
+    expect(m.tireCircM).toBe(2.071);
+    expect(m.tireCircSource).toBe('learned');
+    expect(samePreset(m.tires, PSAS4)).toBe(true);
+  });
+  test('saved spacers are not overwritten; fresh installs get the preset and AUTO', () => {
+    expect(migrateTires({ tires: PSAS4, tireCircM: 2.079, wheelSetup: { spacerFrontMm: 15, spacerRearMm: 25 } }).wheelSetup).toEqual({ spacerFrontMm: 15, spacerRearMm: 25 });
+    const fresh = migrateSaved(null);
+    expect(fresh.driveMode).toBe('auto');
+    expect(fresh.tires.model).toBe('Michelin Pilot Sport All Season 4');
+    expect(fresh.tireCircM).toBe(2.079);
+  });
+});
+
+// ---------------------------------------------------------------- AUTO mode
+type In = Parameters<AutoMode['feed']>[0];
+const base: Omit<In, 't'> = { kph: 60, rpm: 2500, throttle: 25, gLat: 0, gLon: 0, oilC: 95, oilWarmC: 79.4, armed: false };
+function run(a: AutoMode, from: number, to: number, f: (t: number) => Partial<In>, dt = 100) {
+  let out = a.feed({ ...base, t: from, ...f(from) });
+  for (let t = from + dt; t <= to; t += dt) out = a.feed({ ...base, t, ...f(t) });
+  return out;
+}
+const pull = (t0: number) => (t: number) => (t >= t0 && t < t0 + 3000 ? { throttle: 92, rpm: 4000 + (t - t0) } : {});
+
+describe('AUTO drive mode: Daily / Spirited shift points from sustained evidence', () => {
+  test('explicit modes are kept; AUTO behaves as Daily outside the shift point', () => {
+    expect(concreteMode('auto')).toBe('daily');
+    expect(concreteMode('drag')).toBe('drag');
+    expect(migrateSaved({ driveMode: 'drag' } as any).driveMode).toBe('drag');
+    expect(shiftPoint('auto')).toBe(shiftPoint('daily')); // AUTO trips are summarised as Daily
+    expect(autoLabel('spirited')).toBe('AUTO · SPIRITED');
+  });
+  test('one hard pull is not enough; two pulls inside 90 s switch to Spirited', () => {
+    const a = new AutoMode();
+    expect(run(a, 0, 25_000, () => ({})).eff).toBe('daily');
+    expect(run(a, 25_100, 40_000, pull(26_000)).eff).toBe('daily');
+    const o = run(a, 40_100, 50_000, pull(41_000));
+    expect(o.eff).toBe('spirited');
+    expect(o.reason).toContain('2 hard pulls');
+  });
+  test('braking and cornering only support a pull', () => {
+    const a = new AutoMode();
+    const brake = (t0: number) => (t: number) => (t >= t0 && t < t0 + 800 ? { gLon: -0.6 } : {});
+    const corner = (t0: number) => (t: number) => (t >= t0 && t < t0 + 800 ? { gLat: 0.6 } : {});
+    expect(run(a, 0, 40_000, (t) => ({ ...brake(22_000)(t), ...corner(30_000)(t), ...brake(36_000)(t) })).eff).toBe('daily');
+    expect(run(a, 40_100, 46_000, pull(41_000)).eff).toBe('spirited'); // a pull + the two supports inside 90 s
+  });
+  test('never switches while a cue is armed: it waits for the pull to end', () => {
+    const a = new AutoMode();
+    run(a, 0, 25_000, () => ({}));
+    run(a, 25_100, 34_000, pull(26_000));
+    // second pull, a cue armed (Get Ready given) the whole time
+    const mid = run(a, 34_100, 38_000, (t) => ({ ...pull(34_500)(t), armed: true }));
+    expect(mid.eff).toBe('daily');
+    expect(run(a, 38_100, 38_200, () => ({ armed: false })).eff).toBe('spirited');
+  });
+  test('cold oil holds Daily; 60 s of calm goes back; 20 s minimum dwell', () => {
+    const cold = new AutoMode();
+    expect(run(cold, 0, 60_000, (t) => ({ ...pull(25_000)(t), ...pull(35_000)(t), oilC: 60 })).eff).toBe('daily');
+    const a = new AutoMode();
+    const s = run(a, 0, 40_000, (t) => ({ ...pull(25_000)(t), ...pull(33_000)(t) }));
+    expect(s.eff).toBe('spirited');
+    const last = 33_800; // the second pull counted 0.8 s after it began
+    expect(run(a, 40_100, last + AUTO_MODE.calmMs - 1000, () => ({})).eff).toBe('spirited');
+    expect(run(a, last + AUTO_MODE.calmMs - 900, last + AUTO_MODE.calmMs + 1000, () => ({})).eff).toBe('daily');
+  });
+  test('the target is held from arming until the pull ends or the gear changes', () => {
+    const h = new ShiftTargetHold();
+    expect(h.feed(3400, 2, false)).toBe(3400);
+    expect(h.feed(3500, 2, true)).toBe(3500);
+    expect(h.feed(4300, 2, true)).toBe(3500); // load-based target rose with the pedal: held
+    expect(h.feed(6400, 2, true)).toBe(3500); // mode switched mid-pull: held
+    expect(h.feed(6400, 3, true)).toBe(6400); // new gear
+    expect(h.feed(6400, 3, false)).toBe(6400);
+    expect(h.feed(null, 3, true)).toBeNull();
+  });
+});
+
+// ---------------------------------------------------------------- auto-connect
+function harness(opts: { powerOnAt?: number; foreground?: boolean; enabled?: boolean } = {}) {
+  let now = 0;
+  const timers: { at: number; fn: () => void; id: number }[] = [];
+  let id = 0, status = 'idle', calls = 0, concurrent = 0, maxConcurrent = 0;
+  const states: string[] = [];
+  const ac = new AutoConnector<{ classic: string }>({
+    now: () => now,
+    setTimer: (fn, ms) => { timers.push({ at: now + ms, fn, id: ++id }); return id; },
+    clearTimer: (h) => { const i = timers.findIndex((t) => t.id === h); if (i >= 0) timers.splice(i, 1); },
+    saved: () => ({ classic: '00:04:3E:MX:PL:US' }),
+    enabled: () => opts.enabled ?? true,
+    foreground: () => opts.foreground ?? true,
+    engineStatus: () => status,
+    phoneOnly: () => false,
+    connect: async () => {
+      calls++; concurrent++; maxConcurrent = Math.max(maxConcurrent, concurrent);
+      status = 'connecting';
+      await Promise.resolve(); now += 4000; // a Bluetooth Classic connect that fails takes a few seconds
+      concurrent--;
+      const ok = opts.powerOnAt != null && now >= opts.powerOnAt;
+      status = ok ? 'live' : 'idle';
+      return ok;
+    },
+    onState: (s) => states.push(s.phase),
+  });
+  const advance = async (ms: number) => {
+    const end = now + ms;
+    for (;;) {
+      timers.sort((a, b) => a.at - b.at);
+      const t = timers[0];
+      if (!t || t.at > end) break;
+      timers.shift(); now = Math.max(now, t.at); t.fn();
+      for (let i = 0; i < 5; i++) await Promise.resolve();
+    }
+    now = Math.max(now, end);
+  };
+  return { ac, advance, get calls() { return calls; }, get maxConcurrent() { return maxConcurrent; }, get status() { return status; }, states, setStatus: (s: string) => { status = s; } };
+}
+
+describe('auto-connect to the saved OBDLink MX+', () => {
+  test('backoff 0, 3, 5, 10, 20, 30 s then every 30 s', () => {
+    expect([0, 1, 2, 3, 4, 5, 6, 12].map(backoffMs)).toEqual([0, 3000, 5000, 10000, 20000, 30000, 30000, 30000]);
+  });
+  test('app open before the adapter has power: connects by itself once it powers up, one attempt at a time', async () => {
+    const h = harness({ powerOnAt: 60_000 });
+    h.ac.kick('start');
+    h.ac.kick('foreground'); h.ac.kick('foreground'); // repeated kicks don't stack attempts
+    await h.advance(120_000);
+    expect(h.status).toBe('live');
+    expect(h.ac.state.phase).toBe('connected');
+    expect(h.maxConcurrent).toBe(1);
+    expect(h.calls).toBeGreaterThan(2);
+    expect(h.calls).toBeLessThan(10);
+  });
+  test('unpowered: bounded, then it stops and says so', async () => {
+    const h = harness();
+    h.ac.kick('start');
+    await h.advance(60 * 60_000);
+    expect(h.calls).toBe(ATTEMPTS_PER_WINDOW);
+    expect(h.ac.state.phase).toBe('gaveUp');
+    expect(autoConnectText(h.ac.state, 'OBDLink MX+', 0)).toContain('Reconnect');
+    h.ac.kick('manual'); await h.advance(1000);
+    expect(h.calls).toBe(ATTEMPTS_PER_WINDOW + 1); // Reconnect opens a fresh window
+  });
+  test('manual Disconnect is honoured until you connect again', async () => {
+    const h = harness({ powerOnAt: 0 });
+    h.ac.hold();
+    h.ac.kick('foreground'); h.ac.kick('carBt');
+    await h.advance(60_000);
+    expect(h.calls).toBe(0);
+    expect(h.ac.state.phase).toBe('held');
+    h.ac.manualConnect(); h.ac.kick('foreground');
+    await h.advance(1000);
+    expect(h.calls).toBe(1);
+  });
+  test('only on screen, and not with link mode Manual unless you tap Reconnect', async () => {
+    const bg = harness({ foreground: false, powerOnAt: 0 });
+    bg.ac.kick('start'); await bg.advance(10_000);
+    expect(bg.calls).toBe(0);
+    const man = harness({ enabled: false, powerOnAt: 0 });
+    man.ac.kick('start'); await man.advance(10_000);
+    expect(man.calls).toBe(0);
+    man.ac.kick('manual'); await man.advance(10_000);
+    expect(man.calls).toBe(1);
+  });
+  test('already live or connecting: nothing to do', async () => {
+    const h = harness();
+    h.setStatus('live');
+    h.ac.kick('start'); await h.advance(10_000);
+    expect(h.calls).toBe(0);
+  });
+});
+
+// ---------------------------------------------------------------- Coach lag + fill
+describe('Coach lag probe and fill motion', () => {
+  test('stage gaps per sample, first mark wins', () => {
+    const p = new LagProbe();
+    for (let i = 0; i < 10; i++) {
+      const id = 1000 + i * 200;
+      p.mark('arrive', id, id); p.mark('emit', id, id + 2); p.mark('coach', id, id + 3); p.mark('fill', id, id + 15);
+      p.mark('fill', id, id + 99); // a later frame can't move it
+    }
+    const s = p.stats();
+    expect(s.arriveToEmit).toEqual({ p50: 2, p95: 2 });
+    expect(s.coachToFill).toEqual({ p50: 12, p95: 12 });
+    expect(s.arriveToFill).toEqual({ p50: 15, p95: 15 });
+    expect(s.sampleMs).toBe(200);
+    expect(lagText(s)).toContain('rpm every 200 ms');
+  });
+  test('one short interpolation: rises over about one sample, falls faster, a post-shift drop lands at once', () => {
+    expect(fillDuration(0.3, 0.4, 200)).toBe(FILL_MOTION.riseMax);
+    expect(fillDuration(0.3, 0.4, 100)).toBe(80);
+    expect(fillDuration(0.3, 0.4, 20)).toBe(FILL_MOTION.riseMin);
+    expect(fillDuration(0.5, 0.45, 200)).toBe(FILL_MOTION.fall);
+    expect(fillDuration(0.95, 0.4, 200)).toBe(FILL_MOTION.drop);
+    expect(FILL_MOTION.fall).toBeLessThan(FILL_MOTION.riseMin);
+  });
+  test('the fill is fed raw rpm straight from the sample; the old EMA-free timing only (no spring stacked)', () => {
+    const src = read('src/screens/CoachFill.tsx');
+    expect(src).not.toMatch(/withSpring/);
+    expect(src).toMatch(/fillDuration\(/);
+    const coach = read('src/screens/Coach.tsx');
+    expect(coach).toMatch(/fill\.current\?\.set\(coachLevel\(cur\.state, smp\.rpm/);
+  });
+  test('engine publishes the sample right after the fast batch, with the shift light in the same update', () => {
+    const e = read('src/telemetry/engine.ts');
+    const fast = e.indexOf('const fr = await this.elm.readMany(fast);');
+    const emitAfterFast = e.indexOf('this.emit(Date.now()); emitted = true;');
+    const slow = e.indexOf('const r = await this.elm.readAll(slow[slowIdx++ % slow.length]);');
+    expect(fast).toBeGreaterThan(0);
+    expect(emitAfterFast).toBeGreaterThan(fast);
+    expect(emitAfterFast).toBeLessThan(slow);
+    expect(e).toMatch(/this\.pendingPatch = \{ shiftLight:/);
+    expect(e).not.toMatch(/this\.set\(\{ shiftLight: \{ \.\.\.sl, target \}/);
+  });
+});
+
+// ---------------------------------------------------------------- calibration wizard
+describe('phone calibration wizard (watch captures and saves, phone mirrors)', () => {
+  const T0 = 1_800_000_000_000;
+  const msg = (w: { sid: string }, seq: number, o: Record<string, unknown>) => ({ sid: w.sid, seq, step: null, index: 0, total: 16, stage: '', progress: 0, message: null, issues: [], redo: [], canSave: false, done: [], optional: false, savedVersion: null, prevVersion: 3, parked: true, ...o });
+  test('parked only', () => {
+    expect(startWizard(T0, { speedKmh: 40, prevVersion: 3 }).phase).toBe('blocked');
+    expect(startWizard(T0, { speedKmh: 0, prevVersion: 3 }).phase).toBe('opening');
+    expect(startWizard(T0, { speedKmh: null, prevVersion: null }).phase).toBe('opening');
+  });
+  test('mirrors Neutral → 1st … 6th → Reverse, with retry', () => {
+    let w = startWizard(T0, { speedKmh: 0, prevVersion: 3, sid: 'c1' });
+    w = onWatchState(w, msg(w, 1, { phase: 'ready', step: { key: 'N', pass: 1, label: 'NEUTRAL' } }), T0 + 1000);
+    expect(w.phase).toBe('ready');
+    expect(instruction(w)).toContain('Neutral');
+    w = onWatchState(w, msg(w, 2, { phase: 'failed', step: { key: 'N', pass: 1, label: 'NEUTRAL' }, message: 'Never steady long enough' }), T0 + 13_000);
+    expect(w.phase).toBe('failed');
+    expect(instruction(w)).toContain('Never steady');
+    w = onWatchState(w, msg(w, 3, { phase: 'accepted', step: { key: 'N', pass: 1, label: 'NEUTRAL' }, done: ['N:1'] }), T0 + 15_000);
+    w = onWatchState(w, msg(w, 4, { phase: 'ready', step: { key: 'R', pass: 1, label: 'REVERSE' }, optional: true, done: ['N:1', '1:1', '2:1', '3:1', '4:1', '5:1', '6:1'] }), T0 + 40_000);
+    const rows = stepRows(w);
+    expect(rows.map((r) => r.key)).toEqual(['N', '1', '2', '3', '4', '5', '6', 'R']);
+    expect(rows.find((r) => r.key === 'R')!.current).toBe(true);
+    expect(rows.filter((r) => r.passes === 1).length).toBe(7);
+    // an older, out-of-order message changes nothing
+    expect(onWatchState(w, msg(w, 2, { phase: 'failed' }), T0 + 41_000).phase).toBe('ready');
+    // another wizard's session is ignored
+    expect(onWatchState(w, { ...msg(w, 9, { phase: 'review' }), sid: 'other' }, T0 + 41_000)).toBe(w);
+  });
+  test('Link Lost when the watch goes quiet; Reconnect resumes', () => {
+    let w = startWizard(T0, { speedKmh: 0, prevVersion: 3, sid: 'c1' });
+    expect(tickWizard(w, T0 + OPEN_WAIT_MS + 1).phase).toBe('linkLost');
+    w = onWatchState(w, msg(w, 1, { phase: 'capturing', step: { key: '3', pass: 2, label: '3RD' } }), T0 + 1000);
+    expect(tickWizard(w, T0 + 1000 + LINK_LOST_MS - 1).phase).toBe('capturing');
+    const lost = tickWizard(w, T0 + 1000 + LINK_LOST_MS + 1);
+    expect(lost.phase).toBe('linkLost');
+    expect(instruction(lost)).toContain('previous profile is still in use');
+    const back = pressed(lost, 'reconnect', T0 + 20_000);
+    expect(back.phase).toBe('capturing');
+    expect(onWatchState(back, msg(w, 2, { phase: 'ready', step: { key: '3', pass: 2, label: '3RD' } }), T0 + 21_000).phase).toBe('ready');
+  });
+  test('the previous profile stays until the watch confirms the save and the new profile arrives', () => {
+    let w = startWizard(T0, { speedKmh: 0, prevVersion: 3, sid: 'c1' });
+    w = onWatchState(w, msg(w, 5, { phase: 'review', canSave: true }), T0 + 1000);
+    w = pressed(w, 'save', T0 + 2000);
+    expect(w.phase).toBe('saving');
+    // a stale profile (the old v3) doesn't confirm anything
+    expect(onProfile(w, { version: 3, at: T0 - 86_400_000 }).profileIn).toBe(false);
+    w = onWatchState(w, msg(w, 6, { phase: 'saved', savedVersion: 4 }), T0 + 2500);
+    expect(w.phase).toBe('saved');
+    expect(w.profileIn).toBe(false);
+    expect(instruction(w)).toContain('waiting for it to reach the phone');
+    w = onProfile(w, { version: 4, at: T0 + 2400 });
+    expect(w.profileIn).toBe(true);
+    expect(instruction(w)).toContain('profile v4');
+  });
+  test('Cancel keeps the old profile', () => {
+    const w = pressed(startWizard(T0, { speedKmh: 0, prevVersion: 3 }), 'cancel', T0);
+    expect(w.phase).toBe('cancelled');
+    expect(w.message).toContain('v3 stays in use');
+  });
+});
+
+// ---------------------------------------------------------------- Portrait Live bloom
+describe('Portrait Live white bloom', () => {
+  test('the host spotlight cone no longer reaches into the viewer box (the car); landscape unchanged', () => {
+    expect(coneHeight(600, 0, 180, true)).toBe(600); // the old cone: whole stage, over the car
+    expect(coneHeight(600, 0, 180, false)).toBe(180); // now: the halo band above the car only
+    expect(coneHeight(400, 72, 0, false)).toBe(328); // landscape cockpit (no hero band): as before
+  });
+  test('shared/viewer is not touched by the fix (host overlay only)', () => {
+    expect(read('src/ui/Showroom.tsx')).toContain('coneHeight(height, topInset, viewerTop, legacyCone)');
+  });
+});
+
+// ---------------------------------------------------------------- repeatable telemetry replay (simulation)
+/**
+ * Scripted 10 Hz drive through the engine's shift-light wiring: AutoMode → watch cue mode → ShiftTargetHold →
+ * ShiftLight, the same order as engine.feedWatch. Rising and falling rpm, rpm jitter around the Get Ready threshold,
+ * the AUTO switch, and cue timing against the target crossing.
+ */
+function replay() {
+  const auto = new AutoMode(), cues = new WatchShiftCues(), hold = new ShiftTargetHold(), sl = new ShiftLight();
+  let stage: string = 'off';
+  const out: { t: number; rpm: number; gear: number; eff: string; target: number | null; stage: string; event: string | null; level: number }[] = [];
+  const frame = (t: number, rpm: number, throttle: number, gear: number) => {
+    const s = { t, rpm, speed: 15 + gear * 12, throttle, boost: throttle > 60 ? 80 : 0, gear, v: { oil: 95 } };
+    const armed = stage === 'ready' || stage === 'shift' || stage === 'overRev';
+    const a = auto.feed({ t, kph: s.speed, rpm, throttle, gLat: 0, gLon: 0, oilC: 95, oilWarmC: 79.4, armed });
+    const sh = cues.feed(toCoachFrame(s, null, null), a.eff === 'spirited' ? 'spirited' : 'street');
+    const target = hold.feed(sh.target, gear, armed);
+    const o = sl.feed({ t, rpm, gear, throttle, kph: s.speed, target, ageMs: 50 });
+    stage = o.stage;
+    const cs = o.stage === 'shift' || o.stage === 'overRev' ? 'shift' : o.stage === 'ready' ? 'ready' : 'cruise';
+    out.push({ t, rpm, gear, eff: a.eff, target, stage: o.stage, event: o.event, level: coachLevel(cs as any, rpm, target) });
+  };
+  let t = 0;
+  for (; t < 25_000; t += 100) frame(t, 2200 + 300 * Math.sin(t / 3000), 25, 4); // daily cruise
+  // two hard pulls in 3rd (each ends with an upshift and the rpm falling)
+  for (const p0 of [25_000, 40_000]) {
+    for (; t < p0; t += 100) frame(t, 2600, 30, 3);
+    for (; t < p0 + 4000; t += 100) frame(t, Math.min(6900, 3000 + (t - p0) * 0.95), 95, 3);
+    for (let k = 0; k < 10; k++, t += 100) frame(t, 6900 - k * 250, 60, 4); // upshift: rpm falls
+  }
+  for (; t < 60_000; t += 100) frame(t, 3000, 30, 4);
+  // jitter: rpm wobbling ±40 around the Get Ready threshold of the Spirited 6,400 target
+  const ready = 6400 - 300;
+  for (let k = 0; k < 40; k++, t += 100) frame(t, ready + (k % 2 ? 40 : -40), 85, 3);
+  for (; t < 70_000; t += 100) frame(t, 3000, 20, 4);
+  return out;
+}
+
+describe('repeatable replay (simulation): rising/falling rpm, jitter, AUTO change, cue timing', () => {
+  const r = replay();
+  test('same input, same output (repeatable)', () => { expect(JSON.stringify(replay())).toBe(JSON.stringify(r)); });
+  test('AUTO starts Daily and switches to Spirited only after the second pull ended, never mid-pull', () => {
+    expect(r.find((x) => x.t === 20_000)!.eff).toBe('daily');
+    const sw = r.find((x) => x.eff === 'spirited')!;
+    expect(sw.t).toBeGreaterThanOrEqual(44_000); // after the second pull's rpm peak
+    const prev = r[r.indexOf(sw) - 1];
+    expect(['ready', 'shift', 'overRev'].includes(prev.stage)).toBe(false);
+  });
+  test('the target never moves while a cue is armed', () => {
+    for (let i = 1; i < r.length; i++) {
+      const a = r[i - 1], b = r[i];
+      const armed = (x: typeof a) => x.stage === 'ready' || x.stage === 'shift' || x.stage === 'overRev';
+      if (armed(a) && armed(b) && a.gear === b.gear && a.target != null && b.target != null) expect(`${b.t}: ${b.target}`).toBe(`${b.t}: ${a.target}`);
+    }
+  });
+  test('cue timing: Shift fires no later than the sample where rpm reaches the target', () => {
+    const p2 = r.filter((x) => x.t >= 40_000 && x.t < 44_000);
+    const shiftAt = p2.find((x) => x.event === 'shift');
+    const crossAt = p2.find((x) => x.target != null && x.rpm >= x.target);
+    expect(shiftAt).toBeDefined();
+    expect(shiftAt!.t).toBeLessThanOrEqual(crossAt!.t);
+  });
+  test('falling rpm after the shift empties the fill at once (drop timing)', () => {
+    const peak = r.filter((x) => x.t >= 44_000 && x.t < 45_000);
+    expect(peak[peak.length - 1].level).toBeLessThan(0.5);
+    expect(fillDuration(1, peak[peak.length - 1].level, 100)).toBe(FILL_MOTION.drop);
+  });
+  test('rpm jitter around Get Ready gives one Ready cue, not a buzz per wobble', () => {
+    const j = r.filter((x) => x.t >= 60_000 && x.t < 64_000);
+    expect(j.filter((x) => x.event === 'ready').length).toBeLessThanOrEqual(1);
+  });
+});

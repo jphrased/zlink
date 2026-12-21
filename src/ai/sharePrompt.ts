@@ -69,7 +69,7 @@ export function buildSharePrompt(t: TripSummary, s: Settings, opts: { recent?: T
 
   L.push('');
   L.push('CAR SETUP');
-  L.push(`${s.transmission === 'MT' ? '6-speed manual' : '9-speed automatic'}. Tires ${sizeLabel(s.tires.front)} @ ${s.tires.frontPsi} psi front, ${sizeLabel(s.tires.rear)} @ ${s.tires.rearPsi} psi rear (cold). Fuel ${s.lastFuel.aki} AKI${s.lastFuel.ethanolPct ? `, E${s.lastFuel.ethanolPct}` : ''}. Weight ${s.curbKg + s.driverKg} kg with driver.`);
+  L.push(`${s.transmission === 'MT' ? '6-speed manual' : '9-speed automatic'}. Tires ${sizeLabel(s.tires.front)} @ ${s.tires.frontPsi} psi front, ${sizeLabel(s.tires.rear)} @ ${s.tires.rearPsi} psi rear (cold)${s.tires.model ? ` (${s.tires.model})` : ''}${s.wheelSetup && (s.wheelSetup.spacerFrontMm || s.wheelSetup.spacerRearMm) ? `, wheel spacers ${s.wheelSetup.spacerFrontMm} mm front / ${s.wheelSetup.spacerRearMm} mm rear` : ''}. Fuel ${s.lastFuel.aki} AKI${s.lastFuel.ethanolPct ? `, E${s.lastFuel.ethanolPct}` : ''}. Weight ${s.curbKg + s.driverKg} kg with driver.`);
   const flags = [s.upgradedHx && 'upgraded heat exchanger', s.opcDelete && 'OPC solenoid deleted'].filter(Boolean);
   if (flags.length) L.push(`Mods flagged in the app: ${flags.join(', ')}.`);
   const mods = (opts.mods ?? []).filter((m) => m.kind !== 'fuel' && m.at <= (t.endedAt ?? t.startedAt)).slice(0, 8);

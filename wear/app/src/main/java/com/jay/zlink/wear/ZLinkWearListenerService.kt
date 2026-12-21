@@ -25,10 +25,14 @@ class ZLinkWearListenerService : WearableListenerService() {
             // the phone asks for Calibrate Shifter: a notification to tap (apps can't open themselves from the background)
             // on screen: open it straight away; otherwise a full-screen notification pops the app up (tap fallback)
             "/zlink/calibrate" -> {
-                SessionLog.add("link", "phone asked for Calibrate Shifter")
+                val sid = CalibRemote.guidedSid(json)
+                SessionLog.add("link", if (sid != null) "phone started a guided Calibrate Shifter" else "phone asked for Calibrate Shifter")
+                if (sid != null) LiveState.calibGuidedSid.value = sid
                 HapticEngine.play(this, "calibLock")
                 if (LiveState.onScreen.value) LiveState.calibrateRequest.value = System.currentTimeMillis() else WakeNotice.showCalibrate(this)
             }
+            // phone-guided calibration: GO / Retry Step / Skip / Redo / Save / Cancel pressed on the phone
+            "/zlink/calib_cmd" -> LiveState.calibCmd.value = System.nanoTime() to json
             // Garage health check: echo straight back so the phone can time the round trip
             "/zlink/ping" -> com.google.android.gms.wearable.Wearable.getMessageClient(this).sendMessage(e.sourceNodeId, "/zlink/pong", e.data)
             "/zlink/handshake_ack" -> LiveState.onAck(json)

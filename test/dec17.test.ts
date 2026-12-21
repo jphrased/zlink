@@ -99,7 +99,9 @@ describe('Coach → Calibrate watch', () => {
     expect(svc).toMatch(/LiveState\.onScreen\.value\) LiveState\.calibrateRequest\.value/);
     expect(read('wear/app/src/main/java/com/jay/zlink/wear/WakeNotice.kt')).toMatch(/setFullScreenIntent\(pi, true\)/);
     expect(read('wear/app/src/main/AndroidManifest.xml')).toContain('android.permission.USE_FULL_SCREEN_INTENT');
-    expect(read('src/screens/Coach.tsx')).toMatch(/requestWatchCalibration\(\)/);
+    // Coach opens the guided wizard; it sends the same /zlink/calibrate request (with guided + sid)
+    expect(read('src/screens/Coach.tsx')).toMatch(/<CalibWizard /);
+    expect(read('src/screens/CalibWizard.tsx')).toMatch(/startGuidedCalibration\(/);
   });
 });
 

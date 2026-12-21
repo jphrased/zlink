@@ -54,7 +54,9 @@ export function rpmInGear(gear: number, speedKmh: number, s: Settings) {
 }
 
 /** Upshift point per drive mode (rpm). */
-export const shiftPoint = (mode: string) => (mode === 'daily' ? 3000 : mode === 'backroad' ? 6200 : 6500);
+/** AUTO trips are summarised as Daily (AUTO only moves the live shift point). */
+const dailyish = (mode: string) => mode === 'daily' || mode === 'auto';
+export const shiftPoint = (mode: string) => (dailyish(mode) ? 3000 : mode === 'backroad' ? 6200 : 6500);
 
 export type ShiftEvent = {
   t: number; from: number; to: number; kind: 'up' | 'down';
@@ -145,7 +147,7 @@ export class ShiftTracker {
     const smodeSrc: ShiftHud['smodeSrc'] = ov !== 'auto' ? 'override' : code != null ? 'code' : null;
     const minKmh = set.blipMinKmh ?? 24.1;
     const top = set.transmission === 'MT' ? 6 : 9;
-    const upshift = g != null && g < top && s.rpm >= Math.min(REDLINE - 300, shiftPoint(mode)) && s.throttle > (mode === 'daily' ? 10 : 50);
+    const upshift = g != null && g < top && s.rpm >= Math.min(REDLINE - 300, shiftPoint(mode)) && s.throttle > (dailyish(mode) ? 10 : 50);
     // Braking with the clutch about to go in: show the blip target for one gear down.
     let revMatch: ShiftHud['revMatch'] = null;
     const cur = g ?? this.lastLocked?.gear ?? null;
