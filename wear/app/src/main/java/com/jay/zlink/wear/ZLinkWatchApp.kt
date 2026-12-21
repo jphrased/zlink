@@ -207,6 +207,8 @@ private fun ParkedScreen(s: WatchUi, vm: ZLinkWatchViewModel, openCalib: () -> U
                 )
             }
             s.recap?.let { r -> item { RecapCard(r) { vm.dismissRecap() } } }
+            // Watch Solo trips: saved on the watch and waiting, or confirmed on the phone (tap to retry the link)
+            SoloStatus.line(s.pendingSync, s.syncNote)?.let { l -> item { BigButton(if (l.waiting) "WATCH TRIPS" else "WATCH SYNC", l.text, if (l.waiting) Amber else Green) { vm.ping() } } }
             // the two parked tools first (Jay, 1.1 review), Calibrate Shifter directly under Test Haptics
             item { BigButton("TEST HAPTICS", "${s.hapticPreset.uppercase()} · Ready · Shift Now · Urgent", Amber) { openHaptics() } }
             item { BigButton("CALIBRATE SHIFTER", s.profileVersion?.let { v -> "v$v · ${CalibReview.scoreText(CalibReview.score(s.profileRows, s.profileRows.map { it.key }.toSet())).lowercase()}" } ?: if (s.gatesCalibrated) "older one-pass save · recalibrate" else "not set · parked, engine off", Ink, openCalib) }

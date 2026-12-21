@@ -260,4 +260,16 @@ class CockpitTest {
         assertTrue("Get Ready to Shift Now ≥ 0.5 s, so they don't blur: ${sh - r} ms", sh - r >= 500)
         assertNotNull(steps.last().caption)
     }
+
+    // ---- parked: Watch Solo sync status ----
+    @Test fun soloStatusSaysWaitingUntilThePhoneConfirms() {
+        assertNull(SoloStatus.line(0, null))
+        val w = SoloStatus.line(2, "Sent abc12 to phone")!!
+        assertTrue(w.waiting)
+        assertEquals("2 watch trips saved · waiting for the phone", w.text)
+        assertEquals("1 watch trip saved · waiting for the phone", SoloStatus.line(1, null)!!.text)
+        val done = SoloStatus.line(0, "Trip saved on phone")!!
+        assertFalse(done.waiting)
+        assertEquals("Trip saved on phone", done.text)
+    }
 }
