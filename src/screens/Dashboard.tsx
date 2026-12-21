@@ -69,7 +69,8 @@ export function Dashboard({ goGarage, openCockpit, askCoach, openCoach, openTrip
   const W = Math.min(width, 520);
   const [sheet, setSheet] = useState<string | null>(null);
   const [peek, setPeek] = useState(false);
-  const [badges, setBadges] = useState(true);
+  // stage badges (speed dial, engine card): off on the parked Showroom hero, on in Telemetry; the Live View pill turns them on
+  const [badgeBy, setBadgeBy] = useState({ showroom: false, telemetry: true });
   const hero = heroLayout(W - 28);
   const { control, state: vs, send } = useViewerControl('bare', hero.fit);
   const noRpm = engine.connectKind === 'phone';
@@ -90,6 +91,8 @@ export function Dashboard({ goGarage, openCockpit, askCoach, openCoach, openTrip
   }, [set.liveFollowMotion]);
   const pickView = (k: LiveView) => { const n = pickLiveView(liveViewState(), k); setLiveViewState(n); setLv(n); };
   const lvView = lv.view;
+  const badges = lvView === 'showroom' ? badgeBy.showroom : badgeBy.telemetry;
+  const setBadges = (on: boolean) => setBadgeBy((b) => (lvView === 'showroom' ? { ...b, showroom: on } : { ...b, telemetry: on }));
 
   // Thermal guardrails and other alerts (rules in telemetry/alerts.ts, shared with the tests)
   const oil = v.oil, cool = v.coolant;
