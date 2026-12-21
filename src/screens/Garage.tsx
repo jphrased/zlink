@@ -1,7 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Platform, Pressable, ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
 import { Button, Chips, ScreenHeader, SectionTitle, StatPill } from '../ui/components';
-import { watchLastHeard } from '../wear/watchBridge';
 import { listMods } from '../db/trips';
 import Svg, { Path } from 'react-native-svg';
 import { C, F, RADIUS, themed } from '../ui/theme';
@@ -15,6 +14,8 @@ import { useEngineSel } from './useEngine';
 import { AdvancedSection, AiSection, BaselineSection, DataSection, ModsSection } from './GarageAdvanced';
 import { UpdatesSection } from './Updates';
 import { ObdCautionCard, ReliabilitySection, ServicePlanner, TireSection } from './GarageReady';
+import { syncStatus, SyncBadge } from '../sync/driveSync';
+import { toneColor, useWatchLink } from './LiveViews';
 
 export function Garage({ onConnected }: { onConnected: () => void }) {
   const st = useEngineSel((e) => ({ status: e.status, source: e.source, adapter: e.adapter, hz: e.hz, message: e.message, supported: e.supported, imuLearned: e.imuLearned, autoConnect: e.autoConnect }));
@@ -46,18 +47,18 @@ export function Garage({ onConnected }: { onConnected: () => void }) {
     await engine.connect(k);
     if (engine.state.status === 'live') onConnected();
   };
+  // Connections rows jump to the section that holds their full controls
+  const scroll = useRef<any>(null);
+  const pos = useRef<{ obd: number; drive: number; watch: number }>({ obd: 0, drive: 0, watch: 0 });
+  const go = (k: 'obd' | 'drive' | 'watch') => scroll.current?.scrollTo({ y: Math.max(0, pos.current[k] - 8), animated: true });
   const calibrate = async () => { setCalibrating(true); await engine.calibrateImu(); setCalibrating(false); };
 
   return (
-    <ScrollView style={{ flex: 1, backgroundColor: C.bg }} contentContainerStyle={{ padding: 16, paddingBottom: 60 }}>
+    <ScrollView ref={scroll} style={{ flex: 1, backgroundColor: C.bg }} contentContainerStyle={{ padding: 16, paddingBottom: 60 }}>
       <ScreenHeader title="GARAGE" />
       <VehicleCard />
-      <View style={{ flexDirection: 'row', gap: 10, marginTop: 10 }}>
-        <LinkTile title="OBD ADAPTER" sub={st.status === 'live' ? `${st.source}`.replace(/\s*\(.*\)$/, '') : st.status === 'connecting' ? 'Connecting…' : set.lastAdapter ? 'Last used · not connected' : 'Not connected'}
-          on={st.status === 'live'} detail={st.status === 'live' ? `${st.hz.toFixed(0)} Hz · ${st.supported.length} PIDs` : 'OBDLink MX+ / LE'} icon="M7 4h10v6H7zM9 10v4M15 10v4M5 14h14v6H5z" />
-        <WatchTile />
-      </View>
-      <Text style={[g.p, { marginTop: 12 }]}>Plug the adapter into the OBD-II port under the dash, left of the steering column, and turn the ignition on. An OBDLink MX+ (Bluetooth Classic) must be paired in Android's Bluetooth settings first. Bluetooth LE adapters like the OBDLink CX show up in the scan.</Text>
+      <Connections st={st} startScan={startScan} go={go} />
+      <Text onLayout={(e) => { pos.current.obd = e.nativeEvent.layout.y; }} style={[g.p, { marginTop: 12 }]}>Plug the adapter into the OBD-II port under the dash, left of the steering column, and turn the ignition on. An OBDLink MX+ (Bluetooth Classic) must be paired in Android's Bluetooth settings first. Bluetooth LE adapters like the OBDLink CX show up in the scan.</Text>
 
       {st.status === 'live' ? (
         <View style={g.card}>
@@ -137,9 +138,9 @@ export function Garage({ onConnected }: { onConnected: () => void }) {
       <AiSection />
       <ModsSection />
       <BaselineSection />
-      <DataSection />
+      <View onLayout={(e) => { pos.current.drive = e.nativeEvent.layout.y; }}><DataSection /></View>
       <UpdatesSection />
-      <AdvancedSection />
+      <View onLayout={(e) => { pos.current.watch = e.nativeEvent.layout.y; }}><AdvancedSection /></View>
     </ScrollView>
   );
 }
@@ -181,6 +182,9 @@ const useS = themed(() => StyleSheet.create({
   tileSub: { color: C.text, fontFamily: F.label, fontSize: 13, marginTop: 2 },
   tileDetail: { color: C.faint, fontFamily: F.label, fontSize: 11, marginTop: 1 },
   dot: { width: 8, height: 8, borderRadius: 4 },
+  conn: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 10, minHeight: 56 },
+  connT: { color: C.dim, fontFamily: F.head, fontSize: 10, letterSpacing: 1.4 },
+  connS: { color: C.text, fontFamily: F.label, fontSize: 13, marginTop: 2 },
   cardTitle: { color: C.text, fontSize: 16, fontFamily: F.label, marginBottom: 4 },
   err: { color: C.hot, marginTop: 12, fontSize: 14 },
   device: { flexDirection: 'row', alignItems: 'center', backgroundColor: C.panel, padding: 14, borderRadius: 14, borderWidth: 1, borderColor: C.line, marginBottom: 8 },
@@ -217,26 +221,55 @@ function VehicleCard() {
   );
 }
 
-function LinkTile({ title, sub, detail, on, icon }: { title: string; sub: string; detail: string; on: boolean; icon: string }) {
+type ConnSt = { status: string; source: string; hz: number; supported: unknown[]; autoConnect: Parameters<typeof autoConnectText>[0] };
+
+/**
+ * Garage → Connections: OBD adapter, Galaxy Watch and Google Drive, each with its own state and one next action.
+ * The full controls (scan, paired list, demo drive, watch tests, Drive options) stay in their sections below.
+ */
+function Connections({ st, startScan, go }: { st: ConnSt; startScan: () => void; go: (k: 'obd' | 'drive' | 'watch') => void }) {
+  const set = useSettings();
   const g = useS();
+  const w = useWatchLink();
+  const [drive, setDrive] = useState<SyncBadge | null>(null);
+  useEffect(() => { const r = () => { syncStatus().then(setDrive).catch(() => undefined); }; r(); const t = setInterval(r, 5000); return () => clearInterval(t); }, []);
+  const saved = set.lastAdapter ? ('ble' in set.lastAdapter ? set.lastAdapter.ble : set.lastAdapter.classic) : null;
+  const kind = engine.connectKind;
+  const obd = st.status === 'live'
+    ? kind === 'sim' ? { state: 'Demo drive · simulated', tone: 'warn' as const } : kind === 'phone' ? { state: 'Phone sensors only · no adapter', tone: 'warn' as const }
+      : { state: `${st.source.replace(/\s*\(.*\)$/, '') || 'Adapter'} · ${st.hz.toFixed(0)} Hz · ${st.supported.length} PIDs`, tone: 'good' as const }
+    : st.status === 'connecting' ? { state: 'Connecting…', tone: 'warn' as const }
+    : { state: autoConnectText(st.autoConnect, 'saved adapter', Date.now()) ?? (saved ? `Saved adapter ${saved} · not connected` : 'No adapter set up'), tone: 'off' as const };
+  const obdAction = st.status === 'live'
+    ? (kind === 'sim' || kind === 'phone' ? { t: 'END SESSION', f: () => engine.userDisconnect() } : { t: 'DISCONNECT', f: () => engine.userDisconnect() })
+    : st.status === 'connecting' ? null
+    : saved ? { t: 'RECONNECT', f: () => autoConnect.kick('manual') } : { t: 'FIND ADAPTER', f: () => { go('obd'); startScan(); } };
+  const dTone = drive?.tone === 'ok' ? 'good' : drive?.tone === 'error' || drive?.tone === 'consent' ? 'warn' : 'off';
   return (
-    <View style={[g.card, g.tile, on && { borderColor: 'rgba(56,189,248,0.5)' }]}>
-      <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-        <Svg width={20} height={20} viewBox="0 0 24 24"><Path d={icon} stroke={on ? C.accent : C.dim} strokeWidth={1.7} fill="none" strokeLinejoin="round" strokeLinecap="round" /></Svg>
-        <View style={[g.dot, { backgroundColor: on ? C.good : C.faint }]} />
+    <>
+      <SectionTitle>CONNECTIONS</SectionTitle>
+      <View style={[g.card, { paddingVertical: 4 }]}>
+        <ConnRow title="OBD ADAPTER" state={obd.state} tone={obd.tone} action={obdAction ?? undefined} more={{ t: 'SETUP', f: () => go('obd') }} />
+        <ConnRow title="GALAXY WATCH" state={w.label === 'WATCH OFF' ? 'Watch cues off' : w.detail.split('. ')[0]} tone={w.tone} label={w.label}
+          action={!set.watch ? { t: 'TURN ON', f: () => setSettings({ watch: true }) } : undefined} more={{ t: 'WATCH', f: () => go('watch') }} />
+        <ConnRow title="GOOGLE DRIVE" state={drive ? `${drive.label}${drive.detail ? ` · ${drive.detail}` : ''}` : '…'} tone={dTone} last
+          action={!set.drive.enabled ? { t: 'SET UP', f: () => go('drive') } : undefined} more={{ t: 'OPTIONS', f: () => go('drive') }} />
       </View>
-      <Text style={g.tileTitle}>{title}</Text>
-      <Text style={g.tileSub} numberOfLines={1}>{sub}</Text>
-      <Text style={g.tileDetail} numberOfLines={1}>{detail}</Text>
-    </View>
+    </>
   );
 }
 
-function WatchTile() {
-  const set = useSettings();
-  const [, tick] = useState(0);
-  useEffect(() => { const t = setInterval(() => tick((x) => x + 1), 5000); return () => clearInterval(t); }, []);
-  const h = watchLastHeard();
-  const on = h != null && Date.now() - h < 30000;
-  return <LinkTile title="GALAXY WATCH" sub={on ? 'Linked · live' : set.watch ? 'Paired · not heard' : 'Not set up'} detail={on ? 'Shift ring + haptics' : 'Garage → Watch'} on={on} icon="M8 3h8l1 4v10l-1 4H8l-1-4V7zM12 9v3l2 1" />;
+function ConnRow({ title, state, tone, label, action, more, last }: { title: string; state: string; tone: 'good' | 'warn' | 'off'; label?: string; action?: { t: string; f: () => void }; more?: { t: string; f: () => void }; last?: boolean }) {
+  const g = useS();
+  return (
+    <View style={[g.conn, !last && { borderBottomWidth: 1, borderBottomColor: C.line }]} accessibilityLabel={`${title}: ${label ?? ''} ${state}`}>
+      <View style={[g.dot, { backgroundColor: toneColor(tone) }]} />
+      <View style={{ flex: 1 }}>
+        <Text style={g.connT}>{title}{label ? <Text style={{ color: toneColor(tone) }}>  {label.replace(/^WATCH /, '')}</Text> : null}</Text>
+        <Text style={g.connS} numberOfLines={2}>{state}</Text>
+      </View>
+      {action && <Button small title={action.t} onPress={action.f} />}
+      {!action && more && <Button small kind="ghost" title={more.t} onPress={more.f} />}
+    </View>
+  );
 }

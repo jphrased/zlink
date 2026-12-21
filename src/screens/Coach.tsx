@@ -25,6 +25,7 @@ import { coachLevel } from '../ui/chargeBar';
 import { engine } from '../telemetry/engine';
 import { setSettings, useSettings } from '../telemetry/settings';
 import { CalibWizard } from './CalibWizard';
+import { useWatchLink } from './LiveViews';
 import { fmt } from '../ui/units';
 import { F } from '../ui/theme';
 
@@ -124,6 +125,7 @@ export function Coach() {
 
   // Calibrate the watch's shifter from here: the guided wizard (the watch captures and saves, the phone mirrors it)
   const [wizard, setWizard] = useState(false);
+  const watch = useWatchLink(); // label only: cues, haptics and the phone fallback are unchanged
   const moving = (engine.getSnapshot().sample?.speed ?? 0) > 3;
 
   const night = set.coachBright === 'night' || (set.coachBright === 'auto' && isNight());
@@ -142,6 +144,12 @@ export function Coach() {
         </Pressable>
       )}
       <CalibWizard visible={wizard} onClose={() => setWizard(false)} />
+      {(
+        <View pointerEvents="none" style={st.watchChip} accessibilityLabel={`${watch.label}. ${watch.detail}`}>
+          <View style={[st.watchDot, { backgroundColor: watch.tone === 'good' ? '#34D399' : watch.tone === 'warn' ? '#F5A524' : SUB }]} />
+          <Text style={[st.watchT, watch.tone === 'warn' && { color: '#F5A524' }]}>{watch.label}</Text>
+        </View>
+      )}
 
       <View style={st.opts}>
         <Opt label="BUZZ" value={set.shiftHaptics} options={['watch', 'phone', 'both']} onPick={(v) => setSettings({ shiftHaptics: v as any })} />
@@ -216,6 +224,9 @@ const st = StyleSheet.create({
   actionBox: { height: 72, alignSelf: 'stretch', justifyContent: 'center' },
   action: { color: INK, fontFamily: F.head, fontSize: 52, textAlign: 'center', letterSpacing: 1 },
   detail: { color: INK, height: 30, fontFamily: F.mono, fontSize: 20, textAlign: 'center', fontVariant: ['tabular-nums'] },
+  watchChip: { position: 'absolute', top: 46, alignSelf: 'center', flexDirection: 'row', alignItems: 'center', gap: 6, borderRadius: 999, borderWidth: 1, borderColor: 'rgba(148,163,184,0.3)', backgroundColor: 'rgba(5,8,14,0.55)', paddingHorizontal: 10, paddingVertical: 3 },
+  watchDot: { width: 7, height: 7, borderRadius: 4 },
+  watchT: { color: SUB, fontFamily: F.label, fontSize: 11, letterSpacing: 1.3 },
   opts: { height: 52, flexDirection: 'row', justifyContent: 'space-around', alignItems: 'center', paddingHorizontal: 12 },
   opt: { alignItems: 'center', minWidth: 70 },
   calCard: { position: 'absolute', left: 16, right: 16, bottom: 64, backgroundColor: 'rgba(5,8,14,0.92)', borderRadius: 14, borderWidth: 1, borderColor: 'rgba(148,163,184,0.3)', padding: 14 },

@@ -4,10 +4,11 @@ import { C, F, RADIUS, themed } from '../ui/theme';
 import { Chips, PushRing, RouteSilhouette, ScreenHeader, StatPill } from '../ui/components';
 import { filterTrips, TRIP_FILTERS, TripFilter } from '../telemetry/tripFilter';
 import { fmt, useUnits } from '../ui/units';
-import { listMods, listTrips, ModEntry, TripSummary } from '../db/trips';
+import { getBookmarks, getTripEvents, listMods, listTrips, ModEntry, TripSummary } from '../db/trips';
+import { captureLabels, DriveMoment, lastDriveMoments, pickLastDrive } from '../telemetry/lastDrive';
 import { useEngineSel } from './useEngine';
 
-export function Trips({ open }: { open: (t: TripSummary) => void }) {
+export function Trips({ open }: { open: (t: TripSummary, moment?: DriveMoment) => void }) {
   const u = useUnits();
   const st = useEngineSel((e) => ({ recording: e.recording }));
   const t = useS();
@@ -27,6 +28,7 @@ export function Trips({ open }: { open: (t: TripSummary) => void }) {
     <ScrollView style={{ flex: 1, backgroundColor: C.bg }} contentContainerStyle={{ padding: 16, paddingBottom: 60 }}
       refreshControl={<RefreshControl refreshing={loading} onRefresh={load} tintColor={C.accent} />}>
       <ScreenHeader title="TRIPS" sub={`${trips.length} DRIVE${trips.length === 1 ? '' : 'S'} · ${fmt.dist(total, u).toFixed(0)} ${fmt.distUnit(u).toUpperCase()}`} />
+      <LastDrive trips={all} open={open} />
       <View style={[t.card, t.summary]}>
         <Sum v={String(trips.length)} l="DRIVES" />
         <Sum v={fmt.dist(total, u).toFixed(0)} l={fmt.distUnit(u).toUpperCase()} />
@@ -80,6 +82,53 @@ export function Trips({ open }: { open: (t: TripSummary) => void }) {
   );
 }
 
+const KIND_TAG: Record<DriveMoment['kind'], { label: string; color: () => string }> = {
+  bookmark: { label: 'BOOKMARK', color: () => C.accent }, issue: { label: 'ISSUE', color: () => C.hot },
+  shift: { label: 'SHIFT', color: () => C.warn }, gap: { label: 'GAP', color: () => C.dim },
+};
+
+/** Last Drive: the newest finished real trip (demo drives excluded), a recap from local data and up to 3 moments. */
+function LastDrive({ trips, open }: { trips: TripSummary[]; open: (t: TripSummary, m?: DriveMoment) => void }) {
+  const u = useUnits();
+  const t = useS();
+  const last = pickLastDrive(trips);
+  const [extra, setExtra] = useState<{ id: number; labels: string[]; moments: DriveMoment[] } | null>(null);
+  useEffect(() => {
+    if (!last) return;
+    let alive = true;
+    Promise.all([getBookmarks(last.id).catch(() => [] as number[]), getTripEvents(last.id).catch(() => [])]).then(([bm, ev]) => {
+      if (alive) setExtra({ id: last.id, labels: captureLabels(last, ev), moments: lastDriveMoments(last, bm, ev) });
+    });
+    return () => { alive = false; };
+  }, [last?.id]);
+  if (!last) return null;
+  const x = extra?.id === last.id ? extra : null;
+  const mins = Math.max(1, Math.round(((last.endedAt ?? last.startedAt) - last.startedAt) / 60000));
+  const d = new Date(last.startedAt);
+  return (
+    <View style={[t.card, { borderColor: 'rgba(56,189,248,0.35)' }]}>
+      <Pressable onPress={() => open(last)} accessibilityLabel="Open the last drive">
+        <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+          <Text style={t.ldK}>LAST DRIVE</Text>
+          <Text style={{ color: C.accent, fontFamily: F.label, fontSize: 11, letterSpacing: 1 }}>REPLAY ›</Text>
+        </View>
+        <Text style={t.date}>{d.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' }).toUpperCase()} · {d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}</Text>
+        <Text style={t.time}>{mins} MIN{last.distanceKm > 0.05 ? ` · ${fmt.dist(last.distanceKm, u).toFixed(1)} ${fmt.distUnit(u).toUpperCase()}` : ''} · {(last.mode ?? 'daily').toUpperCase()}</Text>
+        <Text style={[t.time, { color: x && x.labels.length ? C.warn : C.good }]}>{x ? (x.labels.length ? x.labels.join(' · ') : 'GPS route and OBD recorded · no link drops logged') : ' '}</Text>
+      </Pressable>
+      {x && x.moments.length > 0 && <Text style={[t.ldK, { marginTop: 10 }]}>MOMENTS</Text>}
+      {x?.moments.map((m) => (
+        <Pressable key={m.id} onPress={() => open(last, m)} style={({ pressed }) => [t.mRow, pressed && { opacity: 0.6 }]} accessibilityLabel={`Open ${m.label}`}>
+          <Text style={[t.mTag, { color: KIND_TAG[m.kind].color(), borderColor: KIND_TAG[m.kind].color() }]}>{KIND_TAG[m.kind].label}</Text>
+          <Text style={t.mLabel} numberOfLines={1}>{m.label}</Text>
+          <Text style={{ color: C.accent, fontFamily: F.head }}>›</Text>
+        </Pressable>
+      ))}
+      {x && !x.moments.length && <Text style={[t.time, { marginTop: 8 }]}>No bookmarks, notable shifts or gaps in this drive. Bookmark from the watch or the Drive view next time.</Text>}
+    </View>
+  );
+}
+
 const Sum = ({ v, l, c }: { v: string; l: string; c?: string }) => { const t = useS(); return (
   <View style={{ flex: 1, alignItems: 'center' }}>
     <Text style={[t.statV, { fontSize: 16 }, c ? { color: c } : null]}>{v}</Text>
@@ -98,6 +147,10 @@ const useS = themed(() => StyleSheet.create({
   date: { color: C.text, fontSize: 15, fontFamily: F.head, letterSpacing: 1 },
   time: { color: C.dim, fontSize: 11, fontFamily: F.label, letterSpacing: 0.8, marginTop: 2 },
   stats: { flexDirection: 'row', gap: 6, marginTop: 12 },
+  ldK: { color: C.dim, fontSize: 9, fontFamily: F.head, letterSpacing: 2, marginBottom: 4 },
+  mRow: { flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 40, borderTopWidth: 1, borderTopColor: C.line },
+  mTag: { fontFamily: F.label, fontSize: 9, letterSpacing: 1, borderWidth: 1, borderRadius: 5, paddingHorizontal: 5, paddingVertical: 1, minWidth: 66, textAlign: 'center' },
+  mLabel: { color: C.text, fontFamily: F.label, fontSize: 13, flex: 1 },
   statV: { color: C.text, fontSize: 17, fontFamily: F.mono, fontVariant: ['tabular-nums'] },
   statL: { color: C.dim, fontSize: 9, fontFamily: F.label, letterSpacing: 1, marginTop: 2 },
 }));

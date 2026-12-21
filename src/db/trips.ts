@@ -270,6 +270,12 @@ export async function addBookmark(tripId: number, t: number) {
   await d.runAsync('INSERT INTO bookmarks (trip_id, t) VALUES (?, ?)', tripId, t);
 }
 
+/** Driver bookmark times for one trip, oldest first (the same order bookmarkMoments numbers them bm-1, bm-2…). */
+export async function getBookmarks(tripId: number): Promise<number[]> {
+  const rows = await (await db()).getAllAsync<{ t: number }>('SELECT t FROM bookmarks WHERE trip_id = ? ORDER BY t', tripId).catch(() => []);
+  return rows.map((r) => r.t);
+}
+
 /** Bookmarks become trip moments ("Show me this moment" and the AI debrief can cite them). */
 function bookmarkMoments(s: Sample[], times: number[]): Moment[] {
   if (!s.length) return [];

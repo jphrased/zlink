@@ -18,6 +18,7 @@ import { Cockpit } from './src/screens/Cockpit';
 import { useLandscapeLock } from './src/screens/LandscapeReplay';
 import { Coach } from './src/screens/Coach';
 import { listTrips, TripSummary } from './src/db/trips';
+import type { DriveMoment } from './src/telemetry/lastDrive';
 import { applyTheme, C, F, themed } from './src/ui/theme';
 import { useSettings } from './src/telemetry/settings';
 import { UpdateBanner } from './src/screens/Updates';
@@ -61,6 +62,7 @@ function Shell({ theme }: { theme: 'night' | 'day' }) {
   const setTab = (t: Tab) => { lastTab = t; setTabState(t); };
   const st = useS();
   const [trip, setTrip] = useState<TripSummary | null>(null);
+  const [moment, setMoment] = useState<DriveMoment | null>(null); // Trips → Last Drive: seek here once the trip loads
   const [cockpit, setCockpit] = useState(false);
   const [landscape, setLandscape] = useState(false); // trip replay in the landscape cockpit layout
   const [ask, setAsk] = useState<{ q?: string } | null>(null); // Live → "Ask AI Coach" on the latest drive
@@ -78,15 +80,15 @@ function Shell({ theme }: { theme: 'night' | 'day' }) {
         {/* Edge-to-edge Android: the window no longer resizes for the keyboard, so composers pad up themselves. */}
         <KeyboardAvoidingView style={{ flex: 1 }} behavior="padding">
           {trip ? (
-            <TripDetail key={trip.id} trip={trip} back={() => { setLandscape(false); setTrip(null); setAsk(null); }} landscape={landscape} setLandscape={setLandscape} openTrip={(t) => { setAsk(null); setTrip(t); }} ask={ask} />
+            <TripDetail key={trip.id} trip={trip} moment={moment} back={() => { setLandscape(false); setTrip(null); setAsk(null); setMoment(null); }} landscape={landscape} setLandscape={setLandscape} openTrip={(t) => { setAsk(null); setMoment(null); setTrip(t); }} ask={ask} />
           ) : tab === 'live' ? (
-            <Dashboard goGarage={() => setTab('garage')} openCockpit={() => setCockpit(true)} askCoach={askCoach} />
+            <Dashboard goGarage={() => setTab('garage')} openCockpit={() => setCockpit(true)} askCoach={askCoach} openCoach={() => setTab('coach')} openTrips={() => setTab('trips')} />
           ) : tab === 'coach' ? (
             <Coach />
           ) : tab === 'data' ? (
             <AllData />
           ) : tab === 'trips' ? (
-            <Trips open={setTrip} />
+            <Trips open={(t, m) => { setMoment(m ?? null); setTrip(t); }} />
           ) : (
             <Garage onConnected={() => setTab('live')} />
           )}
@@ -95,7 +97,7 @@ function Shell({ theme }: { theme: 'night' | 'day' }) {
           {TABS.map((t) => {
             const on = tab === t.key && !trip;
             return (
-              <Pressable key={t.key} style={st.tab} onPress={() => { setTrip(null); setAsk(null); setTab(t.key); }} accessibilityRole="tab" accessibilityState={{ selected: on }}>
+              <Pressable key={t.key} style={st.tab} onPress={() => { setTrip(null); setAsk(null); setMoment(null); setTab(t.key); }} accessibilityRole="tab" accessibilityState={{ selected: on }}>
                 {on && <View style={st.glow} />}
                 <Svg width={24} height={24} viewBox="0 0 24 24">
                   <Path d={t.icon} stroke={on ? C.accent : C.faint} strokeWidth={1.8} fill="none" strokeLinecap="round" strokeLinejoin="round" />
