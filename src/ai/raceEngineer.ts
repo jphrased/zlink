@@ -349,7 +349,7 @@ export function zTools(getTrips: () => Promise<TripSummary[]>): ToolImpl[] {
   return [
     {
       def: { name: 'list_trips', description: 'List recorded drives (newest first) with headline stats. Optional ISO date range and drive mode filter.',
-        input_schema: { type: 'object', properties: { from: { type: 'string', description: 'ISO date, inclusive' }, to: { type: 'string' }, mode: { type: 'string', enum: ['daily', 'backroad', 'circuit', 'drag'] }, limit: { type: 'integer' } } } },
+        input_schema: { type: 'object', properties: { from: { type: 'string', description: 'ISO date, inclusive' }, to: { type: 'string' }, mode: { type: 'string', enum: ['auto', 'daily', 'backroad', 'circuit', 'drag'] }, limit: { type: 'integer' } } } },
       run: async (q: { from?: string; to?: string; mode?: string; limit?: number }) => {
         const f = q.from ? Date.parse(q.from) : -Infinity, to = q.to ? Date.parse(q.to) + DAY : Infinity;
         return (await getTrips()).filter((t) => t.startedAt >= f && t.startedAt < to && (!q.mode || t.mode === q.mode)).slice(0, q.limit ?? 30).map(tripRow);

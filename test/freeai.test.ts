@@ -120,7 +120,7 @@ describe('race engineer on Gemini', () => {
 describe('Send to AI App prompt', () => {
   test('carries shift quality, boost recovery, IAT rise, Push Score and car setup, and never GPS', async () => {
     const p = buildSharePrompt({ ...trip, ambientC: trip.ambientC ?? 20 }, settings(), { mods: await listMods(), debrief: 'On-device note.' });
-    for (const s of ['SHIFT QUALITY', 'BOOST RECOVERY', 'IAT rise', `Push Score: ${trip.hardScore}/100`, 'CAR SETUP', '255/40R19', 'Front-mount heat exchanger', 'On-device note.', 'No GPS']) expect(p).toContain(s);
+    for (const s of ['SHIFT QUALITY', 'BOOST RECOVERY', 'IAT rise', `Push Score: ${trip.hardScore}/100`, 'CAR SETUP', '265/40R19', 'Pilot Sport All Season', 'Front-mount heat exchanger', 'On-device note.', 'No GPS']) expect(p).toContain(s);
     expect(p).not.toContain('Fill-up'); // fuel entries are summarised as the current fuel, not listed as mods
     expect(trip.shape?.length).toBeGreaterThan(0);
     expect(hasGps(p.replace('No GPS or location is included on purpose.', ''), trip)).toBe(false);

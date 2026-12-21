@@ -100,6 +100,73 @@ class ShifterCalibrationTest {
         assertTrue("vibration averages out: $r", r is CaptureResult.Done)
     }
 
+    /**
+     * Three sensors interleaved at 50 Hz each, like the watch (gyro, linear acceleration, rotation vector). The knob
+     * buzzes at the V6's idle firing rate (≈37.5 Hz, aliased by the 50 Hz sampling): |a| up to 1.4 m/s², |ω| up to
+     * 0.5 rad/s, wrist orientation within ±0.3°. The pre-fix rule averaged |a| (mean ≈0.9 m/s² > 0.6) and never locked.
+     */
+    private fun idleStream(c: HoldCapture, q: FloatArray, from: Long, until: Long, accAmp: Double = 1.4, gyroAmp: Double = 0.5,
+                           pose: (Long) -> FloatArray = { q }, gyroAt: (Long) -> Double? = { null }): CaptureResult {
+        var t = from; var i = 0
+        var r: CaptureResult = CaptureResult.Running
+        var lastAcc = 0.0; var lastGyro = 0.0
+        while (t < until && r is CaptureResult.Running) {
+            t += 20; i++
+            val ph = 2 * Math.PI * 37.5 * t / 1000.0
+            lastGyro = gyroAt(t) ?: kotlin.math.abs(gyroAmp * sin(ph + 0.7))
+            r = c.feed(t, lastGyro, lastAcc, null); if (r !is CaptureResult.Running) break
+            lastAcc = kotlin.math.abs(accAmp * sin(ph + 2.1))
+            r = c.feed(t + 6, lastGyro, lastAcc, null); if (r !is CaptureResult.Running) break
+            r = c.feed(t + 13, lastGyro, lastAcc, jitter(pose(t), i, 0.3))
+        }
+        return r
+    }
+
+    @Test fun idleVibrationOnTheKnobLocksTheNeutralHold() {
+        val q = pose.getValue("N")
+        val c = HoldCapture(false, q, 0)
+        val r = idleStream(c, q, 0, 12_500)
+        assertTrue("steady hand on an idling engine locks: $r · ${c.stats.line()}", r is CaptureResult.Done)
+        assertTrue("locked within 3 s, not near the timeout (${c.stats.line()})", (r as CaptureResult.Done).pass.at < 3_000)
+        assertTrue("the vibration was seen and set aside", c.stats.vibrationIgnored > 0)
+        assertTrue("orientation drove it", c.stats.orientationEvents > 50)
+    }
+
+    @Test fun movingTheShifterDuringTheHoldStillResetsIt() {
+        val q = pose.getValue("N")
+        // hold starts ~0.5 s in; at 0.9 s the hand moves the lever: 1.5 rad/s for 150 ms and the wrist turns 12°
+        val moved = { t: Long -> if (t in 900..1_050) mul(q, axis(1.0, 0.0, 0.0, 12.0 * (t - 900) / 150.0)) else if (t > 1_050) mul(q, axis(1.0, 0.0, 0.0, 12.0)) else q }
+        val c = HoldCapture(false, null, 0)
+        val r = idleStream(c, q, 0, 12_500, pose = moved, gyroAt = { t -> if (t in 900..1_050) 1.5 else null })
+        assertTrue("restarted once and then locked at the new pose: $r · ${c.stats.line()}", r is CaptureResult.Done && c.stats.holdRestarts == 1)
+        // a second movement after the restart fails the step, like before
+        val twice = { t: Long -> when { t < 900 -> q; t < 2_600 -> mul(q, axis(1.0, 0.0, 0.0, 12.0)); else -> mul(q, axis(1.0, 0.0, 0.0, 24.0)) } }
+        val c2 = HoldCapture(false, null, 0)
+        val r2 = idleStream(c2, q, 0, 12_500, pose = twice, gyroAt = { t -> if (t in 900..1_050 || t in 2_600..2_750) 1.5 else null })
+        assertEquals("moved twice: ${c2.stats.line()}", "moved", (r2 as CaptureResult.Failed).reason)
+    }
+
+    @Test fun aWanderingWristTimesOutWithTheReason() {
+        val q = pose.getValue("N")
+        val c = HoldCapture(false, null, 0)
+        // the wrist keeps rocking ±4° at 1 Hz: never steady over 300 ms
+        val r = idleStream(c, q, 0, 12_500, accAmp = 0.2, gyroAmp = 0.1, pose = { t -> mul(q, axis(1.0, 0.0, 0.0, 4.0 * sin(2 * Math.PI * t / 1000.0))) })
+        val f = r as CaptureResult.Failed
+        assertEquals("timeout", f.reason)
+        assertTrue("says what it saw: ${f.message}", f.message.contains("steady") && c.stats.calmBreaks + c.stats.holdRestarts > 0)
+        // no orientation at all: says so instead of a generic timeout
+        val c3 = HoldCapture(false, null, 0)
+        var t = 0L; var r3: CaptureResult = CaptureResult.Running
+        while (r3 is CaptureResult.Running) { t += 7; r3 = c3.feed(t, 0.6, 1.0, null) }
+        assertTrue((r3 as CaptureResult.Failed).message.contains("orientation"))
+    }
+
+    @Test fun noSensorSamplesIsReportedNotSilent() {
+        assertNull(CaptureWatchdog.check(startedAt = 0, lastSampleAt = 2_500, now = 3_000))
+        assertEquals("noSamples", CaptureWatchdog.check(startedAt = 0, lastSampleAt = null, now = 3_100)?.reason)
+        assertEquals("noSamples", CaptureWatchdog.check(startedAt = 0, lastSampleAt = 1_000, now = 4_200)?.reason)
+    }
+
     @Test fun movingDuringTheHoldAsksForARetry() {
         // one settle twitch after the hold began is forgiven, a second one fails the capture
         // (the calm check is averaged over ~80 ms for idle vibration, so the hold starts ~0.3 s after the shift)
@@ -110,8 +177,9 @@ class ShifterCalibrationTest {
     }
 
     @Test fun slowDriftDuringTheHoldIsCaughtByTheSpread() {
+        // a wrist that keeps turning is never accepted: either the hold spread catches it or it never counts as steady
         val r = capture(pose.getValue("4"), move = true, driftDeg = 30.0)
-        assertEquals("moved", (r as CaptureResult.Failed).reason)
+        assertTrue("$r", r is CaptureResult.Failed && r.reason in setOf("moved", "timeout"))
     }
 
     @Test fun noMovementOrNoOrientationFailWithAReason() {

@@ -10,7 +10,7 @@ import { MAX_PLAUSIBLE_G, PhoneGps, PhoneImu } from './sensors';
 import { DownCue, DownshiftAdvisor } from '../../packages/telemetry-core/src/downshift';
 import { bookmarkBelongs, failureAfterPause, failureIsKeyOff, fresh, GPS_RESTART_AFTER_MS, GPS_STALE_MS, IMU_RESTART_AFTER_MS, IMU_STALE_MS, pauseNote, RuntimeState, runtimeText, serviceRunning, shouldCloseForEngineOff, shouldRestartSensor } from './sessionGuard';
 import { Sample, intensityOf } from './types';
-import { setSettings, settings } from './settings';
+import { concreteMode, setSettings, settings } from './settings';
 import { RunResult, RunTracker } from './runs';
 import { customChannels, evalFormula } from './custom';
 import { BoostWatch, HeatSoakPredictor, icEfficiency, isWheelSlot, KnockGuard, PedalScale, ShiftEvent, ShiftHud, ShiftTracker, turboCooldownSec, warmupEta, wheelSlip, wheelSpeedSlip } from './derived';
@@ -31,6 +31,9 @@ import { cooldownPrompt, currentHr, shiftLightCue, getWatchShiftMode, initWatch,
 import { toCoachFrame, WatchAlerts, WatchShiftCues, watchTempLimits } from '../wear/watchCoach';
 import { onTripFinished } from '../sync/driveSync';
 import { SHIFT_LIGHT, ShiftLight, ShiftLightLog, ShiftLightOut } from '../../packages/telemetry-core/src/shiftLight';
+import { AutoEff, AutoMode, ShiftTargetHold } from '../../packages/telemetry-core/src/autoMode';
+import { AutoConnector, AutoConnectState } from './autoConnect';
+import { coachLag } from './lagProbe';
 import { GearTracker } from './gearRatio';
 import { learnTireCirc, nextTireCirc } from '../../packages/telemetry-core/src/gearRatio';
 import { selectGear } from './gearSelect';
@@ -108,6 +111,10 @@ export type EngineState = {
   lastShiftLight: ShiftLightLog | null; // last logged shift (quality + cue → lock time)
   /** Coach downshift advice (telemetry-core downshift.ts): lower gear + blip rpm, null = none */
   downshift: DownCue | null;
+  /** AUTO drive mode: the effective mode (shift points only) and why; null when an explicit mode is picked */
+  auto: { eff: AutoEff; since: number; reason: string } | null;
+  /** auto-connect to the saved adapter (autoConnect.ts) */
+  autoConnect: AutoConnectState;
   /** the trip that just finished: Push Score, best drag result, AI debrief (landscape cockpit's parked summary) */
   lastTrip: { id: number; pushScore: number; best: { kind: string; seconds: number } | null; debrief: string | null; model: string | null } | null;
 };
@@ -119,7 +126,7 @@ const initial: EngineState = {
   knock: { retard: 0, estimated: true }, ic: null, taper: 0,
   soak: null, opc: null, warmupSec: null, cooldownSec: 0, cooldownTotal: 0, parked: null, mil: null, readiness: null, hr: null, phone: null, neutral: false,
   coach: { cue: null, target: null, active: false, learned: false }, weather: null,
-  shiftLight: { stage: 'off', fill: 0, rpmToShift: null, secToShift: null, nextGear: null, event: null, quality: null, log: null, target: null }, lastShiftLight: null, downshift: null, lastTrip: null,
+  shiftLight: { stage: 'off', fill: 0, rpmToShift: null, secToShift: null, nextGear: null, event: null, quality: null, log: null, target: null }, lastShiftLight: null, downshift: null, auto: null, autoConnect: { phase: 'off', attempt: 0, nextAt: null, lastError: null }, lastTrip: null,
 };
 
 const PEAK_KEYS = ['rpm', 'speed', 'boost', 'throttle', 'gTot', 'gLat', 'gLon', 'oil', 'coolant', 'iat'] as const;
@@ -176,6 +183,9 @@ class TelemetryEngine {
   private coach = new ShiftCoach();
   private wShift = new WatchShiftCues();
   private sl = new ShiftLight();
+  private autoMode = new AutoMode();
+  private targetHold = new ShiftTargetHold();
+  private slStage: ShiftLightOut['stage'] = 'off';
   private wAlerts = new WatchAlerts();
   private peakBoost = 0;
   private gearT = new GearTracker();
@@ -246,21 +256,50 @@ class TelemetryEngine {
     const now = Date.now();
     const frame = settings().stealth ? 250 : 33; // stealth mode: 4 fps, saves battery and heat
     if (force || now - this.lastNotify > frame) { // ~30 fps UI
-      this.lastNotify = now;
-      this.listeners.forEach((l) => l());
+      this.notify(now);
+    } else if (this.trail == null) {
+      // never drop the newest state: deliver it at the end of this frame instead (a dropped sample used to wait for
+      // the next poll cycle, ~150-250 ms, before Coach saw it)
+      this.trail = setTimeout(() => { this.trail = null; this.notify(Date.now()); }, Math.max(1, frame - (now - this.lastNotify)));
     }
+  }
+  private trail: ReturnType<typeof setTimeout> | null = null;
+  /** when the newest rpm reply came back from the adapter (Coach lag probe) */
+  private rpmArriveAt: number | null = null;
+  /** feedWatch's shift light / downshift patch, merged into the sample's own set so both reach the screens together */
+  private pendingPatch: Partial<EngineState> | null = null;
+  private pendingForce = false;
+  private notify(now: number) {
+    if (this.trail != null) { clearTimeout(this.trail); this.trail = null; }
+    this.lastNotify = now;
+    const smp = this.state.sample;
+    if (smp) coachLag.mark('emit', smp.t, now);
+    this.listeners.forEach((l) => l());
   }
 
   setSimDrag(on: boolean) { if (this.sim) this.sim.dragDemo = on; }
 
-  async connect(kind: ConnectKind) {
+  /** one connection attempt at a time (auto-connect, car Bluetooth and Garage all come through here) */
+  private connectBusy = false;
+  get connectInFlight() { return this.connectBusy; }
+  /**
+   * opts.auto = attempt number from auto-connect (autoConnect.ts): a failed attempt leaves Live quietly offline ("--")
+   * instead of an error, and only the first failure of a round goes into the black box.
+   */
+  async connect(kind: ConnectKind, opts: { auto?: number } = {}) {
+    if (this.connectBusy) return false;
+    this.connectBusy = true;
+    try { return await this.connectOnce(kind, opts); } finally { this.connectBusy = false; }
+  }
+
+  private async connectOnce(kind: ConnectKind, opts: { auto?: number }) {
     // phone-only session running and an adapter shows up: upgrade in place, same trip
-    if (this.kind === 'phone' && this.running && kind !== 'phone' && kind !== 'sim') return this.upgradeFromPhone(kind);
+    if (this.kind === 'phone' && this.running && kind !== 'phone' && kind !== 'sim') return this.upgradeFromPhone(kind, opts);
     await this.disconnect();
     if (kind === 'phone') return this.startPhone();
     await recoverOpenTrips().catch(() => undefined);
     this.cueSid = Date.now().toString(36); this.cueSeq = 0;
-    this.set({ ...initial, status: 'connecting', message: 'Connecting to adapter…' });
+    this.set({ ...initial, autoConnect: this.state.autoConnect, status: 'connecting', message: 'Connecting to adapter…' });
     this.kind = kind;
     try {
       let transport: Transport;
@@ -304,18 +343,26 @@ class TelemetryEngine {
       // your own torque shape (best recent 3rd/4th pull) if the virtual dyno has one
       listDynoRuns().then((runs) => { const r = runs.find((x) => x.curve.length >= 6); if (r) this.coach.setTorqueCurve(curveFromDyno(r.curve)); }).catch(() => undefined);
       this.opcW = new OpcWatchdog();
-      this.wShift = new WatchShiftCues(); this.wAlerts = new WatchAlerts(); this.peakBoost = 0; this.cool = new CooldownTracker(); this.sl = new ShiftLight();
+      this.wShift = new WatchShiftCues(); this.wAlerts = new WatchAlerts(); this.peakBoost = 0; this.cool = new CooldownTracker(); this.sl = new ShiftLight(); this.autoMode = new AutoMode(); this.targetHold.reset(); this.slStage = 'off';
       if (settings().smodeOverride !== 'auto') setSettings({ smodeOverride: 'auto' }); // the manual S-Mode override is per drive
       if (await initWatch()) { this.stopHr?.(); this.stopHr = startHeartRate(); }
       setWatchSession(true);
       this.running = true;
       this.loop();
     } catch (e: any) {
-      if (kind !== 'sim') { blackBox.event('obdError', `Connect failed: ${e?.message ?? e}`); blackBox.snapshot('connect failed', Date.now(), true); }
+      const quiet = opts.auto != null && opts.auto > 1;
+      if (kind !== 'sim' && !quiet) { blackBox.event('obdError', `Connect failed${opts.auto ? ' (auto-connect)' : ''}: ${e?.message ?? e}`); blackBox.snapshot('connect failed', Date.now(), true); }
       await this.disconnect(false);
-      this.set({ status: 'error', message: e?.message ?? String(e) });
+      if (opts.auto != null) this.set({ ...initial, autoConnect: this.state.autoConnect, status: 'idle', message: `Adapter not answering yet: ${e?.message ?? e}` });
+      else this.set({ status: 'error', message: e?.message ?? String(e) });
+      return false;
     }
+    return this.state.status === 'live';
   }
+
+  setAutoConnect(a: AutoConnectState) { this.set({ autoConnect: a }); }
+  /** Disconnect pressed: the session ends and auto-connect stays off until you connect again. */
+  async userDisconnect() { autoConnect.hold(); await this.disconnect(); }
 
   async disconnect(reset = true) {
     this.running = false;
@@ -349,7 +396,7 @@ class TelemetryEngine {
     this.shiftDet = new StandaloneShiftDetector();
     this.baro = new BaroGrade();
     deactivateKeepAwake('zlink');
-    if (reset) this.set({ ...initial });
+    if (reset) this.set({ ...initial, autoConnect: this.state.autoConnect });
   }
 
   /** Let the scanner use the adapter exclusively. */
@@ -373,17 +420,22 @@ class TelemetryEngine {
     while (this.running && this.elm) {
       if (this.paused) { await new Promise((r) => setTimeout(r, 100)); lastCycleEnd = null; continue; }
       const cStart = Date.now();
+      let emitted = false;
       // Black box: the loop itself stalled between cycles (JS thread busy, app paused by Android)
       if (lastCycleEnd != null && cStart - lastCycleEnd > 1000 && this.kind !== 'sim') {
         blackBox.event('note', `Poll loop paused ${((cStart - lastCycleEnd) / 1000).toFixed(1)} s between cycles (app busy or paused by Android, not the adapter)`, lastCycleEnd);
       }
       try {
         const fr = await this.elm.readMany(fast);
+        if (fr.rpm != null) this.rpmArriveAt = Date.now();
         Object.assign(this.values, fr); this.mark(fr);
         // the ECU stops answering a few seconds after the engine is switched off
         if (fast.length && !Object.keys(fr).length) this.ecuSilentSince ??= cStart; else this.ecuSilentSince = null;
         // engine off a minute and no trip open: close everything so nothing runs (or drains) in the background
         if (this.kind !== 'sim' && shouldCloseForEngineOff(this.ecuSilentSince, cStart, this.state.recording)) { await this.closeAfterKeyOff('engine off for 60 s'); return; }
+        // publish right after the fast batch (rpm, speed, pedal, boost): the slower requests below would otherwise hold
+        // fresh rpm back by one or two adapter round trips (~60 ms each on the MX+). Their values join the next sample.
+        this.emit(Date.now()); emitted = true;
         if (medium.length && cycleN++ % 3 === 0) {
           const r = await this.elm.readAll(medium[mediumIdx++ % medium.length]);
           Object.assign(this.values, r); this.mark(r);
@@ -434,6 +486,7 @@ class TelemetryEngine {
           if (await this.reconnect()) { failures = 0; lastCycleEnd = null; continue; }
           await this.disconnect(false);
           this.set({ status: 'error', message: 'Lost connection to the car.' });
+          setTimeout(() => autoConnect.kick('dropped'), 1000); // the adapter may come back (it's still the saved one)
           return;
         }
       }
@@ -452,7 +505,7 @@ class TelemetryEngine {
       }
       lastCycleEnd = now;
       if (now - cycleT0 > 2000) { const hz = (cycles * 1000) / (now - cycleT0); blackBox.pollHz = Math.round(hz * 10) / 10; this.set({ hz }, false); cycles = 0; cycleT0 = now; }
-      this.emit(now);
+      if (!emitted) this.emit(now); // the fast batch failed: keep the screens ticking (stale rpm shows as stale)
       if (this.sim) await new Promise((r) => setTimeout(r, 15));
     }
   }
@@ -497,7 +550,7 @@ class TelemetryEngine {
     await this.disconnect(false);
     blackBox.rollover(t);
     blackBox.event('note', `Previous session closed: ${why} (nothing left running in the background)`, t);
-    this.set({ ...initial, status: 'idle', message: 'Engine off: ZLink stopped to save battery. It starts again with the car.' });
+    this.set({ ...initial, autoConnect: this.state.autoConnect, status: 'idle', message: 'Engine off: ZLink stopped to save battery. It starts again with the car.' });
   }
 
   /** Last time Android froze the app (a poll cycle over APP_PAUSE_MS), for telling a frozen app from a dropout. */
@@ -604,11 +657,12 @@ class TelemetryEngine {
     // stats never count a guess as a knock event
     if (knock >= 0.5) s.v[this.knockG.estimated ? 'knockEst' : 'knockRet'] = knock;
     const taper = this.boostW.feed(s);
-    const shift = this.shiftT.feed(s, set, set.driveMode);
+    const dm = concreteMode(set.driveMode); // AUTO runs everything as Daily except the shift point (feedWatch)
+    const shift = this.shiftT.feed(s, set, dm);
     const soak = this.soakP.feed(s, set);
     const opc = this.opcW.feed(s, set);
-    if (shift) this.coach.onShift(shift, set.driveMode);
-    const coach = this.coach.feed(s, set, set.driveMode);
+    if (shift) this.coach.onShift(shift, dm);
+    const coach = this.coach.feed(s, set, this.state.auto?.eff === 'spirited' ? 'backroad' : dm);
     const hud = { ...this.shiftT.hud, upshift: coach.active };
     this.cues.update({
       shiftDaily: coach.cue === 'shiftDaily', shiftSport: coach.cue === 'shiftSport', shiftRace: coach.cue === 'shiftRace', revMatch: !!hud.revMatch && !hud.revMatch.inWindow, revMatchHit: !!hud.revMatch?.inWindow,
@@ -641,6 +695,7 @@ class TelemetryEngine {
     }
     this.hist.push(s);
     while (this.hist.length && t - this.hist[0].t > 60000) this.hist.shift();
+    if (this.rpmArriveAt != null) coachLag.mark('arrive', s.t, this.rpmArriveAt);
     this.set({
       sample: s, history: this.hist, peaks, imuLearned: this.sim ? 1 : this.imu.learned,
       drag: { status: this.runs.status, elapsed: this.runs.elapsed, distM: this.runs.distM },
@@ -649,7 +704,9 @@ class TelemetryEngine {
       ...(slowTick || cd.started ? { warmupSec: warmupEta(this.hist, set.oilWarmC), cooldownSec: cd.active ? cd.leftSec : 0, cooldownTotal: cd.totalSec } : {}),
       ...(shift ? { shifts: [...this.state.shifts.slice(-49), shift] } : {}),
       ...(newRuns.length ? { runs: [...this.state.runs, ...newRuns] } : {}),
-    }, newRuns.length > 0 || shift != null);
+      ...(this.pendingPatch ?? {}),
+    }, newRuns.length > 0 || shift != null || this.pendingForce);
+    this.pendingPatch = null; this.pendingForce = false;
     this.record(s);
   }
 
@@ -773,7 +830,15 @@ class TelemetryEngine {
     this.peakBoost = Math.max(this.peakBoost, s.boost);
     const f = toCoachFrame(s, knock, slip);
     this.wShift.dashRpm = set.shiftTarget === 'limiter' ? null : (g) => raceShiftTarget(g ?? 3, set);
-    const sh = this.wShift.feed(f, mode); // resolves the shift rpm (mode, Match my dash, Custom by gear); its own buzzes are replaced by the shift light's
+    // AUTO drive mode: sustained evidence picks Daily or Spirited shift points (telemetry-core autoMode). It never switches
+    // while a cue is armed. The watch cue mode 'auto' then follows it with the same Street / Spirited patterns as ever;
+    // an explicit watch mode (Street, Spirited, Track, Stealth) still wins.
+    const armed = this.slStage === 'ready' || this.slStage === 'shift' || this.slStage === 'overRev'; // Get Ready cue given
+    const auto = set.driveMode === 'auto' ? this.autoMode.feed({ t: s.t, kph: s.speed, rpm: s.rpm, throttle: s.throttle, gLat: s.gLat, gLon: s.gLon, oilC: v.oil ?? null, oilWarmC: set.oilWarmC, armed }) : null;
+    if (auto?.changed) blackBox.event('note', `AUTO drive mode → ${auto.eff === 'spirited' ? 'Spirited' : 'Daily'} shift points (${auto.reason})`, s.t);
+    if ((auto?.eff ?? null) !== (this.state.auto?.eff ?? null)) this.set({ auto: auto ? { eff: auto.eff, since: auto.since, reason: auto.reason } : null }, false);
+    const cueMode = auto && mode === 'auto' ? (auto.eff === 'spirited' ? 'spirited' : 'street') : mode;
+    const sh = this.wShift.feed(f, cueMode); // resolves the shift rpm (mode, Match my dash, Custom by gear); its own buzzes are replaced by the shift light's
     const lim = watchTempLimits(set); // Garage limits: same numbers for the phone banner, watch buzz and watch face
     const al = this.wAlerts.feed(f, lim);
     if (al.cues.includes('warmup')) this.callout('Oil temp ready');
@@ -782,16 +847,24 @@ class TelemetryEngine {
     const rpmAge = this.seenAt.rpm != null ? s.t - this.seenAt.rpm : undefined;
     // stale rpm (adapter stopped answering it): no shift cues until a fresh reading (Coach shows "RPM signal lost")
     const stale = !this.sim && !rpmFresh(rpmAge ?? null);
-    const target = this.kind === 'phone' || mode === 'stealth' || stale ? null : sh.target ?? coachTarget;
+    const raw = this.kind === 'phone' || mode === 'stealth' || stale ? null : sh.target ?? coachTarget;
+    // AUTO: once a cue is armed the target is held until the pull ends, so it never moves mid-pull (load-based Street
+    // targets rise with the pedal). Explicit modes keep their behaviour.
+    const target = auto ? this.targetHold.feed(raw, s.gear, armed) : raw;
     const sl = this.sl.feed({ t: s.t, rpm: s.rpm, gear: s.gear, throttle: s.throttle, kph: s.speed, target, ageMs: rpmAge });
+    this.slStage = sl.stage;
     if (this.sim) this.sim.shiftRpm = target != null && target >= 5000 ? target : 6600; // demo drives shift on the light (one in three late)
     // downshift advice: real rpm only, never while the upshift light is armed, not in Stealth
     const down = this.kind === 'phone' || stale || mode === 'stealth' || (sl.stage !== 'off' && sl.stage !== 'approach') ? null
-      : this.downAdv.feed({ t: s.t, rpm: s.rpm, gear: s.gear, kph: s.speed, pedal: s.throttle, gLon: s.gLon, mode: set.driveMode, tireCircM: set.tireCircM });
+      : this.downAdv.feed({ t: s.t, rpm: s.rpm, gear: s.gear, kph: s.speed, pedal: s.throttle, gLon: s.gLon, mode: concreteMode(set.driveMode), tireCircM: set.tireCircM });
     const prevDown = this.state.downshift;
     if (down && (!prevDown || prevDown.gear !== down.gear) && set.shiftHaptics !== 'watch' && this.coachOpen && set.haptics) Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => undefined);
     const downChanged = (down?.gear ?? null) !== (prevDown?.gear ?? null) || (down != null && Math.abs(down.blipRpm - (prevDown?.blipRpm ?? 0)) >= 50);
-    this.set({ shiftLight: { ...sl, target }, ...(sl.log ? { lastShiftLight: sl.log } : {}), ...(downChanged ? { downshift: down } : {}) }, sl.event != null || downChanged);
+    // published together with the sample (emitSample's final set): a separate set here used to notify the screens with
+    // the new shift light but the previous sample, and the throttle then dropped the sample itself until the next
+    // cycle (measured in the Demo Drive at a real adapter's pace: rpm reached Coach ~270 ms late instead of ~95 ms)
+    this.pendingPatch = { shiftLight: { ...sl, target }, ...(sl.log ? { lastShiftLight: sl.log } : {}), ...(downChanged ? { downshift: down } : {}) };
+    this.pendingForce = sl.event != null || downChanged;
     // Drive black box: a shift the light should have called but didn't (the rpm reading reached the target, no cue;
     // shifting below the target is the driver's choice, not a missed cue),
     // or a cue fired while the watch was enabled but unreachable
@@ -823,7 +896,7 @@ class TelemetryEngine {
     sendFrame({
       rpm: v.rpm ?? null, gear: s.gear, kph: v.speed ?? null, oilC: v.oil ?? null, coolC: v.coolant ?? null, iatC: v.iat ?? null,
       boostKpa: v.map != null ? s.boost : null, peakBoostKpa: v.map != null ? this.peakBoost : null,
-      target, pre: target != null ? target - SHIFT_LIGHT.readyRpm : null, eff: sh.eff, mode, drive: set.driveMode, push: Math.round(s.intensity * 100), imp: set.units === 'imperial', topo: this.topology(s.t), sim: this.sim != null,
+      target, pre: target != null ? target - SHIFT_LIGHT.readyRpm : null, eff: sh.eff, mode, drive: auto ? `auto-${auto.eff}` : set.driveMode, push: Math.round(s.intensity * 100), imp: set.units === 'imperial', topo: this.topology(s.t), sim: this.sim != null,
       // Watch 1.1: RPM STALE vs LINK LOST, and the age of the verified temperature channels (critical face needs a fresh reading)
       rpmStale: stale, coolAge: this.ageOf('coolant', s.t), oilAge: this.ageOf('oil', s.t),
       coolLimC: lim.coolC, oilLimC: lim.oilC,
@@ -911,7 +984,7 @@ class TelemetryEngine {
   /** Phone-only session: GPS + 100 Hz IMU + barometer (+ optional cabin sound level). No adapter needed. */
   private async startPhone() {
     this.kind = 'phone';
-    this.set({ ...initial, status: 'connecting', message: 'Starting phone sensors…' });
+    this.set({ ...initial, autoConnect: this.state.autoConnect, status: 'connecting', message: 'Starting phone sensors…' });
     await this.imu.start().catch(() => undefined);
     await this.gps.start(this.onFix).catch(() => undefined);
     askNotifications();
@@ -928,7 +1001,7 @@ class TelemetryEngine {
     if (settings().cabinDb) await startSoundMeter().catch(() => false);
     this.set({ status: 'live', source: 'Phone sensors', supported: [], message: 'Phone only (no OBD-II)', adapter: '', phone: { gear: null, shifts: 0, lastShiftMs: null, avgShiftMs: null, gradePct: null, gainM: 0, db: null, dbPeak: null, best060: null, last060: null, best600: null } });
     activateKeepAwakeAsync('zlink').catch(() => undefined);
-    this.wShift = new WatchShiftCues(); this.wAlerts = new WatchAlerts(); this.peakBoost = 0; this.cool = new CooldownTracker(); this.sl = new ShiftLight();
+    this.wShift = new WatchShiftCues(); this.wAlerts = new WatchAlerts(); this.peakBoost = 0; this.cool = new CooldownTracker(); this.sl = new ShiftLight(); this.autoMode = new AutoMode(); this.targetHold.reset(); this.slStage = 'off';
       if (settings().smodeOverride !== 'auto') setSettings({ smodeOverride: 'auto' }); // the manual S-Mode override is per drive
     if (await initWatch()) { this.stopHr?.(); this.stopHr = startHeartRate(); }
     setWatchSession(true);
@@ -1018,7 +1091,7 @@ class TelemetryEngine {
   }
 
   /** OBD adapter connected during a phone-only session: switch to full telemetry without ending the trip. */
-  private async upgradeFromPhone(kind: Exclude<ConnectKind, 'phone' | 'sim'>) {
+  private async upgradeFromPhone(kind: Exclude<ConnectKind, 'phone' | 'sim'>, opts: { auto?: number } = {}) {
     let elm: Elm327;
     let transport: Transport;
     try {
@@ -1027,7 +1100,7 @@ class TelemetryEngine {
       await elm.init();
       if (!elm.supportedDefs().length) throw new Error('no PIDs');
     } catch (e: any) {
-      blackBox.event('obdError', `Adapter not reachable from a phone-only session: ${e?.message ?? e}`);
+      if (!(opts.auto != null && opts.auto > 1)) blackBox.event('obdError', `Adapter not reachable from a phone-only session: ${e?.message ?? e}`);
       this.set({ message: `Adapter not reachable, staying phone-only (${e?.message ?? e})` });
       return false;
     }
@@ -1123,7 +1196,10 @@ export const engine = new TelemetryEngine();
 // Watch hub: always listening; opening the watch app turns the watch link on by itself.
 initWatchHub();
 onWatchBookmark((t) => engine.bookmark(t));
-AppState.addEventListener('change', (st) => engine.onAppState(st));
+AppState.addEventListener('change', (st) => {
+  engine.onAppState(st);
+  if (st === 'active') autoConnect.kick('foreground'); else autoConnect.background();
+});
 // Drive black box: watch MARK ISSUE, watch link failures, adapter wire tap, uncaught JS errors
 onWatchMarkIssue((t) => engine.markIssue('watch', t));
 onWatchDiag((kind, detail, stack) => {
@@ -1191,6 +1267,22 @@ onCarBt((connected) => {
   }, 90000);
 });
 setTimeout(() => { if (consumeAutoStart() === 'car' || carConnected()) startForCar().catch(() => undefined); }, 1500);
+
+// Auto-connect to the saved adapter while ZLink is on screen (autoConnect.ts): open the app first, power the car,
+// and it connects. One attempt at a time, bounded backoff, Disconnect honoured.
+export const autoConnect = new AutoConnector<ConnectKind>({
+  now: () => Date.now(),
+  setTimer: (fn, ms) => setTimeout(fn, ms),
+  clearTimer: (h) => clearTimeout(h as ReturnType<typeof setTimeout>),
+  saved: () => settings().lastAdapter,
+  enabled: () => settings().linkMode === 'auto',
+  foreground: () => AppState.currentState === 'active',
+  engineStatus: () => engine.state.status,
+  phoneOnly: () => engine.connectKind === 'phone',
+  connect: async (k, n) => { await engine.connect(k, { auto: n }); return engine.state.status === 'live' && engine.connectKind !== 'phone'; },
+  onState: (a) => engine.setAutoConnect(a),
+});
+setTimeout(() => autoConnect.kick('start'), 2500);
 
 // keep the native handshake reply current
 setInterval(() => setPhoneTopology(engine.topology()), 2000);

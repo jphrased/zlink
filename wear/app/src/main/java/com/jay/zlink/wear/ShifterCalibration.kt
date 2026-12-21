@@ -44,60 +44,124 @@ sealed class CaptureResult {
 }
 
 /**
+ * What a capture saw, for the timeout reason on screen and the session log line (Jay 2026-12-20: verify whether
+ * samples arrive, whether the stability timer keeps resetting, and whether the lock reaches the screen).
+ */
+data class CaptureStats(
+    var events: Int = 0,
+    var orientationEvents: Int = 0,
+    var calmBreaks: Int = 0,
+    var lastBreak: String? = null,
+    var longestCalmMs: Long = 0,
+    var holdRestarts: Int = 0,
+    var accSum: Double = 0.0,
+    var accPeak: Double = 0.0,
+    var gyroPeak: Double = 0.0,
+    var maxDriftDeg: Double = 0.0,
+    var vibrationIgnored: Int = 0,
+) {
+    val accMean get() = if (events == 0) 0.0 else accSum / events
+    fun line() = "events $events (orientation $orientationEvents), calm breaks $calmBreaks${lastBreak?.let { " (last: $it)" } ?: ""}, longest calm ${longestCalmMs} ms, " +
+        "hold restarts $holdRestarts, accel mean ${"%.2f".format(accMean)} peak ${"%.2f".format(accPeak)} m/s², gyro peak ${"%.2f".format(gyroPeak)} rad/s, " +
+        "wrist drift max ${"%.1f".format(maxDriftDeg)}°, vibration-only readings ignored $vibrationIgnored"
+}
+
+/**
  * One capture, fed with sensor samples (any order of gyro / linear-acceleration / rotation-vector events).
  * needsMove = a gear (expects a movement out of Neutral first); false = Neutral or the wheel (hold only).
+ *
+ * Stillness (Dec 20: the Neutral hold kept timing out with the engine idling). The old rule averaged the MAGNITUDE of
+ * the linear acceleration; a magnitude is never negative, so a shaking knob never averages to zero: a steady hand on
+ * an idling 6MT (≈37 Hz firing, aliased by the 50 Hz sensor) reads a mean |a| near 0.9 m/s², over the 0.6 calm limit,
+ * forever. What the profile stores is the wrist ORIENTATION, so that decides: when the rotation vector shows the
+ * wrist within 1.5° over the last 300 ms, acceleration/gyro buzz is vibration and is ignored. Without orientation data
+ * the old magnitude rule still applies. A real movement still resets the hold: rotation above 0.8 rad/s held for
+ * 40 ms, the wrist turning 5° away from where the hold began, or a hard jolt (> 3 m/s² for 40 ms).
  */
 class HoldCapture(private val needsMove: Boolean, private val neutral: FloatArray?, private val startedAt: Long) {
     enum class Phase { WAIT_MOVE, MOVING, SETTLE, HOLD, DONE }
     var phase = if (needsMove) Phase.WAIT_MOVE else Phase.SETTLE; private set
+    val stats = CaptureStats()
     private var moveStart = 0L
     private var peak = 0.0
     private var calmSince: Long? = null
     private var holdStart = 0L
+    private var holdRef: FloatArray? = null
     private var throwMs: Long? = null
     private var restarts = 0
     private val qs = ArrayList<FloatArray>()
     private val gyros = ArrayList<Double>()
-    // Smoothed motion: an idling engine shakes the shift knob (Dec 20: three Neutral holds in a row timed out while
-    // parked with the engine running). Vibration is fast and averages out; a real hand movement doesn't.
     private var gyroS = -1.0
     private var accS = -1.0
+    private var gyroHighSince: Long? = null
+    private var accHighSince: Long? = null
+    /** recent orientations (time, q) for the steadiness window */
+    private val recent = ArrayDeque<Pair<Long, FloatArray>>()
     /** 0..1 progress of the still hold (for the ring on screen) */
     var holdProgress = 0f; private set
 
+    /** Wrist turned at most CALM_DRIFT_DEG over the last STEADY_WINDOW_MS (null = not enough orientation data). */
+    private fun orientationSteady(t: Long): Boolean? {
+        while (recent.isNotEmpty() && t - recent.first().first > STEADY_WINDOW_MS) recent.removeFirst()
+        if (recent.size < 3 || recent.last().first - recent.first().first < STEADY_WINDOW_MS / 2) return null
+        val ref = recent.first().second
+        var max = 0.0
+        for ((_, q) in recent) max = max(max, WristKinematicsCore.angleDeg(ref, q))
+        return max <= CALM_DRIFT_DEG
+    }
+
     fun feed(t: Long, gyro: Double, acc: Double, q: FloatArray?): CaptureResult {
         if (phase == Phase.DONE) return CaptureResult.Running
+        stats.events++; stats.accSum += acc; stats.accPeak = max(stats.accPeak, acc); stats.gyroPeak = max(stats.gyroPeak, gyro)
+        if (q != null) { stats.orientationEvents++; recent.addLast(t to q.copyOf()) }
         if (t - startedAt > TIMEOUT_MS) {
-            val neverMoved = phase == Phase.WAIT_MOVE || (needsMove && throwMs == null)
+            val neverMoved = phase == Phase.WAIT_MOVE // a movement was seen but never settled: that's a steadiness timeout
             phase = Phase.DONE
             return if (neverMoved) CaptureResult.Failed("noMove", "No movement out of Neutral seen. Start in Neutral, tap GO, then shift.")
-            else CaptureResult.Failed("timeout", "Couldn't get a steady hold. Rest your hand on the knob and keep still.")
+            else CaptureResult.Failed("timeout", timeoutMessage())
         }
         gyroS = if (gyroS < 0) gyro else gyroS + (gyro - gyroS) * SMOOTH
         accS = if (accS < 0) acc else accS + (acc - accS) * SMOOTH
-        val moving = gyro > MOVE_GYRO || acc > MOVE_ACC // a real twitch shows at once (raw)
-        val calm = gyroS < CALM_GYRO && accS < CALM_ACC // still enough, averaged over idle vibration
+        gyroHighSince = if (gyro > MOVE_GYRO) (gyroHighSince ?: t) else null
+        accHighSince = if (acc > JOLT_ACC) (accHighSince ?: t) else null
+        val steady = orientationSteady(t)
+        val magnitudeCalm = gyroS < CALM_GYRO && accS < CALM_ACC
+        val calm = when (steady) {
+            true -> gyroS < CALM_GYRO_STEADY // orientation proves the wrist is still: buzz is vibration
+            false -> false
+            null -> magnitudeCalm // no orientation data yet: the magnitude rule
+        }
+        if (calm && !magnitudeCalm) stats.vibrationIgnored++
+        // the WAIT_MOVE trigger stays instant on the raw reading (a gear throw is 2-6 rad/s)
+        val moving = gyro > MOVE_GYRO || acc > MOVE_ACC
+        // during the hold: a SUSTAINED movement (not a vibration spike), or the wrist turning away from the hold pose
+        val drift = if (phase == Phase.HOLD && q != null && holdRef != null) WristKinematicsCore.angleDeg(holdRef!!, q) else 0.0
+        if (phase == Phase.HOLD) stats.maxDriftDeg = max(stats.maxDriftDeg, drift)
+        val sustainedMove = (gyroHighSince?.let { t - it >= SUSTAIN_MS } ?: false) || (accHighSince?.let { t - it >= SUSTAIN_MS } ?: false) || drift > MOVE_DRIFT_DEG
         when (phase) {
             Phase.WAIT_MOVE -> if (moving) { phase = Phase.MOVING; moveStart = t; peak = gyro; calmSince = null }
             Phase.MOVING -> {
                 peak = max(peak, gyro)
                 if (calm) {
                     val cs = calmSince ?: t.also { calmSince = it }
-                    if (t - cs >= SETTLE_MS) { if (throwMs == null) throwMs = cs - moveStart; startHold(t) }
-                } else calmSince = null
+                    if (t - cs >= SETTLE_MS) { if (throwMs == null) throwMs = cs - moveStart; startHold(t, q) }
+                } else breakCalm(t, steady)
             }
             Phase.SETTLE -> if (calm) {
                 val cs = calmSince ?: t.also { calmSince = it }
-                if (t - cs >= SETTLE_MS) startHold(t)
-            } else calmSince = null
+                if (t - cs >= SETTLE_MS) startHold(t, q)
+            } else breakCalm(t, steady)
             Phase.HOLD -> {
-                if (moving) {
+                if (q != null && holdRef == null) holdRef = q.copyOf()
+                if (sustainedMove) {
                     // the hand moved: the lever often settles a moment after the shift, so restart once, then fail
-                    restarts++
+                    restarts++; stats.holdRestarts++
+                    stats.lastBreak = if (drift > MOVE_DRIFT_DEG) "wrist turned ${"%.1f".format(drift)}°" else "movement ${"%.2f".format(gyro)} rad/s"
                     if (restarts > MAX_RESTARTS) { phase = Phase.DONE; return CaptureResult.Failed("moved", "You moved during the hold. Retry and keep your hand still on the knob.") }
-                    phase = if (needsMove) Phase.MOVING else Phase.SETTLE; calmSince = null; holdProgress = 0f
+                    phase = if (needsMove) Phase.MOVING else Phase.SETTLE; calmSince = null; holdProgress = 0f; holdRef = null
                     return CaptureResult.Running
                 }
+                stats.longestCalmMs = max(stats.longestCalmMs, t - holdStart)
                 if (q != null) qs.add(q.copyOf())
                 gyros.add(gyroS)
                 holdProgress = ((t - holdStart).toFloat() / HOLD_MS).coerceIn(0f, 1f)
@@ -108,20 +172,43 @@ class HoldCapture(private val needsMove: Boolean, private val neutral: FloatArra
         return CaptureResult.Running
     }
 
-    private fun startHold(t: Long) { phase = Phase.HOLD; holdStart = t; qs.clear(); gyros.clear(); holdProgress = 0f }
+    private fun breakCalm(t: Long, steady: Boolean?) {
+        calmSince?.let { cs ->
+            stats.longestCalmMs = max(stats.longestCalmMs, t - cs)
+            stats.calmBreaks++
+            stats.lastBreak = when {
+                steady == false -> "wrist moving (> ${CALM_DRIFT_DEG}° in ${STEADY_WINDOW_MS} ms)"
+                gyroS >= CALM_GYRO -> "rotation ${"%.2f".format(gyroS)} rad/s"
+                else -> "shake ${"%.2f".format(accS)} m/s² with no orientation data"
+            }
+        }
+        calmSince = null
+    }
+
+    /** Plain reason, from what the capture actually saw. */
+    fun timeoutMessage(): String = when {
+        stats.events == 0 -> "The watch's motion sensors sent nothing. Retry; if it keeps happening, restart the watch."
+        stats.orientationEvents == 0 -> "No orientation data from the watch (only raw motion), so it couldn't judge a steady hold. Retry; if it keeps happening, restart the watch."
+        stats.holdRestarts > 0 -> "The hold kept restarting: ${stats.lastBreak ?: "movement"}. Rest your hand on the knob and keep it steady."
+        stats.calmBreaks > 0 -> "Never steady long enough (${stats.calmBreaks} restarts, last: ${stats.lastBreak}). Rest your hand on the knob and keep still."
+        else -> "Couldn't get a steady hold. Rest your hand on the knob and keep still."
+    }
+
+    private fun startHold(t: Long, q: FloatArray?) { phase = Phase.HOLD; holdStart = t; qs.clear(); gyros.clear(); holdProgress = 0f; holdRef = q?.copyOf() ?: recent.lastOrNull()?.second }
 
     private fun finishHold(t: Long): CaptureResult {
         val mean = WristKinematicsCore.averageQuaternion(qs)
             ?: return CaptureResult.Failed("noOrientation", "The watch gave no orientation data. Retry; if it keeps failing, restart the watch.")
         val spread = WristKinematicsCore.holdSpreadDeg(qs, mean)
         val rms = if (gyros.isEmpty()) 0.0 else sqrt(gyros.sumOf { it * it } / gyros.size)
-        if (spread > HOLD_MAX_SPREAD_DEG || rms > HOLD_MAX_GYRO_RMS) return CaptureResult.Failed("moved", "Hand moved during the hold (${spread.roundToInt()}°). Retry and keep still.")
+        // the gyro limit only applies when the orientation itself wandered (a steady pose with buzz is vibration)
+        if (spread > HOLD_MAX_SPREAD_DEG || (rms > HOLD_MAX_GYRO_RMS && spread > CALM_DRIFT_DEG * 2)) return CaptureResult.Failed("moved", "Hand moved during the hold (${spread.roundToInt()}°). Retry and keep still.")
         val travel = neutral?.let { WristKinematicsCore.angleDeg(it, mean) } ?: 0.0
         return CaptureResult.Done(CalibPass(mean, round1(spread), round2(rms), throwMs, round2(peak), round1(travel), t, neutral?.let { ShifterCalibration.throwVector(it, mean) }))
     }
 
     companion object {
-        /** EMA weight per sensor event (~50-100 Hz): about 80 ms of averaging, enough to cancel idle vibration */
+        /** EMA weight per sensor event (~150 events/s across the three sensors) */
         const val SMOOTH = 0.25
         const val TIMEOUT_MS = 12_000L
         const val HOLD_MS = 1_500L
@@ -131,8 +218,27 @@ class HoldCapture(private val needsMove: Boolean, private val neutral: FloatArra
         const val MOVE_ACC = 1.2
         const val CALM_GYRO = 0.35
         const val CALM_ACC = 0.6
+        /** with the orientation steady, rotation-rate buzz up to this is vibration, not the hand */
+        const val CALM_GYRO_STEADY = 0.8
+        const val STEADY_WINDOW_MS = 300L
+        const val CALM_DRIFT_DEG = 1.5
+        const val MOVE_DRIFT_DEG = 5.0
+        const val SUSTAIN_MS = 40L
+        const val JOLT_ACC = 3.0
         const val HOLD_MAX_SPREAD_DEG = WristKinematicsCore.HOLD_MAX_SPREAD_DEG
         const val HOLD_MAX_GYRO_RMS = 0.3
+    }
+}
+
+/**
+ * A capture is only judged when sensor samples arrive (HoldCapture.feed). If the sensors go quiet (not registered,
+ * paused by the system) nothing would ever fail: the view model asks this once a second and fails the step instead.
+ */
+object CaptureWatchdog {
+    const val QUIET_MS = 3_000L
+    fun check(startedAt: Long, lastSampleAt: Long?, now: Long): CaptureResult.Failed? {
+        val since = lastSampleAt ?: startedAt
+        return if (now - since > QUIET_MS) CaptureResult.Failed("noSamples", "The watch's motion sensors stopped sending data${if (lastSampleAt == null) " (none arrived)" else ""}. Retry; if it keeps happening, restart the watch.") else null
     }
 }
 

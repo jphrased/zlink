@@ -40,7 +40,9 @@ export const PATHS = {
   updateStatus: '/zlink/update_status', // watch → phone: { state, build, message } (watch app updates, see src/update)
   hapticPreset: '/zlink/haptic_preset', // phone → watch: { preset } standard | strong | triple
   hapticTest: '/zlink/haptic_test', // phone → watch: { preset } plays Get Ready then Shift Now (parked only)
-  calibrate: '/zlink/calibrate', // phone → watch: {} asks the watch to open Calibrate Shifter (notification)
+  calibrate: '/zlink/calibrate', // phone → watch: {} asks the watch to open Calibrate Shifter (notification); {guided, sid} = phone-guided
+  calibCmd: '/zlink/calib_cmd', // phone → watch: { sid, cmd } go | retry | skip | redo | save | cancel | ping (guided calibration)
+  calibState: '/zlink/calib_state', // watch → phone: guided calibration state (wear CalibRemote.kt, src/wear/calibWizard.ts)
   gateProfile: '/zlink/gate_profile', // watch → phone: { at, confidence, gates: { N:[w,x,y,z], 1:…, R:…, WHEEL:… } }
   watchLog: '/zlink/watch_log', // watch → phone: { lines: [{ t, kind, text }] } session log (activity, service, link, cues)
 } as const;
@@ -214,6 +216,18 @@ export async function requestWatchCalibration(): Promise<{ ok: boolean; msg: str
   try { await native.sendMessage(PATHS.calibrate, JSON.stringify({ t: Date.now() })); return { ok: true, msg: 'Check the watch: tap the "Calibrate shifter" notification.' }; }
   catch (e: any) { return { ok: false, msg: `Send failed: ${e?.message ?? e}` }; }
 }
+/** Phone-guided calibration: open (or resume) Calibrate Shifter on the watch in guided mode for session `sid`. */
+export async function startGuidedCalibration(sid: string): Promise<{ ok: boolean; msg: string }> {
+  if (!native) return { ok: false, msg: 'This phone build has no watch link.' };
+  if (!(await initWatch())) return { ok: false, msg: 'No watch connected to this phone.' };
+  try { await native.sendMessage(PATHS.calibrate, JSON.stringify({ t: Date.now(), guided: true, sid })); return { ok: true, msg: 'Opening Calibrate Shifter on your watch…' }; }
+  catch (e: any) { return { ok: false, msg: `Send failed: ${e?.message ?? e}` }; }
+}
+/** A button pressed in the phone's calibration wizard; the watch does the work and answers with its state. */
+export function sendCalibCmd(sid: string, cmd: 'go' | 'retry' | 'skip' | 'redo' | 'save' | 'cancel' | 'ping') { send(PATHS.calibCmd, { sid, cmd, t: Date.now() }); }
+let calibStateHandler: ((m: unknown) => void) | null = null;
+/** Guided calibration state from the watch (raw; src/wear/calibWizard.ts parses it). */
+export function onCalibState(fn: ((m: unknown) => void) | null) { calibStateHandler = fn; }
 /**
  * Shifter calibration from the watch. Older watch builds send { at, confidence, gates }; schema-2 builds also send
  * version and the full profile (telemetry-core ShifterProfile: two passes, repeatability, ambiguous pairs), kept as-is
@@ -364,6 +378,9 @@ function handle(path: string, json: string, replay: boolean) {
       break;
     case PATHS.gateProfile:
       if (m && typeof m.gates === 'object') gateHandler?.({ at: Number(m.at ?? Date.now()), confidence: m.confidence != null ? Number(m.confidence) : null, gates: m.gates, version: typeof m.version === 'number' ? m.version : undefined, profile: parseShifterProfile(m.profile) });
+      return;
+    case PATHS.calibState:
+      if (!replay) calibStateHandler?.(m);
       return;
     case PATHS.watchLog:
       if (Array.isArray(m.lines)) watchLogHandler?.(m.lines.filter((l: any) => l && typeof l.t === 'number').map((l: any) => ({ t: l.t, kind: String(l.kind ?? 'watch'), text: String(l.text ?? '') })));

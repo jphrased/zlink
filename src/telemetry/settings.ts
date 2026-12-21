@@ -1,9 +1,13 @@
 import { useSyncExternalStore } from 'react';
 import { Storage } from 'expo-sqlite/kv-store';
 import { ratioGear } from '../../packages/telemetry-core/src/gearRatio';
-import { DEFAULT_TIRES, TireSetup } from './tires';
+import { DEFAULT_TIRES, migrateTires, TireSetup, WheelSetup } from './tires';
 
 export type DriveMode = 'daily' | 'backroad' | 'circuit' | 'drag';
+/** What the mode bar holds: AUTO (smart, default for fresh installs) or an explicit drive mode. */
+export type ModeChoice = 'auto' | DriveMode;
+/** The drive mode features run with: AUTO behaves as Daily everywhere except the shift point (telemetry-core autoMode). */
+export const concreteMode = (m: ModeChoice): DriveMode => (m === 'auto' ? 'daily' : m);
 export type Settings = {
   units: 'imperial' | 'metric';
   /** auto: watch link, trips and (later) car-Bluetooth sessions start by themselves. manual: you start them. */
@@ -22,9 +26,14 @@ export type Settings = {
   /** 'learned' once steady cruising in 4th-6th corrected tireCircM (gearRatio.learnTireCirc); tire edits reset it */
   tireCircSource?: 'tires' | 'learned';
   tires: TireSetup; // front/rear sizes and cold target pressures (staggered on the RZ34)
+  /** wheel spacers: setup metadata kept apart from the tires (no effect on the gear math) */
+  wheelSetup?: WheelSetup | null;
+  /** one-time Garage tire updates applied (tires.ts migrateTires) */
+  tiresV?: number;
   autoRecord: boolean;
   flipLateral: boolean;
-  driveMode: DriveMode;
+  /** AUTO adapts the shift point (Daily / Spirited); explicit modes behave exactly as before */
+  driveMode: ModeChoice;
   oilWarmC: number; // below this, oil is "still warming up"
   oilHotC: number;
   coolantHotC: number;
@@ -120,7 +129,7 @@ export const DRIVE_DEFAULTS: DriveSyncSettings = { enabled: false, auto: true, u
 
 const DEFAULTS: Settings = {
   linkMode: 'auto', lastAdapter: null, voiceCallouts: 'noWatch', cabinDb: false, carAutoStart: true, units: 'imperial', theme: 'night', transmission: 'MT', tireCircM: 2.12, autoRecord: true, flipLateral: false,
-  driveMode: 'daily', oilWarmC: 79.4, oilHotC: 130, coolantHotC: 108, catHotC: 57.2, tireColdC: 25, tireHotC: 55, stealth: false,
+  driveMode: 'auto', oilWarmC: 79.4, oilHotC: 130, coolantHotC: 108, catHotC: 57.2, tireColdC: 25, tireHotC: 55, stealth: false,
   speedSource: 'rear', iatLocation: 'postIc', opcDelete: false, upgradedHx: false, curbKg: 1604, driverKg: 80, cdA: 0.66, opcRpm: 3500,
   haptics: true, voiceCues: false, watch: false, shiftLeadMs: 250, weather: true, ai: 'cloud', aiProvider: 'gemini',
   tires: DEFAULT_TIRES, shiftTarget: 'dash', dashShiftRpm: 6600, perGearShiftRpm: [6600, 6600, 6600, 6600, 6600, 6600], smodeOverride: 'auto', blipMinKmh: 24.1,
@@ -138,10 +147,17 @@ export function migrateDesign(s: Settings): Settings {
   return { ...s, accent: s.accent === 'zYellow' ? 'ice' : s.accent, design: 2 };
 }
 
+/** Saved settings → current: defaults fill new keys; one-time migrations run once each. Fresh installs start from DEFAULTS. */
+export function migrateSaved(saved: Partial<Settings> | null): Settings {
+  return migrateTires(migrateDesign({ ...DEFAULTS, ...(saved ?? {}) }));
+}
+
 let current: Settings = DEFAULTS;
 try {
   const raw = Storage.getItemSync('settings');
-  if (raw) current = migrateDesign({ ...DEFAULTS, ...JSON.parse(raw) });
+  current = migrateSaved(raw ? JSON.parse(raw) : null);
+  // keep what the one-time migrations did (they run once: the saved copy carries their version marks)
+  if (raw) Storage.setItemSync('settings', JSON.stringify(current));
 } catch {}
 const ls = new Set<() => void>();
 

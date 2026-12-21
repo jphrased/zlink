@@ -7,7 +7,7 @@ import { AppState, StyleSheet, Switch, Text, TextInput, View } from 'react-nativ
 import { Button, Chips, SectionTitle } from '../ui/components';
 import { C, F, themed } from '../ui/theme';
 import { setSettings, useSettings } from '../telemetry/settings';
-import { circumferenceM, isStaggered, sizeLabel, TIRE_PRESETS, tirePatch, TireSetup, TireSize } from '../telemetry/tires';
+import { axleCircM, isStaggered, samePreset, sizeLabel, TIRE_PRESETS, tirePatch, TireSetup, TireSize } from '../telemetry/tires';
 import { backgroundRestricted, batteryUnrestricted, canAutoOpen, openAppSettings, openAutoOpenSettings, requestUnrestrictedBattery } from '../telemetry/phoneNative';
 import { HealthItem, runHealthCheck } from '../telemetry/healthCheck';
 import { pingWatch } from '../wear/watchBridge';
@@ -24,14 +24,17 @@ export function TireSection() {
   const g = useS();
   const t = set.tires;
   const apply = (s: TireSetup) => setSettings(tirePatch(s));
-  const preset = TIRE_PRESETS.find((p) => JSON.stringify(p.setup) === JSON.stringify(t));
+  const preset = TIRE_PRESETS.find((p) => samePreset(p.setup, t));
+  // a size edit makes it a custom tire: the maker's rolling figure no longer applies (pressure edits keep it)
   const step = (axle: 'front' | 'rear', k: keyof TireSize, d: number) => {
     const sz = { ...t[axle], [k]: t[axle][k] + d };
-    apply({ ...t, [axle]: sz });
+    const { model: _m, rollingCircM: _r, ...rest } = t;
+    apply({ ...rest, [axle]: sz });
   };
+  const ws = set.wheelSetup;
   const Axle = ({ axle }: { axle: 'front' | 'rear' }) => (
     <View style={{ marginTop: 10 }}>
-      <Text style={g.label}>{axle === 'front' ? 'FRONT' : 'REAR (DRIVEN)'} · {sizeLabel(t[axle])} · {circumferenceM(t[axle]).toFixed(3)} m</Text>
+      <Text style={g.label}>{axle === 'front' ? 'FRONT' : 'REAR (DRIVEN)'} · {sizeLabel(t[axle])} · {axleCircM(t, axle).toFixed(3)} m{t.rollingCircM ? ' rolling' : ''}</Text>
       <View style={{ flexDirection: 'row', gap: 6, flexWrap: 'wrap' }}>
         {(['w', 'a', 'r'] as const).map((k) => (
           <View key={k} style={g.stepBox}>
@@ -61,9 +64,15 @@ export function TireSection() {
               title={`${p.label}: ${sizeLabel(p.setup.front)} @ ${p.setup.frontPsi} / ${sizeLabel(p.setup.rear)} @ ${p.setup.rearPsi} psi`} />
           ))}
         </View>
+        {t.model && <Text style={[g.label, { marginTop: 10 }]}>{t.model.toUpperCase()}</Text>}
         <Axle axle="front" />
         <Axle axle="rear" />
-        <Text style={g.hint}>Gear detection, rpm-from-speed and the virtual dyno use the rear (driven) rolling circumference: {set.tireCircM.toFixed(3)} m{set.tireCircSource === 'learned' ? ' (learned from your steady cruising in 4th-6th; changing a tire size resets it)' : ''}. {isStaggered(t) ? 'Staggered setup: front and rear sizes differ, so tires can\'t be rotated front to back and ZLink shows no rotation reminder.' : 'Same size all round: the service planner adds a rotation reminder.'}</Text>
+        <Text style={[g.label, { marginTop: 12 }]}>WHEEL SPACERS · ALL ROUND</Text>
+        <Chips value={String(ws ? (ws.spacerFrontMm === ws.spacerRearMm ? ws.spacerFrontMm : 'mixed') : 0)}
+          options={[0, 10, 15, 20, 25].map((mm) => ({ key: String(mm), label: mm ? `${mm} mm` : 'None' }))}
+          onChange={(x) => setSettings({ wheelSetup: { spacerFrontMm: Number(x), spacerRearMm: Number(x) } })} />
+        <Text style={g.hint}>Spacers are kept as setup notes for your trips. They widen the track; they don't change the tire's rolling circumference or the gear math.</Text>
+        <Text style={g.hint}>Gear detection, rpm-from-speed and the virtual dyno use the rear (driven) rolling circumference: {set.tireCircM.toFixed(3)} m{set.tireCircSource === 'learned' ? ' (measured from your steady cruising in 4th-6th; it stays until you pick another tire)' : t.rollingCircM ? ` (${t.model ?? 'maker'} figure)` : ''}. {isStaggered(t) ? 'Staggered setup: front and rear sizes differ, so tires can\'t be rotated front to back and ZLink shows no rotation reminder.' : 'Same size all round: the service planner adds a rotation reminder.'}</Text>
         <Text style={g.hint}>Factory figures (Performance: 255/40R19 @ 32 psi front, 275/35R19 @ 29 psi rear) are from published tire-pressure listings. Your door-jamb placard is the authority.</Text>
       </View>
     </>

@@ -6,7 +6,8 @@ import { listMods } from '../db/trips';
 import Svg, { Path } from 'react-native-svg';
 import { C, F, RADIUS, themed } from '../ui/theme';
 import { fmt } from '../ui/units';
-import { ConnectKind, engine } from '../telemetry/engine';
+import { autoConnect, ConnectKind, engine } from '../telemetry/engine';
+import { autoConnectText } from '../telemetry/autoConnect';
 import { setSettings, useSettings } from '../telemetry/settings';
 import { FoundDevice, requestBlePermissions, scan } from '../obd/ble';
 import { bondedDevices, ClassicDevice, classicPermissions } from '../obd/classic';
@@ -16,7 +17,7 @@ import { UpdatesSection } from './Updates';
 import { ObdCautionCard, ReliabilitySection, ServicePlanner, TireSection } from './GarageReady';
 
 export function Garage({ onConnected }: { onConnected: () => void }) {
-  const st = useEngineSel((e) => ({ status: e.status, source: e.source, adapter: e.adapter, hz: e.hz, message: e.message, supported: e.supported, imuLearned: e.imuLearned }));
+  const st = useEngineSel((e) => ({ status: e.status, source: e.source, adapter: e.adapter, hz: e.hz, message: e.message, supported: e.supported, imuLearned: e.imuLearned, autoConnect: e.autoConnect }));
   const set = useSettings();
   const g = useS();
   const [devices, setDevices] = useState<FoundDevice[]>([]);
@@ -41,6 +42,7 @@ export function Garage({ onConnected }: { onConnected: () => void }) {
   const connect = async (k: ConnectKind) => {
     stopScan.current();
     setScanning(false);
+    autoConnect.manualConnect(); // a hand-picked adapter clears a Disconnect hold
     await engine.connect(k);
     if (engine.state.status === 'live') onConnected();
   };
@@ -63,12 +65,20 @@ export function Garage({ onConnected }: { onConnected: () => void }) {
           <Text style={g.p}>{st.supported.length} parameters · {st.adapter} · {st.hz.toFixed(0)} Hz · {st.message}</Text>
           <Button title={calibrating ? 'HOLD STILL…' : 'CALIBRATE / ZERO G-SENSOR'} kind="ghost" onPress={calibrate} style={{ marginTop: 6 }} />
           <Text style={g.small}>Do this once the phone is mounted, while parked. Then G-sensor learns which way is forward as you drive ({Math.round(st.imuLearned * 100)}% learned).</Text>
-          <Button title="DISCONNECT" kind="ghost" onPress={() => engine.disconnect()} style={{ marginTop: 10 }} />
+          <Button title="DISCONNECT" kind="ghost" onPress={() => engine.userDisconnect()} style={{ marginTop: 10 }} />
+          <Text style={g.small}>Disconnect pauses auto-connect until you connect again.</Text>
         </View>
       ) : (
         <>
           <ObdCautionCard />
-          <Button title={scanning ? 'SCANNING…' : 'FIND ADAPTER'} onPress={startScan} style={{ marginTop: 6 }} />
+          {set.lastAdapter && (
+            <View style={g.card}>
+              <Text style={g.cardTitle}>SAVED ADAPTER · {'ble' in set.lastAdapter ? 'Bluetooth LE' : 'Bluetooth Classic'} {'ble' in set.lastAdapter ? set.lastAdapter.ble : set.lastAdapter.classic}</Text>
+              <Text style={g.p}>{autoConnectText(st.autoConnect, 'the saved adapter', Date.now()) ?? (set.linkMode === 'auto' ? 'ZLink connects to it by itself while the app is open and the car is on.' : 'Link mode is Manual: tap Reconnect to try it now.')}</Text>
+              <Button title={st.autoConnect.phase === 'trying' ? 'CONNECTING…' : 'RECONNECT'} onPress={() => autoConnect.kick('manual')} style={{ marginTop: 8 }} />
+            </View>
+          )}
+          <Button title={scanning ? 'SCANNING…' : set.lastAdapter ? 'CHANGE ADAPTER (SCAN)' : 'FIND ADAPTER'} onPress={startScan} style={{ marginTop: 6 }} />
           <Button title="TRY DEMO DRIVE (NO CAR NEEDED)" kind="ghost" onPress={() => connect('sim')} style={{ marginTop: 10 }} />
           {st.status === 'connecting' && (
             <View style={[g.card, { flexDirection: 'row', gap: 10, alignItems: 'center' }]}>

@@ -46,3 +46,14 @@ export function stateLabel(state: CoachState): string {
     default: return '';
   }
 }
+
+/**
+ * One short interpolation for the fill (no filter stacked on top): rising glides over about one rpm sample so the
+ * horizon moves continuously between OBD-II replies (60-120 fps is the screen's job, not the adapter's); falling is
+ * quicker, and a big drop (the rpm falling after an upshift) lands almost at once. Cues never wait on this.
+ */
+export const FILL_MOTION = { riseMin: 60, riseMax: 120, fall: 50, drop: 30, dropAt: 0.15 } as const;
+export function fillDuration(from: number, to: number, sampleMs: number | null): number {
+  if (to >= from) return Math.round(Math.min(FILL_MOTION.riseMax, Math.max(FILL_MOTION.riseMin, (sampleMs ?? 100) * 0.8)));
+  return from - to >= FILL_MOTION.dropAt ? FILL_MOTION.drop : FILL_MOTION.fall;
+}

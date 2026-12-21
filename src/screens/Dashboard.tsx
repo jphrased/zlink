@@ -8,11 +8,13 @@ import { heroLayout } from '../ui/stageGeometry';
 import { CoachCard, PerfCard, RouteCard, SpeedDial, StatusBadge, TraceCard, ViewKey, ViewPill } from './LiveBento';
 import { C, F, RADIUS, themed } from '../ui/theme';
 import { fmt, useUnits } from '../ui/units';
-import { engine } from '../telemetry/engine';
+import { autoConnect, engine } from '../telemetry/engine';
 import { customChannels } from '../telemetry/custom';
 import { fmtAge } from '../telemetry/tripFilter';
-import { DriveMode, setSettings, useSettings } from '../telemetry/settings';
+import { ModeChoice, setSettings, useSettings } from '../telemetry/settings';
+import { autoLabel } from '../../packages/telemetry-core/src/autoMode';
 import { useEngineSel } from './useEngine';
+import { autoConnectText } from '../telemetry/autoConnect';
 import { DigitalTwin, twinAvailable, useViewerControl } from './DigitalTwin';
 import { isHeatSoak, KIND_LABEL, liveAlerts } from '../telemetry/alerts';
 import { ChannelSheet, confColor, SourceBadge } from './ChannelSheet';
@@ -20,8 +22,8 @@ import { dragPreflight, factoryLaunchControl } from '../telemetry/dragPreflight'
 import type { RunResult } from '../telemetry/runs';
 import { listMods, ModEntry } from '../db/trips';
 
-const MODES: { key: DriveMode; label: string }[] = [
-  { key: 'daily', label: 'DAILY' }, { key: 'backroad', label: 'BACKROAD' }, { key: 'circuit', label: 'CIRCUIT' }, { key: 'drag', label: 'DRAG' },
+const MODES: { key: ModeChoice; label: string }[] = [
+  { key: 'auto', label: 'AUTO' }, { key: 'daily', label: 'DAILY' }, { key: 'backroad', label: 'BACKROAD' }, { key: 'circuit', label: 'CIRCUIT' }, { key: 'drag', label: 'DRAG' },
 ];
 
 export function StatusPill() {
@@ -83,7 +85,7 @@ export function Dashboard({ goGarage, openCockpit, askCoach }: { goGarage: () =>
   // one banner: the most serious alert (red > violet > amber > cyan); tap to see the next
   const ranked = alerts; // already sorted most serious first
   const top = ranked.length ? ranked[0] : null;
-  const mode = (m: DriveMode) => { setSettings({ driveMode: m }); engine.setSimDrag(m === 'drag'); };
+  const mode = (m: ModeChoice) => { setSettings({ driveMode: m }); engine.setSimDrag(m === 'drag'); };
 
   const live = st.status === 'live' && !st.reconnecting;
   const view = (k: ViewKey) => {
@@ -176,8 +178,9 @@ export function Dashboard({ goGarage, openCockpit, askCoach }: { goGarage: () =>
 
       {st.status !== 'live' && (
         <View style={[d.cta, { width: W - 28 }]}>
-          <Text style={d.ctaTitle}>{st.status === 'connecting' || st.status === 'error' ? st.message : 'Not connected'}</Text>
-          {st.status !== 'connecting' && <Button title="CONNECT TO YOUR Z" onPress={goGarage} style={{ marginTop: 12, alignSelf: 'stretch' }} />}
+          <Text style={d.ctaTitle}>{autoConnectText(st.autoConnect, set.lastAdapter ? 'OBDLink MX+' : null, Date.now()) ?? (st.status === 'connecting' || st.status === 'error' ? st.message : 'Not connected')}</Text>
+          {st.status !== 'connecting' && set.lastAdapter && st.autoConnect.phase !== 'trying' && <Button title="RECONNECT" onPress={() => autoConnect.kick('manual')} style={{ marginTop: 12, alignSelf: 'stretch' }} />}
+          {st.status !== 'connecting' && <Button title={set.lastAdapter ? 'CHANGE ADAPTER' : 'CONNECT TO YOUR Z'} kind={set.lastAdapter ? 'ghost' : undefined} onPress={goGarage} style={{ marginTop: set.lastAdapter ? 8 : 12, alignSelf: 'stretch' }} />}
           {st.status !== 'connecting' && <Button title="PHONE ONLY (NO ADAPTER)" kind="ghost" onPress={() => engine.connect('phone')} style={{ marginTop: 8, alignSelf: 'stretch' }} />}
         </View>
       )}
@@ -224,15 +227,16 @@ export function Dashboard({ goGarage, openCockpit, askCoach }: { goGarage: () =>
 }
 
 /** Drive modes as one compact segmented bar (never wraps). */
-function ModeBar({ value, onChange }: { value: DriveMode; onChange: (m: DriveMode) => void }) {
+function ModeBar({ value, onChange }: { value: ModeChoice; onChange: (m: ModeChoice) => void }) {
   const d = useS();
+  const eff = useEngineSel((e) => e.auto?.eff ?? null);
   return (
     <View style={d.modeBar}>
       {MODES.map((m) => {
         const on = m.key === value;
         return (
-          <Pressable key={m.key} onPress={() => onChange(m.key)} style={[d.modeSeg, on && d.modeOn]} accessibilityLabel={`${m.label} drive mode`}>
-            <Text style={[d.modeT, on && { color: C.accent }]} numberOfLines={1}>{m.label}</Text>
+          <Pressable key={m.key} onPress={() => onChange(m.key)} style={[d.modeSeg, on && d.modeOn, on && m.key === 'auto' && { flex: 2.2 }]} accessibilityLabel={`${m.key === 'auto' && on ? autoLabel(eff ?? 'daily') : m.label} drive mode`}>
+            <Text style={[d.modeT, on && { color: C.accent }]} numberOfLines={1} adjustsFontSizeToFit>{m.key === 'auto' && on ? autoLabel(eff ?? 'daily') : m.label}</Text>
           </Pressable>
         );
       })}
