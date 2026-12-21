@@ -6,6 +6,7 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.os.Build
 
 /**
  * The phone started a drive session. Wear OS doesn't let a background app open its screen, so
@@ -32,16 +33,28 @@ object WakeNotice {
         nm.createNotificationChannel(NotificationChannel("wake", "Drive started", NotificationManager.IMPORTANCE_HIGH))
         val i = Intent(c, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP).putExtra(MainActivity.EXTRA_CALIBRATE, true)
         val pi = PendingIntent.getActivity(c, 4, i, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-        val n = Notification.Builder(c, "wake")
+        val b = Notification.Builder(c, "wake")
             .setContentTitle("Calibrate shifter")
             .setContentText("Parked? Tap to start (N, 1–6, R, wheel)")
             .setSmallIcon(R.drawable.ic_launcher)
-            .setCategory(Notification.CATEGORY_ALARM)
-            // pops the watch app straight onto Calibrate Shifter (where Wear OS allows it); the tap stays as fallback
-            .setFullScreenIntent(pi, true)
             .setContentIntent(pi).setAutoCancel(true)
             .setTimeoutAfter(300_000)
-            .build()
-        try { nm.notify(6, n) } catch (_: SecurityException) {}
+        // pops the watch app straight onto Calibrate Shifter where allowed; Android 14+ can revoke
+        // USE_FULL_SCREEN_INTENT, and then it stays a normal high-importance notification (tap fallback)
+        val allowed = fullScreenAllowed(Build.VERSION.SDK_INT) {
+            Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE || nm.canUseFullScreenIntent()
+        }
+        if (allowed) b.setFullScreenIntent(pi, true)
+        try { nm.notify(6, b.build()) } catch (_: SecurityException) {}
+    }
+
+    /**
+     * Whether to attach the full-screen intent. Below API 34 the manifest permission is enough;
+     * from 34 the user/system can deny it, so ask [canUse] (NotificationManager.canUseFullScreenIntent).
+     * A failing check counts as denied, so the notification still posts without it.
+     */
+    internal fun fullScreenAllowed(sdkInt: Int, canUse: () -> Boolean): Boolean {
+        if (sdkInt < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) return true
+        return try { canUse() } catch (_: Exception) { false }
     }
 }
