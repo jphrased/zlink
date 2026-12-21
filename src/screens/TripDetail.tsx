@@ -19,6 +19,7 @@ import { TimeInRange } from './TimeInRange';
 import { MetricKey } from '../telemetry/histogram';
 import { weatherBadge } from '../telemetry/weather';
 import type { EngineerInsight } from '../db/trips';
+import { DriveMoment, sampleIndexAt } from '../telemetry/lastDrive';
 
 const HEAT: { key: HeatMode; label: string }[] = [
   { key: 'aggression', label: 'Throttle + boost' }, { key: 'speed', label: 'Speed' }, { key: 'boost', label: 'Boost' }, { key: 'grip', label: 'G-force' }, { key: 'gear', label: 'Gear' },
@@ -35,7 +36,7 @@ const REASON: Record<string, string> = {
   park_timeout: 'parked 5 minutes', bt_disconnect: "car's Bluetooth disconnected (90 s)", disconnect: 'adapter or app disconnected', crash_recovery: 'closed after an app crash',
 };
 
-export function TripDetail({ trip, back, landscape, setLandscape, openTrip, ask }: { trip: TripSummary; back: () => void; landscape?: boolean; setLandscape?: (on: boolean) => void; openTrip?: (t: TripSummary) => void; ask?: { q?: string } | null }) {
+export function TripDetail({ trip, back, landscape, setLandscape, openTrip, ask, moment }: { trip: TripSummary; back: () => void; landscape?: boolean; setLandscape?: (on: boolean) => void; openTrip?: (t: TripSummary) => void; ask?: { q?: string } | null; moment?: DriveMoment | null }) {
   const u = useUnits();
   const set = useSettings();
   const theme = set.theme;
@@ -125,6 +126,30 @@ export function TripDetail({ trip, back, landscape, setLandscape, openTrip, ask 
   const idxAt = (t: number) => { if (!samples) return 0; let lo = 0, hi = samples.length - 1; while (lo < hi) { const m = (lo + hi) >> 1; if (samples[m].t < t) lo = m + 1; else hi = m; } return lo; };
   const showMoment = (ins: EngineerInsight) => showWindow(idxAt(ins.startTimeMs), idxAt(ins.endTimeMs), ins.focusChannels);
 
+  /**
+   * Trips → Last Drive moment: once this trip's samples are loaded, seek the one replay clock (map dot, chart, gauges,
+   * gear, 3D replay) to the moment's own recorded time, once. A time outside the recording seeks nowhere and says so.
+   */
+  const [momentNote, setMomentNote] = useState<{ ok: boolean; text: string } | null>(null);
+  const momentDone = useRef<string | null>(null);
+  useEffect(() => {
+    if (!moment || !samples || momentDone.current === moment.id) return;
+    momentDone.current = moment.id;
+    if (!cursor) { setMomentNote({ ok: false, text: `${moment.label}: this trip has no recorded samples to replay.` }); return; }
+    const times = samples.map((q) => q.t);
+    const i = sampleIndexAt(times, moment.t);
+    if (i == null) { setMomentNote({ ok: false, text: `${moment.label} is outside the recorded samples, so playback stays at the start.` }); return; }
+    const [w0, w1] = moment.window ?? [moment.t - 4000, moment.t + 4000];
+    const a = sampleIndexAt(times, w0, Infinity) ?? i, b = sampleIndexAt(times, w1, Infinity) ?? i;
+    cursor.pause();
+    cursor.seekIdx(i);
+    setZoom(Math.max(1, b - a) < (samples.length / 16) * 0.6 ? 16 : 4);
+    setFocus({ channels: moment.kind === 'shift' ? ['rpm', 'throttle', 'speed'] : ['speed', 'rpm', 'throttle'], range: [Math.min(a, i), Math.max(b, i)] });
+    setMomentNote({ ok: true, text: moment.label });
+    const tm = setTimeout(() => scroll.current?.scrollTo({ y: Math.max(0, stageY.current - 8), animated: true }), 350);
+    return () => clearTimeout(tm);
+  }, [moment, samples, cursor]);
+
   const jump = (dir: 1 | -1) => {
     const idx = cursor?.get().idx ?? 0;
     const ev = trip.events.map((e) => e.idx).sort((a, b) => a - b);
@@ -176,6 +201,12 @@ export function TripDetail({ trip, back, landscape, setLandscape, openTrip, ask 
 
       {/* Pane 1: map with the playback controls right under it, so you scrub and see where you are without scrolling */}
       <View onLayout={(e) => { stageY.current = e.nativeEvent.layout.y; }}>
+        {momentNote && (
+          <View style={[x.momentNote, !momentNote.ok && { borderColor: C.warn }]} accessibilityLabel={`Moment: ${momentNote.text}`}>
+            <Text style={[x.momentK, !momentNote.ok && { color: C.warn }]}>{momentNote.ok ? 'MOMENT' : 'MOMENT NOT IN RECORDING'}</Text>
+            <Text style={x.momentT}>{momentNote.text}</Text>
+          </View>
+        )}
         <View style={{ paddingHorizontal: 16, marginTop: 12 }}>
           <Chips value={heatMode} options={HEAT} onChange={setHeatMode} />
         </View>
@@ -402,6 +433,9 @@ function Therm({ l, v, unit, c, f, onPress }: { l: string; v: string; unit: stri
 
 const glass = { backgroundColor: C.panel, borderRadius: RADIUS, borderWidth: 1, borderColor: C.line, borderTopColor: C.highlight } as const;
 const useS = themed(() => StyleSheet.create({
+  momentNote: { marginHorizontal: 16, marginTop: 12, borderWidth: 1, borderColor: C.accent, borderRadius: 10, paddingHorizontal: 12, paddingVertical: 8, backgroundColor: C.panel },
+  momentK: { color: C.accent, fontFamily: F.label, fontSize: 10, letterSpacing: 1.4 },
+  momentT: { color: C.text, fontFamily: F.label, fontSize: 13, marginTop: 2 },
   top: { flexDirection: 'row', justifyContent: 'space-between', padding: 16, paddingBottom: 6 },
   back: { color: C.accent, fontSize: 14, fontFamily: F.head, letterSpacing: 1.5 },
   h1: { color: C.text, fontSize: 22, fontFamily: F.head, letterSpacing: 1 },

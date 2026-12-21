@@ -33,6 +33,7 @@ import { K, SEM, useAccent } from '../cockpit/accent';
 import { keyAge, valueState, ValueState } from '../cockpit/replayModel';
 import { AccentPicker, Chip, Row, RpmStrip, Seg, SpeedGear, Tile, x as P } from './cockpit/parts';
 import { RZ34Stage } from './cockpit/RZ34Stage';
+import { useWatchLink } from './LiveViews';
 import type { Sample } from '../telemetry/types';
 
 const MODES: { key: ModeChoice; label: string }[] = [
@@ -92,6 +93,7 @@ function TopRail({ accent, exit, openCoach }: { accent: string; exit: () => void
   const r = useEngineSel((e) => ({ status: e.status, source: e.source, hz: e.hz, reconnecting: e.reconnecting, recording: e.recording, hr: e.hr, auto: e.auto?.eff ?? null }), 500);
   const set = useSettings();
   const pill = connectionPill(r, kindOf());
+  const w = useWatchLink();
   const pc = pill.tone === 'good' ? SEM.ok : pill.tone === 'warn' ? SEM.warn : K.faint;
   const nextMode = () => { const i = MODES.findIndex((m) => m.key === set.driveMode); const m = MODES[(i + 1) % MODES.length].key; setSettings({ driveMode: m }); engine.setSimDrag(m === 'drag'); };
   return (
@@ -103,7 +105,11 @@ function TopRail({ accent, exit, openCoach }: { accent: string; exit: () => void
         <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: pc }} />
         <Text style={[P.chipT, { color: K.text }]} numberOfLines={1}>{isSim() ? 'DEMO DRIVE · SIMULATED' : isPhone() ? 'PHONE SENSORS ONLY' : `LIVE OBD · ${pill.label}`}</Text>
       </View>
-      {r.hr != null && <View style={[s.railChip, { borderColor: K.line2 }]}><Text style={[P.chipT, { color: K.text }]}>WATCH · ♥ {Math.round(r.hr)}</Text></View>}
+      {(w.kind === 'connected' || w.kind === 'lost' || r.hr != null) && (
+        <View style={[s.railChip, { borderColor: w.kind === 'lost' ? SEM.warn : K.line2 }]} accessibilityLabel={`${w.label}. ${w.detail}`}>
+          <Text style={[P.chipT, { color: w.kind === 'lost' ? SEM.warn : K.text }]} numberOfLines={1}>{w.kind === 'lost' ? 'WATCH LINK LOST' : 'WATCH'}{r.hr != null ? ` · ♥ ${Math.round(r.hr)}` : ''}</Text>
+        </View>
+      )}
       {r.recording && <View style={[s.railChip, { borderColor: SEM.crit }]}><View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: SEM.crit }} /><Text style={[P.chipT, { color: SEM.crit }]}>REC</Text></View>}
       <Pressable onPress={nextMode} hitSlop={6} style={[s.railChip, { borderColor: accent }]} accessibilityLabel="Drive mode, tap to change">
         <Text style={[P.chipT, { color: accent, fontFamily: F.head }]}>{set.driveMode === 'auto' ? autoLabel(r.auto ?? 'daily') : (MODES.find((m) => m.key === set.driveMode)?.label ?? 'DAILY')}</Text>

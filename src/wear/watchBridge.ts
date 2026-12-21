@@ -132,6 +132,8 @@ export async function initWatch(): Promise<boolean> {
   return paired;
 }
 export const watchAvailable = () => paired;
+/** The ZLink Wear native module is in this build (false on web / tests / builds without the watch link). */
+export const watchNative = () => !!native;
 
 let diagHandler: ((kind: 'watchSendFail', detail: string, stack: string | null) => void) | null = null;
 /** Drive black box: watch link failures (a send rejected, the native Data Layer reporting an error). */

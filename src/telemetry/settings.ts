@@ -53,6 +53,8 @@ export type Settings = {
   haptics: boolean; // phone vibration for shift / rev-match / critical alerts
   voiceCues: boolean; // short spoken cues over the phone/car audio
   watch: boolean; // Wear OS companion (needs the watch app)
+  /** Live tab follows motion: enters Drive once fresh motion is confirmed, back to Showroom when the trip ends (src/ui/liveView.ts) */
+  liveFollowMotion: boolean;
   shiftLeadMs: number; // circuit/drag shift cue fires this early (reaction time)
   weather: boolean; // fetch Open-Meteo conditions at trip start (sends the rounded start location to open-meteo.com)
   ai: 'cloud' | 'rules' | 'off'; // race-engineer engine: cloud = your own Gemini or Claude key (falls back to rules), rules = on-device only
@@ -131,7 +133,7 @@ const DEFAULTS: Settings = {
   linkMode: 'auto', lastAdapter: null, voiceCallouts: 'noWatch', cabinDb: false, carAutoStart: true, units: 'imperial', theme: 'night', transmission: 'MT', tireCircM: 2.12, autoRecord: true, flipLateral: false,
   driveMode: 'auto', oilWarmC: 79.4, oilHotC: 130, coolantHotC: 108, catHotC: 57.2, tireColdC: 25, tireHotC: 55, stealth: false,
   speedSource: 'rear', iatLocation: 'postIc', opcDelete: false, upgradedHx: false, curbKg: 1604, driverKg: 80, cdA: 0.66, opcRpm: 3500,
-  haptics: true, voiceCues: false, watch: false, shiftLeadMs: 250, weather: true, ai: 'cloud', aiProvider: 'gemini',
+  haptics: true, voiceCues: false, watch: false, liveFollowMotion: true, shiftLeadMs: 250, weather: true, ai: 'cloud', aiProvider: 'gemini',
   tires: DEFAULT_TIRES, shiftTarget: 'dash', dashShiftRpm: 6600, perGearShiftRpm: [6600, 6600, 6600, 6600, 6600, 6600], smodeOverride: 'auto', blipMinKmh: 24.1,
   liveTiles: ['oil', 'coolant', 'cat', 'timing', 'battery', 'push'], serviceSchedule: 'normal', lastFuel: { aki: 93, ethanolPct: 0 }, obdCautionSeen: false, parkedCheck: true, verifiedSensors: [],
   drive: DRIVE_DEFAULTS,

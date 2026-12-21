@@ -21,6 +21,8 @@ import { ChannelSheet, confColor, SourceBadge } from './ChannelSheet';
 import { dragPreflight, factoryLaunchControl } from '../telemetry/dragPreflight';
 import type { RunResult } from '../telemetry/runs';
 import { listMods, ModEntry } from '../db/trips';
+import { DriveView, FollowMotionToggle, LastDriveShortcut, LiveViewSwitch, ParkedActions, ReadinessCard } from './LiveViews';
+import { LiveView, liveViewState, pickLiveView, setLiveViewState, stepLiveView } from '../ui/liveView';
 
 const MODES: { key: ModeChoice; label: string }[] = [
   { key: 'auto', label: 'AUTO' }, { key: 'daily', label: 'DAILY' }, { key: 'backroad', label: 'BACKROAD' }, { key: 'circuit', label: 'CIRCUIT' }, { key: 'drag', label: 'DRAG' },
@@ -55,7 +57,7 @@ function RecButton() {
   );
 }
 
-export function Dashboard({ goGarage, openCockpit, askCoach }: { goGarage: () => void; openCockpit?: () => void; askCoach?: (q?: string) => void }) {
+export function Dashboard({ goGarage, openCockpit, askCoach, openCoach, openTrips }: { goGarage: () => void; openCockpit?: () => void; askCoach?: (q?: string) => void; openCoach?: () => void; openTrips?: () => void }) {
   const st = useEngineSel((e) => e, 200); // numbers and tiles at ~5 Hz; tach + shift lights subscribe on their own
   const u = useUnits();
   const set = useSettings();
@@ -67,12 +69,30 @@ export function Dashboard({ goGarage, openCockpit, askCoach }: { goGarage: () =>
   const W = Math.min(width, 520);
   const [sheet, setSheet] = useState<string | null>(null);
   const [peek, setPeek] = useState(false);
-  const [badges, setBadges] = useState(true);
+  // stage badges (speed dial, engine card): off on the parked Showroom hero, on in Telemetry; the Live View pill turns them on
+  const [badgeBy, setBadgeBy] = useState({ showroom: false, telemetry: true });
   const hero = heroLayout(W - 28);
   const { control, state: vs, send } = useViewerControl('bare', hero.fit);
   const noRpm = engine.connectKind === 'phone';
   const t = (key: string, conv: (x: number) => number, dp = 0) => (v[key] != null ? conv(v[key]).toFixed(dp) : '--');
   const pkT = (key: string, conv: (x: number) => number) => (pk[key] != null ? `PEAK ${conv(pk[key]).toFixed(0)}` : undefined);
+
+  // Showroom | Drive | Telemetry: presentation only (src/ui/liveView.ts). Steps twice a second from the engine snapshot.
+  const [lv, setLv] = useState(liveViewState);
+  useEffect(() => {
+    const step = () => {
+      const e = engine.getSnapshot(), cur = liveViewState();
+      const next = stepLiveView(cur, { now: Date.now(), follow: set.liveFollowMotion, tripKey: e.tripStartedAt, speed: e.status === 'live' && e.sample ? e.sample.speed : null, sampleT: e.sample?.t ?? null, connected: e.status === 'live' || e.status === 'connecting' || e.reconnecting });
+      if (next !== cur) { setLiveViewState(next); setLv(next); }
+    };
+    step();
+    const iv = setInterval(step, 500);
+    return () => clearInterval(iv);
+  }, [set.liveFollowMotion]);
+  const pickView = (k: LiveView) => { const n = pickLiveView(liveViewState(), k); setLiveViewState(n); setLv(n); };
+  const lvView = lv.view;
+  const badges = lvView === 'showroom' ? badgeBy.showroom : badgeBy.telemetry;
+  const setBadges = (on: boolean) => setBadgeBy((b) => (lvView === 'showroom' ? { ...b, showroom: on } : { ...b, telemetry: on }));
 
   // Thermal guardrails and other alerts (rules in telemetry/alerts.ts, shared with the tests)
   const oil = v.oil, cool = v.coolant;
@@ -120,6 +140,7 @@ export function Dashboard({ goGarage, openCockpit, askCoach }: { goGarage: () =>
             <StatusPill />
           </View>
         </View>
+        <LiveViewSwitch value={lvView} onChange={pickView} />
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
           <ModeBar value={set.driveMode} onChange={mode} />
           <SourceBadge />
@@ -127,6 +148,91 @@ export function Dashboard({ goGarage, openCockpit, askCoach }: { goGarage: () =>
       </View>
 
       <ChannelSheet channel={sheet} onClose={() => setSheet(null)} />
+      {lvView === 'showroom' && (
+        <>
+      {/* Showroom stage: the 3D twin (live at ~30 Hz, drag to orbit) with the host-drawn turntable lighting around it. */}
+      <Showroom width={W - 28} height={hero.height} viewerTop={exterior ? hero.viewerTop : 0} fit={hero.fit} mode={stageModeFor(vs, twinAvailable)} style={{ marginTop: 8 }}
+        viewer={twinAvailable ? <DigitalTwin control={control} /> : null}>
+        {badgesOn && (
+          <>
+            <View style={{ position: 'absolute', left: 4, top: hero.hudTop }}>
+              <SpeedDial size={hero.dial} onPress={() => setSheet(noRpm ? 'speed' : 'rpm')} />
+            </View>
+            <View style={{ position: 'absolute', right: 8, top: hero.hudTop + 4 }}>
+              <StatusBadge width={hero.badgeW} onPick={(k) => setSheet(k === 'load' ? 'load' : k)} />
+            </View>
+          </>
+        )}
+        {/* state plaque on the pedestal's front face */}
+        {(vs.demo || !live) && (
+          <View pointerEvents="none" style={[d.plaque, vs.demo && { borderColor: C.warn }]}>
+            <Text style={[d.stageChipT, vs.demo && { color: C.warn }]}>{vs.demo ? 'DEMO PULL · SIMULATED' : 'OFFLINE · READINGS --'}</Text>
+          </View>
+        )}
+        {twinAvailable && (
+          <Pressable onPress={() => send('camera', xray ? 'exterior' : 'drivetrain')} style={[d.xray, xray && d.xrayOn]} hitSlop={6} accessibilityLabel={`Drivetrain X-Ray ${xray ? 'on' : 'off'}`}>
+            <Text style={[d.xrayT, xray && { color: C.text }]}>X-RAY</Text>
+          </Pressable>
+        )}
+      </Showroom>
+      {twinAvailable && (
+        <View style={{ marginTop: 6 }}>
+          <ViewPill width={Math.min(W - 60, 360)} onPick={view} active={{ live: badgesOn && !vs.demo, exterior: !badges && vs.cam === 'exterior' && !vs.xray, cockpit: vs.cam === 'cockpit', demo: vs.demo }} />
+        </View>
+      )}
+          <ReadinessCard width={W - 28} onGarage={goGarage} />
+      {/* one strip for the shift guide and the most serious alert (tap the alert for the rest) */}
+      {top && (
+        <CueStrip width={W - 28} live={false} top={top} more={ranked.length - 1} open={peek}
+          onAlert={() => (ranked.length > 1 ? setPeek((p) => !p) : undefined)} />
+      )}
+      {top && peek && ranked.length > 1 && (
+        <View style={[d.drawer, { width: W - 28 }]}>
+          {ranked.filter((a) => a !== top).map((a, i) => (
+            <View key={i} style={d.drawerRow}>
+              <View style={[d.drawerDot, { backgroundColor: a.color }]} />
+              <View style={{ flex: 1 }}>
+                <Text style={[d.kindTag, { color: a.color }]}>{KIND_LABEL[a.kind]}</Text>
+                <Text style={{ color: C.text, fontSize: 12 }}>{a.text}</Text>
+              </View>
+            </View>
+          ))}
+        </View>
+      )}
+
+          <ParkedActions width={W - 28} goGarage={goGarage} />
+          {openTrips && <LastDriveShortcut width={W - 28} onOpen={openTrips} />}
+          <View style={{ width: W - 28 }}><FollowMotionToggle /></View>
+        </>
+      )}
+      {lvView === 'drive' && (
+        <>
+          <DriveView width={W - 28} openCoach={openCoach} onSheet={setSheet} />
+      {/* one strip for the shift guide and the most serious alert (tap the alert for the rest) */}
+      {(st.status === 'live' || top) && (
+        <CueStrip width={W - 28} live={st.status === 'live'} top={top} more={ranked.length - 1} open={peek}
+          onAlert={() => (ranked.length > 1 ? setPeek((p) => !p) : undefined)} />
+      )}
+      {top && peek && ranked.length > 1 && (
+        <View style={[d.drawer, { width: W - 28 }]}>
+          {ranked.filter((a) => a !== top).map((a, i) => (
+            <View key={i} style={d.drawerRow}>
+              <View style={[d.drawerDot, { backgroundColor: a.color }]} />
+              <View style={{ flex: 1 }}>
+                <Text style={[d.kindTag, { color: a.color }]}>{KIND_LABEL[a.kind]}</Text>
+                <Text style={{ color: C.text, fontSize: 12 }}>{a.text}</Text>
+              </View>
+            </View>
+          ))}
+        </View>
+      )}
+
+          <ParkedActions width={W - 28} goGarage={goGarage} />
+          {st.status === 'live' && st.imuLearned < 0.5 && <Text style={d.note}>G-sensor is learning which way the phone faces. Drive normally for a minute.</Text>}
+        </>
+      )}
+      {lvView === 'telemetry' && (
+        <>
       {/* Showroom stage: the 3D twin (live at ~30 Hz, drag to orbit) with the host-drawn turntable lighting around it. */}
       <Showroom width={W - 28} height={hero.height} viewerTop={exterior ? hero.viewerTop : 0} fit={hero.fit} mode={stageModeFor(vs, twinAvailable)} style={{ marginTop: 8 }}
         viewer={twinAvailable ? <DigitalTwin control={control} /> : null}>
@@ -222,6 +328,8 @@ export function Dashboard({ goGarage, openCockpit, askCoach }: { goGarage: () =>
       )}
       {set.driveMode !== 'drag' && <Text style={d.note}>Tap any reading to see where its number comes from. Drag the car to orbit it. Engine health and tires are on the Data tab.</Text>}
       {st.status === 'live' && st.imuLearned < 0.5 && <Text style={d.note}>G-sensor is learning which way the phone faces. Drive normally for a minute.</Text>}
+        </>
+      )}
     </ScrollView>
   );
 }
