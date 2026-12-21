@@ -12,6 +12,7 @@ type N = {
   consumeAutoStart?(): string | null;
   ignoresBatteryOptimizations?(): boolean; isBackgroundRestricted?(): boolean; requestUnrestrictedBattery?(): void; openAppSettings?(): void;
   notify?(id: number, title: string, text: string): boolean;
+  tripServiceState?(): string; screenOn?(): boolean;
 };
 const n = requireOptionalNativeModule<N>('ZLinkWear');
 
@@ -46,3 +47,9 @@ export const backgroundRestricted = (): boolean | null => (n?.isBackgroundRestri
 export const requestUnrestrictedBattery = () => n?.requestUnrestrictedBattery?.();
 export const openAppSettings = () => n?.openAppSettings?.();
 export const notifyCaution = (id: number, title: string, text: string) => n?.notify?.(id, title, text) ?? false;
+
+// ---- drive black box: is Android letting ZLink run? ----
+/** The "Recording drive" foreground service: "running (location+connectedDevice)", "refused by Android: …", … (null = old build). */
+export const tripServiceState = (): string | null => { try { return n?.tripServiceState ? n.tripServiceState() : null; } catch { return null; } };
+/** Screen on (interactive)? null = can't tell. */
+export const screenOn = (): boolean | null => { try { return n?.screenOn ? n.screenOn() : null; } catch { return null; } };

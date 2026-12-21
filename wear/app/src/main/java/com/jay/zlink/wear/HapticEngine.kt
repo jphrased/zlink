@@ -50,6 +50,9 @@ object HapticEngine {
         val sid = o.optString("sid", "").ifEmpty { null }
         val seq = if (o.has("seq")) o.optLong("seq") else -1L
         // phone send time on the watch's clock (the two clocks can be seconds apart; see BookmarkClock.watchTime)
+        // cues also measure the clock difference, so it's corrected even before the first telemetry frame (watch
+        // app closed: only the background listener runs). Dec 20: every cue "2.5 s late", all dropped as stale.
+        if (o.has("t")) LiveState.bookmarkClock.cue(now, o.optLong("t"))
         val t = if (o.has("t")) LiveState.bookmarkClock.watchTime(o.optLong("t")) else now
         SessionLog.cueReceived(sent, if (sid != null) seq else null, if (o.has("t")) now - t else null, now)
         if (!gate.admit(sid, seq, t, now)) { SessionLog.cueDropped(sent, gate.lastDrop ?: "?", now); return }

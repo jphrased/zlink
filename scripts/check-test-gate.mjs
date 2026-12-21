@@ -31,6 +31,7 @@ const REQUIRED_JEST = [
   'test/studio-replay.test.ts', // Studio Replay shifts: same gear answer / rev-match / boost recovery as the phone
   'test/downshift.test.ts', // Coach downshift advice (lugging / braking, never a money shift) + charge-up bar rules
   'test/dec17.test.ts', // Dec 17 drives: key-off closes the session, no stale GPS/IMU, watch relink + clock offset, Coach calibrate, replay stage
+  'test/dec20.test.ts', // Dec 18-20 drives: app-pause logging, no GPS-lag knock buzz, shift cue not swallowed, G clamp, tire circ learning, recording build
 ];
 const REQUIRED_JUNIT = [
   'com.jay.zlink.wear.BridgeContractTest',

@@ -18,7 +18,9 @@ export type Settings = {
   carAutoStart: boolean;
   theme: 'night' | 'day';
   transmission: 'MT' | 'AT';
-  tireCircM: number; // rear (driven) rolling circumference, derived from tires.rear
+  tireCircM: number; // rear (driven) rolling circumference, derived from tires.rear, then learned from drives
+  /** 'learned' once steady cruising in 4th-6th corrected tireCircM (gearRatio.learnTireCirc); tire edits reset it */
+  tireCircSource?: 'tires' | 'learned';
   tires: TireSetup; // front/rear sizes and cold target pressures (staggered on the RZ34)
   autoRecord: boolean;
   flipLateral: boolean;

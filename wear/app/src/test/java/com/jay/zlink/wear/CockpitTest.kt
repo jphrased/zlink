@@ -189,6 +189,20 @@ class CockpitTest {
         assertEquals("latency only: unchanged", 10_000, BookmarkClock().apply { frame(10_080, 10_000) }.watchTime(10_000))
     }
 
+    @Test fun cuesCorrectTheClockWhenNoFramesArrive() {
+        // Dec 20: watch app closed (background listener only, no frames); every cue "2.5 s late", dropped as stale
+        val c = BookmarkClock()
+        c.cue(12_520, 10_000)
+        assertEquals("one cue alone can't set the offset (it may really be queued)", 10_000, c.watchTime(10_000))
+        c.cue(15_530, 13_000); c.cue(18_510, 16_000)
+        assertEquals(2_510L, c.skewMs)
+        val g = CueGate()
+        assertTrue("on-time cue passes", g.admit("s", 1, c.watchTime(20_000), 22_560))
+        assertFalse("a cue queued 3 s more is still stale", g.admit("s", 2, c.watchTime(20_000), 25_600))
+        c.frame(10_040, 10_000)
+        assertEquals("frames win over cues", 40L, c.skewMs)
+    }
+
     // ---- parked recap ----
     @Test fun recapCountsShiftsAndPicksOneTimestampedHighlight() {
         val tr = DriveTracker(0, demo = false)

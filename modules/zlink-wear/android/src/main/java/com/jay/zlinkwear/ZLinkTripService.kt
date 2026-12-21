@@ -35,16 +35,30 @@ class ZLinkTripService : Service() {
       if (Build.VERSION.SDK_INT < 31 || has(Manifest.permission.BLUETOOTH_CONNECT)) type = type or ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE
     }
     try {
-      if (Build.VERSION.SDK_INT >= 29 && type != 0) startForeground(9, n, type) else if (Build.VERSION.SDK_INT < 29) startForeground(9, n) else stopSelf()
-    } catch (_: Exception) { stopSelf() }
+      if (Build.VERSION.SDK_INT >= 29 && type != 0) { startForeground(9, n, type); state = "running (" + typeLabel(type) + ")" }
+      else if (Build.VERSION.SDK_INT < 29) { startForeground(9, n); state = "running" }
+      else { state = "not started: no location or Bluetooth permission"; stopSelf() }
+    } catch (e: Exception) { state = "refused by Android: " + (e.javaClass.simpleName) + (e.message?.let { " " + it.take(120) } ?: ""); stopSelf() }
     return START_NOT_STICKY
   }
 
   private fun has(p: String) = checkSelfPermission(p) == PackageManager.PERMISSION_GRANTED
+  private fun typeLabel(t: Int): String = listOfNotNull(
+    if (Build.VERSION.SDK_INT >= 29 && (t and ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION) != 0) "location" else null,
+    if (Build.VERSION.SDK_INT >= 29 && (t and ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE) != 0) "connectedDevice" else null,
+  ).joinToString("+")
+
+  override fun onDestroy() { if (state.startsWith("running")) state = "stopped"; super.onDestroy() }
 
   companion object {
+    /**
+     * What the "Recording drive" foreground service last did, for the drive black box (Dec 18 drive: the app froze
+     * for 9.5 min while idling and GPS + G-sensor kept pausing, and nothing said whether this service was running).
+     */
+    @Volatile var state = "never started"
     fun start(c: Context, text: String) {
-      try { c.startForegroundService(Intent(c, ZLinkTripService::class.java).putExtra("text", text)) } catch (_: Exception) {}
+      try { c.startForegroundService(Intent(c, ZLinkTripService::class.java).putExtra("text", text)); if (!state.startsWith("running")) state = "starting" }
+      catch (e: Exception) { state = "refused by Android: " + e.javaClass.simpleName + (e.message?.let { " " + it.take(120) } ?: "") }
     }
     fun stop(c: Context) { c.stopService(Intent(c, ZLinkTripService::class.java)) }
   }

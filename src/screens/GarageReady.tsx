@@ -63,7 +63,7 @@ export function TireSection() {
         </View>
         <Axle axle="front" />
         <Axle axle="rear" />
-        <Text style={g.hint}>Gear detection, rpm-from-speed and the virtual dyno use the rear (driven) rolling circumference: {set.tireCircM.toFixed(3)} m. {isStaggered(t) ? 'Staggered setup: front and rear sizes differ, so tires can\'t be rotated front to back and ZLink shows no rotation reminder.' : 'Same size all round: the service planner adds a rotation reminder.'}</Text>
+        <Text style={g.hint}>Gear detection, rpm-from-speed and the virtual dyno use the rear (driven) rolling circumference: {set.tireCircM.toFixed(3)} m{set.tireCircSource === 'learned' ? ' (learned from your steady cruising in 4th-6th; changing a tire size resets it)' : ''}. {isStaggered(t) ? 'Staggered setup: front and rear sizes differ, so tires can\'t be rotated front to back and ZLink shows no rotation reminder.' : 'Same size all round: the service planner adds a rotation reminder.'}</Text>
         <Text style={g.hint}>Factory figures (Performance: 255/40R19 @ 32 psi front, 275/35R19 @ 29 psi rear) are from published tire-pressure listings. Your door-jamb placard is the authority.</Text>
       </View>
     </>

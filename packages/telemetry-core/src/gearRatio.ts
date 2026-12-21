@@ -78,3 +78,31 @@ export function ratioGear(rpm: number, speedKmh: number, set: { transmission: 'M
   ratios.forEach((r, i) => { const e = Math.abs(overall / (r * final) - 1); if (e < err) { err = e; best = i + 1; } });
   return best;
 }
+
+/**
+ * Effective rolling circumference learned from steady cruising in 4th-6th. The car's speed reading and the tire's
+ * loaded radius both differ from the size on the sidewall: on the Dec 20 drives 5th and 6th both said 2.07 m while
+ * the setting (from 275/35R19) was 2.143 m, so every rpm target from speed (shift light, rev-match, downshift blip)
+ * came out ~3.5 % low. circ = speed × 1000 × gearRatio × final / (60 × rpm).
+ */
+export const TIRE_LEARN_MIN_SAMPLES = 300;
+export const TIRE_CIRC_RANGE: readonly [number, number] = [1.9, 2.35];
+export type TireLearnSample = { rpm: number; speed: number; gear: number | null; throttle?: number | null };
+export function learnTireCirc(samples: readonly TireLearnSample[], ratios: readonly number[] = FS6R31A.ratios, final: number = FS6R31A.final): { circM: number; samples: number } | null {
+  const est: number[] = [];
+  for (const s of samples) {
+    if (s.gear == null || s.gear < 4 || s.gear > ratios.length) continue;
+    if (s.speed < 50 || s.rpm < 1300 || (s.throttle != null && s.throttle > 60)) continue; // steady, not a hard pull
+    est.push((s.speed * 1000 * ratios[s.gear - 1] * final) / (60 * s.rpm));
+  }
+  if (est.length < TIRE_LEARN_MIN_SAMPLES) return null;
+  est.sort((a, b) => a - b);
+  const circM = Math.round(est[Math.floor(est.length / 2)] * 1000) / 1000;
+  return circM >= TIRE_CIRC_RANGE[0] && circM <= TIRE_CIRC_RANGE[1] ? { circM, samples: est.length } : null;
+}
+
+/** Apply a learned circumference only when it differs by more than 1 % (and blend in: one odd drive can't swing it). */
+export function nextTireCirc(current: number, learned: number): number | null {
+  if (Math.abs(learned / current - 1) <= 0.01) return null;
+  return Math.round((current + (learned - current) * 0.7) * 1000) / 1000;
+}

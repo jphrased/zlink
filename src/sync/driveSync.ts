@@ -42,6 +42,10 @@ let native: NativeDrive | null = requireOptionalNativeModule<NativeDrive>('ZLink
 /** tests swap in a fake uploader */
 export function __setDriveNative(n: NativeDrive | null) { native = n; }
 
+/**
+ * Version written into trips recorded before the black box stored the recording app (keeps their checksums, so
+ * Sync Now doesn't re-upload them). Newer trips carry the real "version (build N)" from diagnostics.app.
+ */
 export const APP_VERSION = '0.9.0';
 const cfg = (): DriveSyncSettings => ({ ...DRIVE_DEFAULTS, ...(settings().drive ?? {}) });
 
@@ -100,9 +104,10 @@ export async function exportTripBundle(tripId: number, revision: number, include
   const [deb, ins] = await Promise.all([getDebrief(tripId), getInsights(tripId)]);
   // drive black box: only on trips that recorded one (older trips keep their checksum; Studio derives gaps itself)
   const diagnostics = (await getTripDiagnosticsJson(tripId)) ? await tripDiagnostics(tripId, samples) : null;
+  const appVersion = diagnostics?.app ?? APP_VERSION;
   const mode22 = include.mode22Raw ? (await listHexCaptures(0)).filter((c) => c.frames.length && c.frames[0].t >= row.started_at - 6 * 3600_000 && c.frames[0].t <= (row.ended_at ?? row.started_at) + 600_000) : [];
   return buildTripBundle({
-    tripUuid: await tripUuid(tripId), revision, exportedAt, app: { version: APP_VERSION, platform: 'android' },
+    tripUuid: await tripUuid(tripId), revision, exportedAt, app: { version: appVersion, platform: 'android' },
     car: { model: '2025 Nissan Z (RZ34)', transmission: set.transmission, tireCircM: set.tireCircM, curbKg: set.curbKg, driverKg: set.driverKg, cdA: set.cdA },
     trip: { startedAt: row.started_at, endedAt: row.ended_at, mode: row.mode ?? summary.mode, source: summary.source ?? null, title: null, setupTags, notes: null },
     samples, summary: summary as unknown as Record<string, unknown>, events,
@@ -137,7 +142,7 @@ export async function queueTrip(tripId: number): Promise<'queued' | 'unchanged' 
   const diag = b.diagnostics ?? (await tripDiagnostics(tripId));
   if (diag) {
     const s = b.summary as Partial<TripSummary>;
-    const md = tripReportMarkdown({ id: b.tripUuid.slice(0, 8), startedAt: b.trip.startedAt, endedAt: b.trip.endedAt, mode: b.trip.mode, source: b.trip.source, distanceKm: s.distanceKm ?? null, maxRpm: s.maxRpm ?? null, maxBoostKpa: s.maxBoost ?? null, maxOilC: s.maxOil ?? null, maxCoolantC: s.maxCoolant ?? null, pushScore: s.hardScore ?? null, appVersion: APP_VERSION }, diag);
+    const md = tripReportMarkdown({ id: b.tripUuid.slice(0, 8), startedAt: b.trip.startedAt, endedAt: b.trip.endedAt, mode: b.trip.mode, source: b.trip.source, distanceKm: s.distanceKm ?? null, maxRpm: s.maxRpm ?? null, maxBoostKpa: s.maxBoost ?? null, maxOilC: s.maxOil ?? null, maxCoolantC: s.maxCoolant ?? null, pushScore: s.hardScore ?? null, appVersion: diag.app ?? b.app.version }, diag);
     const rf = writeFile(`${b.tripUuid}-report.md`, md);
     native.enqueue(JSON.stringify({ key: `report:${b.tripUuid}`, localPath: pathOf(rf.uri), name: name.replace(BUNDLE_EXT, '-report.md'), folder: 'trips', mime: 'text/markdown', revision: rev, sha256: `report-${b.checksum.value}`, appProperties: { zlinkTrip: b.tripUuid, zlinkReport: '1' } }), c.unmeteredOnly);
   }

@@ -43,6 +43,6 @@ export async function tripReport(tripId: number, appVersion?: string): Promise<s
   return tripReportMarkdown({
     id: tripId, startedAt: t?.startedAt ?? d.startedAt, endedAt: t?.endedAt ?? d.endedAt, mode: t?.mode ?? '?', source: t?.source ?? null,
     distanceKm: t?.distanceKm ?? null, maxRpm: t?.maxRpm ?? null, maxBoostKpa: t?.maxBoost ?? null, maxOilC: t?.maxOil ?? null, maxCoolantC: t?.maxCoolant ?? null,
-    pushScore: t?.hardScore ?? null, appVersion,
+    pushScore: t?.hardScore ?? null, appVersion: d.app ?? appVersion,
   }, d);
 }

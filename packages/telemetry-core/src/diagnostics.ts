@@ -50,6 +50,8 @@ export type DiagnosticsLog = {
   startedAt: number;
   endedAt: number | null;
   adapter: AdapterInfo | null;
+  /** app that recorded the trip, e.g. "0.11.0 (build 148)". Absent on trips recorded before it existed. */
+  app?: string;
   pollHz: number | null; // the engine's measured fast-loop rate (last reading)
   commands: CmdStat[];
   unsupported: string[]; // commands the car never answered + standard PIDs it doesn't advertise
@@ -95,6 +97,8 @@ export class DiagRecorder {
   exceptions: DiagException[] = [];
   hex: HexSnapshot[] = [];
   adapter: AdapterInfo | null = null;
+  /** app version + build that is recording (set by the engine) */
+  app: string | null = null;
   pollHz: number | null = null;
   /** set by the engine while rpm is 0: the ECU answering NO DATA then is the car going to sleep, not a fault */
   engineOff = false;
@@ -177,7 +181,7 @@ export class DiagRecorder {
     const commands = [...this.cmds.values()].map((c) => ({ ...c }));
     const never = commands.filter((c) => c.ok === 0 && c.noData + c.unknown > 0).map((c) => c.cmd);
     return {
-      schema: DIAG_SCHEMA, startedAt, endedAt, adapter: this.adapter, pollHz: this.pollHz,
+      schema: DIAG_SCHEMA, startedAt, endedAt, adapter: this.adapter, ...(this.app ? { app: this.app } : {}), pollHz: this.pollHz,
       commands: commands.filter((c) => c.noData + c.unknown + c.timeout + c.error > 0 || c.ok > 0).sort((a, b) => fails(b) - fails(a) || a.cmd.localeCompare(b.cmd)),
       unsupported: [...new Set([...never, ...(this.adapter?.notSupported ?? [])])],
       events: this.events.filter((e) => inWin(e.t)), marks: this.marks.filter((m) => inWin(m.t)),
