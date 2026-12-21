@@ -594,3 +594,30 @@ button.mk.k-issue i { width: 6px; height: 6px; left: 3px; top: 8px; transform: r
 .notrip .btns { display: flex; gap: 8px; margin-top: 10px; }
 /* Leaflet's panes and controls use z-index up to 1000: keep them inside the stage so drawers and popovers cover them */
 .replay .stagebody, .replay .timeline, .toprow { isolation: isolate; }
+
+/* Replay inspector tabs (Moments first, Measurements, Ask Coach) */
+.insptabs { display: flex; gap: 2px; padding: 0 8px 6px; flex: none; box-shadow: inset 0 -1px 0 rgba(255,255,255,0.05); }
+.insptabs button { flex: 1; border: 0; background: transparent; color: var(--sub); font-size: 11.5px; padding: 5px 4px; border-radius: 6px 6px 2px 2px; }
+.insptabs button.on { color: var(--z); background: rgba(245,196,0,0.10); box-shadow: inset 0 -2px 0 var(--z); }
+.coachdock .diagwrap { max-height: none; flex: 1; }
+.coachdock .askwrap { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.coachdock .askwrap[hidden] { display: none; }
+.insp-empty { padding: 12px; }
+.moments { flex: 1; min-height: 0; overflow: auto; padding: 4px 8px 10px; }
+.moments h5 { margin: 10px 4px 4px; font-size: 10px; letter-spacing: .12em; color: var(--ink2); }
+.moments .moment { display: flex; width: 100%; align-items: center; gap: 8px; text-align: left; border: 0; background: transparent; padding: 5px 6px; border-radius: 6px; }
+.moments .moment:hover { background: rgba(255,255,255,0.04); }
+.moments .moment.here { background: rgba(245,196,0,0.08); }
+.moments .moment .t { color: var(--sub); font-size: 11px; width: 38px; flex: none; }
+.moments .moment .l { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.moments .moment .tag { font-size: 9.5px; letter-spacing: .08em; color: var(--crimson); border: 1px solid rgba(229,72,77,.45); border-radius: 4px; padding: 0 4px; }
+.moments .demo-note { color: var(--cyan); margin: 6px 4px 0; letter-spacing: .08em; }
+.notrip .notrip-choices button:first-child { border-color: var(--z); color: var(--z); }
+button.linkbtn { border: 0; background: transparent; color: var(--sub); text-decoration: underline; margin-top: 8px; }
+/* Compare suitability checks */
+.cmpchecks { display: flex; flex-direction: column; gap: 4px; margin-top: 8px; }
+.cmpchecks .chk { font-size: 12px; padding: 4px 8px; border-radius: 6px; background: rgba(255,255,255,0.03); }
+.cmpchecks .chk.stop { color: var(--crimson); background: rgba(229,72,77,0.08); }
+.cmpchecks .chk.warn { color: var(--z); }
+.cmpchecks .chk.info { color: var(--sub); }
+.delta.unsuitable .dv { color: var(--ink2); text-decoration: line-through; }

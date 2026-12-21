@@ -8,6 +8,7 @@ import { compareSetups, type ABResult, type PullAB, type Stat } from '@core/abte
 import type { Pull } from '@core/dyno';
 import type { Trip } from '../analysis';
 import { XYChart, type XYSeries } from './XYChart';
+import { compareChecks } from '../compare';
 
 const A_COL = '#338ced', B_COL = '#e76624';
 
@@ -58,6 +59,10 @@ export function ABDyno({ A, B }: { A: Trip; B: Trip | null }) {
     { label: 'B whp', color: B_COL, dash: [7, 4], points: meanCurve(pullsB(adj), 'whp') },
   ];
   const noAdj = !A.pullsAdj.length || !B.pullsAdj.length;
+  const checks = compareChecks(
+    { id: String(A.b.tripUuid), title: A.b.trip.title ?? 'A', simulated: A.b.trip.source === 'sim', pulls: A.pullAB },
+    { id: String(B.b.tripUuid), title: B.b.trip.title ?? 'B', simulated: B.b.trip.source === 'sim', pulls: B.pullAB }, power);
+  const unsuitable = checks.some((c) => c.level === 'stop');
 
   // IAT rise from the start of each pull, 0 → 30 s (the pull plus the recovery that follows)
   const rise = (tr: Trip, pulls: Pull[], name: string, color: string, dash?: number[]): XYSeries[] => pulls.slice(0, 4).map((p, k) => {
@@ -77,17 +82,18 @@ export function ABDyno({ A, B }: { A: Trip; B: Trip | null }) {
   return (
     <div className="ab scroll">
       <div className="headline-card">
-        <div className="hl-title">{w.label}{gear ? `, ${gear}${gear === 3 ? 'rd' : 'th'} gear` : ''} <span className="muted">median of comparable pulls (flat road, similar ambient)</span></div>
+        <div className="hl-title">MATCHED RUNS · {w.label}{gear ? `, ${gear}${gear === 3 ? 'rd' : 'th'} gear` : ''} <span className="muted">median of comparable pulls (flat road, similar ambient)</span></div>
         <div className="sides">
           <Side name="A" tr={A} pulls={inGear(A.pullAB)} stat={w.a} color={A_COL} gear={gear} />
-          <div className="delta">
+          <div className={`delta ${unsuitable ? 'unsuitable' : ''}`}>
             <div className={`dv mono ${d != null && d < 0 ? 'good' : d != null && d > 0 ? 'warn' : ''}`}>{d == null ? '—' : `${d > 0 ? '+' : ''}${d.toFixed(2)} s`}</div>
             <div className="muted">{d == null ? 'not enough pulls' : `${((d / w.a!.median) * 100).toFixed(1)} % · ${d < 0 ? 'B quicker' : d > 0 ? 'B slower' : 'same'}`}</div>
             {w.a && w.b && Math.abs(d!) < Math.max(spread(w.a) ?? 0, spread(w.b) ?? 0) && <div className="muted small">Smaller than the run-to-run spread: not a proven difference yet.</div>}
           </div>
           <Side name="B" tr={B} pulls={inGear(B.pullAB)} stat={w.b} color={B_COL} gear={gear} />
         </div>
-        {power.note && <p className="note">{power.note}</p>}
+        {unsuitable && <p className="note">Not a suitable comparison yet. The difference above is not a result.</p>}
+        {checks.length > 0 && <div className="cmpchecks">{checks.map((c, i) => <div key={i} className={`chk ${c.level}`}>{c.text}</div>)}</div>}
       </div>
 
       <table className="abtable">
@@ -102,11 +108,11 @@ export function ABDyno({ A, B }: { A: Trip; B: Trip | null }) {
 
       <div className="grid2">
         <div className="panel">
-          <h4>VIRTUAL DYNO · RAW <span className="muted">as measured, no weather correction</span></h4>
+          <h4>VIRTUAL DYNO (ESTIMATED) · RAW <span className="muted">as measured, no weather correction</span></h4>
           <XYChart series={dyno(false)} xLabel="rpm" yLabel="whp" />
         </div>
         <div className="panel">
-          <h4>VIRTUAL DYNO · WEATHER-ADJUSTED <span className="muted">SAE J1349 · A ×{f(A.sae, 3)} · B ×{f(B.sae, 3)}</span></h4>
+          <h4>VIRTUAL DYNO (ESTIMATED) · WEATHER-ADJUSTED <span className="muted">SAE J1349 · A ×{f(A.sae, 3)} · B ×{f(B.sae, 3)}</span></h4>
           {noAdj ? <p className="muted">No barometric pressure / ambient temperature in {!A.pullsAdj.length ? 'A' : 'B'}, so there is no weather-adjusted curve. The raw chart is still valid for same-day comparisons.</p>
             : <XYChart series={dyno(true)} xLabel="rpm" yLabel="whp (corrected)" />}
         </div>
@@ -135,8 +141,8 @@ function ABSingle({ A }: { A: Trip }) {
       </div>
       {raw.length > 0 && (
         <div className="grid2">
-          <div className="panel"><h4>VIRTUAL DYNO · RAW</h4><XYChart series={raw.map((p, k) => ({ label: `pull ${k + 1} (${p.gear})`, color: k ? B_COL : A_COL, dash: k ? [7, 4] : undefined, points: p.curve.map((c) => [c.rpm, c.whp] as [number, number]) })).slice(0, 2)} xLabel="rpm" yLabel="whp" /></div>
-          <div className="panel"><h4>VIRTUAL DYNO · WEATHER-ADJUSTED</h4>{adj.length ? <XYChart series={adj.map((p, k) => ({ label: `pull ${k + 1} (${p.gear})`, color: k ? B_COL : A_COL, dash: k ? [7, 4] : undefined, points: p.curve.map((c) => [c.rpm, c.whp] as [number, number]) })).slice(0, 2)} xLabel="rpm" yLabel="whp (corrected)" /> : <p className="muted">No weather in this trip.</p>}</div>
+          <div className="panel"><h4>VIRTUAL DYNO (ESTIMATED) · RAW</h4><XYChart series={raw.map((p, k) => ({ label: `pull ${k + 1} (${p.gear})`, color: k ? B_COL : A_COL, dash: k ? [7, 4] : undefined, points: p.curve.map((c) => [c.rpm, c.whp] as [number, number]) })).slice(0, 2)} xLabel="rpm" yLabel="whp" /></div>
+          <div className="panel"><h4>VIRTUAL DYNO (ESTIMATED) · WEATHER-ADJUSTED</h4>{adj.length ? <XYChart series={adj.map((p, k) => ({ label: `pull ${k + 1} (${p.gear})`, color: k ? B_COL : A_COL, dash: k ? [7, 4] : undefined, points: p.curve.map((c) => [c.rpm, c.whp] as [number, number]) })).slice(0, 2)} xLabel="rpm" yLabel="whp (corrected)" /> : <p className="muted">No weather in this trip.</p>}</div>
         </div>
       )}
     </div>

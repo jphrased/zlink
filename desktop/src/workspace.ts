@@ -171,3 +171,20 @@ export function tickStep(span: number): number {
   for (const s of [500, 1000, 2000, 5000, 10_000, 15_000, 30_000, 60_000, 120_000, 300_000]) if (span / s <= 12) return s;
   return 600_000;
 }
+
+/** Inspector "Moments" tab: the trip's markers grouped the way a driver looks for them. Marked moments (watch or
+ * phone bookmarks, Mark Issue) come first, then shifts with the rough ones on top, then pulls, then link drops and
+ * recording gaps, then anything else. Times stay in trip order inside each group. */
+export type MomentGroup = { key: 'marked' | 'shifts' | 'pulls' | 'link' | 'other'; title: string; items: Marker[] };
+const GROUP_OF: Record<MarkerKind, MomentGroup['key']> = { bookmark: 'marked', issue: 'marked', shift: 'shifts', pull: 'pulls', link: 'link', gap: 'link', event: 'other' };
+const GROUP_TITLE: Record<MomentGroup['key'], string> = { marked: 'MARKED IN THE CAR', shifts: 'SHIFTS', pulls: 'PULLS', link: 'LINK DROPS & GAPS', other: 'OTHER EVENTS' };
+export function momentGroups(markers: Marker[]): MomentGroup[] {
+  const order: MomentGroup['key'][] = ['marked', 'shifts', 'pulls', 'link', 'other'];
+  return order
+    .map((key) => {
+      const items = markers.filter((m) => GROUP_OF[m.kind] === key).slice().sort((a, b) => a.ms - b.ms);
+      if (key === 'shifts') items.sort((a, b) => Number(!!b.bad) - Number(!!a.bad) || a.ms - b.ms);
+      return { key, title: GROUP_TITLE[key], items };
+    })
+    .filter((g) => g.items.length > 0);
+}
