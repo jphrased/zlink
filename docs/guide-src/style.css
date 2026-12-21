@@ -1,3 +1,6 @@
+@font-face{font-family:'Inter';font-weight:400;src:url('file://FONTS/inter/400Regular/Inter_400Regular.ttf')}
+@font-face{font-family:'Inter';font-weight:600;src:url('file://FONTS/inter/600SemiBold/Inter_600SemiBold.ttf')}
+@font-face{font-family:'Inter';font-weight:700;src:url('file://FONTS/inter/700Bold/Inter_700Bold.ttf')}
 @font-face{font-family:'Chakra Petch';font-weight:600;src:url('file://FONTS/chakra-petch/600SemiBold/ChakraPetch_600SemiBold.ttf')}
 @font-face{font-family:'Chakra Petch';font-weight:700;src:url('file://FONTS/chakra-petch/700Bold/ChakraPetch_700Bold.ttf')}
 @font-face{font-family:'Chakra Petch';font-weight:700;font-style:italic;src:url('file://FONTS/chakra-petch/700Bold_Italic/ChakraPetch_700Bold_Italic.ttf')}
@@ -64,3 +67,16 @@ h1{clear:both}
 .cv-r{position:relative}.cv-r .cv-w{position:absolute;width:44mm;right:-6mm;bottom:-14mm;border-radius:0;box-shadow:none;filter:drop-shadow(0 8px 18px rgba(0,0,0,.7))}
 .pgal{grid-template-columns:repeat(5,1fr);gap:4mm 3mm}.pgal img{width:31mm}
 .toc{column-count:2;column-gap:10mm}.toc .toch{column-span:all}.toc .t1{break-after:avoid}
+
+.b-car{background:#0F7A3B;color:#fff}.b-rev{background:#DDF2FC;color:#075985}
+.lgal{display:grid;grid-template-columns:repeat(3,1fr);gap:4mm;margin:3mm 0 2mm}
+.lgal figure,.sgal figure{margin:0;break-inside:avoid;text-align:center}
+.lgal img{width:100%;border-radius:2.5mm;box-shadow:0 1.5mm 4mm rgba(0,0,0,.28)}
+.cgal{grid-template-columns:repeat(8,1fr);gap:3mm 2mm}.cgal img{width:19mm;border-radius:2.5mm}
+.sgal{display:grid;grid-template-columns:1fr;gap:5mm;margin:3mm 0 2mm}
+.sgal img{width:100%;border-radius:2mm;box-shadow:0 1.5mm 4mm rgba(0,0,0,.28)}
+.lgal figcaption,.sgal figcaption{font-size:7.5pt;line-height:1.3;color:#4a5160;margin-top:1.5mm}
+.lgal figcaption b,.sgal figcaption b{display:block;font:700 8pt 'Chakra Petch';color:#07090C}
+.wgal{grid-template-columns:repeat(6,1fr)}.wgal img{width:27mm}
+.sgal{grid-template-columns:1fr 1fr}.sgal figure:first-child{grid-column:1 / -1}
+.sgal img{max-height:105mm;object-fit:contain}

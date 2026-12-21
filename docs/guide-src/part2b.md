@@ -6,7 +6,7 @@
 - **Haptic and spoken cues** on the phone (vibration and text-to-speech) for shift points and alerts.
 
 ### VR30DDTT protection and performance <span class="b b-built">BUILT</span>
-- **OPC solenoid watchdog.** Watches oil pressure against rpm and warns before the P06DA code. It stays silent until the oil-pressure Nissan code is found with the scanner.
+- **Pressure Response Watchdog** (was "OPC solenoid watchdog"). Watches oil pressure against rpm and warns before the P06DA code. It stays silent until the oil-pressure Nissan code is found with the scanner.
 - **Heat-soak predictor.** Estimates how many more hard pulls you have before charge air gets too hot, corrected for outside temperature.
 - **Wastegate drift baseline.** Compares boost ramp-up across trips at similar outside temperatures (needs 3 or more such trips).
 - **6MT virtual dyno.** Every clean full-throttle pull in 3rd or 4th becomes a wheel-horsepower and torque curve. It uses mass, gearing, rolling resistance, aero drag and slope, with SAE J1349 weather correction and a quality score. Curves are saved with a label (for example "before intake"). <span class="b b-plan">PLANNED</span> the before/after overlay screen.
@@ -15,10 +15,10 @@
 - **Mods and fuel log** in Garage: one-tap fill-ups (91 / 93 / E30 / E85) and free-text mods.
 
 ### AI race engineer <span class="b b-built">BUILT</span>
-- **Post-drive debrief.** Written by Claude using your own Anthropic API key (pasted in Garage and kept in Android's encrypted storage), or by the on-device rules engine when there's no key or no signal. Only trip statistics are sent. The GPS route and coordinates are never sent.
-- **Cross-trip pattern detection** (engine built, <span class="b b-plan">PLANNED</span> Trips card).
-- **Ask Your Z** chat over your trip history (engine and tools built, <span class="b b-plan">PLANNED</span> chat screen).
-- **AI Mode 22 hex decoder** that suggests formulas for scanned Nissan codes (engine built, <span class="b b-plan">PLANNED</span> capture screen).
+- **Post-drive debrief.** Written by an AI with your own key (since v0.9: Gemini by default, free from Google AI Studio, or OpenAI or Claude; kept in Android's encrypted storage), or by the on-device rules engine when there's no key or no signal. Only trip statistics are sent. The GPS route and coordinates are never sent.
+- **Cross-trip trends:** each debrief compares the drive with the median of your recent similar drives.
+- **Ask Your Z** chat about a trip (built in v0.9, see Part 3).
+- **Mode 22 decoder** that suggests formulas for scanned Nissan codes (capture screen built in v0.8).
 - **Voice race engineer:** end-of-drive recap and cues built. <span class="b b-plan">PLANNED</span> warm-up and sector callouts.
 
 ## Added in v0.6: coaching and context <span class="b b-built">BUILT</span>
@@ -52,7 +52,7 @@ After 5 or more real trips since the last mod, ZLink learns what's normal for yo
 Stored, pending and permanent codes (Modes 03, 07, 0A) are kept as cases with the freeze-frame snapshot (Mode 02: rpm, speed, coolant, load, throttle, fuel trims), when each first and last showed up, which trips it appeared in, whether it came back after clearing, and your own notes ("what I checked or replaced").
 
 ### Backup and restore <span class="b b-built">BUILT</span>
-Garage → Data management saves one **.zlink** file with every trip, sample, log, setting and Mode 22 channel, shared through Android's share sheet. Restoring replaces the current data. Your Anthropic key is never put in the backup; you paste it again after restoring.
+Garage → Data management saves one **.zlink** file with every trip, sample, log, setting and Mode 22 channel, shared through Android's share sheet. Restoring replaces the current data. Your AI keys are never put in the backup; you paste it again after restoring.
 
 ### Cleaner screens <span class="b b-built">BUILT</span>
 - **Live:** tach, boost and G-force, one alert banner, six tiles. Engine health and tires moved to the Data tab.
@@ -64,198 +64,226 @@ Garage → Data management saves one **.zlink** file with every trip, sample, lo
 - Release builds of both apps are now minified and shrunk (R8), with debug logging stripped and unused watch libraries removed.
 - **Fixed:** a too-broad ignore rule had left the phone's native watch bridge out of every phone build before this one. This is the likely reason the watch said "linked to phone" but never saw the ZLink app. Builds since v0.7 include it.
 
+## Added in v0.8 to v0.11: the car, the PC and real drives
+
+These versions came out between December 10 and 18. The first real drives happened in the middle of them, and much of the later work fixes what those drives showed.
+
+### v0.8: readiness and the owner's manual <span class="b b-built">BUILT</span>
+- **Owner's manual alignment.** Service intervals and tire pressures come from Nissan's own 2025 Z schedule (front 255/40R19 at 32 psi, rear 275/35R19 at 29 psi). Every warning is labelled **Factory Warning**, **Measured**, **ZLink Advisory** or **Status**. The oil watchdog is called the **Pressure Response Watchdog**, and the drag timer is the **ZLink Launch Timer**, never confused with the car's launch control.
+- **Garage readiness** card, 30-second health check, Factory Service Planner, parked battery check, fuel grade and ethanol logged separately.
+- **Automatic turbo cool-down** countdown on the phone and watch, drag preflight, SynchroRev override (long-press the gear), discard or label a run.
+- **Data tab:** Mode 22 Decode, promote any channel to a Live tile, last good value and its age, Verify Sensors, voltage baselines, emissions readiness at every connect, trip filters.
+
+### v0.9: ZLink Studio and Google Drive <span class="b b-car">PROVEN IN CAR</span> (upload)
+- Every trip is saved as one **.zlink-trip** file with a checksum and uploaded to **My Drive/ZLink/trips** in the background. By default it waits for Wi-Fi.
+- **ZLink Studio** for Windows reads those files (Part 4).
+- The shift-light rules moved into one shared package that the phone, the watch and Studio all use, with shared test cases, so all three show the same cue at the same rpm.
+- Watch 0.7 added the shift-light ring.
+
+### In-app updates <span class="b b-built">BUILT</span>
+Garage → **App updates** checks GitHub for a newer build when the app opens (and after 15 minutes in the background), downloads it and asks Android to install it. The phone also pushes new watch builds to the watch, and Studio updates itself the same way. Every build has a number (147 is the current phone and watch build).
+
+### Free AI and Ask Your Z <span class="b b-built">BUILT</span>
+Gemini is the default AI provider because Google AI Studio keys are free; OpenAI and Claude still work. **Ask Your Z** chat on each trip, **Send to AI App** and **Paste Debrief** on the phone, and the same chat in Studio. Only trip statistics and moments go to the AI, never GPS.
+
+### Drive black box <span class="b b-car">PROVEN IN CAR</span>
+A per-trip diagnostics log and **Mark Issue** (cockpit button, or triple-press Back on the watch). Each upload includes a readable "-report.md" next to the trip. These reports are how each real drive was reviewed.
+
+### v0.10: built for the first drives
+- **First drive fixes** (December 13): pedal rescaled for the RZ34, measured knock kept apart from the estimate, intake air from the right sensor, no slip readings below 25 km/h, engine-off "NO DATA" no longer counted as failures, rev-match blips no longer flagged as throttle spikes. <span class="b b-car">PROVEN IN CAR</span>
+- **Replay clock rewritten:** Play didn't advance on real trips because each step took longer than the frame time. One clock now drives everything.
+- **MapLibre maps** with no key (OpenFreeMap street, Esri satellite), with a fallback sketch if the map can't load.
+- **Coach tab**, and a cue gate so the watch drops any cue that is more than 2.5 s old instead of buzzing late.
+- **Watch:** keeps running with the wrist down (Ongoing Activity), haptic styles Standard, Strong and Triple, session log sent to the phone's black box.
+
+### Watch 1.1: Galaxy Watch Ultra cockpit <span class="b b-test">BUILT · UNTESTED</span>
+New watch cockpit and shifter calibration (Part 4). The wrist now only confirms shifts: the gear always comes from the car, and each wrist movement is recorded as agreeing or not with it.
+
+### v0.11: the new look and the 3D twin <span class="b b-built">BUILT</span>
+- **Live and cockpit redesign** (December 15), then the **slate-glass restyle** (December 16): dark slate, glass cards, ice cyan; one connect panel; one shift and alert strip; status shows the real adapter name.
+- **3D digital twin** of the Z in portrait Live, the landscape cockpit and landscape replay, running fully offline from a model built into the app.
+- **Reliability hardening:** recording queue, safe watch-trip import (the watch deletes a trip only after the phone has saved it), charge-air rule, map watchdogs.
+- **Intro video** on first launch.
+
+### Build 147: fixes from the December 17 drives <span class="b b-car">PROVEN IN CAR</span> (engine-off, GPS)
+- The session now ends 60 s after the engine stops. Before, it kept trying to reconnect for about three hours in the background.
+- No more frozen GPS or G-force after a quick restart: stale sensors go blank and restart.
+- The watch link no longer gives up for the whole drive after one failed message.
+- Cue timing corrects for the watch clock being ahead of the phone's.
+- **Coach full-screen fill** and downshift cues, **Watch Calibrate** from the Coach tab, replay scrubber under the map, and the free-text AI Coach on Live.
+
+### In review: fixes from the December 18 to 20 drives <span class="b b-rev">IN REVIEW</span>
+Two pull requests are waiting for your OK. They are not in build 147.
+
+- **Drive defects** (8 found in five trips): the app freezing for about 9 minutes while idling, a false "knock" buzz on the watch that really came from GPS lag at part throttle, watch cues still arriving about 2.5 s late, a "watch link down" label when the watch app simply wasn't open, a 4.99 g spike in the first seconds of a drive, the motion sensors restarting every 30 s while parked, and shift targets about 3.5 % low because the tire size setting didn't match your real tires (ZLink now learns the real size from 5th and 6th gear). More logging for the freeze.
+- **Polish:** Coach screen delay cut from about 270 ms to almost nothing, guided watch calibration from the phone with a better Neutral hold, auto-connect to the adapter, AUTO drive mode, a softer glow behind the 3D car, and the Pilot Sport All Season 4 tire preset.
+
 ### Automated tests before every release <span class="b b-built">BUILT</span>
-Every push to GitHub runs the checks in order, and nothing is published unless all pass:
+Every pull request and every push runs the checks in order, and nothing is published unless all pass:
 
-1. **Type check and 67 app tests** (Jest) on scripted drives with known gears and shifts: gear detection, shift grading, 0–60 timing, alerts, OBD gap markers, trip summaries and the virtual dyno, backup and restore, A/B and baseline maths, and the phone–watch message format.
-2. **28 watch tests** (JUnit) for the buzz patterns and their priorities, the link rules for the six setups, wrist throw detection, and the phone-watch message contract.
-3. **Build both apps**, then **check the finished APKs** to make sure minifying didn't strip anything the app needs (the watch listener, the native bridge).
-4. **Publish** ZLink.apk and ZLink-Wear.apk to the "latest" release.
+1. **Type check and about 340 app tests** (Jest), including scripted drives with known gears and shifts and replays of the problems found on your real drives (December 13, 17 and 20).
+2. **85 watch tests** (JUnit): buzz patterns and priorities, the cockpit states, the shift-light rules (checked against the same test cases as the phone), calibration and wrist agreement.
+3. **Build the phone app, the watch app and Studio**, then check the finished APKs so minifying didn't strip anything the app needs.
+4. **Publish** ZLink.apk and ZLink-Wear.apk to the "latest" release and Studio to "studio-latest", each with a version file the in-app updater reads.
 
-The tests found and fixed real problems:
-- Gear shown at idle with the clutch in: gear is now ignored below 1,000 rpm.
-- Phantom shifts during a rev-match blip: a new gear must hold for two samples in a row.
-- Ordinary drives timed as a slow "0–60 in 27 s": a standing run is now dropped if 60 mph isn't reached within 15 s.
-- The minifier had merged the watch's message listener away; an explicit keep rule fixes it.
+Extra checks run on pull requests but don't block them: an Android emulator that opens the real app and screenshots the 3D twin and the map, a map check on the real network, a Studio layout check, and an AI code review.
 
-<span class="b b-test">NOT COVERED</span> by the tests: the real phone, watch and car, Bluetooth timing, and Android's background limits.
+<span class="b b-test">NOT COVERED</span> by the tests: the real phone, watch and car, Bluetooth timing, and Android's background limits. That is what the drive reviews are for.
 
-# Part 4 · Phone, watch and car together
+# Part 4 · Phone, watch, PC and car together
 
 ## Six ways ZLink can be connected
 
-ZLink works out which pieces are present and adapts. In **AUTO** (the default, on both phone and watch) it switches by itself; in **MANUAL** it waits for you. The current setup is shown in Garage → Advanced on the phone and as a pill on the watch.
+ZLink works out which pieces are present and adapts. In **AUTO** (the default, on both phone and watch) it switches by itself; in **MANUAL** it waits for you.
 
 <div class="setups">
-<div><b>Full trio</b><i>PHONE + WATCH + OBD</i><span>Everything: full engine data on the phone, shift cues and alerts on the wrist, heart rate and wrist shift timing.</span></div>
+<div><b>Full trio</b><i>PHONE + WATCH + OBD</i><span>Everything: full engine data on the phone, shift cues and alerts on the wrist, heart rate and wrist shift timing. This is how you drive.</span></div>
 <div><b>Phone + OBD</b><i>NO WATCH</i><span>Full engine data. Cues come from the phone as vibration and voice.</span></div>
-<div><b>Phone + watch</b><i>NO ADAPTER</i><span>GPS speed, estimated gear, shifts found from G-force, wrist cues, heart rate and wrist timing.</span></div>
+<div><b>Phone + watch</b><i>NO ADAPTER</i><span>GPS speed, shifts found from G-force, wrist cues, heart rate and wrist timing. Gear shows "--" without rpm.</span></div>
 <div><b>Phone only</b><i>NO ADAPTER, NO WATCH</i><span>Same sensor-based trip, with voice callouts instead of buzzes.</span></div>
 <div><b>Watch solo</b><i>WATCH ALONE</i><span>Watch GPS, heart rate and wrist timing saved on the watch, sent to the phone when it's back.</span></div>
-<div><b>Watch + BLE adapter</b><i>EXPERIMENTAL</i><span>Solo plus rpm and speed straight from the car, with local shift buzzes.</span></div>
+<div><b>Watch + BLE adapter</b><i>EXPERIMENTAL</i><span>Solo plus rpm and speed straight from a Bluetooth LE adapter, with local shift buzzes.</span></div>
 </div>
 
-**Status:** <span class="b b-test">BUILT · UNTESTED</span> all six setups and the AUTO/MANUAL switch.
+**Status:** <span class="b b-car">PROVEN IN CAR</span> full trio. <span class="b b-test">BUILT · UNTESTED</span> the other five.
 
 ## Phone-only mode (no adapter) <span class="b b-test">BUILT · UNTESTED</span>
 
-Tap **PHONE ONLY (NO ADAPTER)** on the Live tab, or let it start by itself.
+Tap **PHONE ONLY (NO ADAPTER)** on Live, or let it start by itself.
 
-- **Zero-touch trips.** In Garage → Advanced, turn on **Car auto-start** and pick the car's Bluetooth. Names containing NISSAN or MY-CAR are found automatically. When the phone connects to the car, ZLink starts a session. A trip begins above about 10 mph and is saved 90 seconds after the car's Bluetooth disconnects (or after 5 minutes parked). If the last OBD adapter answers, the session upgrades to full engine data without ending the trip.
-- **G-force at 100 Hz.** The phone's motion sensors re-zero themselves whenever the car has been still for 2 seconds.
-- **Shift detection without OBD.** A clutch-in shows up as a short dip in forward G between two pulls (pull > 0.18 g, coast under 0.06 g for 150–700 ms, then surge). Each shift gets a time, and the gear is estimated from speed and the FS6R31A ratios.
-- **Gear calculator.** Ratios 3.794 / 2.324 / 1.624 / 1.271 / 1.000 / 0.794, final drive 3.538, tire circumference 2.12 m (2.10 / 2.14 selectable). Neutral is shown when speed doesn't match any gear for 150 ms.
-- **Timers:** 0–60 mph, ⅛ mile, ¼ mile and 60–0 mph braking distance, from GPS.
-- **Road grade** from the phone's barometer, and climb per trip.
-- **Cabin noise level** (optional, off by default). A rough dB figure from the microphone level. The sound is measured in memory and thrown away every 50 ms; nothing is ever recorded or saved.
-- **Voice callouts:** 0–60 and 60–0 results, "Oil temp ready", bookmarks, launch results. Settings: always, only without the watch, or never.
+- **Car auto-start.** In Garage → Car Bluetooth & phone-only, pick the car's Bluetooth (names containing NISSAN are found automatically). When the phone connects to the car, ZLink starts a session, and upgrades it to full engine data if the adapter answers. On your real drives this hasn't fired yet: every trip so far started from the engine.
+- **Shift detection without OBD** from the dip in forward G during a clutch-in, and a gear estimate from speed.
+- **Timers** from GPS: 0–60 mph, ⅛ and ¼ mile, 60–0 mph braking.
+- **Road grade** from the barometer, and an optional rough cabin noise level (measured in memory, never recorded).
+- **Voice callouts:** always, only without the watch, or never.
 
-## The Galaxy Watch app <span class="b b-test">BUILT · UNTESTED</span>
+## The Galaxy Watch app (watch 1.1)
 
-Installed from a computer with Google's `adb` tool over Wi-Fi (see the sideload guide). Phone and watch apps share the same app ID and signing key, so they talk over the watch's existing Bluetooth link with no extra pairing.
+Phone and watch apps share the same app ID and signing key, so they talk over the watch's existing Bluetooth link with no extra pairing. New builds reach the watch through the phone's App updates. <span class="b b-car">PROVEN IN CAR</span> the link, heart rate and shift cues reached the watch on your drives (late, see Part 5).
 
-- **Gate screen.** Shows whether the watch is linked, whether ZLink is installed on the phone, and whether the phone app replied (the phone answers even when ZLink is in the background). **TEST BUZZ** and **PING PHONE** buttons.
-- **Cockpit.** Unlocks by itself while a session runs (pictures in Part 2). It has:
-    - an RPM ring that goes green, then amber, then red
-    - big gear, rpm, mode and shift point, speed and heart rate (gear "--" when there is no rpm)
-    - scroll down for the five shift modes, Thermal & Boost, Bookmark and Settings
-- **Five shift modes:**
+### Cockpit <span class="b b-test">BUILT · UNTESTED</span>
 
-| Mode | What you feel |
-| --- | --- |
-| Street / Cruise | One soft tick at about 3,200 rpm, later under heavy throttle |
-| Spirited / Canyon | Double-tap warning at 5,800, firm pulse at 6,400 |
-| Track / Redline | Urgent triple pulse at 6,750, before fuel cut |
-| Auto-Smart | Street until the oil is warm (175 °F), Spirited for 20 s after you push; silent when stopped |
-| Stealth / Mute | No shift buzzes; safety alerts stay on |
+The whole face is one shift light. A segmented rpm ring runs around the edge, the gear sits in the centre with the rpm under it, a link dot at the top and Bookmark at the bottom. Pictures in Part 2.
 
-- **Predictive lead.** In 1st and 2nd the cue fires up to about 280 ms early, based on how fast the revs are climbing, so your hand arrives on time.
-- **Thermal grid:** oil (COLD / READY / HOT), coolant, intake air and boost with peak hold.
-- **Bookmarks:** double-press the Back button (or tap BOOKMARK). The moment is marked in the trip and the debrief comments on it.
-- **Turbo cool-down countdown** at a stop after a hot run, with a buzz when done, even with the app closed.
-- **Always-on view.** Lower your wrist and it switches to a dim low-power view. Buzzes keep working.
-- **Settings:** AUTO / MANUAL, haptic strength (light / medium / strong), gate calibration, direct OBD.
-
-## Watch solo mode <span class="b b-test">BUILT · UNTESTED</span>
-
-If the phone doesn't answer within 5 seconds (AUTO), the watch goes solo:
-
-- It records the watch's own GPS (once a second) and heart rate in the background with the screen off. Recording starts above about 10 mph and ends after 3 minutes parked.
-- Live speed, a REC timer and distance, 0–60 with a buzz at 60 mph, bookmarks, and the launch timer.
-- When the phone is back, the trip is sent over and appears in Trips as a watch trip. G-force is estimated from GPS speed and heading changes, with heart rate, bookmarks and wrist shifts included. The watch deletes its copy only after the phone confirms.
-
-## Haptic language <span class="b b-test">BUILT · UNTESTED</span>
-
-Eleven distinct patterns so you know what happened without looking. Safety alerts interrupt anything less important, and never drop below 80 % strength.
-
-| Pattern | Feel (ms on / off) | Meaning |
+| State | What you see | What you feel |
 | --- | --- | --- |
-| Street shift | 35 soft | Cruise upshift point |
-| Spirited pre-shift | 30 · 45 · 30 | Shift point coming |
-| Spirited shift | 85 firm | Shift now |
-| Track shift | 45 · 30 · 45 · 30 · 80 full | Shift now, near fuel cut |
-| Oil warm-up | 50 · 70 · 90 rising | Oil ready, once per drive |
-| Heat | 240 · 180 · 240 heavy | Oil, coolant or intake air too hot (max every 90 s) |
-| Knock / slip | 4 × 25 sharp | Timing pulled or wheelspin (max every 15 s) |
-| Shifter rest | 25 · 120 · 25 gentle | Hand resting on the shifter |
-| Launch countdown | 60 · 60 · 140 | Ready, set, GO |
-| Hit 60 | 70 · 50 · 110 | 60 mph reached |
-| Bookmark | 35 | Moment saved |
+| Cruise | Dim ring, gear, rpm | Nothing |
+| Approach | Ring fills white, "1,200 TO SHIFT" | Nothing |
+| Get Ready | Whole ring amber, "300 RPM" | Double pulse |
+| Shift Now | Solid Z-Yellow ring, "↑ 4TH SHIFT NOW" | One long pulse |
+| After the shift | "ON TARGET" (or late / early) when the phone timed it, otherwise "SHIFT CONFIRMED" | Nothing |
+| Over-rev | Steady red, "OVER-REV" and the rpm | Rapid burst |
+| Critical | Red, "COOLANT TEMP 231 °F" | Urgent buzz |
+| RPM stale | Dimmed, amber dot, "SHIFT CUES PAUSED" | Nothing until fresh rpm |
+| Link lost | Dimmed, red dot, "LINK LOST" | Nothing; old cues are dropped |
+| Wrist down | Thin outline and gear only | Buzzes keep working |
 
-Plus an oil-pressure critical buzz (1.2 s full), a rev-match tick and a soft notice. Patterns use the alarm vibration channel so the watch doesn't swallow them as notification buzzes.
+- **Critical takes over the face only for verified readings** (coolant 225 °F, oil temperature 245 °F) that are less than 15 s old. Oil pressure isn't verified on the RZ34, so it never takes over.
+- **Tap the centre** for the drive menu: Mark Issue, launch timer, shift modes, thermal, settings.
+- **Bookmark:** tap the chip or double-press Back; a very light tap confirms it. If the link is down it shows "SAVED ON WATCH · PENDING SYNC" and is sent when the phone is back.
+- **Mark Issue:** triple-press Back. It goes to the drive black box.
+- **Cue gate:** each cue carries the phone's time. The watch drops any cue more than 2.5 s old, or a repeat, so it never buzzes about something that already happened.
 
-## Wrist kinematics: your shifting hand <span class="b b-test">BUILT · UNTESTED</span>
+### Parked view <span class="b b-test">BUILT · UNTESTED</span>
 
-You wear the watch on the right wrist, the shifting hand, so the watch can measure how you shift. This runs in the background with the screen off for the whole drive.
+- **Last drive** recap: duration, shifts, the best shift with its time, and how many gear changes the wrist matched.
+- **Test Haptics:** feel Ready, Shift Now and Urgent in Standard or Strong.
+- **Calibrate Shifter**, **Demo Drive** (an 18-second scripted drive with a link drop, to check the buzzes without the car), ring theme and settings (including the session log and direct OBD).
 
-- **Throw time.** At 50 Hz the motion sensors spot a still hand that moves quickly and settles again. The time between the start and the settle (120 ms to 1.5 s) is the throw time.
-- **Smoothness, 0–100.** Based on the sharpest jolt during the throw. A clean gate entry scores high; a notchy or forced one scores low.
-- **Shifter-rest nudge.** If your hand rests on the shifter for more than 10 s above 25 mph, you get a gentle double nudge (at most every 30 s). Resting a hand on the lever wears the shift forks.
-- **Gate calibration** (watch Settings, while parked). Hold your hand on the wheel, then on 1 to 6 and R, for 1.5 s each. After that, a movement only counts as a shift if the hand ends near a gear, and the shifter-rest nudge uses the real lever position. Without calibration every clean throw counts and the nudge is off.
-- **Where it shows:** every shift saved in the trip, the Analyze view (with the wrist-vs-OBD review), and the debrief. Since watch 0.5 it no longer shows on the cockpit while driving.
-- The gear itself still comes from rpm and speed (or the estimate in phone-only mode). The watch measures how your hand got there.
+### Shifter calibration <span class="b b-test">BUILT · UNTESTED</span>
 
-## Launch timer <span class="b b-test">BUILT · UNTESTED</span>
+Parked, engine off, parking brake on. For each gear: start in Neutral, tap GO, shift, rest your hand on the knob for 1.5 s. The round goes Neutral, 1st to 6th, Reverse and the wheel (both optional), then once more. The review says how many gates are reliable ("5 / 6 GATES RELIABLE") and names problems plainly ("3RD · TOO SIMILAR TO 4TH"). **Redo Flagged** repeats only those.
 
-In **Track** mode, stopped, the watch shows a **LAUNCH TIMER** card (in solo mode, whenever stopped).
+- The Neutral hold timed out three times while idling on December 20. <span class="b b-rev">IN REVIEW</span> a steadier still-detector, plus a **guided calibration** that you follow on the phone screen while the watch measures.
+- The wrist never decides the gear. Each wrist movement is recorded as agreeing, disagreeing, uncertain or missed against the car's gear, and the trip's Analyze view lists the disagreements.
 
-1. Tap **ARM LAUNCH**. You feel buzz, buzz, then a strong GO, one second apart.
-2. Launch. The result shows reaction time, peak launch G, the 1→2 shift time and 0–60.
+### Shift modes and haptics <span class="b b-test">BUILT · UNTESTED</span>
 
-With the phone, the phone measures it: reaction is timed to the first surge over 0.15 g from its 100 Hz sensors, and it speaks the result. Reaction time includes a little Bluetooth delay. Watch-only uses GPS, so reaction time is rough (GPS updates once a second; faster with direct OBD).
+The five watch shift modes are still there: Street / Cruise, Spirited / Canyon, Track / Redline, Auto-Smart and Stealth / Mute. Haptic styles are Standard, Strong and Triple. Patterns use the alarm vibration channel so the watch doesn't treat them as notifications, and safety alerts interrupt anything less important.
 
-## Direct OBD on the watch <span class="b b-test">EXPERIMENTAL · UNTESTED</span>
+### Wrist kinematics <span class="b b-test">BUILT · UNTESTED</span>
 
-Watch Settings → **DIRECT OBD**. In solo mode the watch connects by itself to a **Bluetooth LE** ELM327 adapter (Vgate iCar Pro BLE, Veepeak BLE, vLinker in BLE mode). It reads rpm and speed several times a second and gives shift buzzes on its own. rpm is saved in the solo trip.
+You wear the watch on the right wrist, the shifting hand. In the background it measures throw time (start of the hand movement to settle) and smoothness (0–100), counts how long your hand rests on the shifter, and nudges you if it rests there above 25 mph. These show in the trip and the debrief, not on the cockpit.
 
-<span class="b b-no">NOT POSSIBLE</span> with the OBDLink MX+ or other Classic-Bluetooth adapters: a watch can't use Classic Bluetooth serial. Only one device can use an adapter at a time, so the phone must be disconnected from it.
+### Watch solo mode and direct OBD <span class="b b-test">BUILT · UNTESTED</span>
+
+If the phone doesn't answer within 5 seconds, the watch records the drive on its own (GPS once a second, heart rate, wrist data, bookmarks, launch timer) and sends it to the phone later. The phone saves it first, then tells the watch to delete its copy. **Direct OBD** (experimental) reads rpm and speed from a Bluetooth LE adapter. <span class="b b-no">NOT POSSIBLE</span> with the OBDLink MX+: a watch can't use Classic Bluetooth serial.
+
+## ZLink Studio on your PC <span class="b b-test">BUILT · UNTESTED</span>
+
+A Windows app for looking at your trips on a big screen. Install **ZLink-Studio-Setup.exe** from the "studio-latest" release (Windows SmartScreen asks once: More info → Run anyway). It updates itself.
+
+- **Trips & Sync.** Finds trips in the Google Drive for Desktop folder or through its own Google sign-in, checks every file (format, checksum), and keeps good ones on the PC so they open offline. Broken files are listed, retried, and never replace a good copy. **Try Demo** loads sample trips.
+- **Replay workspace.** The 3D Z and the route map side by side (or either one alone), the AI Coach docked on the right, and a bottom dock with speed, gear, rpm, boost, pedal and temperatures, Play, frame step, 1× to 4×, and a scrubber with every event marked (shifts, pulls, bookmarks, issue marks, OBD drops, gaps). Zoom to 10 s, 30 s or 2 min around the playhead, loop, and Demo Pull.
+- **AI Coach.** Live diagnostics in groups (Driver, Engine, Thermals, Shifts, Recording), then a chat that asks about the moment or range you've selected. Playback never sends anything by itself.
+- **Engineer Report:** the phone's report, with times that jump the replay.
+- **Workbench:** Driving, Engine and Compare layouts, plotted against time, distance or rpm. Each trace shows its real capture rate, slow sensors draw as steps between real readings, and gaps are hatched, so nothing is invented.
+- **Keyboard:** Space play/pause, arrows step a frame, [ and ] jump between events, F for full view, ? for the list.
+
+Your trips' GPS stays in your files; Studio never uploads anything except what you ask the AI.
 
 ## One combined debrief per trip <span class="b b-built">BUILT</span>
 
-Every trip, whatever the setup, gets one combined report that both the AI and the on-device rules read:
-
-- **Session type:** full OBD, sensors only, or watch solo.
-- **Engine:** peak boost and temperatures, and warm-up time, when there was an adapter.
-- **Driver kinematics:**
-    - number of shifts and average throw time
-    - fastest 2→3, smoothness
-    - shifter-rest count
-    - peak launch G, best 0–60, reaction time
-- **Biometrics and bookmarks:**
-    - minimum, average and peak heart rate
-    - heart rate at the moment of peak G and peak boost
-    - a snapshot of the car at each bookmark
+Every trip, whatever the setup, gets one combined report that both the AI and the on-device rules read: session type, engine peaks and warm-up, driver kinematics (shifts, throw time, smoothness, shifter rest, launch), heart rate (min, average, peak, and at the moment of peak G and boost), bookmarks with a snapshot of the car, and trends against your recent similar drives.
 
 ## Privacy
 
-- Everything stays on the phone: trips, heart rate, wrist data. No account and no ZLink server.
-- The AI debrief sends trip statistics only, to Anthropic with your own key. GPS route and coordinates are never sent.
+- Everything stays on your phone and in your own Google Drive. There is no ZLink account and no ZLink server.
+- The AI gets trip statistics and moments only, sent with your own key to the provider you picked. GPS route and coordinates are never sent.
 - Weather sends the trip-start location rounded to about 1 km, and can be turned off.
-- Cabin noise: the microphone level is measured in memory only. No audio is ever recorded or saved.
+- The black box and its reports never contain GPS.
+- Cabin noise: the microphone level is measured in memory only. No audio is ever recorded.
 
 # Part 5 · Status, limits and what's next
+
+## What your real drives have shown
+
+| Date | Trips | What it showed | Status |
+| --- | --- | --- | --- |
+| Dec 13 | 1 (21 min) | MX+ connected first time, no Bluetooth dropouts, fast loop about 5 per second, watch heart rate and Drive upload worked. Pedal scale, knock and slip false alarms fixed. | Fixed December 14 |
+| Dec 17 | 2 | App kept reconnecting for hours after key-off, frozen GPS and G after a quick restart, watch cut off after one failed message, cues looked 2.6 s late (watch clock ahead). | Fixed in build 147 |
+| Dec 18–20 | 5 | Engine-off close and fresh GPS held. New: a 9-minute freeze while idling, false wrist "knock", cues still about 2.5 s late, G spike at start, sensors restarting while parked, tire size off by 3.5 %, Neutral calibration timeouts. | Fixes in review |
+
+All five December 18–20 trips were logged in Drag mode (the cockpit mode button had cycled to it), and car auto-start hasn't fired yet.
 
 ## Everything at a glance
 
 | Area | Status | Notes |
 | --- | --- | --- |
-| Live cockpit, drive modes, Drag, Stealth | <span class="b b-built">BUILT</span> | Simulator only so far |
-| Trips, playback, map, corners, shifts, export | <span class="b b-built">BUILT</span> | |
-| Mode 22 scanner and feature slots | <span class="b b-built">BUILT</span> | Nissan codes still to be found on the car |
-| v0.5 protection, dyno engine, AI debrief | <span class="b b-built">BUILT</span> | Dyno overlay, chat and decoder screens planned |
-| v0.6 shift coach, moments, histograms, weather | <span class="b b-built">BUILT</span> | |
-| v0.7 data sources, OBD gap markers, no guessed gear | <span class="b b-built">BUILT</span> | |
-| v0.7 Setup A/B, My Z Baseline | <span class="b b-built">BUILT</span> | Needs real OBD trips to show anything |
-| v0.7 code case history, freeze frame, backup / restore | <span class="b b-built">BUILT</span> | |
-| Automated tests and release gate | <span class="b b-built">BUILT</span> | 67 app + 28 watch tests, APK check |
-| Watch gate, cockpit, modes, alerts, bookmarks, HR | <span class="b b-test">BUILT · UNTESTED</span> | Earlier phone builds lacked the watch bridge (fixed in v0.7); link not yet confirmed |
-| Six setups, AUTO/MANUAL | <span class="b b-test">BUILT · UNTESTED</span> | |
-| Phone-only mode, car auto-start, voice callouts | <span class="b b-test">BUILT · UNTESTED</span> | Background behaviour unproven |
-| Watch solo mode and sync | <span class="b b-test">BUILT · UNTESTED</span> | |
-| Wrist kinematics, gate calibration | <span class="b b-test">BUILT · UNTESTED</span> | Thresholds need tuning on real drives |
-| Launch timer | <span class="b b-test">BUILT · UNTESTED</span> | |
-| Direct BLE OBD on the watch | <span class="b b-test">EXPERIMENTAL</span> | BLE adapters only |
-| Combined debrief | <span class="b b-built">BUILT</span> | |
-| v0.4 roadmap (Part 6) | <span class="b b-plan">PLANNED</span> | Except intercooler efficiency, already built |
-| Camera recording with gauge overlay | <span class="b b-plan">PLANNED</span> | Needs camera and video encoding work |
-| View on PC, audio sync, 3D elevation ribbon | <span class="b b-plan">PLANNED</span> | Spec only |
-| Readiness monitors (Mode 01 PID 01) | <span class="b b-plan">PLANNED</span> | Freeze frame and pending codes built in v0.7 |
+| OBD link, polling, trip recording, engine-off close | <span class="b b-car">PROVEN IN CAR</span> | OBDLink MX+ on the S25 Ultra |
+| Drive upload, black box reports | <span class="b b-car">PROVEN IN CAR</span> | Upload waits for Wi-Fi by default |
+| Watch link, heart rate, shift cues reaching the wrist | <span class="b b-car">PROVEN IN CAR</span> | Cues late; fix in review |
+| Portrait Live, 3D twin, landscape cockpit, Stealth | <span class="b b-built">BUILT</span> | Twin not yet confirmed on the S25 |
+| Coach full-screen fill and downshift cues | <span class="b b-built">BUILT</span> | Thresholds are first guesses |
+| Trips, replay, maps, Ask Your Z, export | <span class="b b-built">BUILT</span> | Maps not yet confirmed on the S25 |
+| Data tab, trouble codes, readiness, Verify Sensors | <span class="b b-built">BUILT</span> | |
+| Mode 22 scanner and Decode | <span class="b b-built">BUILT</span> | No Nissan codes found yet |
+| Protection, dyno, coaching, A/B, baseline (v0.5–v0.7) | <span class="b b-built">BUILT</span> | A/B and baseline need more real trips |
+| In-app updates for phone, watch and Studio | <span class="b b-built">BUILT</span> | |
+| Watch 1.1 cockpit, calibration, wrist agreement | <span class="b b-test">BUILT · UNTESTED</span> | Wrist-down test is the priority |
+| Phone-only, car auto-start, watch solo, direct OBD | <span class="b b-test">BUILT · UNTESTED</span> | |
+| ZLink Studio 0.13 | <span class="b b-test">BUILT · UNTESTED</span> | Installed Windows check not reported |
+| December 18–20 fixes, auto-connect, AUTO mode, guided calibration | <span class="b b-rev">IN REVIEW</span> | Two draft pull requests |
+| Camera recording with gauge overlay | <span class="b b-plan">PLANNED</span> | |
+| Android Auto | <span class="b b-plan">PLANNED</span> | Deferred |
+| Dyno before/after overlay, audio sync, 3D elevation ribbon | <span class="b b-plan">PLANNED</span> | |
+| v0.4 roadmap (Part 6) | <span class="b b-plan">PLANNED</span> | Parts are built; see the note there |
 
 ## Limits to know about
 
-- **No real-car testing yet.** Which standard readings the Z answers (for example oil temperature) and the Nissan codes for oil pressure, knock, wastegate and transmission temperature are still unknown until an adapter is plugged in.
-- **Opening by itself.** <span class="b b-no">LIMIT</span> Android only lets ZLink open its own screen when the car connects if you allow "Display over other apps"; otherwise it posts a notification to tap. The watch can never open its own screen from the background, so it shows a notification instead.
-- **Activity recognition** (Google's "driving" detection) isn't used. Trips start on speed instead, which is more reliable for a car you drive yourself.
-- **Background timing.** How Android and Samsung treat the phone app's timers while it's in the background is unproven. If trips stop early, battery optimisation for ZLink needs to be turned off.
-- **Samsung watch buttons.** <span class="b b-no">NOT POSSIBLE</span> apps can't take over the Home or the orange Quick button. Bookmarks use Back double-press; the Quick button can be set to open ZLink.
-- **Cabin dB** is approximate and unweighted, not a calibrated sound meter.
-- **Launch reaction time** includes Bluetooth delay when the phone measures it, and is rough (about 1 s steps) on watch GPS alone.
+- **Nissan-only readings** (oil pressure, real knock, wastegate, transmission temperature, TPMS, wheel speeds) need a Mode 22 scan session on the car. Until then knock is an estimate and oil pressure alerts stay off.
+- **Background limits.** The 9-minute freeze on December 18 suggests Android paused the app while idling. If trips stop early, turn off battery optimisation for ZLink. The fix in review adds logging to pin it down.
+- **Opening by itself.** <span class="b b-no">LIMIT</span> Android only lets ZLink open its own screen when the car connects if you allow "Display over other apps". The watch can never open its screen from the background, so it shows a notification.
+- **Samsung watch buttons.** <span class="b b-no">NOT POSSIBLE</span> apps can't take over the Home or Quick button. Bookmarks use Back.
+- **Google sign-in** for Drive is in "testing" mode, so Google may ask you to reconnect every 7 days.
+- **Cloud checks can't reach map tiles,** so maps are checked by a separate job on the real network and by you on the phone.
 - **Direct OBD on the watch** works with Bluetooth LE adapters only, never the OBDLink MX+.
 
 ## Next up
 
-1. First real drive with an adapter: confirm which readings answer, then run the Mode 22 scan session.
-2. Install both v0.7 builds (the phone build now includes the watch bridge) and confirm the watch link, wrist timing and solo sync on your Galaxy Watch Ultra and S25 Ultra, then tune thresholds.
-3. Camera recording with a gauge overlay.
-4. Ask Your Z chat screen, cross-trip drift card, dyno before/after overlay.
-5. Mode 22 capture screen for the AI decoder, then readiness monitors.
+1. Review and merge the two pull requests with the December 18–20 fixes and the polish (auto-connect, AUTO mode, guided calibration).
+2. Next drive: check that watch cues arrive on time, the false knock buzz is gone, and the app doesn't freeze while idling.
+3. The wrist-down watch test and a full shifter calibration on the real car.
+4. Confirm the 3D twin and maps on the S25 Ultra, and install Studio on Windows.
+5. Mode 22 scan session for oil pressure, knock and wastegate.
+6. Camera recording with a gauge overlay.
