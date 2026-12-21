@@ -17,7 +17,7 @@ import { ACCENTS, LiveDiagnostics, type DiagSection } from './components/readout
 import { TelemetryStrip } from './components/TelemetryStrip';
 import { Icon } from './components/Icons';
 import type { Units } from './units';
-import { eventMarkers, fullscreenToggle, layoutFor, SHORTCUTS, shortcutFor, stepFrame, stepMarker, ZOOM_SPANS, type Marker } from './workspace';
+import { eventMarkers, momentGroups, fullscreenToggle, layoutFor, SHORTCUTS, shortcutFor, stepFrame, stepMarker, ZOOM_SPANS, type Marker } from './workspace';
 import { ReportView } from './components/ReportView';
 import { PlaybackBar } from './components/PlaybackBar';
 import { Inspector } from './components/Inspector';
@@ -89,6 +89,8 @@ export function App() {
   const [pullSel, setPullSel] = useState<[number, number]>([0, 0]);
   const [toast, setToast] = useState<string | null>(null);
   const [pinnedK, setPinnedK] = useState<number | null>(null);
+  // inspector opens on Moments every launch (not persisted)
+  const [inspTab, setInspTab] = useState<'moments' | 'measure' | 'ask'>('moments');
   // workspace chrome (all remembered except the stage view, which opens on Both every launch)
   const [sideOpen, setSideOpen] = usePref('sidebar', true);
   const [sideOverlay, setSideOverlay] = useState(false);
@@ -308,7 +310,7 @@ export function App() {
         <span className="grow" />
         {tab === 'replay' && A && <button className={`navbtn ${timelineOpen ? 'on' : ''}`} onClick={() => setTimelineOpen(!timelineOpen)} title={`Telemetry timeline (${MOD}+Shift+T)`} aria-pressed={timelineOpen}>Timeline <kbd>{MOD}⇧T</kbd></button>}
         <button className={`navbtn ${topCollapsed && !timelineOpen ? 'on' : ''}`} onClick={toggleFull} title={`Full view: hide the Trip & Sync bar and the timeline (F or ${MOD}+Shift+F)`} aria-pressed={topCollapsed && !timelineOpen}><Icon.expand />Full view <kbd>F</kbd></button>
-        {A && <button className={`navbtn ${coachVisible ? 'on' : ''}`} onClick={() => (layout.coach === 'docked' ? setCoachOpen(false) : openCoach())} title={layout.coach === 'docked' ? 'Hide AI Coach' : 'Show AI Coach'} aria-pressed={coachVisible}><Icon.coach />Coach</button>}
+        {A && <button className={`navbtn ${coachVisible ? 'on' : ''}`} onClick={() => (layout.coach === 'docked' ? setCoachOpen(false) : openCoach())} title={layout.coach === 'docked' ? 'Hide inspector' : 'Show inspector (Moments, Measurements, Ask Coach)'} aria-pressed={coachVisible}><Icon.coach />Inspector</button>}
         <div className="helpwrap">
           <button className={`navbtn ${help ? 'on' : ''}`} onClick={() => setHelp(!help)} title="Keyboard shortcuts (?)" aria-expanded={help}><Icon.keyboard /><span className="sr">Shortcuts</span></button>
           {help && (
@@ -371,20 +373,29 @@ export function App() {
         {coachVisible && A && (
           <>
             {layout.coach === 'drawer' && <div className="scrim" onClick={() => setCoachDrawer(false)} />}
-            <aside className={`coachdock ${layout.coach === 'drawer' ? 'drawer' : ''}`} aria-label="AI Coach">
+            <aside className={`coachdock ${layout.coach === 'drawer' ? 'drawer' : ''}`} aria-label="Inspector">
               <div className="dockhead">
-                <Icon.coach /><span className="label">AI COACH</span><span className="grow" />
-                <button className="icon ghost" onClick={() => (layout.coach === 'drawer' ? setCoachDrawer(false) : setCoachOpen(false))} title="Hide AI Coach" aria-label="Hide AI Coach"><Icon.close /></button>
+                <Icon.coach /><span className="label">INSPECTOR</span><span className="grow" />
+                <button className="icon ghost" onClick={() => (layout.coach === 'drawer' ? setCoachDrawer(false) : setCoachOpen(false))} title="Hide inspector" aria-label="Hide inspector"><Icon.close /></button>
               </div>
-              {onPlayback && (
+              <div className="insptabs" role="tablist" aria-label="Inspector sections">
+                {([['moments', 'Moments'], ['measure', 'Measurements'], ['ask', 'Ask Coach']] as const).map(([k, l]) => (
+                  <button key={k} role="tab" aria-selected={inspTab === k} className={inspTab === k ? 'on' : ''} onClick={() => setInspTab(k)}>{l}</button>
+                ))}
+              </div>
+              {inspTab === 'moments' && <MomentsList markers={markers} elapsed={elapsed} onGo={(m) => { if (tab !== 'replay') setTab('replay'); goMarker(m); }} demo={!!eA && isDemo(eA)} />}
+              {inspTab === 'measure' && (onPlayback ? (
                 <div className="diagwrap">
                   <LiveDiagnostics tr={A} idx={cursor ?? 0} gap={inGap(A.b.columns.t as number[], A.t0, elapsed)} units={units} setUnits={setUnits}
                     open={diagOpen} setOpen={setDiagOpen} shifts={shifts} pinnedK={pinnedK} focused={tl.focused}
                     onPick={(w) => { pickShift(w); }} onFocus={(w) => { setTab('replay'); focusShift(w); }} onUnpin={() => setPinnedK(null)} onSeekMs={seekMs} />
                 </div>
-              )}
-              <AskTrip A={A} B={Bt} library={library} onJump={jump} tripName={eA ? tripLabel(eA) : undefined}
-                moment={{ cursorMs: elapsed, range: selRange }} />
+              ) : <p className="muted small insp-empty">Measurements follow the playhead. Open Replay to see them.</p>)}
+              {/* kept mounted so a conversation survives switching tabs */}
+              <div className="askwrap" hidden={inspTab !== 'ask'}>
+                <AskTrip A={A} B={Bt} library={library} onJump={jump} tripName={eA ? tripLabel(eA) : undefined}
+                  moment={{ cursorMs: elapsed, range: selRange }} />
+              </div>
             </aside>
           </>
         )}
@@ -409,12 +420,51 @@ export function App() {
 
 function NoTrip({ onOpenTrips, onDemo }: { onOpenTrips: () => void; onDemo: (id: string | null) => void }) {
   const lib = useLibrary();
+  const file = useRef<HTMLInputElement>(null);
+  const [note, setNote] = useState<string | null>(null);
+  const app = isTauri();
+  const doImport = async (fs: FileList | null) => {
+    if (!fs || !fs.length) return;
+    const r = await importFiles([...fs].map((f) => ({ name: f.name, read: () => f.text() })));
+    setNote(r.text);
+  };
   return (
     <div className="empty notrip">
       <div className="brand big"><span className="z">Z</span>LINK <b>STUDIO</b></div>
-      <p>{lib.syncing ? 'Looking for your trips…' : 'No trip open yet.'}</p>
-      <p className="muted small">Your trips arrive from the phone through Google Drive. Use <b>Sync Now</b>, pick your Drive folder or connect Google Drive in Trips &amp; Sync, or <b>Import Trip File</b>. <b>Try Demo</b> opens simulated sample trips.</p>
-      <div className="btns"><button onClick={onOpenTrips}>Open Trips &amp; Sync</button><button onClick={async () => onDemo(await loadDemos())}>Try Demo</button></div>
+      <p>{lib.syncing ? 'Looking for your trips…' : 'No real trip yet.'}</p>
+      <p className="muted small">Studio opens your last drive here. Bring one in from the phone, or look around with simulated sample trips.</p>
+      <div className="btns notrip-choices">
+        <button onClick={() => file.current?.click()}>Import Trip File</button>
+        <button disabled={!app || lib.syncing} onClick={() => syncNow()} title={app ? 'Check the Drive folder and Google Drive now' : 'Sync runs in the desktop app'}>{lib.syncing ? 'Syncing…' : 'Sync Now'}</button>
+        <button className="ghost" onClick={async () => onDemo(await loadDemos())}>Try Demo <span className="muted small">(simulated)</span></button>
+      </div>
+      <input ref={file} type="file" multiple accept=".zlink-trip,.json,.md,.csv" style={{ display: 'none' }} onChange={(e) => { doImport(e.target.files); e.target.value = ''; }} />
+      {note && <p className="small">{note}</p>}
+      <button className="linkbtn small" onClick={onOpenTrips}>Trips &amp; Sync settings ›</button>
+    </div>
+  );
+}
+
+const MOMENTS_SHOWN = 6;
+function MomentsList({ markers, elapsed, onGo, demo }: { markers: Marker[]; elapsed: number; onGo: (m: Marker) => void; demo: boolean }) {
+  const groups = momentGroups(markers);
+  const [all, setAll] = useState<Record<string, boolean>>({});
+  const mmss = (ms: number) => { const t = Math.max(0, Math.round(ms / 1000)); return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`; };
+  if (!groups.length) return <p className="muted small insp-empty">No bookmarks, shifts, pulls or link drops in this trip.</p>;
+  return (
+    <div className="moments scroll">
+      {demo && <p className="small demo-note">DEMO · simulated trip</p>}
+      {groups.map((g) => (
+        <section key={g.key}>
+          <h5>{g.title} <span className="muted">{g.items.length}</span></h5>
+          {(all[g.key] ? g.items : g.items.slice(0, MOMENTS_SHOWN)).map((m) => (
+            <button key={`${m.kind}-${m.ms}`} className={`moment ${m.bad ? 'bad' : ''} ${Math.abs(m.ms - elapsed) < 500 ? 'here' : ''}`} onClick={() => onGo(m)} title="Jump the playhead here">
+              <span className="mono t">{mmss(m.ms)}</span><span className="l">{m.label}</span>{m.bad && <span className="tag">{m.kind === 'shift' ? 'ROUGH' : m.kind === 'issue' ? 'ISSUE' : m.kind === 'link' ? 'DROP' : 'GAP'}</span>}
+            </button>
+          ))}
+          {g.items.length > MOMENTS_SHOWN && <button className="linkbtn small" onClick={() => setAll({ ...all, [g.key]: !all[g.key] })}>{all[g.key] ? 'Show fewer' : `Show all ${g.items.length}`}</button>}
+        </section>
+      ))}
     </div>
   );
 }
