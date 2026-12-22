@@ -5,8 +5,9 @@ import {StyleSheet} from 'react-native';
 import {BlurMask,Circle,Group,Line,LinearGradient,Path,RadialGradient,Skia,vec} from '@shopify/react-native-skia';
 import Svg,{Text as SvgText} from 'react-native-svg';
 import {C,F} from '../ui/theme';
-import {ARC,DRIVE_RPM_MAX,DRIVE_SEGMENTS,arcPath,pointOnArc,rpmFraction,segmentFill,shiftLedCount,tachZone} from '../ui/driveCluster';
+import {ARC,DRIVE_RPM_MAX,DRIVE_SEGMENTS,arcPath,pointOnArc,rpmFraction,segmentFill,shiftLedCount,tachZone,shiftPodGeometry} from '../ui/driveCluster';
 import {EMISSION,emissionCore} from '../ui/driveEmission';
+import { DriveRpmArc } from './DriveRpmArc';
 import type {ShiftStage} from '../../packages/telemetry-core/src/shiftLight';
 import {DriveCanvas} from './DriveCanvas';
 import {driveIce} from './DriveMaterials';
@@ -19,7 +20,7 @@ const HEX=Array.from({length:6},(_,i)=>Array.from({length:7},(_,j)=>{
   const x=239+i*14,y=32+j*29+(i%2)*14.5;
   return `M${x} ${y} l7 -4 l7 4 v8 l-7 4 l-7 -4 Z`;
 }).join(' ')).join(' ');
-const HOUSING='M116 42 L128 24 L158 12 L230 1 Q236 1 241 7 L254 14 Q185 13 116 43 Z';
+const POD=shiftPodGeometry();
 const sline=(a:{x:number;y:number},b:{x:number;y:number})=>`M${a.x} ${a.y} L${b.x} ${b.y}`;
 const STREAK=pointOnArc(.49,ARC.radius+40);
 
@@ -29,7 +30,7 @@ export const DriveTach=memo(function DriveTach({rpm,target,stage,fill}:{rpm:numb
   const staticGeometry=useMemo(()=>({
     hex:compile(HEX),well:compile(arcPath(0,1,ARC.radius+8)),outer:compile(arcPath(0,1,ARC.radius+26)),
     rail:compile(arcPath(.04,.68,ARC.radius+40)),inner:compile(arcPath(0,1,ARC.radius-18)),seam:compile(arcPath(0,1,ARC.radius-16)),
-    housing:compile(HOUSING),bezel:compile('M118 39 L129 25 L158 15 L230 4'),
+    housing:compile(POD.housing),bezel:compile(POD.highlight),
     segments:SEGMENTS.map(s=>({...s,path:compile(arcPath(s.from,s.to)),color:tachZone(s.from)})),
   }),[]);
   const shaders=useMemo(()=>({
@@ -56,9 +57,9 @@ export const DriveTach=memo(function DriveTach({rpm,target,stage,fill}:{rpm:numb
     {MINOR_TICKS.map(v=>{const f=rpmFraction(v);return <Line key={v} p1={pointOnArc(f,ARC.radius+14)} p2={pointOnArc(f,ARC.radius+19)} color={f>.73?tachZone(f):dim} strokeWidth={.7} opacity={.83}/>;})}
     {TICKS.map(v=>{const f=rpmFraction(v);return <Line key={v} p1={pointOnArc(f,ARC.radius+14)} p2={pointOnArc(f,ARC.radius+22)} color={v===DRIVE_RPM_MAX?hot:f>.73?warn:text} strokeWidth={1.5}/>;})}
   </Group>,[dim,hot,warn,text]);
-  const lens=useMemo(()=>Array.from({length:10},(_,i)=>{
-    const x=136+i*9.6,y=29-2*i-.07*i*i,color=stage==='overRev'||stage==='shift'?hot:stage==='ready'?warn:i<4?'#4DFF86':i<7?'#FFCD53':'#FF4659';
-    return <Group key={i}><Circle cx={x} cy={y} r={4.6} color="#08121B"/>{i<lamps?<EmissionOrb x={x} y={y} r={3.45} color={color}/>:<Circle cx={x} cy={y} r={3.25} color={color} opacity={.12}/>}</Group>;
+  const lens=useMemo(()=>POD.centers.map(({x,y},i)=>{
+    const color=stage==='overRev'||stage==='shift'?hot:stage==='ready'?warn:i<4?'#4DFF86':i<7?'#FFCD53':'#FF4659';
+    return <Group key={i}><Circle cx={x} cy={y} r={5.0} color="#040B12"/><Circle cx={x} cy={y} r={4.7} style="stroke" strokeWidth={.65} color="#8295A0" opacity={.22}/>{i<lamps?<EmissionOrb x={x} y={y} r={3.45} color={color}/>:<Circle cx={x} cy={y} r={3.25} color={color} opacity={.065}/>}</Group>;
   }),[stage,lamps,hot,warn]);
   return <>
     <DriveCanvas w={360} h={246}>
@@ -85,12 +86,14 @@ export const DriveTach=memo(function DriveTach({rpm,target,stage,fill}:{rpm:numb
       {target>0&&(live?<EmissionPath path={targetPath} color={C.warn} width={2.25} kind="needle" core="#FFF0C7"/>:<Path path={targetPath} style="stroke" strokeWidth={1.8} color={C.warn} opacity={.45}/>)}
       {live&&level>0&&<EmissionPath path={needlePath} color={tachZone(level)} width={2.55} kind="needle" core="#F1FFFF"/>}
       <Path path={staticGeometry.housing}>{shaders.pod}</Path>
-      <Path path={staticGeometry.bezel} style="stroke" color="#A2BDCA" strokeWidth={.9} opacity={.55}/>
+      <Path path={staticGeometry.housing} style="stroke" strokeJoin="round" color="#78929E" strokeWidth={.75} opacity={.30}/>
+      <Path path={staticGeometry.bezel} style="stroke" color="#A2BDCA" strokeWidth={.75} opacity={.36}/>
       {lens}
     </DriveCanvas>
     <Svg pointerEvents="none" width="100%" height="100%" viewBox="0 0 360 246" style={StyleSheet.absoluteFill}>
       {TICKS.map(v=>{const p=pointOnArc(rpmFraction(v),ARC.radius+33);return <SvgText key={v} x={p.x} y={p.y+3.4} fill={v===DRIVE_RPM_MAX?C.hot:C.dim} fontSize={11.6} fontFamily={F.label} textAnchor="middle">{v/1000}</SvgText>;})}
       <SvgText x={241} y={102} fill={C.dim} fontSize={8.8} fontFamily={F.label} textAnchor="end" rotation={-7} originX={241} originY={102}>×1000 RPM</SvgText>
+      <DriveRpmArc rpm={rpm}/>
     </Svg>
   </>;
 });

@@ -5,10 +5,12 @@ import { C, F } from '../ui/theme';
 import { EmissionOrb, EmissionPath } from './DriveEmission';
 import { emissionCore, EMISSION } from '../ui/driveEmission';
 import { driveIce } from './DriveMaterials';
-import { ARC, DRIVE_RPM_MAX, DRIVE_SEGMENTS, arcPath, pointOnArc, rpmFraction, segmentFill, shiftLedCount, tachZone } from '../ui/driveCluster';
+import { ARC, DRIVE_RPM_MAX, DRIVE_SEGMENTS, arcPath, pointOnArc, rpmFraction, segmentFill, shiftLedCount, tachZone, shiftPodGeometry } from '../ui/driveCluster';
+import { DriveRpmArc } from './DriveRpmArc';
 import type { ShiftStage } from '../../packages/telemetry-core/src/shiftLight';
 const TICKS = [0, 1000, 2000, 3000, 4000, 5000, 6000, DRIVE_RPM_MAX];
 const MINOR_TICKS = Array.from({ length: 34 }, (_, i) => (i + 1) * 200).filter(r => r < DRIVE_RPM_MAX && r % 1000 !== 0);
+const POD = shiftPodGeometry();
 const SEGMENTS = Array.from({ length: DRIVE_SEGMENTS }, (_, i) => ({ i, from: i / DRIVE_SEGMENTS, to: (i + 0.86) / DRIVE_SEGMENTS }));
 export const DriveTach = memo(function DriveTach({ rpm, target, stage, fill }: { rpm: number | null; target: number; stage: ShiftStage; fill: number }) {
   const level = rpmFraction(rpm);
@@ -87,17 +89,17 @@ export const DriveTach = memo(function DriveTach({ rpm, target, stage, fill }: {
       {target>0&&(rpm!=null?<EmissionPath path={sline(marker,inner)} color={C.warn} width={2.25} kind="needle" core="#FFF0C7"/>:<Path d={sline(marker,inner)} fill="none" stroke={C.warn} strokeWidth={1.8} opacity={.45}/>)}
       {rpm!=null&&rpm>0&&<EmissionPath path={sline(currentOuter,currentInner)} color={tachZone(level)} width={2.55} kind="needle" core="#F1FFFF"/>}
       {/* Molded sequential shift-light pod. Colored lenses are not fake active shift cues. */}
-      <Path d="M116 42 L128 24 L158 12 L230 1 Q236 1 241 7 L254 14 Q185 13 116 43 Z" fill="url(#lampHousing)" stroke={night ? '#5B7380' : '#8BA1AF'} strokeWidth={1.15}/>
-      <Path d="M 118 39 L 129 25 L 158 15 L 230 4" stroke={night ? '#A2BDCA' : '#CBD9E2'} strokeOpacity={.55} strokeWidth={.9} fill="none"/>
-      {Array.from({ length: 10 }, (_, i) => {
-        const x = 136 + i * 9.6, y = 29 - 2.0 * i - .07*i*i;
+      <Path d={POD.housing} fill="url(#lampHousing)" stroke={night ? '#5B7380' : '#8BA1AF'} strokeWidth={.75} strokeOpacity={.30} strokeLinejoin="round"/>
+      <Path d={POD.highlight} stroke={night ? '#A2BDCA' : '#CBD9E2'} strokeOpacity={.36} strokeWidth={.75} fill="none"/>
+      {POD.centers.map(({x,y}, i) => {
         const color = stage === 'overRev' || stage === 'shift' ? C.hot : stage === 'ready' ? C.warn : i < 4 ? '#4DFF86' : i < 7 ? '#FFCD53' : '#FF4659';
         const lit = i < lamps;
         return <G key={i}>
-          <Circle cx={x} cy={y} r={4.6} fill="#08121B"/>
-          {lit?<EmissionOrb x={x} y={y} r={3.45} color={color}/>:<Circle cx={x} cy={y} r={3.25} fill={color} opacity={.12}/>}
+          <Circle cx={x} cy={y} r={5} fill="#040B12"/><Circle cx={x} cy={y} r={4.7} stroke="#8295A0" strokeWidth={.65} strokeOpacity={.22} fill="none"/>
+          {lit?<EmissionOrb x={x} y={y} r={3.45} color={color}/>:<Circle cx={x} cy={y} r={3.25} fill={color} opacity={.065}/>}
         </G>;
       })}
+      <DriveRpmArc rpm={rpm}/>
     </Svg>
   );
 });

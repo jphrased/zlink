@@ -88,7 +88,7 @@ function driveFixture(screen: ProbeScreen, seconds = 0): ClusterReadings | undef
   const pull = screen === 'live-drive-pull' || screen === 'live-drive-reduced' || (screen === 'live-drive-sweep' && seconds % 6 >= 2 && seconds % 6 < 4.5);
   return {
     speedKmh: (pull ? 74 : 47) / 0.621371, rpm: pull ? 5400 : 3780, gear: '3',
-    throttle: pull ? 94 : 34, throttleLabel: 'THROTTLE', gLon: pull ? .36 : .08, gLat: 0.02,
+    throttle: pull ? 94 : 34, boostKpa: pull ? 105 : -14, throttleLabel: 'THROTTLE', gLon: pull ? .36 : .08, gLat: 0.02,
     target: 6600, activeTarget: 6600, stage: pull ? 'approach' : 'off', shiftFill: pull ? 0.2 : 0,
     sim: true, phone: false, recording: true, neutral: false, effects: true, warning: false,
     thermal: [

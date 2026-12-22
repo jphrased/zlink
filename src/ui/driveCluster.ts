@@ -72,3 +72,56 @@ export function tachZone(fraction: number) {
   const a = stops[i], b = stops[i + 1], t = (f - a[0]) / (b[0] - a[0]);
   return '#' + a.slice(1).map((v, k) => Math.round(v + (b[k + 1] - v) * t).toString(16).padStart(2,'0')).join('');
 }
+
+/** Fixed character slots on the inner concentric ellipse. Digits never move when
+ * the number changes; a fifth digit has its own reserved leading slot. */
+export function rpmReadoutGlyphs(rpm: number | null) {
+  const value = finiteReading(rpm);
+  const digits = value == null ? '--' : Math.round(value).toLocaleString('en-US');
+  const chars = digits.padStart(6, ' ').split('');
+  const slots = [.22, .285, .326, .391, .456, .521];
+  const numberSlots = chars.length <= slots.length ? slots : chars.map((_, i) => .22 + .301 * i / (chars.length - 1));
+  const glyph = (char: string, fraction: number, unit: boolean) => {
+    const theta = (ARC.start + ARC.sweep * fraction) * Math.PI / 180;
+    return { char, ...pointOnArc(fraction, 145), angle: Math.atan2(ARC.aspect * Math.cos(theta), -Math.sin(theta)) * 180 / Math.PI, unit };
+  };
+  return [...chars.map((char, i) => glyph(char, numberSlots[i], false)), ...['R', 'P', 'M'].map((char, i) => glyph(char, .59 + .038 * i, true))].filter(g => g.char !== ' ');
+}
+
+/** The pod and every lens share the tach's center, aspect, and angular sweep. */
+export const SHIFT_POD = { from: .64, to: .99, inner: 239, outer: 254, lens: 246.5, count: 10 } as const;
+export function shiftPodGeometry() {
+  const {from, to, inner, outer, lens, count} = SHIFT_POD;
+  const a = pointOnArc(from, inner), b = pointOnArc(to, inner);
+  const c = pointOnArc(from, outer);
+  const cap = (f: number, sign: number) => {
+    const p = pointOnArc(f, lens);
+    const angle = (ARC.start + ARC.sweep * f) * Math.PI / 180;
+    const x = -Math.sin(angle), y = ARC.aspect * Math.cos(angle), len = Math.hypot(x,y);
+    return { x: p.x + sign * 5 * x / len, y: p.y + sign * 5 * y / len };
+  };
+  const end = cap(to, 1), start = cap(from, -1);
+  return {
+    housing: `${arcPath(from, to, outer)} Q ${end.x} ${end.y} ${b.x} ${b.y} A ${inner} ${inner * ARC.aspect} 0 0 0 ${a.x} ${a.y} Q ${start.x} ${start.y} ${c.x} ${c.y} Z`,
+    highlight: arcPath(from + .008, to - .008, outer - 1.2),
+    centers: Array.from({ length: count }, (_, i) => pointOnArc(from + (to - from) * (i + .5) / count, lens)),
+  };
+}
+
+/** MAP is fast; ambient pressure is a round-robin slow PID. Require both
+ * measurements instead of the engine's sea-level fallback. A 30 s local
+ * BARO lifetime allows slow scheduling but rejects abandoned cached signals. */
+export function measuredDriveBoost(map: number | null | undefined, baro: number | null | undefined, baroAgeMs: number | null) {
+  if (finiteReading(map) == null || finiteReading(baro) == null || map! < 0 || baro! <= 0 ||
+      baroAgeMs == null || !Number.isFinite(baroAgeMs) || baroAgeMs < 0 || baroAgeMs > 30_000) return null;
+  return map! - baro!;
+}
+
+/** Display scale only, not a pressure limit or a change to engine targets. */
+export function boostMeter(kpa: number | null) {
+  const value = finiteReading(kpa);
+  const fill = value == null ? 0 : clamp01(value / 120);
+  const warmth = clamp01((fill - .50) / .35);
+  const color = '#' + [67, 218, 246].map((v, i) => Math.round(v + ([255, 185, 75][i] - v) * warmth).toString(16).padStart(2, '0')).join('');
+  return { fill, color, available: value != null };
+}

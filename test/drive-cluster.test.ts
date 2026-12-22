@@ -1,7 +1,7 @@
 import { describe, expect, test } from '@jest/globals';
 import { EMISSION, emissionCore } from "../src/ui/driveEmission";
 import { THROTTLE_SEGMENTS, throttleLead, throttleSegment } from "../src/ui/driveThrottle";
-import { ARC, DRIVE_RPM_MAX, DRIVE_SEGMENTS, arcPath, drivePowerEffects, finiteReading, gBallPoint, pointOnArc, rpmFraction, rpmRemaining, segmentFill, shiftLedCount, thermalFill, throttleHeatColor, tachZone } from '../src/ui/driveCluster';
+import { ARC, DRIVE_RPM_MAX, DRIVE_SEGMENTS, arcPath, drivePowerEffects, finiteReading, gBallPoint, pointOnArc, rpmFraction, rpmRemaining, segmentFill, shiftLedCount, shiftPodGeometry, SHIFT_POD, rpmReadoutGlyphs, measuredDriveBoost, boostMeter, thermalFill, throttleHeatColor, tachZone } from '../src/ui/driveCluster';
 
 describe('Drive gauge physically honest geometry', () => {
   test('sweeps a 90 degree elliptical arc from zero to the true 6,800 rpm redline', () => {
@@ -99,4 +99,43 @@ test('emission is a bounded three-pass palette, and tach color remains tied to t
     expect(effect.outerAlpha).toBeLessThan(effect.midAlpha);
     expect(effect.midAlpha).toBeLessThanOrEqual(1);
   }
+});
+
+test('RPM characters follow the inner ellipse with fixed trailing digit and unit slots', () => {
+  const a = rpmReadoutGlyphs(5400), b = rpmReadoutGlyphs(999);
+  expect(a.map(g => g.char).join('')).toBe('5,400RPM');
+  expect(b.map(g => g.char).join('')).toBe('999RPM');
+  expect(a.slice(-6).map(g => [g.x,g.y])).toEqual(b.map(g => [g.x,g.y]));
+  expect(rpmReadoutGlyphs(null).map(g=>g.char).join('')).toBe('--RPM');
+  for (const g of a) {
+    expect(Math.hypot(g.x - ARC.x, (g.y - ARC.y) / ARC.aspect)).toBeCloseTo(145);
+    expect(g.angle).toBeGreaterThan(-90);
+    expect(g.angle).toBeLessThan(0);
+  }
+  expect(a[0].angle).toBeLessThan(a[a.length-1].angle);
+});
+
+test('shift pod bezel and ten recessed lenses share the tach ellipse', () => {
+  const pod = shiftPodGeometry();
+  expect(pod.centers).toHaveLength(10);
+  expect(pod.housing).toContain(arcPath(SHIFT_POD.from, SHIFT_POD.to, SHIFT_POD.outer));
+  for (const p of pod.centers) {
+    expect(Math.hypot(p.x-ARC.x,(p.y-ARC.y)/ARC.aspect)).toBeCloseTo(SHIFT_POD.lens);
+    expect(p.y).toBeGreaterThan(10);
+  }
+  expect(DRIVE_RPM_MAX).toBe(6800);
+});
+
+test('boost requires both pressure sensors, preserves vacuum, and never lights missing data', () => {
+  expect(measuredDriveBoost(206,101,4000)).toBe(105);
+  expect(measuredDriveBoost(87,101,1000)).toBe(-14);
+  expect(measuredDriveBoost(null,101,0)).toBeNull();
+  expect(measuredDriveBoost(101,undefined,null)).toBeNull();
+  expect(measuredDriveBoost(101,101,30001)).toBeNull();
+  expect(measuredDriveBoost(101,101,null)).toBeNull();
+  expect(measuredDriveBoost(101,0,0)).toBeNull();
+  expect(boostMeter(null)).toMatchObject({fill:0,available:false});
+  expect(boostMeter(-14)).toMatchObject({fill:0,available:true,color:'#43daf6'});
+  expect(boostMeter(120)).toMatchObject({fill:1,color:'#ffb94b'});
+  expect(boostMeter(200).fill).toBe(1);
 });

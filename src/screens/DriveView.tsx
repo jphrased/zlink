@@ -8,7 +8,7 @@ import { useSettings } from '../telemetry/settings';
 import { gearLabel } from '../telemetry/gearSelect';
 import { DriveCluster } from './DriveCluster';
 import { ShiftHud } from './LiveWidgets';
-import { finiteReading } from '../ui/driveCluster';
+import { finiteReading, measuredDriveBoost } from '../ui/driveCluster';
 import { useEngineSel } from './useEngine';
 
 // Session preference is deliberately local to this screen, not app-wide settings.
@@ -47,6 +47,7 @@ export function DriveView({ width, openCoach, onSheet, warning = false }: { widt
   const rpm = phone ? null : current('rpm', s?.rpm);
   const gear = gearLabel({ gear: s?.gear, known: rpm != null && speedKmh != null });
   const throttle = phone ? null : current('throttle', s?.throttle);
+  const boostKpa = live && !phone ? measuredDriveBoost(current('boost', v.map), v.baro, engine.channelInfo('baro').ageMs) : null;
   const airKey = v.cact != null && set.verifiedSensors.includes('cact') ? 'cact' : 'iat';
   const oil = current('oil', v.oil);
   const coolant = current('coolant', v.coolant);
@@ -54,7 +55,7 @@ export function DriveView({ width, openCoach, onSheet, warning = false }: { widt
   const cold = oil != null && oil < set.oilWarmC;
   const activeTarget = rpm != null && speedKmh != null ? n.target : null;
   return <DriveCluster width={width} units={u} r={{
-    speedKmh, rpm, gear, throttle, throttleLabel: v.pedal != null ? 'PEDAL' : 'THROTTLE',
+    speedKmh, rpm, gear, throttle, boostKpa, throttleLabel: v.pedal != null ? 'PEDAL' : 'THROTTLE',
     gLon: current('gLon', s?.gLon), gLat: current('gLat', s?.gLat), target: set.dashShiftRpm, activeTarget,
     stage: activeTarget == null ? 'off' : stage, shiftFill: activeTarget == null ? 0 : n.shiftFill,
     sim, phone, recording: n.recording, neutral: n.neutral && gear === 'N',

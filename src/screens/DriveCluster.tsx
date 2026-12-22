@@ -6,8 +6,9 @@ import Svg, { Defs, LinearGradient, Path, Stop } from 'react-native-svg';
 import Animated, { cancelAnimation, Easing, useAnimatedStyle, useReducedMotion, useSharedValue, withSequence, withTiming } from 'react-native-reanimated';
 import { C, F, themed } from '../ui/theme';
 import { fmt, type Units } from '../ui/units';
-import { drivePowerEffects, rpmRemaining, thermalFill } from '../ui/driveCluster';
+import { boostMeter, drivePowerEffects, thermalFill } from '../ui/driveCluster';
 import { DriveLighting } from './DriveLighting';
+import { DriveBoostSurface } from './DriveBoostSurface';
 import { DriveTach } from './DriveTach';
 import { DriveThrottle } from './DriveThrottle';
 import { DriveThermal } from './DriveThermal';
@@ -18,7 +19,7 @@ import type { ShiftStage } from '../../packages/telemetry-core/src/shiftLight';
 
 export type Thermal = { key: string; label: string; c: number | null; hot: number; cold?: boolean };
 export type ClusterReadings = {
-  speedKmh: number | null; rpm: number | null; gear: string; throttle: number | null;
+  speedKmh: number | null; rpm: number | null; gear: string; throttle: number | null; boostKpa: number | null;
   throttleLabel: 'THROTTLE' | 'PEDAL'; gLon: number | null; gLat: number | null; target: number; activeTarget: number | null;
   stage: ShiftStage; shiftFill: number; sim: boolean; phone: boolean; recording: boolean; thermal: Thermal[];
   effects: boolean; warning: boolean; neutral: boolean;
@@ -95,7 +96,8 @@ export function DriveCluster({ width, units, r, onSheet, onCoach, onBookmark, on
   }, []);
   const oilCold = r.thermal.some(t=>t.key==='oil'&&t.cold);
   const active = r.rpm != null && r.activeTarget != null;
-  const remain = rpmRemaining(r.rpm, r.activeTarget);
+  const boost = boostMeter(r.boostKpa);
+  const boostValue = boost.available ? fmt.boost(r.boostKpa!, 'imperial').toFixed(1) : '--';
   const targetText = fmtN(r.activeTarget ?? r.target);
   const fx = drivePowerEffects({ enabled: r.effects, reduced, speedKmh: r.speedKmh, rpm: r.rpm, throttle: r.throttle, gLon: r.gLon, stage: r.stage, warning: r.warning || r.neutral || oilCold || r.gear === '--' || r.gear === 'N' });
   const speed = r.speedKmh == null ? '--' : String(Math.round(fmt.speed(r.speedKmh, units)));
@@ -122,16 +124,13 @@ export function DriveCluster({ width, units, r, onSheet, onCoach, onBookmark, on
         <Text style={[d.gear, { fontSize: 53 * scale, lineHeight: 59 * scale, color: r.gear === '--' ? C.faint : C.text, textShadowRadius: r.gear === '--' ? 0 : 8 }]} numberOfLines={1} adjustsFontSizeToFit>{r.gear}</Text>
         <View style={d.gearDots}>{[0,1,2].map(i => <View key={i} style={[d.gearDot, { backgroundColor: r.gear !== '--' && i < 2 ? C.accent : C.panel2 }]}/>)}</View>
       </Pressable>
-      <Pressable onPress={() => onSheet('rpm')} style={[d.rpmBox, { left: 68 * scale, top: 128 * scale, width: 137 * scale, height: 24 * scale, transform: [{rotate: '-47deg'}] }]} accessibilityLabel={`Engine speed ${r.rpm == null ? 'unavailable' : fmtN(r.rpm)} RPM`}>
-        <Text style={[d.rpm, { fontSize: 21 * scale, color: r.rpm == null ? C.faint : C.text }]} numberOfLines={1} adjustsFontSizeToFit>{r.rpm == null ? '--' : fmtN(r.rpm)} <Text style={[d.rpmUnit, { fontSize: 11 * scale }]}>RPM</Text></Text>
-      </Pressable>
-      <View style={[d.target, { left: 178 * scale, top: 145 * scale, width: 170 * scale, height: 34 * scale }]}>
-        <Bevel color={C.warn} active={active}/>
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
-          {active && <Svg width={12 * scale} height={12 * scale} viewBox="0 0 16 16" style={{ position: 'relative' }}><Path d="M8 1 15 14 H1 Z" fill={C.warn}/><Path d="M8 5 V9 M8 11 V12" stroke={C.bg} strokeWidth={1.6} strokeLinecap="round"/></Svg>}
-          <Text style={[d.targetTitle, { flex: 1, fontSize: 10.2 * scale, color: active ? C.warn : C.dim }]} numberOfLines={1} adjustsFontSizeToFit>{active ? 'SHIFT TARGET' : 'SHIFT SETTING'}: {targetText} RPM</Text>
+      <Pressable onPress={() => onSheet('rpm')} style={[d.rpmBox, { left: 83 * scale, top: 98 * scale, width: 92 * scale, height: 86 * scale }]} accessibilityRole="button" accessibilityLabel={`Engine speed ${r.rpm == null ? 'unavailable' : fmtN(r.rpm)} RPM`}/>
+      <View accessible accessibilityLabel={`Boost ${boost.available ? boostValue + ' PSI' : 'unavailable'}`} style={[d.boost, { left: 178 * scale, top: 145 * scale, width: 170 * scale, height: 34 * scale }]}>
+        <DriveBoostSurface {...boost}/>
+        <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 9 * scale }}>
+          <Text style={[d.boostLabel, { fontSize: 11 * scale, color: boost.available ? (C.bg === '#EEF2F7' ? C.text : boost.color) : C.dim }]}>BOOST</Text>
+          <Text style={[d.boostValue, { fontSize: 16 * scale, lineHeight: 20 * scale, color: boost.available ? C.text : C.faint }]} numberOfLines={1}>{boostValue}<Text style={[d.boostUnit, { fontSize: 9 * scale }]}> PSI</Text></Text>
         </View>
-        <Text style={[d.targetSub, { fontSize: 8.5 * scale }]} numberOfLines={1}>{remain == null ? 'WAITING FOR LIVE RPM' : `${fmtN(remain)} RPM TO GO`}</Text>
       </View>
       <Pressable onPress={() => onSheet('throttle')} style={[d.throttleBox, { left: 118 * scale, top: 184 * scale, width: 166 * scale }]} accessibilityLabel={`${r.throttleLabel} ${throttleValue}`}>
         <View style={d.throttleLabels}><Text style={d.throttleLabel}>{r.throttleLabel}</Text><Text style={[d.throttleLabel, { color: r.throttle == null ? C.faint : C.text }]}>{throttleValue}</Text></View>
@@ -174,11 +173,10 @@ const useStyle = themed(() => StyleSheet.create({
   gearDots: { flexDirection: 'row', gap: 3, marginTop: 3 },
   gearDot: { height: 3, width: 8, borderRadius: 2 },
   rpmBox: { position: 'absolute' },
-  rpm: { color: C.text, fontFamily: F.headItalic, fontVariant: ['tabular-nums'] },
-  rpmUnit: { color: C.dim, fontFamily: F.headItalic },
-  target: { position: 'absolute', justifyContent: 'center', paddingHorizontal: 9 },
-  targetTitle: { color: C.warn, fontFamily: F.head, letterSpacing: 0.3 },
-  targetSub: { color: C.dim, fontFamily: F.label, marginTop: 1 },
+  boost: { position: 'absolute', paddingTop: 2 },
+  boostLabel: { fontFamily: F.head, letterSpacing: .6 },
+  boostValue: { fontFamily: F.head, fontVariant: ['tabular-nums'] },
+  boostUnit: { fontFamily: F.label, color: C.dim },
   throttleBox: { position: 'absolute' },
   throttleLabels: { flexDirection: 'row', justifyContent: 'space-between', paddingHorizontal: 3 },
   throttleLabel: { color: C.dim, fontFamily: F.head, fontSize: 11, letterSpacing: 0.8 },
