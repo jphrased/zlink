@@ -59,7 +59,7 @@ export function RouteMap({ tr, range, cursor, onPick }: { tr: Trip; range: { a: 
     }
   }, [tr, sz, range.a, range.b, cursor, proj]);
 
-  if (!has) return <div className="map empty" ref={wrap}><p>No GPS in this trip.</p><p className="muted">Precise GPS is opt-in on the phone (Garage → Cloud &amp; Backup → Precise GPS route).</p></div>;
+  if (!has) return <div className="map empty" ref={wrap}><p>No GPS in this trip.</p><p className="muted">Precise GPS is opt-in on the phone (Garage → Connections → Google Drive → Precise GPS route).</p></div>;
   return (
     <div className="map" ref={wrap}
       onClick={(e) => {

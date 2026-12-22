@@ -52,13 +52,11 @@ function DiagPanel({ tr }: { tr: Trip }) {
   );
 }
 
-export function Inspector({ tr, cursor, open, toggle }: { tr: Trip; cursor: number | null; open: boolean; toggle: () => void }) {
-  if (!open) return <aside className="inspector closed"><button onClick={toggle} title="Show inspector">◀</button></aside>;
+export function Inspector({ tr, cursor }: { tr: Trip; cursor: number | null }) {
   const b = tr.b;
   const w = (b.weather ?? {}) as Record<string, number | string>;
   return (
-    <aside className="inspector">
-      <div className="ihead"><span className="label">INSPECTOR</span><button onClick={toggle} title="Hide">▶</button></div>
+    <div className="inspector inspector-embedded">
       <dl>
         <dt>Trip</dt><dd>{b.trip.title ?? '—'}</dd>
         <dt>Car</dt><dd>{b.car.model}</dd>
@@ -90,6 +88,6 @@ export function Inspector({ tr, cursor, open, toggle }: { tr: Trip; cursor: numb
       </table>
       <p className="muted small">* inferred from value changes (older trips). Slow PIDs show as steps; nothing is interpolated.</p>
       <DiagPanel tr={tr} />
-    </aside>
+    </div>
   );
 }

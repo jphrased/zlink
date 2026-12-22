@@ -1,12 +1,12 @@
 /**
- * Left rail, "Trips & Sync": Sync Now, where Studio looked and what changed, the two sources (Drive for
+ * Left rail, "Trips & Sync": where Studio looked and what changed, the two sources (Drive for
  * Desktop folder, Studio's own Google sign-in), Import Trip File, every trip (DEMO-badged samples), and files
  * that didn't import. When there are no real trips it says why, and Try Demo is an explicit action.
  */
 import { useEffect, useRef, useState } from 'react';
 import { isTauri, native } from '../platform';
 import {
-  connectDrive, disconnectDrive, getLibrary, importFiles, isDemo, loadDemos, refreshDrive, removeEntry, reprobe, setDriveFolderId, setInboxDir, syncNow, useLibrary, type Entry,
+  connectDrive, disconnectDrive, getLibrary, importFiles, isDemo, loadDemos, refreshDrive, removeEntry, reprobe, setDriveFolderId, setInboxDir, useLibrary, type Entry,
 } from '../library';
 
 export const ago = (t: number) => { const s = Math.max(0, Math.round((Date.now() - t) / 1000)); return s < 5 ? 'just now' : s < 60 ? `${s} s ago` : s < 3600 ? `${Math.round(s / 60)} min ago` : new Date(t).toLocaleString(); };
@@ -46,9 +46,6 @@ export function Sidebar({ a, b, pickA, pickB, onImported, onCollapse, overlay }:
     <aside className={`inbox ${overlay ? 'overlay' : ''}`} aria-label="Trips and Sync">
       <div className="src">
         <div className="label sbhead">TRIPS &amp; SYNC{onCollapse && <button className="mini ghost" onClick={onCollapse} title="Collapse to the icon rail" aria-label="Collapse Trips and Sync">⟨ Hide</button>}</div>
-        <button className="sync-now" disabled={lib.syncing || !app} onClick={() => syncNow()} title={app ? 'Check the Drive folder and Google Drive now' : 'Sync runs in the desktop app'}>
-          {lib.syncing ? <><span className="spin" />Syncing…</> : '⟳ Sync Now'}
-        </button>
         {lib.progress && <div className="muted small">{lib.progress}</div>}
         {ls && (
           <div className={`syncline tone-${ls.tone}`}>
@@ -59,7 +56,7 @@ export function Sidebar({ a, b, pickA, pickB, onImported, onCollapse, overlay }:
         )}
         {lc && lc !== ls && lc.text !== ls?.text && <div className="muted small">Last change {ago(lc.at)}: {lc.text}</div>}
 
-        {app && <Sources setup={setup} setSetup={setSetup} />}
+        {app && <details className="sync-sources" open={!lib.inboxDir && !lib.drive?.connected || !!setup ? true : undefined}><summary>Sync sources &amp; settings</summary><Sources setup={setup} setSetup={setSetup} /></details>}
         {!app && <div className="muted small">Browser preview: Import Trip File and drag-and-drop work here; Drive sync runs in the desktop app.</div>}
 
         <div className="btns">
@@ -194,7 +191,7 @@ function EmptyState({ onDemo, hasDemos }: { onDemo: () => void; hasDemos: boolea
   else if (lib.syncing && !lib.lastSync) { head = 'Looking for your trips…'; body = 'Checking the Drive folder and Google Drive.'; }
   else if (noSource) { head = 'Pick where your trips are'; body = 'Select your Google Drive for Desktop folder (…\\My Drive\\ZLink\\trips) or connect Google Drive above. The phone uploads each trip there.'; }
   else if (failed) { head = 'Import failed'; body = lib.problems[0] ? `${lib.problems[0].file}: ${lib.problems[0].error}` : lib.lastSync!.text; }
-  else { head = 'No trips in the folder yet'; body = `Studio checked ${lib.lastSync?.where.join(' and ') || 'your sources'} and found no .zlink-trip files. On the phone: Garage → Cloud & Backup → Sync now.`; }
+  else { head = 'No trips in the folder yet'; body = `Studio checked ${lib.lastSync?.where.join(' and ') || 'your sources'} and found no .zlink-trip files. On the phone: Garage → Connections → Google Drive → Sync now.`; }
   return (
     <div className="emptystate">
       <b>{head}</b>
@@ -246,7 +243,7 @@ function TripRow({ e, isA, isB, pickA, pickB }: { e: Entry; isA: boolean; isB: b
 const confirmRemove = () => (typeof window.confirm === 'function' ? window.confirm('Remove this trip from Studio? The file in Google Drive is not touched; it comes back on the next sync if it is still there.') : true);
 
 /**
- * Collapsed Trips & Sync: a 46 px icon rail. Trips opens the full sidebar, Sync Now syncs in place, and the
+ * Collapsed Trips & Sync: a 46 px icon rail. Trips opens the full sidebar. Sync Now stays in the workspace toolbar; the
  * status dot + "ago" keep sync feedback visible while collapsed. Every control has a text label.
  */
 const shortAgo = (t: number) => { const s = Math.max(0, Math.round((Date.now() - t) / 1000)); return s < 10 ? 'now' : s < 60 ? `${s}s` : s < 3600 ? `${Math.round(s / 60)}m` : s < 86_400 ? `${Math.round(s / 3600)}h` : `${Math.round(s / 86_400)}d`; };
@@ -264,10 +261,6 @@ export function SideRail({ onOpen, overlayOpen }: { onOpen: () => void; overlayO
       <button className={`railbtn ${overlayOpen ? 'on' : ''}`} onClick={onOpen} title="Open Trips & Sync" aria-label="Open Trips and Sync">
         <svg width="18" height="18" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" aria-hidden><path d="M3 4h10M3 8h10M3 12h6" /></svg>
         <span>Trips</span>{real > 0 && <b className="railcount">{real}</b>}
-      </button>
-      <button className="railbtn" disabled={lib.syncing || !app} onClick={() => syncNow()} title={app ? 'Sync Now: check the Drive folder and Google Drive' : 'Sync runs in the desktop app'} aria-label="Sync Now">
-        <svg className={lib.syncing ? 'spinning' : ''} width="18" height="18" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="M13 7a5 5 0 0 0-9-2.5" /><path d="M3 2.5v2.3h2.3" /><path d="M3 9a5 5 0 0 0 9 2.5" /><path d="M13 13.5v-2.3h-2.3" /></svg>
-        <span>Sync</span>
       </button>
       <div className={`railstatus tone-${tone}`} role="status" title={status} aria-label={status}>
         <i className="dot" />
