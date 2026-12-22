@@ -63,3 +63,12 @@ export function throttleHeatColor(heat: number) {
   const at = f * (stops.length - 1), i = Math.min(stops.length - 2, Math.floor(at)), t = at - i;
   return '#' + stops[i].map((v, k) => Math.round(v + (stops[i + 1][k] - v) * t).toString(16).padStart(2, '0')).join('');
 }
+
+/** Instrument scale tint, separate from the measured fill and actual shift target. */
+export function tachZone(fraction: number) {
+  const f = clamp01(fraction);
+  const stops = [[0, 45, 139, 209], [.37, 70, 194, 235], [.57, 121, 218, 221], [.74, 237, 184, 87], [.88, 247, 134, 55], [.92, 236, 80, 75], [1, 250, 63, 93]];
+  const i = Math.max(0, stops.findIndex((v, i) => i < stops.length - 1 && f <= stops[i + 1][0]));
+  const a = stops[i], b = stops[i + 1], t = (f - a[0]) / (b[0] - a[0]);
+  return '#' + a.slice(1).map((v, k) => Math.round(v + (b[k + 1] - v) * t).toString(16).padStart(2,'0')).join('');
+}

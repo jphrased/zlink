@@ -1,5 +1,7 @@
 import { describe, expect, test } from '@jest/globals';
-import { ARC, DRIVE_RPM_MAX, DRIVE_SEGMENTS, arcPath, drivePowerEffects, finiteReading, gBallPoint, pointOnArc, rpmFraction, rpmRemaining, segmentFill, shiftLedCount, thermalFill, throttleHeatColor } from '../src/ui/driveCluster';
+import { EMISSION, emissionCore } from "../src/ui/driveEmission";
+import { THROTTLE_SEGMENTS, throttleLead, throttleSegment } from "../src/ui/driveThrottle";
+import { ARC, DRIVE_RPM_MAX, DRIVE_SEGMENTS, arcPath, drivePowerEffects, finiteReading, gBallPoint, pointOnArc, rpmFraction, rpmRemaining, segmentFill, shiftLedCount, thermalFill, throttleHeatColor, tachZone } from '../src/ui/driveCluster';
 
 describe('Drive gauge physically honest geometry', () => {
   test('sweeps a 90 degree elliptical arc from zero to the true 6,800 rpm redline', () => {
@@ -78,4 +80,23 @@ test('WOT visual threshold, heat ramp and lift-off are deterministic', () => {
   expect(drivePowerEffects({...pull, reduced:true}).heat).toBe(0);
   expect(throttleHeatColor(0)).toBe('#43daf6');
   expect(throttleHeatColor(1)).toBe('#ffe7bc');
+});
+
+test('throttle light stays on the actual partial segment, never lights a zero reading', () => {
+  expect(throttleLead(0)).toBeNull();
+  expect(throttleLead(1)).toBe(183);
+  expect(throttleLead(1 / THROTTLE_SEGMENTS)).toBe(23);
+  expect(throttleLead(.34)).toBeCloseTo(71.24);
+  expect(throttleSegment(0,.5)).toBe('M15 13 H19 L13.5 26 H9.5 Z');
+});
+
+test('emission is a bounded three-pass palette, and tach color remains tied to the real scale', () => {
+  expect(tachZone(0)).toBe('#2d8bd1');
+  expect(tachZone(1)).toBe('#fa3f5d');
+  expect(emissionCore('#000000',1)).toBe('#ffffff');
+  for (const effect of Object.values(EMISSION)) {
+    expect(effect.wide).toBeGreaterThan(effect.tight);
+    expect(effect.outerAlpha).toBeLessThan(effect.midAlpha);
+    expect(effect.midAlpha).toBeLessThanOrEqual(1);
+  }
 });

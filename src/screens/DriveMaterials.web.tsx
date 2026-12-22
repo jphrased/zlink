@@ -4,6 +4,8 @@ import React, { memo, useId } from 'react';
 import { StyleSheet } from 'react-native';
 import Svg, { Defs, G, LinearGradient, RadialGradient, Path, Pattern, Rect, Stop } from 'react-native-svg';
 import { C } from '../ui/theme';
+import { GEAR_METAL, GEAR_EMISSION, GEAR_SPECULAR, PANEL_EMISSION, PANEL_HASH } from '../ui/driveEmission';
+import { EmissionPath } from './DriveEmission';
 
 import { DRIVE_FRAMES as SHAPES, type DriveFrameKind as Kind } from '../ui/driveMaterials';
 
@@ -12,14 +14,15 @@ export const Bevel = memo(function Bevel({ color, active = true, kind = 'panel' 
   const uid = useId().replace(/[^a-zA-Z0-9_-]/g, '');
   const id = (name: string) => name + uid;
   const ref = (name: string) => `url(#${id(name)})`;
-  const { w, h, d } = SHAPES[kind];
+  const { w, h } = SHAPES[kind];
+  const d = kind==='gear'?GEAR_METAL:kind==='panel'?PANEL_EMISSION:SHAPES[kind].d;
   const night = C.bg !== '#EEF2F7';
   const tone = active ? color : night ? '#82949E' : C.dim;
   const plated = kind === 'gear' || kind === 'status' || kind === 'tab' || kind === 'mode';
   const neon = kind === 'coach' || kind === 'button' || kind === 'panel' || kind === 'modeActive' || kind === 'tab';
   const face = night ? (kind === 'gear' ? '#102331' : kind === 'status' ? '#162B38' : kind === 'tab' ? '#283A45' : '#142430') : '#EAF1F7';
   const inset = kind === 'gear' ? 4 : 3;
-  const outer = kind === 'gear' ? 2.8 : kind === 'status' ? 1.35 : 1.2;
+  const outer = kind === 'gear' ? 3.5 : kind === 'status' ? 1.35 : 1.2;
   const inner = `translate(${inset} ${inset}) scale(${(w-2*inset)/w} ${(h-2*inset)/h})`;
   return <Svg pointerEvents="none" width="100%" height="100%" viewBox={`0 0 ${w} ${h}`} preserveAspectRatio="none" style={StyleSheet.absoluteFill}>
     <Defs>
@@ -59,26 +62,26 @@ export const Bevel = memo(function Bevel({ color, active = true, kind = 'panel' 
         <Rect x={3.4} width={.5} height={7} fill={night ? '#000000' : '#597487'} opacity={.19}/>
       </Pattern>
     </Defs>
-    {active && night && neon && <Path d={d} fill="none" stroke={tone} strokeWidth={7} opacity={.13}/>}
+    {active && night && neon && kind!=='panel' && <Path d={d} fill="none" stroke={tone} strokeWidth={7} opacity={.13}/>}
     <Path d={d} fill={ref('face')} stroke={plated ? ref('metal') : ref('edge')} strokeWidth={outer}/>
     <Path d={d} fill={ref('light')}/>
-    {plated && <Path d={d} fill={ref('weave')}/>}
+    {plated && kind!=='gear' && <Path d={d} fill={ref('weave')}/>}
+    {kind==='gear'&&<G><Path d={d} fill={ref('weave')} opacity={.5}/></G>}
     <Path d={d} fill={ref('sheen')}/>
     <Path d={d} transform={inner} fill="none" stroke={plated ? ref('metal') : ref('edge')} strokeWidth={plated ? .9 : .65} opacity={.83}/>
-    {neon && active && <G>
+    {neon && active && kind!=='panel' && <G>
       <Path d={d} fill="none" stroke={tone} strokeWidth={4} opacity={.11}/>
       <Path d={d} fill="none" stroke={tone} strokeWidth={1.25} opacity={.85}/>
       {kind === 'coach' && <Path d="M 19 3 H 341 M19 41 H341" stroke={ref('rim')} strokeWidth={2} strokeLinecap="round"/>}
       {kind === 'button' && <Path d="M 15 3 H159 M15 41 H159" stroke={ref('rim')} strokeWidth={1.5} strokeLinecap="round"/>}
       {kind === 'tab' && <Path d="M 6 29 H103" stroke={ref('rim')} strokeWidth={2.8} strokeLinecap="round"/>}
-      {kind === 'panel' && <Path d="M 119 31 H 125 M 127 31 H 133 M 135 31 H 141 M143 31 H149 M151 31 H157" stroke={tone} strokeWidth={2} strokeLinecap="round"/>}
     </G>}
     {kind === 'vital' && active && <G><Path d="M 4 43 V12 Q4 4 12 4 H50 M 63 116 H103 Q110 116 110 108 V79" stroke={ref('rim')} strokeWidth={1.8} strokeLinecap="round" fill="none"/><Path d="M 3 41 V12 Q3 3 12 3 H50 M63 117 H103 Q111 117 111 108 V79" stroke={tone} strokeWidth={4} strokeOpacity={.08} fill="none"/></G>}
     {kind === 'status' && <G><Path d="M 5 33 V17 L 15 7 H59 M 301 45 H344 L354 35 V19" fill="none" stroke={ref('metal')} strokeWidth={3.4}/><Path d="M62 5 l4 -4 m0 4 l4 -4 m0 4 l4 -4 m0 4 l4 -4 m205 50 l4 -4 m0 4 l4 -4 m0 4 l4 -4 m0 4 l4 -4" stroke={ref('metal')} strokeWidth={1.9}/></G>}
-    {kind === 'gear' && <G>
-      <Path d="M9 29 L14 39 V75 L9 86 M75 29 L70 39 V75 L75 86 M32 10 H52 M32 106 H52" fill="none" stroke={tone} strokeWidth={8} opacity={active ? .18 : 0}/>
-      <Path d="M9 40 V73 M75 40 V73 M32 10 H52 M32 106 H52" fill="none" stroke={tone} strokeWidth={active ? 3 : 1} opacity={active ? .95 : .18} strokeLinecap="round"/>
-      {active && <Path d="M9 46 V67 M75 46 V67 M35 10 H49 M35 106 H49" fill="none" stroke="#D2F9FF" strokeWidth={1} strokeLinecap="round"/>}
+    {kind==='panel'&&active&&<G><EmissionPath path={d} color={tone} kind="edge" width={.85} strength={.86} core="#FFD996"/><Path d={PANEL_HASH} fill={tone} opacity={.88}/></G>}
+    {kind==='gear'&&<G>
+      <Path d={GEAR_SPECULAR} fill="none" stroke="#B5CDD9" strokeWidth={1.1} strokeOpacity={.86}/>
+      {active?<EmissionPath path={GEAR_EMISSION} color={tone} kind="edge" width={1.7} strength={.91} core="#C4F9FF"/>:<Path d={GEAR_EMISSION} fill="none" stroke={tone} strokeOpacity={.18} strokeWidth={1}/>}
     </G>}
   </Svg>;
 });

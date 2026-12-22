@@ -2,15 +2,17 @@
  * Motion is limited to decorative speed echoes and throttle energy, never the numbers, labels, or controls. */
 import React, { memo, useEffect, useState } from 'react';
 import { AccessibilityInfo, Pressable, StyleSheet, Text, View } from 'react-native';
-import Svg, { Circle, Defs, Line, LinearGradient, Path, RadialGradient, Stop } from 'react-native-svg';
+import Svg, { Defs, LinearGradient, Path, Stop } from 'react-native-svg';
 import Animated, { cancelAnimation, Easing, useAnimatedStyle, useReducedMotion, useSharedValue, withSequence, withTiming } from 'react-native-reanimated';
 import { C, F, themed } from '../ui/theme';
 import { fmt, type Units } from '../ui/units';
-import { drivePowerEffects, gBallPoint, rpmRemaining, thermalFill } from '../ui/driveCluster';
+import { drivePowerEffects, rpmRemaining, thermalFill } from '../ui/driveCluster';
 import { DriveLighting } from './DriveLighting';
 import { DriveTach } from './DriveTach';
 import { DriveThrottle } from './DriveThrottle';
 import { DriveThermal } from './DriveThermal';
+import { DriveHeroGlow } from './DriveEmission';
+import { DriveGForce } from './DriveGForce';
 import { Bevel, driveIce } from './DriveMaterials';
 import type { ShiftStage } from '../../packages/telemetry-core/src/shiftLight';
 
@@ -77,21 +79,6 @@ const VitalGauge = memo(function VitalGauge({ t, units, onSheet }: { t: Thermal;
   </Pressable>;
 });
 
-function GForceReticle({lat,lon}: {lat:number|null;lon:number|null}) {
-  const p=gBallPoint(lat,lon,19);
-  const color=driveIce();
-  return <View accessible accessibilityLabel={p ? `G force lateral ${lat!.toFixed(2)}, longitudinal ${lon!.toFixed(2)}` : 'G force unavailable'} pointerEvents="none" style={{flex:1}}>
-    <Svg width="100%" height="100%" viewBox="0 0 52 52">
-      <Defs><RadialGradient id="gReticleGlow"><Stop offset="0" stopColor={color} stopOpacity={p?.20:0}/><Stop offset="1" stopColor={color} stopOpacity={0}/></RadialGradient></Defs>
-      <Circle cx={26} cy={26} r={26} fill="url(#gReticleGlow)"/>
-      <Circle cx={26} cy={26} r={24} fill="none" stroke={p?color:C.faint} strokeOpacity={.75} strokeWidth={.9}/>
-      <Circle cx={26} cy={26} r={14} fill="none" stroke={color} strokeOpacity={.19} strokeWidth={.8}/>
-      <Line x1={2} y1={26} x2={50} y2={26} stroke={color} strokeOpacity={.3} strokeWidth={.8}/><Line x1={26} y1={2} x2={26} y2={50} stroke={color} strokeOpacity={.3} strokeWidth={.8}/>
-      {p&&<><Circle cx={26+p.x} cy={26+p.y} r={8} fill={color} opacity={.19}/><Circle cx={26+p.x} cy={26+p.y} r={4.3} fill={color}/></>}
-    </Svg>
-  </View>;
-}
-
 function CoachChevrons() {
   return <Svg pointerEvents="none" width={23} height={30} style={{position:'relative'}} viewBox="0 0 24 32"><Path d="M2 10 12 2 22 10 V15 L12 7 2 15Z M2 19 12 11 22 19 V24 L12 16 2 24Z M2 28 12 20 22 28 V32 L12 24 2 32Z" fill={driveIce()} opacity={.63}/></Svg>;
 }
@@ -123,14 +110,16 @@ export function DriveCluster({ width, units, r, onSheet, onCoach, onBookmark, on
       <DriveLighting width={width} height={246*scale} live={r.rpm!=null} night={C.bg!=='#EEF2F7'}/>
       <DriveTach rpm={r.rpm} target={r.activeTarget ?? r.target} stage={r.stage} fill={r.shiftFill}/>
       <Pressable onPress={() => onSheet('speed')} style={[d.speedBox, { left: 14 * scale, top: 10 * scale, width: 110 * scale, height: 76 * scale }]} accessibilityLabel={`Speed ${speed} ${fmt.speedUnit(units)}${r.phone ? ', from GPS' : ''}`}>
+        <DriveHeroGlow kind="speed" active={r.speedKmh!=null}/>
         <SpeedEcho rattle={fx.rattle} heat={fx.heat} sim={r.sim} enabled={fx.heat > 0}/>
-        <Text style={[d.speed, { fontSize: 57 * scale, lineHeight: 60 * scale, color: r.speedKmh == null ? C.faint : C.text, textShadowRadius: r.speedKmh == null ? 0 : 7 }]} numberOfLines={1} adjustsFontSizeToFit>{speed}</Text>
-        <Text style={[d.unit, { fontSize: 12 * scale }]}>{fmt.speedUnit(units).toUpperCase()}{r.phone ? ' · GPS' : r.sim ? ' · SIM' : ''}</Text>
+        <Text style={[d.speed, { fontSize: 57 * scale, lineHeight: 60 * scale, color: r.speedKmh == null ? C.faint : C.text, textShadowRadius: r.speedKmh == null ? 0 : 10 }]} numberOfLines={1} adjustsFontSizeToFit>{speed}</Text>
+        <Text style={[d.unit, { fontSize: 12 * scale }]}>{fmt.speedUnit(units).toUpperCase()}{r.phone ? ' · GPS' : ''}</Text>
       </Pressable>
       <Pressable style={[d.gearBox, { left: 264 * scale, top: 19 * scale, width: 82 * scale, height: 112 * scale }]} onPress={() => onSheet('rpm')} accessibilityLabel={`Gear ${r.gear}`}>
         <Bevel kind="gear" color={driveIce()} active={r.gear !== '--'}/>
+        <DriveHeroGlow kind="gear" active={r.gear!=='--'}/>
         <Text style={[d.gearLabel, { fontSize: 10 * scale }]}>GEAR</Text>
-        <Text style={[d.gear, { fontSize: 53 * scale, lineHeight: 59 * scale, color: r.gear === '--' ? C.faint : C.text, textShadowRadius: r.gear === '--' ? 0 : 5 }]} numberOfLines={1} adjustsFontSizeToFit>{r.gear}</Text>
+        <Text style={[d.gear, { fontSize: 53 * scale, lineHeight: 59 * scale, color: r.gear === '--' ? C.faint : C.text, textShadowRadius: r.gear === '--' ? 0 : 8 }]} numberOfLines={1} adjustsFontSizeToFit>{r.gear}</Text>
         <View style={d.gearDots}>{[0,1,2].map(i => <View key={i} style={[d.gearDot, { backgroundColor: r.gear !== '--' && i < 2 ? C.accent : C.panel2 }]}/>)}</View>
       </Pressable>
       <Pressable onPress={() => onSheet('rpm')} style={[d.rpmBox, { left: 68 * scale, top: 128 * scale, width: 137 * scale, height: 24 * scale, transform: [{rotate: '-47deg'}] }]} accessibilityLabel={`Engine speed ${r.rpm == null ? 'unavailable' : fmtN(r.rpm)} RPM`}>
@@ -144,11 +133,11 @@ export function DriveCluster({ width, units, r, onSheet, onCoach, onBookmark, on
         </View>
         <Text style={[d.targetSub, { fontSize: 8.5 * scale }]} numberOfLines={1}>{remain == null ? 'WAITING FOR LIVE RPM' : `${fmtN(remain)} RPM TO GO`}</Text>
       </View>
-      <Pressable onPress={() => onSheet('throttle')} style={[d.throttleBox, { left: 118 * scale, top: 188 * scale, width: 166 * scale }]} accessibilityLabel={`${r.throttleLabel} ${throttleValue}`}>
+      <Pressable onPress={() => onSheet('throttle')} style={[d.throttleBox, { left: 118 * scale, top: 184 * scale, width: 166 * scale }]} accessibilityLabel={`${r.throttleLabel} ${throttleValue}`}>
         <View style={d.throttleLabels}><Text style={d.throttleLabel}>{r.throttleLabel}</Text><Text style={[d.throttleLabel, { color: r.throttle == null ? C.faint : C.text }]}>{throttleValue}</Text></View>
         <DriveThrottle value={r.throttle} heat={fx.heat}/>
       </Pressable>
-      <View style={{position:'absolute',left:295*scale,top:182*scale,width:48*scale,height:48*scale}}><GForceReticle lat={r.gLat} lon={r.gLon}/></View>
+      <View style={{position:'absolute',left:295*scale,top:182*scale,width:48*scale,height:48*scale}}><DriveGForce lat={r.gLat} lon={r.gLon}/></View>
     </View>
     <View style={d.status}><Bevel kind="status" color={cueColor} active={active}/>
       <View style={d.statusRow}><View style={d.statusIcon}><Svg width={21} height={21} viewBox="0 0 24 24"><Path d="M 4 13 V 10 A 8 8 0 0 1 20 10 V 13 M 4 10 H 7 V 16 H 4 Z M 17 10 H 20 V 16 H 17 Z M 17 16 Q 16 20 11 20 M 10 20 H 13" stroke={cueColor} strokeWidth={1.8} fill="none" strokeLinecap="round"/></Svg></View>
@@ -177,11 +166,11 @@ const useStyle = themed(() => StyleSheet.create({
   demo: { fontFamily: F.label, color: C.warn, fontSize: 9, letterSpacing: 0.8, marginTop: 4, alignSelf: 'flex-end' },
   instruments: { position: 'relative', marginTop: 6 },
   speedBox: { position: 'absolute', justifyContent: 'center' },
-  speed: { fontFamily: F.headItalic, fontVariant: ['tabular-nums'], letterSpacing: -1.5, textShadowColor: 'rgba(56,189,248,0.55)', textShadowOffset: { width: 0, height: 0 }, textShadowRadius: 7 },
+  speed: { fontFamily: F.headItalic, fontVariant: ['tabular-nums'], letterSpacing: -1.5, textShadowColor: 'rgba(76,224,255,0.68)', textShadowOffset: { width: 0, height: 0 }, textShadowRadius: 7 },
   unit: { color: C.dim, fontFamily: F.head, letterSpacing: 1.1, marginLeft: 4 },
   gearBox: { position: 'absolute', alignItems: 'center', justifyContent: 'center', paddingHorizontal: 6 },
   gearLabel: { color: C.dim, fontFamily: F.head, letterSpacing: 1.6 },
-  gear: { fontFamily: F.headItalic, fontVariant: ['tabular-nums'], textShadowColor: 'rgba(56,189,248,0.45)', textShadowOffset: { width: 0, height: 0 }, textShadowRadius: 5 },
+  gear: { fontFamily: F.head, fontVariant: ['tabular-nums'], textShadowColor: 'rgba(76,224,255,0.62)', textShadowOffset: { width: 0, height: 0 }, textShadowRadius: 5 },
   gearDots: { flexDirection: 'row', gap: 3, marginTop: 3 },
   gearDot: { height: 3, width: 8, borderRadius: 2 },
   rpmBox: { position: 'absolute' },
