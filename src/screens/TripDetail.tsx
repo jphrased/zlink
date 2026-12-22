@@ -26,7 +26,7 @@ const HEAT: { key: HeatMode; label: string }[] = [
 ];
 const EVENT_COLOR: Record<TripEvent['kind'], string> = { topSpeed: '#F5B800', peakBoost: '#00E5FF', hardBrake: '#FF2A3C', peakLateral: '#B57BFF', hardPull: '#00E676' };
 const ZOOMS = [1, 4, 16];
-const TABS = [{ key: 'driving' as const, label: 'DRIVING' }, { key: 'engine' as const, label: 'ENGINE' }, { key: 'data' as const, label: 'DATA' }];
+const TABS = [{ key: 'engineer' as const, label: 'Race Engineer' }, { key: 'analyze' as const, label: 'SHIFTS & CORNERS' }, { key: 'engine' as const, label: 'ENGINE' }, { key: 'data' as const, label: 'DATA' }];
 type Disagreement = { kind: 'wristOnly' | 'obdOnly'; t: number; idx: number; ms: number | null; label: string; review: 'confirmed' | 'dismissed' | null };
 const Q = { smooth: '#00E676', ok: '#F5B800', rough: '#FF2A3C' } as const;
 
@@ -50,12 +50,19 @@ export function TripDetail({ trip, back, landscape, setLandscape, openTrip, ask,
   const stageY = useRef(0);
   const [focus, setFocus] = useState<{ channels: string[]; range: [number, number] } | null>(null);
   const [hist, setHist] = useState<MetricKey | null>(null);
-  const [tab, setTab] = useState<'driving' | 'engine' | 'data' | 'analyze'>('driving');
+  const [page, setPage] = useState<'overview' | 'replay' | 'analysis'>(moment ? 'replay' : ask ? 'analysis' : 'overview');
+  const [tab, setTab] = useState<'engineer' | 'engine' | 'data' | 'analyze'>(ask ? 'engineer' : 'analyze');
 
   useEffect(() => { getSamples(trip.id).then(setSamples); }, [trip.id]);
   // one playback clock for charts, gauges, event markers and the map (src/replay/playback.ts)
   const cursor = useMemo(() => (samples && samples.length ? new ReplayCursor(samples) : null), [samples]);
   useReplayLifecycle(cursor, AppState);
+  const changePage = (next: typeof page) => {
+    if (next !== 'replay') cursor?.pause();
+    setPage(next);
+  };
+  useEffect(() => { scroll.current?.scrollTo({ y: 0, animated: false }); }, [page]);
+
   const [tev, setTev] = useState<{ id: number; t: number; kind: string; ms: number | null; score: number | null }[]>([]);
   useEffect(() => { getTripEvents(trip.id).then(setTev).catch(() => undefined); }, [trip.id]);
   // OBD-II link drops / reconnects (stored events) plus any recording gap > 2 s (older trips)
@@ -121,7 +128,7 @@ export function TripDetail({ trip, back, landscape, setLandscape, openTrip, ask,
     cursor?.pause();
     cursor?.seekIdx(mid);
     setFocus({ channels: chans, range: [a, b] });
-    scroll.current?.scrollTo({ y: Math.max(0, stageY.current - 8), animated: true });
+    changePage('replay');
   };
   const idxAt = (t: number) => { if (!samples) return 0; let lo = 0, hi = samples.length - 1; while (lo < hi) { const m = (lo + hi) >> 1; if (samples[m].t < t) lo = m + 1; else hi = m; } return lo; };
   const showMoment = (ins: EngineerInsight) => showWindow(idxAt(ins.startTimeMs), idxAt(ins.endTimeMs), ins.focusChannels);
@@ -162,7 +169,7 @@ export function TripDetail({ trip, back, landscape, setLandscape, openTrip, ask,
     if (next != null) cursor?.seekIdx(next); // keeps playing if it was
   };
   /** Tapping a row (shift, corner, run, marker) jumps there and pauses, so the moment stays on screen. */
-  const seek = (i: number) => { cursor?.pause(); cursor?.seekIdx(i); };
+  const seek = (i: number) => { cursor?.pause(); cursor?.seekIdx(i); if (page !== 'replay') changePage('replay'); };
   const nearEvent = (idx: number) => { const e = trip.events.find((ev) => Math.abs(ev.idx - idx) < 3); return e ? { color: EVENT_COLOR[e.kind], text: `${e.label}: ${pinLabel(e)}` } : null; };
   const chartEvents = useMemo(() => [...trip.events.map((e) => ({ idx: e.idx, color: EVENT_COLOR[e.kind] })), ...linkMarks.map((m) => ({ idx: m.idx, toIdx: m.toIdx, color: m.color, strong: true }))], [trip.events, linkMarks]);
   const mapPins = useMemo(() => [
@@ -194,7 +201,7 @@ export function TripDetail({ trip, back, landscape, setLandscape, openTrip, ask,
         <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
           <View style={{ flex: 1 }}>
             <Text style={x.h1}>{d.toLocaleDateString(undefined, { weekday: 'long', month: 'short', day: 'numeric' }).toUpperCase()}</Text>
-            <Text style={x.p}>{d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })} · {(trip.mode ?? 'daily').toUpperCase()} · <Text style={{ color: pushColor(trip.hardScore) }}>{pushLabel(trip.hardScore)}</Text>{trip.short ? ' · ERRAND' : ''}</Text>
+            <Text style={x.p}>{d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })} · {(trip.mode ?? 'daily').toUpperCase()} · <Text style={{ color: pushColor(trip.hardScore) }}>{pushLabel(trip.hardScore)}</Text>{trip.source === 'sim' ? ' · DEMO · SIMULATED' : ''}{trip.short ? ' · ERRAND' : ''}</Text>
             {trip.weather ? <Text style={[x.p, { color: trip.grip?.lowGrip ? C.accent2 : C.dim, marginTop: 2 }]}>☁ {weatherBadge(trip.weather, u === 'imperial')}{trip.grip?.lowGrip ? ' · LOW GRIP' : ''}</Text>
               : trip.densityAltFt != null ? <Text style={[x.p, { marginTop: 2 }]}>DA {u === 'imperial' ? `${trip.densityAltFt.toLocaleString()} ft` : `${Math.round(trip.densityAltFt * 0.3048).toLocaleString()} m`}</Text> : null}
           </View>
@@ -202,8 +209,18 @@ export function TripDetail({ trip, back, landscape, setLandscape, openTrip, ask,
         </View>
       </View>
 
-      <View style={{ paddingHorizontal: 16 }}><DebriefCard trip={trip} onShowMoment={showMoment} max={3} ask={ask ?? undefined} onAskLayout={(y) => { if (ask) scroll.current?.scrollTo({ y: Math.max(0, y - 12), animated: true }); }} /></View>
+      <View style={{ paddingHorizontal: 16, paddingVertical: 10 }}>
+        <Chips value={page} options={[{ key: 'overview', label: 'Overview' }, { key: 'replay', label: 'Replay' }, { key: 'analysis', label: 'Analysis' }]} onChange={changePage} />
+      </View>
 
+      {page === 'analysis' && <View style={{ paddingHorizontal: 16, paddingBottom: 6 }}><Chips value={tab} options={TABS.filter((t) => t.key !== 'engineer' || (set.ai !== 'off' && !trip.short))} onChange={setTab} /></View>}
+      {page === 'analysis' && tab === 'engineer' && (set.ai === 'off' || trip.short) && <Text style={[x.fine, { marginHorizontal: 16 }]}>Race Engineer is unavailable for this trip. Use the other Analysis tabs for recorded data.</Text>}
+      {/* Keep debrief/chat mounted so jumping to a cited replay moment preserves the conversation. */}
+      <View style={page === 'analysis' && tab === 'engineer' ? { paddingHorizontal: 16 } : { display: 'none' }} importantForAccessibility={page === 'analysis' && tab === 'engineer' ? 'auto' : 'no-hide-descendants'}>
+        <DebriefCard trip={trip} onShowMoment={showMoment} max={3} ask={ask ?? undefined} />
+      </View>
+
+      {page === 'replay' && <>
       {/* Pane 1: map with the playback controls right under it, so you scrub and see where you are without scrolling */}
       <View onLayout={(e) => { stageY.current = e.nativeEvent.layout.y; }}>
         {momentNote && (
@@ -253,8 +270,12 @@ export function TripDetail({ trip, back, landscape, setLandscape, openTrip, ask,
             <Text style={{ color: C.faint, fontSize: 10, fontFamily: F.label, flex: 1, textAlign: 'right' }}>Skip buttons jump between peaks</Text>
           </View>
 
-          <View style={{ marginTop: 14 }}><Chips value={tab} options={TABS} onChange={(t) => setTab(t)} /></View>
-          {tab === 'driving' && <>
+        </View>
+      )}
+      </>}
+      {!samples && page !== 'replay' ? <ActivityIndicator color={C.accent} style={{ marginTop: 30 }} /> : samples && page !== 'replay' && (
+        <View style={{ paddingHorizontal: 16 }}>
+          {page === 'overview' && <>
           <SectionTitle>TRIP</SectionTitle>
           <View style={x.grid}>
             <Tile style={x.cell} icon="dist" label="Distance" value={fmt.dist(trip.distanceKm, u).toFixed(1)} unit={fmt.distUnit(u)} />
@@ -281,25 +302,13 @@ export function TripDetail({ trip, back, landscape, setLandscape, openTrip, ask,
               <Text style={x.runTime}>{r.seconds.toFixed(2)}s{r.trapKmh ? ` @ ${fmt.speed(r.trapKmh, u).toFixed(0)}` : ''}{trip.densityAltFt != null ? <Text style={{ color: C.faint, fontSize: 10 }}>{`  DA ${u === 'imperial' ? trip.densityAltFt.toLocaleString() + ' ft' : Math.round(trip.densityAltFt * 0.3048) + ' m'}`}</Text> : null}</Text>
             </Pressable>
           ))}
-          {trip.shifts && trip.shifts.length > 0 && (() => {
-            const sh = trip.shifts!, n = (q: string) => sh.filter((e) => e.quality === q).length;
-            return (
-              <>
-                <SectionTitle>SHIFTS · {sh.length}</SectionTitle>
-                <View style={x.shiftBar}>
-                  {(['smooth', 'ok', 'rough'] as const).map((q) => n(q) > 0 && <View key={q} style={{ flex: n(q), backgroundColor: Q[q] }} />)}
-                </View>
-                <Text style={x.shiftSum}><Text style={{ color: Q.smooth }}>{n('smooth')} smooth</Text> · <Text style={{ color: Q.ok }}>{n('ok')} ok</Text> · <Text style={{ color: Q.rough }}>{n('rough')} rough</Text></Text>
-              </>
-            );
-          })()}
-          {trip.merged?.driverKinematics.handTime && <Text style={x.shiftSum}>✋ Right hand: shifter {trip.merged.driverKinematics.handTime.shifterSec} s ({trip.merged.driverKinematics.handTime.shifterPct}%) · wheel {trip.merged.driverKinematics.handTime.wheelSec} s ({trip.merged.driverKinematics.handTime.wheelPct}%) while moving</Text>}
-          {wrist.length > 0 && <Text style={x.shiftSum}>✋ Wrist: {wrist.length} throws · avg {Math.round(wrist.reduce((a, e) => a + (e.ms ?? 0), 0) / wrist.length)} ms · smoothness {Math.round(wrist.reduce((a, e) => a + (e.score ?? 0), 0) / wrist.length)}%</Text>}
+          {trip.shifts && trip.shifts.length > 0 && <Text style={x.shiftSum}>{trip.shifts.length} shifts · {trip.shifts.filter((e) => e.quality === 'smooth').length} smooth</Text>}
+          {wrist.length > 0 && <Text style={x.shiftSum}>Wrist: {wrist.length} throws · avg {Math.round(wrist.reduce((a, e) => a + (e.ms ?? 0), 0) / wrist.length)} ms · smoothness {Math.round(wrist.reduce((a, e) => a + (e.score ?? 0), 0) / wrist.length)}%</Text>}
           {trip.corners && trip.corners.length > 0 && <Text style={x.shiftSum}>{trip.corners.length} corners detected.</Text>}
-          <Button title={`ANALYZE SHIFTS & CORNERS ›${disagree.length ? `  (${disagree.length} to review)` : ''}`} kind="ghost" onPress={() => setTab('analyze')} style={{ marginTop: 12 }} />
+          <Button title={`ANALYZE SHIFTS & CORNERS ›${disagree.length ? ` (${disagree.length} to review)` : ''}`} kind="ghost" onPress={() => { setTab('analyze'); changePage('analysis'); }} style={{ marginTop: 12 }} />
           </>}
 
-          {tab === 'engine' && <>
+          {page === 'analysis' && tab === 'engine' && <>
           <SectionTitle>VR30DDTT THERMAL PEAKS · TAP FOR TIME IN RANGE</SectionTitle>
           <View style={x.thermal}>
             <Therm onPress={() => setHist('oil')} l="OIL" v={T(trip.maxOil)} unit={fmt.tempUnit(u)} c={trip.maxOil == null ? C.faint : trip.maxOil > 130 ? C.hot : trip.maxOil > 115 ? C.accent : C.good} f={(trip.maxOil ?? 0) / 150} />
@@ -321,8 +330,7 @@ export function TripDetail({ trip, back, landscape, setLandscape, openTrip, ask,
           <DynoCard trip={trip} width={width - 32} />
           </>}
 
-          {tab === 'analyze' && <>
-          <Pressable onPress={() => setTab('driving')} hitSlop={8}><Text style={[x.back, { marginTop: 12 }]}>‹ BACK TO SUMMARY</Text></Pressable>
+          {page === 'analysis' && tab === 'analyze' && <>
           {trip.merged?.driverKinematics.handTime && (() => {
             const h = trip.merged!.driverKinematics.handTime!;
             return (
@@ -397,7 +405,7 @@ export function TripDetail({ trip, back, landscape, setLandscape, openTrip, ask,
           )}
           </>}
 
-          {tab === 'data' && <>
+          {page === 'analysis' && tab === 'data' && <>
           <SectionTitle>RECORDING</SectionTitle>
           <Text style={x.shiftSum}>Recorded by {trip.source === 'sim' ? 'the demo drive (simulated)' : trip.source === 'phone' ? 'phone sensors only (no OBD-II)' : trip.source === 'watch' ? 'the watch alone (GPS + heart rate)' : 'OBD-II + phone'} · {trip.samples.toLocaleString()} frames</Text>
           <Text style={x.shiftSum}>Started: {REASON[trip.startReason ?? ''] ?? 'not recorded (older trip)'} · Ended: {REASON[trip.endReason ?? ''] ?? 'not recorded (older trip)'}</Text>

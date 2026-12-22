@@ -5,7 +5,7 @@ import { describe, expect, test } from '@jest/globals';
  */
 import { initialLiveView, LiveViewState, MOTION_HOLD_MS, pickLiveView, stepLiveView } from '../src/ui/liveView';
 import { watchLink, WATCH_HEARD_MS } from '../src/wear/watchLink';
-import { captureLabels, lastDriveMoments, pickLastDrive, sampleIndexAt, TripEventRow } from '../src/telemetry/lastDrive';
+import { captureLabels, lastDriveMoments, pickLastDrive, partitionTripHistory, sampleIndexAt, TripEventRow } from '../src/telemetry/lastDrive';
 import { groupReadings, healthSummary, readingAge, readingGroup } from '../src/telemetry/dataGroups';
 import { migrateSaved } from '../src/telemetry/settings';
 import { referenceDrive } from '../src/telemetry/simScript';
@@ -209,5 +209,18 @@ describe('Live view: session end without a trip', () => {
     let r = run(every(0, 5000, 40)).s;
     r = stepLiveView(r, { now: T0 + 6000, follow: true, tripKey: T0, speed: null, sampleT: null, connected: false });
     expect(r.view).toBe('drive');
+  });
+});
+
+describe('Trip history recap consolidation', () => {
+  test('recap replaces exactly one visible history row, without bypassing filters', () => {
+    const a = trip({ id: 1, startedAt: T0, endedAt: T0 + 60_000 });
+    const b = trip({ id: 2, startedAt: T0 + 100_000, endedAt: T0 + 200_000 });
+    const demo = trip({ id: 3, source: 'sim', startedAt: T0 + 300_000, endedAt: T0 + 400_000 });
+    const all = [demo, b, a];
+    expect(partitionTripHistory(all, all)).toEqual({ recap: b, history: [demo, a] });
+    expect(partitionTripHistory([a], all)).toEqual({ recap: null, history: [a] });
+    expect(partitionTripHistory([demo], all)).toEqual({ recap: null, history: [demo] });
+    expect(partitionTripHistory([], all)).toEqual({ recap: null, history: [] });
   });
 });

@@ -30,6 +30,13 @@ export function pickLastDrive(trips: TripSummary[]): TripSummary | null {
   return best;
 }
 
+/** A pinned recap replaces its matching history row, but never escapes the selected filters. */
+export function partitionTripHistory(visible: TripSummary[], all: TripSummary[]) {
+  const latest = pickLastDrive(all);
+  const recap = latest && visible.some((t) => t.id === latest.id) ? latest : null;
+  return { recap, history: recap ? visible.filter((t) => t.id !== recap.id) : visible };
+}
+
 /** Plain capture labels from evidence the trip has. Empty list = nothing to flag. */
 export function captureLabels(trip: TripSummary, events: TripEventRow[]): string[] {
   const out: string[] = [];
