@@ -71,7 +71,9 @@ export function Replay({ tr: raw, units, idx, elapsedMs, playing, seekIdx, shift
   const tr = useMemo(() => withUnits(raw, units), [raw, units]);
   const [laneOn, setLaneOn] = useState<LaneId[]>(prefs.get('replayLanes', ['rpm', 'boost', 'pedal']));
   const lanes = useMemo(() => lanesFor(tr, units, laneOn), [tr, units, laneOn]);
-  const gps = hasGps(raw);
+  const gps = useMemo(() => hasGps(raw), [raw]);
+  const chartTrips = useMemo(() => [tr], [tr]);
+  const chartRanges = useMemo(() => [null], []);
   const [pickAccent, setPickAccent] = useState(false);
   const [tileFail, setTileFail] = useState(false);
   const [split, setSplit] = useState<number>(prefs.get('stageSplit', 0.5));
@@ -101,7 +103,8 @@ export function Replay({ tr: raw, units, idx, elapsedMs, playing, seekIdx, shift
   const dur = Math.max(0.001, raw.sec[raw.sec.length - 1] ?? 0.001);
   const full: View = { x0: 0, x1: dur };
   const sec = elapsedMs / 1000;
-  const tview = timelineView(tl, dur, sec, playing);
+  // Keep the trace window stable between whole-second updates during playback; the cursor remains exact.
+  const tview = timelineView(tl, dur, playing ? Math.floor(sec) : sec, playing);
   const zoomed = tview.x0 > 0.01 || tview.x1 < dur - 0.01;
   const gap = inGap(raw.b.columns.t as number[], raw.t0, elapsedMs);
   const pinned = pinnedK != null ? shifts.find((s) => s.k === pinnedK) ?? null : null;
@@ -162,7 +165,7 @@ export function Replay({ tr: raw, units, idx, elapsedMs, playing, seekIdx, shift
             </div>
           </div>
           <ShiftLane tr={raw} view={tview} shifts={shifts} pinned={pinned} cursorSec={sec} accent={accentColor} onPick={onPickShift} />
-          <Workbench trips={[tr]} lanes={lanes} xMode="time" view={tview} setView={(v) => setTl({ ...tl, custom: v })} fullView={full} rpmRanges={[null]} cursor={idx} setCursor={(i) => { if (i != null) seekIdx(i); }} scrub />
+          <Workbench trips={chartTrips} lanes={lanes} xMode="time" view={tview} setView={(v) => setTl({ ...tl, custom: v })} fullView={full} rpmRanges={chartRanges} cursor={gap ? null : idx} setCursor={(i) => { if (i != null) seekIdx(i); }} scrub />
         </div>
       )}
     </div>

@@ -42,6 +42,7 @@ export class AutoMode {
   private brake = edge();
   private corner = edge();
   private lastEvidence = -Infinity;
+  private lastSampleAt: number | null = null;
   private reason = 'starting in Daily';
 
   get current(): AutoEff { return this.eff; }
@@ -49,6 +50,11 @@ export class AutoMode {
   feed(i: AutoModeIn): AutoModeOut {
     const A = AUTO_MODE;
     if (!this.started) { this.started = true; this.since = i.t; }
+    // Time without telemetry cannot establish that a pull/brake/corner was sustained.
+    if (this.lastSampleAt != null && (i.t <= this.lastSampleAt || i.t - this.lastSampleAt > 1000)) {
+      this.pull.since = this.brake.since = this.corner.since = null;
+    }
+    this.lastSampleAt = i.t;
     const moving = i.kph >= A.minKph;
     // evidence edges: each one counts once, then needs to let go before it can count again
     if (this.held(this.pull, moving && i.throttle >= A.pullThrottle && i.rpm >= A.pullRpm, i.throttle < A.pullRearm, i.t, A.pullMs)) { this.pulls.push(i.t); this.lastEvidence = i.t; }

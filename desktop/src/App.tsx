@@ -29,7 +29,7 @@ import { Updates } from './components/Updates';
 type Tab = 'live' | 'replay' | 'report' | 'workbench' | 'ab' | 'lab';
 const PLAYBACK_TABS: Tab[] = ['replay', 'report', 'workbench'];
 
-/** The one replay clock, re-rendering ~30×/s only while playing. */
+/** The one replay clock; publish at 15 Hz so heavyweight panes leave time for input. */
 function usePlayback() {
   const clock = useRef(new PlaybackClock(0)).current;
   const [cs, setCs] = useState<ClockState>(() => clock.state());
@@ -37,7 +37,7 @@ function usePlayback() {
     if (!cs.playing) return;
     let h = 0, last = 0;
     const tick = (now: number) => {
-      if (now - last >= 33) { last = now; const s = clock.state(); setCs(s); if (!s.playing) return; }
+      if (now - last >= 66) { last = now; const s = clock.state(); setCs(s); if (!s.playing) return; }
       h = requestAnimationFrame(tick);
     };
     h = requestAnimationFrame(tick);
@@ -221,13 +221,13 @@ export function App() {
   const compare = preset === 'compare' && !!Bt;
   const pa = A?.pullsRaw[pullSel[0]] ?? null, pb = Bt?.pullsRaw[pullSel[1]] ?? null;
   const B = useMemo(() => (A && Bt && compare ? alignB(A, Bt, pa?.startIdx ?? null, pb?.startIdx ?? null) : null), [A, Bt, compare, pa, pb]);
-  const trips = A ? (B ? [A, B] : [A]) : [];
-  const rpmRanges: RpmRange[] = trips.map((tr, k) => {
+  const trips = useMemo(() => A ? (B ? [A, B] : [A]) : [], [A, B]);
+  const rpmRanges: RpmRange[] = useMemo(() => trips.map((tr, k) => {
     const p = k === 0 ? pa : pb;
     if (p) return { a: p.startIdx, b: p.endIdx };
     const a = idxAt(tr, tr.t0 + view.x0 * 1000), b = idxAt(tr, tr.t0 + view.x1 * 1000);
     return { a, b };
-  });
+  }), [trips, pa, pb, view.x0, view.x1]);
   const visible = useMemo(() => {
     if (!A) return { a: 0, b: 0 };
     if (xMode === 'rpm') return rpmRanges[0] ?? { a: 0, b: 0 };

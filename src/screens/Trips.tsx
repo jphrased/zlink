@@ -7,6 +7,7 @@ import { fmt, useUnits } from '../ui/units';
 import { getBookmarks, getTripEvents, listMods, listTrips, ModEntry, TripSummary } from '../db/trips';
 import { captureLabels, DriveMoment, lastDriveMoments, pickLastDrive } from '../telemetry/lastDrive';
 import { useEngineSel } from './useEngine';
+import { plausibleCarG } from '../telemetry/gForce';
 
 export function Trips({ open }: { open: (t: TripSummary, moment?: DriveMoment) => void }) {
   const u = useUnits();
@@ -23,6 +24,8 @@ export function Trips({ open }: { open: (t: TripSummary, moment?: DriveMoment) =
   const trips = hideShort ? pool.filter((x) => !x.short) : pool;
   const shortCount = pool.length - pool.filter((x) => !x.short).length;
 
+  const peakG = trips.length ? Math.max(...trips.map((x) => x.maxG)) : null;
+  const suspectPeak = peakG != null && !plausibleCarG(peakG);
   const total = trips.reduce((a, t) => a + t.distanceKm, 0);
   return (
     <ScrollView style={{ flex: 1, backgroundColor: C.bg }} contentContainerStyle={{ padding: 16, paddingBottom: 60 }}
@@ -33,9 +36,10 @@ export function Trips({ open }: { open: (t: TripSummary, moment?: DriveMoment) =
         <Sum v={String(trips.length)} l="DRIVES" />
         <Sum v={fmt.dist(total, u).toFixed(0)} l={fmt.distUnit(u).toUpperCase()} />
         <Sum v={trips.length ? fmt.speed(Math.max(...trips.map((x) => x.maxSpeed)), u).toFixed(0) : '--'} l={`TOP ${fmt.speedUnit(u).toUpperCase()}`} />
-        <Sum v={trips.length ? Math.max(...trips.map((x) => x.maxG)).toFixed(2) : '--'} l="PEAK G" c={C.accent2} />
+        <Sum v={peakG != null ? peakG.toFixed(2) : '--'} l={suspectPeak ? 'PEAK G?' : 'PEAK G'} c={suspectPeak ? C.warn : C.accent2} />
         <Sum v={trips.length ? String(Math.max(...trips.map((x) => x.hardScore))) : '--'} l="BEST PUSH" c={C.accent} />
       </View>
+      {suspectPeak && <Text style={{ color: C.warn, fontSize: 11, marginBottom: 8 }}>Peak G exceeds the vehicle plausibility limit. Original recording preserved; treat it as suspect.</Text>}
       <View style={{ marginBottom: 8 }}>
         <Chips value={filter} options={TRIP_FILTERS} onChange={setFilter} />
       </View>
@@ -72,7 +76,7 @@ export function Trips({ open }: { open: (t: TripSummary, moment?: DriveMoment) =
             <View style={t.stats}>
               <StatPill label="DISTANCE" value={fmt.dist(trip.distanceKm, u).toFixed(1)} unit={fmt.distUnit(u)} />
               <StatPill label="PEAK BOOST" value={fmt.boost(trip.maxBoost, u).toFixed(u === 'imperial' ? 1 : 2)} unit={fmt.boostUnit(u)} color={C.accent2} />
-              <StatPill label="MAX G" value={trip.maxG.toFixed(2)} unit="g" />
+              <StatPill label={plausibleCarG(trip.maxG) ? "MAX G" : "MAX G?"} value={trip.maxG.toFixed(2)} unit="g" />
               <StatPill label="TOP" value={fmt.speed(trip.maxSpeed, u).toFixed(0)} unit={fmt.speedUnit(u)} />
             </View>
           </Pressable>

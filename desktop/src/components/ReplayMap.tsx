@@ -30,7 +30,7 @@ const BUCKETS = RAMP.length;
 
 export function hasGps(tr: Trip) {
   const lat = tr.b.columns.lat, lon = tr.b.columns.lon;
-  return !!lat && !!lon && lat.some((v) => v != null);
+  return !!lat && !!lon && lat.some((v, i) => v != null && lon[i] != null);
 }
 
 export function ReplayMap({ tr, idx, onSeek, units = 'us', onTiles }: { tr: Trip; idx: number; onSeek: (i: number) => void; units?: Units; onTiles?: (failed: boolean) => void }) {
@@ -61,7 +61,7 @@ export function ReplayMap({ tr, idx, onSeek, units = 'us', onTiles }: { tr: Trip
     marker.current = L.circleMarker([0, 0], { radius: 8, color: '#07090C', weight: 3, fillColor: CURSOR, fillOpacity: 1, interactive: false }).addTo(m);
     const ro = new ResizeObserver(() => m.invalidateSize());
     ro.observe(el.current);
-    return () => { ro.disconnect(); m.remove(); map.current = null; };
+    return () => { ro.disconnect(); m.remove(); map.current = null; marker.current = null; routeLayer.current = null; };
   }, [gps]);
 
   // basemap. The street (MapLibre) start-up is wrapped: any failure falls back to Esri raster, then route-only.

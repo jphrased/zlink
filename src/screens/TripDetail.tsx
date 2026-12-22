@@ -138,7 +138,12 @@ export function TripDetail({ trip, back, landscape, setLandscape, openTrip, ask,
     if (!cursor) { setMomentNote({ ok: false, text: `${moment.label}: this trip has no recorded samples to replay.` }); return; }
     const times = samples.map((q) => q.t);
     const i = sampleIndexAt(times, moment.t);
-    if (i == null) { setMomentNote({ ok: false, text: `${moment.label} is outside the recorded samples, so playback stays at the start.` }); return; }
+    if (i == null) {
+      const inside = times.length > 0 && moment.t >= times[0] && moment.t <= times[times.length - 1];
+      if (inside) { cursor.pause(); cursor.seekMs(moment.t - times[0]); }
+      setMomentNote({ ok: false, text: inside ? `${moment.label}: no sample at this moment (recording gap).` : `${moment.label} is outside the recorded samples.` });
+      return;
+    }
     const [w0, w1] = moment.window ?? [moment.t - 4000, moment.t + 4000];
     const a = sampleIndexAt(times, w0, Infinity) ?? i, b = sampleIndexAt(times, w1, Infinity) ?? i;
     cursor.pause();

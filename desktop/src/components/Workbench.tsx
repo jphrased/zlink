@@ -49,6 +49,7 @@ function fmt(v: number | null | undefined, d = 0) { return v == null || !Number.
 
 export function Workbench(p: Props) {
   const ref = useRef<HTMLCanvasElement>(null);
+  const overlay = useRef<HTMLCanvasElement>(null);
   const wrap = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState({ w: 900, h: 600 });
   const drag = useRef<{ x: number; v: View } | null>(null);
@@ -56,7 +57,10 @@ export function Workbench(p: Props) {
 
   useEffect(() => {
     const el = wrap.current; if (!el) return;
-    const ro = new ResizeObserver(() => setSize({ w: el.clientWidth, h: el.clientHeight }));
+    const ro = new ResizeObserver(() => {
+      const w = el.clientWidth, h = el.clientHeight;
+      setSize((old) => old.w === w && old.h === h ? old : { w, h });
+    });
     ro.observe(el);
     return () => ro.disconnect();
   }, []);
@@ -73,7 +77,7 @@ export function Workbench(p: Props) {
     const arr = p.xMode === 'time' ? tr.sec : tr.km;
     const a = Math.max(0, searchMono(arr, p.view.x0) - 1), b = Math.min(arr.length - 1, searchMono(arr, p.view.x1) + 1);
     return { a, b };
-  }), [p.trips, p.xMode, p.view, p.rpmRanges]);
+  }), [p.trips, p.xMode, p.view.x0, p.view.x1, p.rpmRanges]);
 
   // y ranges from the visible data (fixed for bounded channels)
   const yr = useMemo(() => p.lanes.map((ln) => {
@@ -200,16 +204,7 @@ export function Workbench(p: Props) {
         const info = A.b.channels.find((x) => x.key === key.col);
         g.fillStyle = INK2;
         g.fillText(`${ln.keys.length > 1 ? key.label + ' ' : ''}${info?.hz != null ? info.hz + ' Hz' : info ? '' : 'not in trip'}`, 22, yy - 4);
-        if (p.cursor != null && A.b.columns[key.col]) {
-          const v = A.b.columns[key.col][p.cursor];
-          // age of the reading under the cursor (how long the phone had been holding it)
-          let age = 0; const fb = A.fresh[key.col];
-          if (fb && info?.readings !== 'every') { let j = p.cursor; while (j > 0 && !fb[j]) j--; age = (A.s[p.cursor].t - A.s[j].t) / 1000; }
-          g.fillStyle = INK; g.font = '600 13px "JetBrains Mono", monospace';
-          g.fillText(`${fmt(v, ln.integer ? 0 : ln.digits ?? 1)} ${ln.unit}`, 22, yy + 11);
-          g.font = '11px "JetBrains Mono", monospace';
-          if (age > 0.25) { g.fillStyle = INK2; g.fillText(`held ${age.toFixed(1)} s`, 92, yy + 11); }
-        }
+
       });
     });
 
@@ -224,16 +219,49 @@ export function Workbench(p: Props) {
     }
     g.textAlign = 'left'; g.fillText(p.xMode === 'time' ? 'time' : p.xMode === 'distance' ? 'distance' : 'rpm', 8, yAx);
 
-    // cursor
-    if (p.cursor != null) {
-      const ks = p.trips.map((tr, k) => (k === 0 ? p.cursor! : null)).filter((x) => x != null) as number[];
-      for (const i of ks) {
-        const X = px(xOf(A, i, p.xMode));
-        if (X < LEFT || X > LEFT + plotW) continue;
-        g.strokeStyle = CURSOR; g.lineWidth = 1.5; g.beginPath(); g.moveTo(Math.round(X) + 0.5, TOP); g.lineTo(Math.round(X) + 0.5, yAx - 12); g.stroke();
-      }
+  }, [p.trips, p.lanes, p.xMode, p.view.x0, p.view.x1, size, laneH, plotW, ranges, yr, A]);
+
+  // Cursor/readouts are the only moving part during a fixed-window replay.
+  // Keep them on a transparent layer; never redraw thousands of recorded points for a playhead tick.
+  useEffect(() => {
+    const cv = overlay.current; if (!cv) return;
+    const dpr = window.devicePixelRatio || 1;
+    const w = Math.round(size.w * dpr), h = Math.round(size.h * dpr);
+    if (cv.width !== w) cv.width = w;
+    if (cv.height !== h) cv.height = h;
+    cv.style.width = `${size.w}px`; cv.style.height = `${size.h}px`;
+    const g = cv.getContext('2d'); if (!g) return;
+    g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    g.clearRect(0, 0, size.w, size.h);
+    const i = p.cursor;
+    if (i == null || i < 0 || i >= A.s.length) return;
+    p.lanes.forEach((ln, li) => {
+      const y0 = TOP + li * (laneH + GAP);
+      ln.keys.forEach((key, ki) => {
+        const yy = y0 + 31 + ki * 30;
+        if (yy > y0 + laneH - 2 || !A.b.columns[key.col]) return;
+        const info = A.b.channels.find((x) => x.key === key.col);
+        const v = A.b.columns[key.col][i];
+        let age = 0;
+        const fb = A.fresh[key.col];
+        if (fb && info?.readings !== 'every') {
+          let j = i;
+          while (j > 0 && !fb[j]) j--;
+          age = (A.s[i].t - A.s[j].t) / 1000;
+        }
+        g.textAlign = 'left'; g.fillStyle = INK; g.font = '600 13px "JetBrains Mono", monospace';
+        g.fillText(`${fmt(v, ln.integer ? 0 : ln.digits ?? 1)} ${ln.unit}`, 22, yy + 11);
+        g.font = '11px "JetBrains Mono", monospace';
+        if (age > 0.25) { g.fillStyle = INK2; g.fillText(`held ${age.toFixed(1)} s`, 92, yy + 11); }
+      });
+    });
+    const X = px(xOf(A, i, p.xMode));
+    if (X >= LEFT && X <= LEFT + plotW) {
+      const yAx = TOP + p.lanes.length * (laneH + GAP) - GAP + 16;
+      g.strokeStyle = CURSOR; g.lineWidth = 1.5; g.beginPath();
+      g.moveTo(Math.round(X) + 0.5, TOP); g.lineTo(Math.round(X) + 0.5, yAx - 12); g.stroke();
     }
-  }, [p, size, laneH, plotW, ranges, yr, A]);
+  }, [p.cursor, p.lanes, p.xMode, p.view.x0, p.view.x1, size, laneH, plotW, A]);
 
   const pick = (X: number) => {
     const x = unpx(X);
@@ -272,7 +300,8 @@ export function Workbench(p: Props) {
         const v = { x0: at - (at - p.view.x0) * f, x1: at + (p.view.x1 - at) * f };
         p.setView(clamp(v, p.fullView));
       }}>
-      <canvas ref={ref} />
+      <canvas ref={ref} aria-hidden="true" data-testid="replay-trace-layer" />
+      <canvas ref={overlay} aria-hidden="true" data-testid="replay-cursor-layer" style={{ pointerEvents: 'none' }} />
     </div>
   );
 }

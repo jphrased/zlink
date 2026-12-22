@@ -70,5 +70,8 @@ export function sampleIndexAt(times: number[], t: number, slackMs = 2000): numbe
   if (!times.length || t < times[0] - slackMs || t > times[times.length - 1] + slackMs) return null;
   let lo = 0, hi = times.length - 1;
   while (lo < hi) { const m = (lo + hi) >> 1; if (times[m] < t) lo = m + 1; else hi = m; }
+  // A moment in a recording hole must not silently jump to the next real reading.
+  // Infinity is used only for window bounds, not for seeking to an event.
+  if (Number.isFinite(slackMs) && lo > 0 && t > times[lo - 1] && t < times[lo] && times[lo] - times[lo - 1] > 2000) return null;
   return lo;
 }

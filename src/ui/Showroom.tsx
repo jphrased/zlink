@@ -73,12 +73,12 @@ export function Showroom({ width, height, mode, topInset = 0, viewerTop = 0, fit
             <Stop offset="1" stopColor={SLATE.canvas} stopOpacity={subdued ? 0.45 : 0.72} />
           </RadialGradient>
           <RadialGradient id="cone" cx="50%" cy="0%" rx="42%" ry="80%">
-            <Stop offset="0" stopColor="#BAE6FD" stopOpacity={subdued ? 0.05 : 0.16} />
-            <Stop offset="1" stopColor="#BAE6FD" stopOpacity="0" />
+            <Stop offset="0" stopColor={legacyCone ? "#BAE6FD" : SLATE.ice} stopOpacity={legacyCone ? (subdued ? 0.05 : 0.16) : (subdued ? 0.015 : 0.045)} />
+            <Stop offset="1" stopColor={legacyCone ? "#BAE6FD" : SLATE.ice} stopOpacity="0" />
           </RadialGradient>
           <RadialGradient id="halo" cx="50%" cy="50%" rx="50%" ry="50%">
-            <Stop offset="0" stopColor="#F8FCFF" stopOpacity={subdued ? 0.35 : 1} />
-            <Stop offset="0.7" stopColor="#DFF3FF" stopOpacity={subdued ? 0.2 : 0.85} />
+            <Stop offset="0" stopColor={legacyCone ? "#F8FCFF" : SLATE.ice} stopOpacity={legacyCone ? (subdued ? 0.35 : 1) : 0.06} />
+            <Stop offset="0.7" stopColor={legacyCone ? "#DFF3FF" : SLATE.ice} stopOpacity={legacyCone ? (subdued ? 0.2 : 0.85) : 0.04} />
             <Stop offset="1" stopColor={SLATE.ice} stopOpacity="0" />
           </RadialGradient>
           <LinearGradient id="seam" x1="0" y1="0" x2="0" y2="1">
@@ -96,11 +96,12 @@ export function Showroom({ width, height, mode, topInset = 0, viewerTop = 0, fit
           {viewerTop > 0 && <Rect x={0} y={viewerTop} width={width} height={28} fill="url(#seam)" />}
           {/* overhead light: spotlight cone and the ceiling halo */}
           {coneHeight(height, topInset, viewerTop, legacyCone) > 0 && <Rect x={0} y={topInset} width={width} height={coneHeight(height, topInset, viewerTop, legacyCone)} fill="url(#cone)" />}
-          <Ellipse cx={width / 2} cy={haloY} rx={haloW / 2 + 30} ry={20} fill="url(#halo)" opacity={subdued ? 0.2 : 0.4} />
-          <Ellipse cx={width / 2} cy={haloY} rx={haloW / 2} ry={10} fill="url(#halo)" />
-          <Ellipse cx={width / 2} cy={haloY} rx={haloW / 2 - 14} ry={6} fill="#F8FCFF" opacity={subdued ? 0.3 : 0.95} />
-          <Ellipse cx={width / 2} cy={haloY + 1} rx={haloW / 2 + 22} ry={14} stroke={SLATE.ice} strokeOpacity={subdued ? 0.2 : 0.55} strokeWidth={1.6} fill="none" />
-          <Ellipse cx={width / 2} cy={haloY + 3} rx={haloW / 2 + 40} ry={19} stroke={SLATE.ice} strokeOpacity={subdued ? 0.08 : 0.22} strokeWidth={1} strokeDasharray="22 10" fill="none" />
+          {(legacyCone || viewerTop > topInset) && <Ellipse cx={width / 2} cy={haloY} rx={haloW / 2 + 30} ry={20} fill="url(#halo)" opacity={subdued ? 0.2 : 0.4} />}
+          {(legacyCone || viewerTop > topInset) && <Ellipse cx={width / 2} cy={haloY} rx={haloW / 2} ry={10} fill="url(#halo)" />}
+          {/* Keep the old white lamp only in the explicit before-fix probe, never in production. */}
+          {legacyCone && <Ellipse cx={width / 2} cy={haloY} rx={haloW / 2 - 14} ry={6} fill="#F8FCFF" opacity={subdued ? 0.3 : 0.95} />}
+          {(legacyCone || viewerTop > topInset) && <Ellipse cx={width / 2} cy={haloY + 1} rx={haloW / 2 + 22} ry={14} stroke={SLATE.ice} strokeOpacity={subdued ? 0.2 : 0.55} strokeWidth={1.6} fill="none" />}
+          {(legacyCone || viewerTop > topInset) && <Ellipse cx={width / 2} cy={haloY + 3} rx={haloW / 2 + 40} ry={19} stroke={SLATE.ice} strokeOpacity={subdued ? 0.08 : 0.22} strokeWidth={1} strokeDasharray="22 10" fill="none" />}
           <Rect x={0} y={0} width={width} height={height} fill="url(#vig)" />
           {stage && (
             <G transform={`translate(0 ${oy})`}>
