@@ -13,7 +13,7 @@ import { Dashboard } from './src/screens/Dashboard';
 import { AllData } from './src/screens/AllData';
 import { Trips } from './src/screens/Trips';
 import { TripDetail } from './src/screens/TripDetail';
-import { Garage } from './src/screens/Garage';
+import { Garage, type GaragePage } from './src/screens/Garage';
 import { Cockpit } from './src/screens/Cockpit';
 import { useLandscapeLock } from './src/screens/LandscapeReplay';
 import { Coach } from './src/screens/Coach';
@@ -61,6 +61,7 @@ function Shell({ theme }: { theme: 'night' | 'day' }) {
   const [tab, setTabState] = useState<Tab>(lastTab);
   const setTab = (t: Tab) => { lastTab = t; setTabState(t); };
   const st = useS();
+  const [garageEntry, setGarageEntry] = useState<GaragePage>('home');
   const [trip, setTrip] = useState<TripSummary | null>(null);
   const [moment, setMoment] = useState<DriveMoment | null>(null); // Trips → Last Drive: seek here once the trip loads
   const [cockpit, setCockpit] = useState(false);
@@ -82,7 +83,7 @@ function Shell({ theme }: { theme: 'night' | 'day' }) {
           {trip ? (
             <TripDetail key={trip.id} trip={trip} moment={moment} back={() => { setLandscape(false); setTrip(null); setAsk(null); setMoment(null); }} landscape={landscape} setLandscape={setLandscape} openTrip={(t) => { setAsk(null); setMoment(null); setTrip(t); }} ask={ask} />
           ) : tab === 'live' ? (
-            <Dashboard goGarage={() => setTab('garage')} openCockpit={() => setCockpit(true)} askCoach={askCoach} openCoach={() => setTab('coach')} openTrips={() => setTab('trips')} />
+            <Dashboard goGarage={() => { setGarageEntry('connections'); setTab('garage'); }} openCockpit={() => setCockpit(true)} askCoach={askCoach} openCoach={() => setTab('coach')} openTrips={() => setTab('trips')} />
           ) : tab === 'coach' ? (
             <Coach />
           ) : tab === 'data' ? (
@@ -90,14 +91,14 @@ function Shell({ theme }: { theme: 'night' | 'day' }) {
           ) : tab === 'trips' ? (
             <Trips open={(t, m) => { setMoment(m ?? null); setTrip(t); }} />
           ) : (
-            <Garage onConnected={() => setTab('live')} />
+            <Garage key={garageEntry} initialPage={garageEntry} onConnected={() => setTab('live')} />
           )}
         </KeyboardAvoidingView>
         <View style={st.bar}>
           {TABS.map((t) => {
             const on = tab === t.key && !trip;
             return (
-              <Pressable key={t.key} style={st.tab} onPress={() => { setTrip(null); setAsk(null); setMoment(null); setTab(t.key); }} accessibilityRole="tab" accessibilityState={{ selected: on }}>
+              <Pressable key={t.key} style={st.tab} onPress={() => { setTrip(null); setAsk(null); setMoment(null); if (t.key === 'garage') setGarageEntry('home'); setTab(t.key); }} accessibilityRole="tab" accessibilityState={{ selected: on }}>
                 {on && <View style={st.glow} />}
                 <Svg width={24} height={24} viewBox="0 0 24 24">
                   <Path d={t.icon} stroke={on ? C.accent : C.faint} strokeWidth={1.8} fill="none" strokeLinecap="round" strokeLinejoin="round" />

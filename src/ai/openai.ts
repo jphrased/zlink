@@ -26,7 +26,7 @@ export function __setOpenAiFetch(f: typeof fetch) { fetchImpl = f; }
 
 async function key(): Promise<string> {
   const k = await getOpenAiKey();
-  if (!k) throw new LlmError('noKey', 'No OpenAI API key set (Garage → AI Race Engineer).');
+  if (!k) throw new LlmError('noKey', 'No OpenAI API key set (Garage → Advanced & Privacy → AI Race Engineer).');
   return k;
 }
 export async function openaiComplete(system: string, user: string, maxTokens = 4000) {

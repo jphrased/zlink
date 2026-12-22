@@ -30,7 +30,7 @@ let client: Anthropic | null = null;
 async function getClient(): Promise<Anthropic> {
   if (client) return client;
   const apiKey = await getApiKey();
-  if (!apiKey) throw new Error('No API key set (Garage → AI).');
+  if (!apiKey) throw new Error('No API key set (Garage → Advanced & Privacy → AI Race Engineer).');
   client = new Anthropic({ apiKey, timeout: 60_000, maxRetries: 2 });
   return client;
 }

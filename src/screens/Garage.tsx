@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Platform, Pressable, ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
+import { ActivityIndicator, BackHandler, Platform, Pressable, ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
 import { Button, Chips, ScreenHeader, SectionTitle, StatPill } from '../ui/components';
 import { listMods } from '../db/trips';
 import Svg, { Path } from 'react-native-svg';
@@ -11,14 +11,22 @@ import { setSettings, useSettings } from '../telemetry/settings';
 import { FoundDevice, requestBlePermissions, scan } from '../obd/ble';
 import { bondedDevices, ClassicDevice, classicPermissions } from '../obd/classic';
 import { useEngineSel } from './useEngine';
-import { AdvancedSection, AiSection, BaselineSection, DataSection, ModsSection } from './GarageAdvanced';
+import { AiSection, BaselineSection, CarSection, DataSection, DriveSyncCard, ModsSection, PhoneCueSection, ShiftConfigSection, VehicleSensorSection, WatchConnectionSection, WeatherSection } from './GarageAdvanced';
 import { UpdatesSection } from './Updates';
 import { ObdCautionCard, ReliabilitySection, ServicePlanner, TireSection } from './GarageReady';
 import { syncStatus, SyncBadge } from '../sync/driveSync';
-import { toneColor, useWatchLink } from './LiveViews';
+import { useWatchLink } from './LiveViews';
+import { MapsSection, WatchHapticsCard } from './GarageWatch';
 
-export function Garage({ onConnected }: { onConnected: () => void }) {
-  const st = useEngineSel((e) => ({ status: e.status, source: e.source, adapter: e.adapter, hz: e.hz, message: e.message, supported: e.supported, imuLearned: e.imuLearned, autoConnect: e.autoConnect }));
+export type GaragePage = 'home' | 'connections' | 'vehicle' | 'driving' | 'advanced';
+const SECTIONS: { key: Exclude<GaragePage, 'home'>; title: string; subtitle: string }[] = [
+  { key: 'connections', title: 'Connections', subtitle: 'OBD adapter · Watch · Drive · car Bluetooth' },
+  { key: 'vehicle', title: 'My Vehicle', subtitle: 'Maintenance · Tires · Mods · Baseline' },
+  { key: 'driving', title: 'Driving & Coach', subtitle: 'Shift targets · Warnings · Haptics · Display' },
+  { key: 'advanced', title: 'Advanced & Privacy', subtitle: 'Permissions · AI · Maps · Backups · Updates' },
+];
+export function Garage({ onConnected, initialPage = 'home' }: { onConnected: () => void; initialPage?: GaragePage }) {
+  const st = useEngineSel((e) => ({ status: e.status, reconnecting: e.reconnecting, source: e.source, adapter: e.adapter, hz: e.hz, message: e.message, supported: e.supported, imuLearned: e.imuLearned, autoConnect: e.autoConnect }));
   const set = useSettings();
   const g = useS();
   const [devices, setDevices] = useState<FoundDevice[]>([]);
@@ -47,23 +55,34 @@ export function Garage({ onConnected }: { onConnected: () => void }) {
     await engine.connect(k);
     if (engine.state.status === 'live') onConnected();
   };
-  // Connections rows jump to the section that holds their full controls
-  const scroll = useRef<any>(null);
-  const pos = useRef<{ obd: number; drive: number; watch: number }>({ obd: 0, drive: 0, watch: 0 });
-  const go = (k: 'obd' | 'drive' | 'watch') => scroll.current?.scrollTo({ y: Math.max(0, pos.current[k] - 8), animated: true });
+  const scroll = useRef<React.ComponentRef<typeof ScrollView>>(null);
+  const [page, setPage] = useState<GaragePage>(initialPage);
+  const go = (next: GaragePage) => setPage(next);
+  useEffect(() => { scroll.current?.scrollTo({ y: 0, animated: false }); }, [page]);
+  useEffect(() => {
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (page === 'home') return false;
+      setPage('home'); return true;
+    });
+    return () => sub.remove();
+  }, [page]);
   const calibrate = async () => { setCalibrating(true); await engine.calibrateImu(); setCalibrating(false); };
 
   return (
     <ScrollView ref={scroll} style={{ flex: 1, backgroundColor: C.bg }} contentContainerStyle={{ padding: 16, paddingBottom: 60 }}>
-      <ScreenHeader title="GARAGE" />
-      <VehicleCard />
-      <Connections st={st} startScan={startScan} go={go} />
-      <Text onLayout={(e) => { pos.current.obd = e.nativeEvent.layout.y; }} style={[g.p, { marginTop: 12 }]}>Plug the adapter into the OBD-II port under the dash, left of the steering column, and turn the ignition on. An OBDLink MX+ (Bluetooth Classic) must be paired in Android's Bluetooth settings first. Bluetooth LE adapters like the OBDLink CX show up in the scan.</Text>
-
+      <ScreenHeader title={page === 'home' ? 'GARAGE' : SECTIONS.find((x) => x.key === page)!.title.toUpperCase()} />
+      {page !== 'home' && <Pressable accessibilityRole="button" onPress={() => go('home')} style={{ paddingVertical: 12 }}><Text style={{ color: C.accent, fontFamily: F.head }}>‹ GARAGE</Text></Pressable>}
+      {page === 'home' && <>
+        <VehicleCard />
+        <GarageMenu st={st} go={go} />
+      </>}
+      {page === 'connections' && <>
+      <SectionTitle>OBD ADAPTER</SectionTitle>
+      {st.status !== 'live' && <Text style={[g.p, { marginTop: 12 }]}>Plug the adapter into the OBD-II port and turn the ignition on. Pair Bluetooth Classic adapters (like OBDLink MX+) in Android settings first; Bluetooth LE adapters appear in the scan.</Text>}
       {st.status === 'live' ? (
         <View style={g.card}>
-          <Text style={g.cardTitle}>Connected to {st.source}</Text>
-          <Text style={g.p}>{st.supported.length} parameters · {st.adapter} · {st.hz.toFixed(0)} Hz · {st.message}</Text>
+          <Text style={g.cardTitle}>{st.reconnecting ? "Reconnecting…" : engine.connectKind === "sim" ? "DEMO · SIMULATED" : engine.connectKind === "phone" ? "Phone sensors only" : "Connected to " + st.source}</Text>
+          <Text style={g.p}>{st.reconnecting ? "Waiting for fresh readings" : `${st.supported.length} parameters · ${st.adapter} · ${st.hz.toFixed(0)} Hz · ${st.message}`}</Text>
           <Button title={calibrating ? 'HOLD STILL…' : 'CALIBRATE / ZERO G-SENSOR'} kind="ghost" onPress={calibrate} style={{ marginTop: 6 }} />
           <Text style={g.small}>Do this once the phone is mounted, while parked. Then G-sensor learns which way is forward as you drive ({Math.round(st.imuLearned * 100)}% learned).</Text>
           <Button title="DISCONNECT" kind="ghost" onPress={() => engine.userDisconnect()} style={{ marginTop: 10 }} />
@@ -107,12 +126,24 @@ export function Garage({ onConnected }: { onConnected: () => void }) {
         </>
       )}
 
+      <WatchConnectionSection />
+      <SectionTitle>GOOGLE DRIVE</SectionTitle>
+      <DriveSyncCard />
+      <CarSection />
+      </>}
+      {page === 'vehicle' && <>
       <SectionTitle>CAR</SectionTitle>
       <View style={g.card}>
         <Row label="Transmission"><Chips value={set.transmission} options={[{ key: 'MT', label: '6MT' }, { key: 'AT', label: '9AT' }]} onChange={(x) => setSettings({ transmission: x })} /></Row>
       </View>
       <TireSection />
 
+      <ServicePlanner />
+      <ModsSection />
+      <BaselineSection />
+      <VehicleSensorSection />
+      </>}
+      {page === 'driving' && <>
       <SectionTitle>DISPLAY & RECORDING</SectionTitle>
       <View style={g.card}>
         <Row label="Units"><Chips value={set.units} options={[{ key: 'imperial', label: 'mph · °F' }, { key: 'metric', label: 'km/h · °C' }]} onChange={(x) => setSettings({ units: x })} /></Row>
@@ -133,14 +164,18 @@ export function Garage({ onConnected }: { onConnected: () => void }) {
         <Stepper label="Charge air heat soak above" c={set.catHotC} onChange={(c) => setSettings({ catHotC: c })} />
       </View>
       <Text style={g.small}>These are starting points, not Nissan figures. Adjust once you've seen your car's normal temperatures.</Text>
-      <ServicePlanner />
-      <ReliabilitySection />
-      <AiSection />
-      <ModsSection />
-      <BaselineSection />
-      <View onLayout={(e) => { pos.current.drive = e.nativeEvent.layout.y; }}><DataSection /></View>
-      <UpdatesSection />
-      <View onLayout={(e) => { pos.current.watch = e.nativeEvent.layout.y; }}><AdvancedSection /></View>
+      <ShiftConfigSection />
+      <PhoneCueSection />
+      <WatchHapticsCard />
+      </>}
+      {page === 'advanced' && <>
+        <ReliabilitySection />
+        <AiSection />
+        <WeatherSection />
+        <MapsSection />
+        <DataSection />
+        <UpdatesSection />
+      </>}
     </ScrollView>
   );
 }
@@ -195,7 +230,7 @@ const useS = themed(() => StyleSheet.create({
   stepVal: { color: C.text, fontFamily: F.mono, minWidth: 54, textAlign: 'center', fontVariant: ['tabular-nums'] },
 }));
 
-/** Vehicle profile: the car this ZLink is set up for, its gearbox and the mods logged in Garage → Mods. */
+/** Vehicle profile: the car this ZLink is set up for, its gearbox and the mods logged in Garage → My Vehicle → Mods. */
 function VehicleCard() {
   const set = useSettings();
   const g = useS();
@@ -221,55 +256,28 @@ function VehicleCard() {
   );
 }
 
-type ConnSt = { status: string; source: string; hz: number; supported: unknown[]; autoConnect: Parameters<typeof autoConnectText>[0] };
-
-/**
- * Garage → Connections: OBD adapter, Galaxy Watch and Google Drive, each with its own state and one next action.
- * The full controls (scan, paired list, demo drive, watch tests, Drive options) stay in their sections below.
- */
-function Connections({ st, startScan, go }: { st: ConnSt; startScan: () => void; go: (k: 'obd' | 'drive' | 'watch') => void }) {
-  const set = useSettings();
+type ConnSt = { reconnecting: boolean; status: string; source: string; autoConnect: Parameters<typeof autoConnectText>[0] };
+function GarageMenu({ st, go }: { st: ConnSt; go: (page: GaragePage) => void }) {
   const g = useS();
   const w = useWatchLink();
   const [drive, setDrive] = useState<SyncBadge | null>(null);
-  useEffect(() => { const r = () => { syncStatus().then(setDrive).catch(() => undefined); }; r(); const t = setInterval(r, 5000); return () => clearInterval(t); }, []);
-  const saved = set.lastAdapter ? ('ble' in set.lastAdapter ? set.lastAdapter.ble : set.lastAdapter.classic) : null;
-  const kind = engine.connectKind;
-  const obd = st.status === 'live'
-    ? kind === 'sim' ? { state: 'Demo drive · simulated', tone: 'warn' as const } : kind === 'phone' ? { state: 'Phone sensors only · no adapter', tone: 'warn' as const }
-      : { state: `${st.source.replace(/\s*\(.*\)$/, '') || 'Adapter'} · ${st.hz.toFixed(0)} Hz · ${st.supported.length} PIDs`, tone: 'good' as const }
-    : st.status === 'connecting' ? { state: 'Connecting…', tone: 'warn' as const }
-    : { state: autoConnectText(st.autoConnect, 'saved adapter', Date.now()) ?? (saved ? `Saved adapter ${saved} · not connected` : 'No adapter set up'), tone: 'off' as const };
-  const obdAction = st.status === 'live'
-    ? (kind === 'sim' || kind === 'phone' ? { t: 'END SESSION', f: () => engine.userDisconnect() } : { t: 'DISCONNECT', f: () => engine.userDisconnect() })
-    : st.status === 'connecting' ? null
-    : saved ? { t: 'RECONNECT', f: () => autoConnect.kick('manual') } : { t: 'FIND ADAPTER', f: () => { go('obd'); startScan(); } };
-  const dTone = drive?.tone === 'ok' ? 'good' : drive?.tone === 'error' || drive?.tone === 'consent' ? 'warn' : 'off';
+  useEffect(() => {
+    let alive = true;
+    const refresh = () => syncStatus().then((b) => { if (alive) setDrive(b); }).catch(() => undefined);
+    refresh(); const timer = setInterval(refresh, 5000);
+    return () => { alive = false; clearInterval(timer); };
+  }, []);
+  const obd = st.reconnecting ? 'Reconnecting…' : st.status === 'live' ? engine.connectKind === 'sim' ? 'DEMO · SIMULATED' : engine.connectKind === 'phone' ? 'Phone only' : 'OBD connected' : st.status === 'connecting' ? 'Connecting…' : 'OBD offline';
   return (
-    <>
-      <SectionTitle>CONNECTIONS</SectionTitle>
-      <View style={[g.card, { paddingVertical: 4 }]}>
-        <ConnRow title="OBD ADAPTER" state={obd.state} tone={obd.tone} action={obdAction ?? undefined} more={{ t: 'SETUP', f: () => go('obd') }} />
-        <ConnRow title="GALAXY WATCH" state={w.label === 'WATCH OFF' ? 'Watch cues off' : w.detail.split('. ')[0]} tone={w.tone} label={w.label}
-          action={!set.watch ? { t: 'TURN ON', f: () => setSettings({ watch: true }) } : undefined} more={{ t: 'WATCH', f: () => go('watch') }} />
-        <ConnRow title="GOOGLE DRIVE" state={drive ? `${drive.label}${drive.detail ? ` · ${drive.detail}` : ''}` : '…'} tone={dTone} last
-          action={!set.drive.enabled ? { t: 'SET UP', f: () => go('drive') } : undefined} more={{ t: 'OPTIONS', f: () => go('drive') }} />
-      </View>
-    </>
-  );
-}
-
-function ConnRow({ title, state, tone, label, action, more, last }: { title: string; state: string; tone: 'good' | 'warn' | 'off'; label?: string; action?: { t: string; f: () => void }; more?: { t: string; f: () => void }; last?: boolean }) {
-  const g = useS();
-  return (
-    <View style={[g.conn, !last && { borderBottomWidth: 1, borderBottomColor: C.line }]} accessibilityLabel={`${title}: ${label ?? ''} ${state}`}>
-      <View style={[g.dot, { backgroundColor: toneColor(tone) }]} />
-      <View style={{ flex: 1 }}>
-        <Text style={g.connT}>{title}{label ? <Text style={{ color: toneColor(tone) }}>  {label.replace(/^WATCH /, '')}</Text> : null}</Text>
-        <Text style={g.connS} numberOfLines={2}>{state}</Text>
-      </View>
-      {action && <Button small title={action.t} onPress={action.f} />}
-      {!action && more && <Button small kind="ghost" title={more.t} onPress={more.f} />}
+    <View style={{ marginTop: 8 }}>
+      {SECTIONS.map((section) => <Pressable key={section.key} accessibilityRole="button" onPress={() => go(section.key)} style={({ pressed }) => [g.card, { flexDirection: 'row', alignItems: 'center', gap: 12 }, pressed && { opacity: 0.75 }]}>
+        <View style={{ flex: 1 }}>
+          <Text style={g.cardTitle}>{section.title}</Text>
+          <Text style={g.vSub}>{section.subtitle}</Text>
+          {section.key === 'connections' && <Text style={[g.small, { color: C.accent }]}>{obd} · {w.label} · Drive {drive?.label ?? 'checking'}</Text>}
+        </View>
+        <Text style={{ color: C.accent, fontSize: 22 }}>›</Text>
+      </Pressable>)}
     </View>
   );
 }
