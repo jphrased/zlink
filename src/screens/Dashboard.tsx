@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, useWindowDimensions, View } from 'react-native';
 import Svg, { Path } from 'react-native-svg';
 import { Button, SectionTitle, Tile } from '../ui/components';
 import { ShiftHud, Stealth } from './LiveWidgets';
@@ -255,6 +255,11 @@ export function Dashboard({ goGarage, openCockpit, askCoach, openCoach, openTrip
 
           {!probeDrive && <ParkedActions width={W - 28} goGarage={goGarage} />}
           {st.status === 'live' && st.imuLearned < 0.5 && <Text style={d.note}>G-sensor is learning which way the phone faces. Drive normally for a minute.</Text>}
+          {/* Drive-only preference: do not add controls or appearance changes to Garage or other tabs. */}
+          {!probeDrive && <View style={{ width: W - 28, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 12 }}>
+            <Text style={{ flex: 1, color: C.dim, fontFamily: F.label, fontSize: 11 }}>Drive visual effects</Text>
+            <Switch accessibilityLabel="Drive visual effects" value={set.driveEffects} onValueChange={(x) => setSettings({ driveEffects: x })} trackColor={{ true: C.accent }} />
+          </View>}
         </>
       )}
       {lvView === 'telemetry' && (

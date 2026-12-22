@@ -117,9 +117,6 @@ export function Garage({ onConnected }: { onConnected: () => void }) {
       <View style={g.card}>
         <Row label="Units"><Chips value={set.units} options={[{ key: 'imperial', label: 'mph · °F' }, { key: 'metric', label: 'km/h · °C' }]} onChange={(x) => setSettings({ units: x })} /></Row>
         <Row label="Theme"><Chips value={set.theme} options={[{ key: 'night', label: 'Night' }, { key: 'day', label: 'Day' }]} onChange={(x) => setSettings({ theme: x })} /></Row>
-        <Row label="Drive visual effects (speed trails and throttle energy)">
-          <Switch accessibilityLabel="Drive visual effects" value={set.driveEffects} onValueChange={(x) => setSettings({ driveEffects: x })} trackColor={{ true: C.accent }} />
-        </Row>
         <Row label="Auto-record trips (starts above 400 RPM, saves 15 s after engine off)">
           <Switch value={set.autoRecord} onValueChange={(x) => setSettings({ autoRecord: x })} trackColor={{ true: C.accent }} />
         </Row>

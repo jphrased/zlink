@@ -13,7 +13,8 @@ const TABS: { key: Tab; label: string; icon: string }[] = [
   { key: 'garage', label: 'GARAGE', icon: 'M4 16v-4l2-5h12l2 5v4zM4 16v2h3v-2M17 16v2h3v-2M7.5 13h.01M16.5 13h.01M6 12h12' },
 ];
 
-export function AppTabs({ tab, tripOpen = false, onTab }: { tab: Tab; tripOpen?: boolean; onTab: (tab: Tab) => void }) {
+/** Only mounted by the explicit Drive screenshot probe; the production app shell is unchanged. */
+export function DriveProbeTabs({ tab, tripOpen = false, onTab }: { tab: Tab; tripOpen?: boolean; onTab: (tab: Tab) => void }) {
   const st = useS();
   return (
         <View style={st.bar}>

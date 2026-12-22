@@ -16,7 +16,7 @@ import { setProbeViewerStart, TwinView, twinAvailable } from './DigitalTwin';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { engine } from '../telemetry/engine';
 import { Dashboard } from './Dashboard';
-import { AppTabs } from './AppTabs';
+import { DriveProbeTabs } from './DriveProbeTabs';
 import { Cockpit } from './Cockpit';
 import { RouteCard } from './LiveBento';
 import { useEngineSel } from './useEngine';
@@ -123,7 +123,7 @@ function ScreenProbe({ screen }: { screen: ProbeScreen }) {
   if (screen.startsWith('live-drive-')) return (
     <SafeAreaProvider><SafeAreaView style={{ flex: 1, backgroundColor: '#0B111E' }} edges={['top', 'bottom']}>
       <Dashboard goGarage={() => undefined} openCoach={() => undefined} openCockpit={() => undefined} probeDrive={driveFixture(screen, driveT)}/>
-      <AppTabs tab="live" onTab={() => undefined}/>
+      <DriveProbeTabs tab="live" onTab={() => undefined}/>
     </SafeAreaView></SafeAreaProvider>
   );
   return (
