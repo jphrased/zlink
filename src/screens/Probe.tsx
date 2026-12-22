@@ -18,6 +18,7 @@ import { engine } from '../telemetry/engine';
 import { Dashboard } from './Dashboard';
 import { AllData } from './AllData';
 import { Trips } from './Trips';
+import { Garage, type GaragePage } from './Garage';
 import { DriveProbeTabs } from './DriveProbeTabs';
 import { Cockpit } from './Cockpit';
 import { RouteCard } from './LiveBento';
@@ -39,7 +40,7 @@ import type { ClusterReadings } from './DriveCluster';
  * "live-route" starts a phone-only GPS session through the app's real location pipeline (expo-location); the CI
  * script drives the emulator's GPS along a route (adb emu geo fix) while it records, then shoots the route card.
  */
-const SCREENS = ['data-overview-offline', 'data-sensors-demo', 'data-diagnostics-offline', 'trips-history', 'live-offline', 'live-bloom-before', 'live-bloom-after', 'live-demo', 'live-cockpitcam', 'cockpit-offline', 'cockpit-demo', 'cockpit-xray', 'live-route', 'live-drive-offline', 'live-drive-reference', 'live-drive-pull', 'live-drive-reduced', 'live-drive-sweep', 'live-drive-demo',
+const SCREENS = ['garage-home', 'garage-connections', 'garage-vehicle', 'garage-driving', 'garage-advanced', 'data-overview-offline', 'data-sensors-demo', 'data-diagnostics-offline', 'trips-history', 'live-offline', 'live-bloom-before', 'live-bloom-after', 'live-demo', 'live-cockpitcam', 'cockpit-offline', 'cockpit-demo', 'cockpit-xray', 'live-route', 'live-drive-offline', 'live-drive-reference', 'live-drive-pull', 'live-drive-reduced', 'live-drive-sweep', 'live-drive-demo',
   'coach-charge', 'coach-build', 'coach-ready', 'coach-shift', 'coach-down', 'coach-overrev', 'coach-stale', 'coach-reduced', 'coach-sweep'] as const;
 type ProbeScreen = typeof SCREENS[number];
 /** Reference-board states fed straight into the Coach face (Skia fill + readout); fixed test values, 6,400 rpm target */
@@ -122,6 +123,12 @@ function ScreenProbe({ screen }: { screen: ProbeScreen }) {
     setReady(true);
   }, [screen]);
   if (!ready) return null;
+  if (screen.startsWith('garage-')) return (
+    <SafeAreaProvider><SafeAreaView style={{ flex: 1, backgroundColor: '#0B111E' }} edges={['top', 'bottom']}>
+      <Garage initialPage={screen.slice('garage-'.length) as GaragePage} onConnected={() => undefined} />
+      <DriveProbeTabs tab="garage" onTab={() => undefined}/>
+    </SafeAreaView></SafeAreaProvider>
+  );
   if (screen.startsWith('data-') || screen === 'trips-history') return (
     <SafeAreaProvider><SafeAreaView style={{ flex: 1, backgroundColor: '#0B111E' }} edges={['top', 'bottom']}>
       {screen === 'trips-history' ? <Trips open={() => undefined} /> : <AllData initialPage={screen === 'data-sensors-demo' ? 'sensors' : screen === 'data-diagnostics-offline' ? 'diagnostics' : 'overview'} />}

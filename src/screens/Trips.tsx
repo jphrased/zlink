@@ -41,7 +41,7 @@ export function Trips({ open }: { open: (t: TripSummary, moment?: DriveMoment) =
       <View style={{ marginBottom: 8 }}>
         <Chips value={filter} options={TRIP_FILTERS} onChange={setFilter} />
       </View>
-      {filter === 'sinceMod' && !mods.some((m) => m.kind === 'mod') && <Text style={{ color: C.faint, fontSize: 12, marginBottom: 6 }}>No mods logged yet (Garage → Mods), so this shows every trip.</Text>}
+      {filter === 'sinceMod' && !mods.some((m) => m.kind === 'mod') && <Text style={{ color: C.faint, fontSize: 12, marginBottom: 6 }}>No mods logged yet (Garage → My Vehicle → Mods), so this shows every trip.</Text>}
       {shortCount > 0 && (
         <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
           <Text style={{ color: C.dim, fontSize: 12, fontFamily: F.label, flex: 1 }}>Hide {shortCount} short errand{shortCount > 1 ? 's' : ''} (under 0.5 mi or 2 min)</Text>

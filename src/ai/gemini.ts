@@ -1,7 +1,7 @@
 /**
  * Cloud LLM access, free option: Google's Gemini API with the owner's own AI Studio key.
  *
- * - Get a free key at aistudio.google.com (starts with "AIza"). It is pasted in Garage → AI Race Engineer
+ * - Get a free key at aistudio.google.com (starts with "AIza"). It is pasted in Garage → Advanced & Privacy → AI Race Engineer
  *   and kept in Android's encrypted storage (expo-secure-store), never in the trip database, exports or logs.
  * - Same privacy rule as Claude: only structured trip stats leave the phone. No GPS route, no coordinates.
  * - Plain REST over fetch (no SDK). Free-tier models change often, so ZLink asks for the rolling
@@ -37,7 +37,7 @@ export { LlmError as GeminiError, parseJsonReply } from '../../packages/telemetr
 let fetchImpl: typeof fetch = (...a) => fetch(...a);
 export function __setFetch(f: typeof fetch) { fetchImpl = f; }
 
-const NO_KEY = 'No Gemini API key set (Garage → AI Race Engineer).';
+const NO_KEY = 'No Gemini API key set (Garage → Advanced & Privacy → AI Race Engineer).';
 async function key(): Promise<string> {
   const k = await getGeminiKey();
   if (!k) throw new LlmError('noKey', NO_KEY);

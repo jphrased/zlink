@@ -107,7 +107,7 @@ function AskZCard({ trip, debrief, onShowMoment, initial }: { trip: TripSummary;
   return (
     <View style={[x.card, { marginTop: 8 }]}>
       <Text style={x.label}>ASK YOUR Z</Text>
-      {ready === false && <Text style={x.hint}>Turn on Cloud AI and add your free Gemini key in Garage → AI Race Engineer to ask questions about this drive.</Text>}
+      {ready === false && <Text style={x.hint}>Turn on Cloud AI and add your free Gemini key in Garage → Advanced & Privacy → AI Race Engineer to ask questions about this drive.</Text>}
       {turns.map((t, i) => (
         <View key={i} style={{ marginTop: 10 }}>
           {t.role === 'user' ? <View style={x.userB}><Text style={[x.body, { fontSize: 14 }]}>{t.text}</Text></View> : (
