@@ -1,18 +1,17 @@
 import { describe, expect, test } from '@jest/globals';
-import { ARC, DRIVE_RPM_MAX, DRIVE_SEGMENTS, arcPath, drivePowerEffects, finiteReading, pointOnArc, rpmFraction, rpmRemaining, segmentFill, shiftLedCount, thermalFill } from '../src/ui/driveCluster';
-import { migrateSaved } from '../src/telemetry/settings';
+import { ARC, DRIVE_RPM_MAX, DRIVE_SEGMENTS, arcPath, drivePowerEffects, finiteReading, gBallPoint, pointOnArc, rpmFraction, rpmRemaining, segmentFill, shiftLedCount, thermalFill, throttleHeatColor } from '../src/ui/driveCluster';
 
 describe('Drive gauge physically honest geometry', () => {
-  test('sweeps a 90 degree arc from zero to the true 6,800 rpm redline', () => {
+  test('sweeps a 90 degree elliptical arc from zero to the true 6,800 rpm redline', () => {
     expect(DRIVE_RPM_MAX).toBe(6800);
     expect(pointOnArc(0).x).toBeCloseTo(ARC.x - ARC.radius);
     expect(pointOnArc(0).y).toBeCloseTo(ARC.y);
     expect(pointOnArc(1).x).toBeCloseTo(ARC.x);
-    expect(pointOnArc(1).y).toBeCloseTo(ARC.y - ARC.radius);
+    expect(pointOnArc(1).y).toBeCloseTo(ARC.y - ARC.radius * ARC.aspect);
     const mid = pointOnArc(rpmFraction(3780)), end = pointOnArc(rpmFraction(6600));
     expect(mid.x).toBeLessThan(end.x);
     expect(mid.y).toBeGreaterThan(end.y);
-    expect(arcPath(0, 1)).toMatch(/^M .+ A 201 201 0 0 1 /);
+    expect(arcPath(0, 1)).toMatch(/^M .+ A 196\.000 166\.600 0 0 1 /);
   });
   test('partial segment never overstates rpm and missing values do not illuminate the gauge', () => {
     for (const rpm of [0, 100, 3780, 6600, 6800, 8000]) {
@@ -56,7 +55,27 @@ describe('bounded cosmetic effects', () => {
     for (const p of [{ enabled: false }, { reduced: true }, { warning: true }, { speedKmh: null }, { rpm: null }, { throttle: null }, { gLon: null }, { rpm: Infinity }, { stage: 'ready' as const }, { stage: 'shift' as const }, { stage: 'overRev' as const }]) {
       expect(drivePowerEffects({ ...pull, ...p })).toEqual(off);
     }
-    expect(migrateSaved(null).driveEffects).toBe(true);
-    expect(migrateSaved({ driveEffects: false }).driveEffects).toBe(false);
   });
+});
+
+test('G reticle represents measured axes and clamps the radius without distorting direction', () => {
+  expect(gBallPoint(null, 0)).toBeNull();
+  expect(gBallPoint(0, null)).toBeNull();
+  expect(gBallPoint(0, 0)).toEqual({ x: 0, y: -0 });
+  expect(gBallPoint(.3, .4)!.x).toBeCloseTo(5.4);
+  expect(gBallPoint(.3, .4)!.y).toBeCloseTo(-7.2);
+  const p = gBallPoint(3, 4)!;
+  expect(Math.hypot(p.x, p.y)).toBeCloseTo(18);
+  expect(p.x / -p.y).toBeCloseTo(3/4);
+});
+
+test('WOT visual threshold, heat ramp and lift-off are deterministic', () => {
+  const pull = {enabled:true,reduced:false,speedKmh:75,rpm:4200,throttle:100,gLon:.3,stage:'approach' as const,warning:false};
+  expect(drivePowerEffects({...pull, throttle:69})).toEqual({heat:0,rattle:false});
+  expect(drivePowerEffects({...pull, throttle:70}).heat).toBeGreaterThan(0);
+  expect(drivePowerEffects(pull).heat).toBe(1);
+  expect(drivePowerEffects({...pull, stage:'ready'}).heat).toBe(0);
+  expect(drivePowerEffects({...pull, reduced:true}).heat).toBe(0);
+  expect(throttleHeatColor(0)).toBe('#43daf6');
+  expect(throttleHeatColor(1)).toBe('#ffe7bc');
 });

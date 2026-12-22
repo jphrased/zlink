@@ -5,6 +5,7 @@
  */
 import React, { useEffect, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
+import Svg, { Path } from 'react-native-svg';
 import { C, F, RADIUS, SLATE, themed } from '../ui/theme';
 import { fmt, useUnits } from '../ui/units';
 import { engine } from '../telemetry/engine';
@@ -18,9 +19,7 @@ import { getTripEvents, listTrips, TripSummary } from '../db/trips';
 import { captureLabels, pickLastDrive } from '../telemetry/lastDrive';
 import { autoConnectText } from '../telemetry/autoConnect';
 import { autoConnect } from '../telemetry/engine';
-import { DriveCluster, Bevel } from './DriveCluster';
-import { ShiftHud } from './LiveWidgets';
-import { finiteReading } from '../ui/driveCluster';
+import { REDLINE } from '../telemetry/simModel';
 
 const INK = SLATE.canvas; // dark text on an ice-cyan fill (both themes)
 
@@ -46,14 +45,13 @@ export const toneColor = (t: 'good' | 'warn' | 'off') => (t === 'good' ? C.good 
 export function LiveViewSwitch({ value, onChange }: { value: LiveView; onChange: (v: LiveView) => void }) {
   const d = useS();
   return (
-    <View style={[d.switch, value === 'drive' && d.arcSwitch]} accessibilityRole="tablist">
+    <View style={d.switch} accessibilityRole="tablist">
       {LIVE_VIEWS.map((v) => {
         const on = v.key === value;
         return (
-          <Pressable key={v.key} onPress={() => onChange(v.key)} style={[d.swItem, value === 'drive' && d.arcTab]} hitSlop={4} accessibilityRole="tab" accessibilityState={{ selected: on }} accessibilityLabel={`${v.label} view`}>
-            {value === 'drive' && <Bevel kind="tab" color={C.accent} active={on}/>}
-            <Text style={[d.swT, value === 'drive' && { paddingBottom: 0, letterSpacing: 0.8 }, on && { color: C.text }]}>{v.label.toUpperCase()}</Text>
-            {value !== 'drive' && <View style={[d.swBar, on && { backgroundColor: C.accent }]} />}
+          <Pressable key={v.key} onPress={() => onChange(v.key)} style={d.swItem} hitSlop={4} accessibilityRole="tab" accessibilityState={{ selected: on }} accessibilityLabel={`${v.label} view`}>
+            <Text style={[d.swT, on && { color: C.text }]}>{v.label.toUpperCase()}</Text>
+            <View style={[d.swBar, on && { backgroundColor: C.accent }]} />
           </Pressable>
         );
       })}
@@ -146,50 +144,99 @@ export function LastDriveShortcut({ width, onOpen }: { width: number; onOpen: ()
   );
 }
 
-/** Live data adapter for the portrait-only cluster. Missing/stale signals remain unavailable. */
-export function DriveView({ width, openCoach, onSheet, warning = false }: { width: number; openCoach?: () => void; onSheet: (k: string) => void; warning?: boolean }) {
+/** Drive view: speed, gear and rpm above the fold, Coach entry, three vitals, quick actions. Steady: no motion. */
+export function DriveView({ width, openCoach, onSheet }: { width: number; openCoach?: () => void; onSheet: (k: string) => void }) {
   const u = useUnits();
   const set = useSettings();
-  // Numbers at 10 Hz, cue changes immediately; don't rerender the whole screen at the OBD polling rate.
-  const n = useEngineSel((e) => ({ s: e.sample, status: e.status, rec: e.reconnecting, recording: e.recording, neutral: e.neutral, target: e.shiftLight.target, shiftFill: e.shiftLight.fill }), 100);
-  const stage = useEngineSel((e) => e.shiftLight.stage);
-  const [flash, setFlash] = useState<'b' | 'm' | null>(null);
-  useEffect(() => { if (!flash) return; const t = setTimeout(() => setFlash(null), 900); return () => clearTimeout(t); }, [flash]);
+  const d = useS();
+  const n = useEngineSel((e) => ({ s: e.sample, status: e.status, rec: e.reconnecting, recording: e.recording, neutral: e.neutral }), 200);
+  const sl = useEngineSel((e) => ({ stage: e.shiftLight.stage, target: e.shiftLight.target, rpm: e.sample?.rpm ?? null }), 0);
+  const [flash, setFlash] = useState<{ k: string; t: number } | null>(null);
   const live = n.status === 'live' && !n.rec;
   const phone = engine.connectKind === 'phone';
-  const sim = engine.connectKind === 'sim' && live;
+  const sim = engine.connectKind === 'sim' && n.status === 'live';
   const s = n.s, v = s?.v ?? {};
-  const current = (k: string, value: number | null | undefined): number | null => {
-    if (!live) return null;
+  // A connection alone doesn't make every PID current. Never paint a cached value as moving telemetry.
+  const current = (k: string) => {
+    if (!live) return false;
     const meta = engine.channelInfo(k);
-    return meta.ageMs != null && meta.confidence !== 'STALE' && meta.confidence !== 'UNAVAILABLE' ? finiteReading(value) : null;
+    return meta.ageMs != null && meta.confidence !== 'STALE' && meta.confidence !== 'UNAVAILABLE';
   };
-  const speedKmh = current('speed', s?.speed);
-  const rpm = phone ? null : current('rpm', s?.rpm);
-  const gear = gearLabel({ gear: s?.gear, known: rpm != null && speedKmh != null });
-  const throttle = phone ? null : current('throttle', s?.throttle);
-  const airKey = v.cact != null && set.verifiedSensors.includes('cact') ? 'cact' : 'iat';
-  const oil = current('oil', v.oil);
-  const coolant = current('coolant', v.coolant);
-  const air = current(airKey, v[airKey]);
-  const cold = oil != null && oil < set.oilWarmC;
-  const activeTarget = rpm != null && speedKmh != null ? n.target : null;
-  return <DriveCluster width={width} units={u} r={{
-    speedKmh, rpm, gear, throttle, throttleLabel: v.pedal != null ? 'PEDAL' : 'THROTTLE',
-    gLon: current('gLon', s?.gLon), target: set.dashShiftRpm, activeTarget,
-    stage: activeTarget == null ? 'off' : stage, shiftFill: activeTarget == null ? 0 : n.shiftFill,
-    sim, phone, recording: n.recording, neutral: n.neutral && gear === 'N',
-    effects: set.driveEffects, warning: warning || cold || (oil != null && oil > set.oilHotC) || (coolant != null && coolant > set.coolantHotC) || (air != null && air > set.catHotC),
-    thermal: [
-      { key: 'oil', label: 'OIL', c: oil, hot: set.oilHotC, cold },
-      { key: 'coolant', label: 'COOLANT', c: coolant, hot: set.coolantHotC },
-      { key: airKey, label: airKey === 'cact' ? 'CHARGE AIR' : 'INTAKE AIR', c: air, hot: set.catHotC },
-    ],
-  }} onSheet={onSheet} onCoach={openCoach}
-    onBookmark={() => { engine.bookmark(Date.now()); setFlash('b'); }}
-    onMark={() => { engine.markIssue('phone', Date.now()); setFlash('m'); }}
-    bookmarked={flash === 'b'} marked={flash === 'm'}
-    shiftGuide={live && rpm != null ? <ShiftHud width={width - 22} bare/> : undefined}/>;
+  const speedOk = !!s && current('speed');
+  const speed = speedOk && s ? String(Math.round(fmt.speed(s.speed, u))) : '--';
+  const rpmOk = !phone && sl.rpm != null && current('rpm');
+  const gear = rpmOk && speedOk ? gearLabel({ gear: s?.gear ?? null, known: true }) : '--';
+  const target = sl.target ?? set.dashShiftRpm;
+  const frac = rpmOk ? Math.max(0, Math.min(1, (sl.rpm ?? 0) / REDLINE)) : 0;
+  const fill = sl.stage === 'shift' || sl.stage === 'overRev' ? SLATE.crimson : sl.stage === 'ready' ? SLATE.amber : C.accent;
+  const temp = (k: string) => (current(k) && v[k] != null ? Math.round(fmt.temp(v[k], u)).toString() : '--');
+  const cact = v.cact != null && set.verifiedSensors.includes('cact');
+  const airKey = cact ? 'cact' : 'iat';
+  const hit = (k: string) => flash && flash.k === k && Date.now() - flash.t < 900;
+  const W = width;
+  return (
+    <View style={{ width: W }}>
+      <View style={[d.card, d.driveMain]}>
+        {sim && <Text style={[d.tag, { color: C.warn, borderColor: C.warn }]}>DEMO · SIMULATED</Text>}
+        <View style={{ flexDirection: 'row', alignItems: 'flex-end', justifyContent: 'space-between' }}>
+          <Pressable style={{ flex: 1, minWidth: 0 }} onPress={() => onSheet('speed')} accessibilityLabel={`Speed ${speed} ${fmt.speedUnit(u)}${phone ? ', from GPS' : ''}`}>
+            <Text style={[d.speed, !speedOk && { color: C.faint }]} numberOfLines={1} adjustsFontSizeToFit>{speed}</Text>
+            <Text style={d.unit}>{fmt.speedUnit(u).toUpperCase()}{phone ? ' · GPS' : sim ? ' · SIM' : ''}</Text>
+          </Pressable>
+          <Pressable onPress={() => onSheet('rpm')} style={d.gearPod} accessibilityLabel={`Gear ${gear}`}>
+            <Text style={d.gearLabel}>GEAR</Text>
+            <Text style={[d.gear, (!rpmOk || !speedOk) && { color: C.faint }]}>{gear}</Text>
+            {phone ? <Text style={d.gearHint}>NEEDS RPM</Text> : n.neutral && rpmOk && speedOk ? <Text style={d.gearHint}>NO RATIO</Text> : null}
+          </Pressable>
+        </View>
+        <View style={d.rpmTrack} accessibilityLabel={`Engine speed ${rpmOk ? Math.round(sl.rpm!) : 'unavailable'} rpm, shift at ${target}`}>
+          {Array.from({ length: 28 }, (_, i) => {
+            const level = Math.min(1, Math.max(0, frac * 28 - i));
+            const hot = (i + 1) / 28 * REDLINE > 6800;
+            return <View key={i} style={[d.rpmSegment, { backgroundColor: hot ? 'rgba(244,63,94,0.16)' : C.panel2 }]}>
+              {level > 0 && <View style={[d.rpmFill, { width: `${level * 100}%`, backgroundColor: fill }]} />}
+            </View>;
+          })}
+          <View style={[d.rpmMark, { left: `${Math.min(0.99, target / REDLINE) * 100}%` }]} />
+        </View>
+        <View style={d.rpmScale}>{[0, 2000, 4000, 6000, REDLINE].map((rpm) => <Text key={rpm} style={[d.scaleT, { left: `${rpm / REDLINE * 100}%`, marginLeft: rpm === REDLINE ? -18 : rpm === 0 ? 0 : -3, color: rpm === REDLINE ? C.hot : C.dim }]}>{rpm / 1000}</Text>)}</View>
+        <View style={d.rpmReadouts}>
+          <Text style={d.rpmT}>{rpmOk ? Math.round(sl.rpm!).toLocaleString() : '--'} <Text style={d.unit}>RPM</Text></Text>
+          <Text style={d.unit}>SHIFT {target.toLocaleString()}</Text>
+        </View>
+      </View>
+      {openCoach && (
+        <Pressable onPress={openCoach} style={d.coachBtn} accessibilityLabel="Open the full-screen Coach">
+          <Svg width={16} height={16} viewBox="0 0 24 24"><Path d="M12 19V6M7 11l5-5 5 5" stroke={INK} strokeWidth={2.4} fill="none" strokeLinecap="round" strokeLinejoin="round" /></Svg>
+          <Text style={d.coachT}>OPEN COACH</Text>
+        </Pressable>
+      )}
+      <View style={{ flexDirection: 'row', gap: 8, marginTop: 10 }}>
+        <Vital label="OIL" value={temp('oil')} unit={fmt.tempUnit(u)} warn={current('oil') && v.oil != null && v.oil > set.oilHotC} cold={current('oil') && v.oil != null && v.oil < set.oilWarmC} onPress={() => onSheet('oil')} />
+        <Vital label="COOLANT" value={temp('coolant')} unit={fmt.tempUnit(u)} warn={current('coolant') && v.coolant != null && v.coolant > set.coolantHotC} onPress={() => onSheet('coolant')} />
+        <Vital label={cact ? 'CHARGE AIR' : 'INTAKE AIR'} value={temp(airKey)} unit={fmt.tempUnit(u)} warn={current(airKey) && (v[airKey] ?? -99) > set.catHotC} onPress={() => onSheet(airKey)} />
+      </View>
+      <View style={{ flexDirection: 'row', gap: 8, marginTop: 10 }}>
+        <Pressable onPress={() => { engine.bookmark(Date.now()); setFlash({ k: 'b', t: Date.now() }); }} style={[d.qa, hit('b') && { borderColor: C.accent }]} accessibilityLabel={n.recording ? 'Bookmark this moment' : 'Bookmark (needs a recording trip)'}>
+          <Text style={[d.qaT, !n.recording && { color: C.faint }]}>{hit('b') ? (n.recording ? 'BOOKMARKED' : 'NOT RECORDING') : 'BOOKMARK'}</Text>
+        </Pressable>
+        <Pressable onPress={() => { engine.markIssue('phone', Date.now()); setFlash({ k: 'm', t: Date.now() }); }} style={[d.qa, { borderColor: 'rgba(244,63,94,0.5)' }]} accessibilityLabel="Mark issue in the drive black box">
+          <Text style={[d.qaT, { color: C.hot }]}>{hit('m') ? 'LOGGED' : 'MARK ISSUE'}</Text>
+        </Pressable>
+      </View>
+    </View>
+  );
+}
+
+function Vital({ label, value, unit, warn, cold, onPress }: { label: string; value: string; unit: string; warn?: boolean; cold?: boolean; onPress?: () => void }) {
+  const d = useS();
+  return (
+    <Pressable onPress={onPress} style={[d.vital, warn && { borderColor: C.hot }]} accessibilityLabel={`${label} ${value} ${unit}${cold ? ', warming up' : ''}`}>
+      <Text style={d.vitalL} numberOfLines={1} adjustsFontSizeToFit>{label}</Text>
+      <Text style={[d.vitalV, warn && { color: C.hot }, cold && { color: C.cold }, value === '--' && { color: C.faint }]}>{value}<Text style={d.unit}> {unit}</Text></Text>
+      {cold && <Text style={[d.vitalL, { color: C.warn, marginTop: 2 }]}>WARMING</Text>}
+    </Pressable>
+  );
 }
 
 /** Parked setting: follow motion on/off, shown under the Showroom readiness card. */
@@ -230,8 +277,6 @@ function SmallBtn({ label, primary, onPress }: { label: string; primary?: boolea
 
 const useS = themed(() => StyleSheet.create({
   switch: { flexDirection: 'row', marginBottom: 8, borderBottomWidth: 1, borderBottomColor: C.line },
-  arcSwitch: { borderBottomWidth: 0, gap: 2, marginBottom: 9 },
-  arcTab: { minHeight: 36, justifyContent: 'center', paddingTop: 0 },
   swItem: { flex: 1, alignItems: 'center', paddingTop: 4 },
   swT: { color: C.dim, fontFamily: F.head, fontSize: 12, letterSpacing: 1.6, paddingBottom: 6 },
   swBar: { height: 2, alignSelf: 'stretch', marginHorizontal: 18, borderRadius: 1, backgroundColor: 'transparent', marginBottom: -1 },
@@ -243,6 +288,29 @@ const useS = themed(() => StyleSheet.create({
   rVal: { color: C.text, fontFamily: F.label, fontSize: 13, flex: 1 },
   ldMain: { color: C.text, fontFamily: F.label, fontSize: 14 },
   ldSub: { color: C.dim, fontFamily: F.label, fontSize: 11, marginTop: 3 },
+  driveMain: { paddingVertical: 15, paddingHorizontal: 16, borderTopColor: C.accent, borderTopWidth: 2 },
+  gearPod: { minWidth: 86, maxWidth: 115, alignItems: 'center', justifyContent: 'center', alignSelf: 'stretch', borderWidth: 1, borderColor: C.line, borderLeftColor: C.accent, borderRadius: 12, backgroundColor: C.panel2, paddingHorizontal: 8, paddingVertical: 6, marginLeft: 6 },
+  gearLabel: { color: C.dim, fontFamily: F.head, fontSize: 10, letterSpacing: 2 },
+  gearHint: { color: C.dim, fontFamily: F.label, fontSize: 8, letterSpacing: 0.6 },
+  tag: { alignSelf: 'flex-start', borderWidth: 1, borderRadius: 6, paddingHorizontal: 7, paddingVertical: 2, fontFamily: F.label, fontSize: 10, letterSpacing: 1.1, marginBottom: 4 },
+  speed: { color: C.text, fontFamily: F.head, fontSize: 92, lineHeight: 98, fontVariant: ['tabular-nums'], letterSpacing: -2 },
+  gear: { color: C.accent, fontFamily: F.head, fontSize: 72, lineHeight: 80, fontVariant: ['tabular-nums'] },
+  unit: { color: C.dim, fontFamily: F.label, fontSize: 11, letterSpacing: 1.4 },
+  rpmTrack: { height: 22, flexDirection: 'row', gap: 2, marginTop: 16, position: 'relative' },
+  rpmSegment: { flex: 1, borderRadius: 2, overflow: 'hidden' },
+  rpmFill: { position: 'absolute', left: 0, top: 0, bottom: 0 },
+  rpmScale: { height: 14, marginTop: 3 },
+  scaleT: { position: 'absolute', fontFamily: F.mono, fontSize: 9 },
+  rpmReadouts: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', borderTopWidth: 1, borderColor: C.line, marginTop: 8, paddingTop: 7 },
+  rpmMark: { position: 'absolute', top: 0, bottom: 0, width: 2, backgroundColor: SLATE.amber },
+  rpmT: { color: C.text, fontFamily: F.mono, fontSize: 22, fontVariant: ['tabular-nums'] },
+  coachBtn: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, height: 46, borderRadius: 12, backgroundColor: C.accent, marginTop: 10 },
+  coachT: { color: INK, fontFamily: F.head, fontSize: 13, letterSpacing: 1.5 },
+  vital: { flex: 1, backgroundColor: C.panel, borderRadius: 12, borderWidth: 1, borderColor: C.line, paddingVertical: 10, paddingHorizontal: 10 },
+  vitalL: { color: C.dim, fontFamily: F.label, fontSize: 10, letterSpacing: 1.2 },
+  vitalV: { color: C.text, fontFamily: F.mono, fontSize: 22, marginTop: 4, fontVariant: ['tabular-nums'] },
+  qa: { flex: 1, height: 44, borderRadius: 12, borderWidth: 1, borderColor: C.line, alignItems: 'center', justifyContent: 'center', backgroundColor: C.panel },
+  qaT: { color: C.text, fontFamily: F.head, fontSize: 11.5, letterSpacing: 1.2 },
   follow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 10, minHeight: 32 },
   box: { width: 16, height: 16, borderRadius: 4, borderWidth: 1.5, borderColor: C.dim },
   followT: { color: C.dim, fontFamily: F.label, fontSize: 12 },
