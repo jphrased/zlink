@@ -73,10 +73,15 @@ export function Dashboard({ goGarage, openCockpit, askCoach, openCoach, openTrip
   const [peek, setPeek] = useState(false);
   // stage badges (speed dial, engine card): off on the parked Showroom hero, on in Telemetry; the Live View pill turns them on
   const [badgeBy, setBadgeBy] = useState({ showroom: false, telemetry: true });
+  const [telemetryChat, setTelemetryChat] = useState(false);
   const hero = heroLayout(W - 28);
   const { control, state: vs, send } = useViewerControl('bare', hero.fit);
   const noRpm = engine.connectKind === 'phone';
-  const t = (key: string, conv: (x: number) => number, dp = 0) => (v[key] != null ? conv(v[key]).toFixed(dp) : '--');
+  const currentTelemetry = (key: string) => {
+    const meta = engine.channelInfo(key);
+    return st.status === 'live' && !st.reconnecting && meta.confidence !== 'STALE' && meta.confidence !== 'UNAVAILABLE' && meta.ageMs != null;
+  };
+  const t = (key: string, conv: (x: number) => number, dp = 0) => (currentTelemetry(key) && v[key] != null ? conv(v[key]).toFixed(dp) : '--');
   const pkT = (key: string, conv: (x: number) => number) => (pk[key] != null ? `PEAK ${conv(pk[key]).toFixed(0)}` : undefined);
 
   // Showroom | Drive | Telemetry: presentation only (src/ui/liveView.ts). Steps twice a second from the engine snapshot.
@@ -238,36 +243,13 @@ export function Dashboard({ goGarage, openCockpit, askCoach, openCoach, openTrip
       )}
       {lvView === 'telemetry' && (
         <>
-      {/* Showroom stage: the 3D twin (live at ~30 Hz, drag to orbit) with the host-drawn turntable lighting around it. */}
-      <Showroom width={W - 28} height={hero.height} viewerTop={exterior ? hero.viewerTop : 0} fit={hero.fit} mode={stageModeFor(vs, twinAvailable)} style={{ marginTop: 8 }}
-        viewer={twinAvailable ? <DigitalTwin control={control} /> : null}>
-        {badgesOn && (
-          <>
-            <View style={{ position: 'absolute', left: 4, top: hero.hudTop }}>
-              <SpeedDial size={hero.dial} onPress={() => setSheet(noRpm ? 'speed' : 'rpm')} />
-            </View>
-            <View style={{ position: 'absolute', right: 8, top: hero.hudTop + 4 }}>
-              <StatusBadge width={hero.badgeW} onPick={(k) => setSheet(k === 'load' ? 'load' : k)} />
-            </View>
-          </>
-        )}
-        {/* state plaque on the pedestal's front face */}
-        {(vs.demo || !live) && (
-          <View pointerEvents="none" style={[d.plaque, vs.demo && { borderColor: C.warn }]}>
-            <Text style={[d.stageChipT, vs.demo && { color: C.warn }]}>{vs.demo ? 'DEMO PULL · SIMULATED' : 'OFFLINE · READINGS --'}</Text>
-          </View>
-        )}
-        {twinAvailable && (
-          <Pressable onPress={() => send('camera', xray ? 'exterior' : 'drivetrain')} style={[d.xray, xray && d.xrayOn]} hitSlop={6} accessibilityLabel={`Drivetrain X-Ray ${xray ? 'on' : 'off'}`}>
-            <Text style={[d.xrayT, xray && { color: C.text }]}>X-RAY</Text>
-          </Pressable>
-        )}
-      </Showroom>
-      {twinAvailable && (
-        <View style={{ marginTop: 6 }}>
-          <ViewPill width={Math.min(W - 60, 360)} onPick={view} active={{ live: badgesOn && !vs.demo, exterior: !badges && vs.cam === 'exterior' && !vs.xray, cockpit: vs.cam === 'cockpit', demo: vs.demo }} />
-        </View>
-      )}
+      {/* Telemetry is the instrument workspace; the full 3D stage stays in Showroom. */}
+      {live && engine.connectKind === 'sim' && <Text style={[d.note, { color: C.warn }]}>DEMO · SIMULATED</Text>}
+      {!st.phone && <View style={[d.row, { width: W - 28 }]}>
+        <Tile style={{ flex: 1 }} label="Speed" value={s && currentTelemetry('speed') ? Math.round(fmt.speed(s.speed, u)).toString() : '--'} unit={fmt.speedUnit(u)} onPress={() => setSheet('speed')} />
+        <Tile style={{ flex: 1 }} label="Gear" value={s && !noRpm && currentTelemetry('rpm') && currentTelemetry('speed') ? s.gear != null ? String(s.gear) : st.neutral ? 'N' : '--' : '--'} onPress={() => setSheet('rpm')} />
+        <Tile style={{ flex: 1 }} label="Engine load" value={t('load', x => x)} unit="%" onPress={() => setSheet('load')} />
+      </View>}
       {/* one strip for the shift guide and the most serious alert (tap the alert for the rest) */}
       {(st.status === 'live' || top) && (
         <CueStrip width={W - 28} live={st.status === 'live'} top={top} more={ranked.length - 1} open={peek}
@@ -287,14 +269,8 @@ export function Dashboard({ goGarage, openCockpit, askCoach, openCoach, openTrip
         </View>
       )}
 
-      {st.status !== 'live' && (
-        <View style={[d.cta, { width: W - 28 }]}>
-          <Text style={d.ctaTitle}>{autoConnectText(st.autoConnect, set.lastAdapter ? 'OBDLink MX+' : null, Date.now()) ?? (st.status === 'connecting' || st.status === 'error' ? st.message : 'Not connected')}</Text>
-          {st.status !== 'connecting' && set.lastAdapter && st.autoConnect.phase !== 'trying' && <Button title="RECONNECT" onPress={() => autoConnect.kick('manual')} style={{ marginTop: 12, alignSelf: 'stretch' }} />}
-          {st.status !== 'connecting' && <Button title={set.lastAdapter ? 'CHANGE ADAPTER' : 'CONNECT TO YOUR Z'} kind={set.lastAdapter ? 'ghost' : undefined} onPress={goGarage} style={{ marginTop: set.lastAdapter ? 8 : 12, alignSelf: 'stretch' }} />}
-          {st.status !== 'connecting' && <Button title="PHONE ONLY (NO ADAPTER)" kind="ghost" onPress={() => engine.connect('phone')} style={{ marginTop: 8, alignSelf: 'stretch' }} />}
-        </View>
-      )}
+      {st.status !== 'live' && <Text style={d.note}>{autoConnectText(st.autoConnect, set.lastAdapter ? 'OBDLink MX+' : null, Date.now()) ?? (st.status === 'connecting' || st.status === 'error' ? st.message : 'Not connected')}</Text>}
+      <ParkedActions width={W - 28} goGarage={goGarage} />
 
       {st.phone && <PhonePanel width={W - 28} />}
       {/* bento: route + performance, then the rolling trace + AI Coach; cards span both columns when they need to */}
@@ -303,9 +279,10 @@ export function Dashboard({ goGarage, openCockpit, askCoach, openCoach, openTrip
         <PerfCard width={cw} height={208} onPick={setSheet} />
       </View>
       {set.driveMode === 'drag' && <DragPanel width={W - 28} />}
-      <View style={[d.row, { width: W - 28 }]}>
-        <TraceCard width={cw} height={262} />
-        <CoachCard width={cw} height={262} ask={askCoach} />
+      <View style={{ width: W - 28, marginTop: 10 }}>
+        <TraceCard width={W - 28} height={262} />
+        <Button title={telemetryChat ? 'HIDE LIVE ENGINEER CHAT' : 'ASK ENGINEER · LIVE CONTEXT'} kind="ghost" onPress={() => setTelemetryChat(x => !x)} style={{ marginTop: 10 }} />
+        <View style={{ display: telemetryChat ? 'flex' : 'none', marginTop: 8 }}><CoachCard width={W - 28} height={262} ask={askCoach} /></View>
       </View>
       {set.driveMode !== 'drag' && (
         <View style={[d.grid, { width: W - 28 }]}>
@@ -331,7 +308,7 @@ export function Dashboard({ goGarage, openCockpit, askCoach, openCoach, openTrip
           })}
         </View>
       )}
-      {set.driveMode !== 'drag' && <Text style={d.note}>Tap any reading to see where its number comes from. Drag the car to orbit it. Engine health and tires are on the Data tab.</Text>}
+      {set.driveMode !== 'drag' && <Text style={d.note}>Select a reading for its source; engine health and tires are in Data.</Text>}
       {st.status === 'live' && st.imuLearned < 0.5 && <Text style={d.note}>G-sensor is learning which way the phone faces. Drive normally for a minute.</Text>}
         </>
       )}
@@ -468,7 +445,7 @@ function DragPanel({ width }: { width: number }) {
           </View>
         );
       })}
-      {recent.length > 0 && <Text style={d.note}>Labeled pulls join Setup A/B (Garage → Mods) with their label when the trip is saved. Discarded runs are left out of the trip.</Text>}
+      {recent.length > 0 && <Text style={d.note}>Labeled pulls join Setup A/B (Garage → My Vehicle → Mods) with their label when the trip is saved. Discarded runs are left out of the trip.</Text>}
       {recent.length > 0 && <Button small kind="ghost" title="CLEAR RESULTS" onPress={() => engine.clearRuns()} style={{ marginTop: 10, alignSelf: 'flex-start' }} />}
     </View>
   );

@@ -40,7 +40,7 @@ import type { ClusterReadings } from './DriveCluster';
  * "live-route" starts a phone-only GPS session through the app's real location pipeline (expo-location); the CI
  * script drives the emulator's GPS along a route (adb emu geo fix) while it records, then shoots the route card.
  */
-const SCREENS = ['garage-home', 'garage-connections', 'garage-vehicle', 'garage-driving', 'garage-advanced', 'data-overview-offline', 'data-sensors-demo', 'data-diagnostics-offline', 'trips-history', 'live-offline', 'live-bloom-before', 'live-bloom-after', 'live-demo', 'live-cockpitcam', 'cockpit-offline', 'cockpit-demo', 'cockpit-xray', 'live-route', 'live-drive-offline', 'live-drive-reference', 'live-drive-pull', 'live-drive-reduced', 'live-drive-sweep', 'live-drive-demo',
+const SCREENS = ['live-telemetry-offline', 'live-telemetry-demo', 'garage-home', 'garage-connections', 'garage-vehicle', 'garage-driving', 'garage-advanced', 'data-overview-offline', 'data-sensors-demo', 'data-diagnostics-offline', 'trips-history', 'live-offline', 'live-bloom-before', 'live-bloom-after', 'live-demo', 'live-cockpitcam', 'cockpit-offline', 'cockpit-demo', 'cockpit-xray', 'live-route', 'live-drive-offline', 'live-drive-reference', 'live-drive-pull', 'live-drive-reduced', 'live-drive-sweep', 'live-drive-demo',
   'coach-charge', 'coach-build', 'coach-ready', 'coach-shift', 'coach-down', 'coach-overrev', 'coach-stale', 'coach-reduced', 'coach-sweep'] as const;
 type ProbeScreen = typeof SCREENS[number];
 /** Reference-board states fed straight into the Coach face (Skia fill + readout); fixed test values, 6,400 rpm target */
@@ -114,6 +114,7 @@ function ScreenProbe({ screen }: { screen: ProbeScreen }) {
   useEffect(() => {
     // white bloom check: same screen, same camera, offline; only the host's old spotlight cone differs
     setShowroomProbe({ legacyCone: screen === 'live-bloom-before' });
+    if (screen.startsWith('live-telemetry-')) setLiveViewState(pickLiveView(initialLiveView(), 'telemetry'));
     if (screen.startsWith('live-drive-')) setLiveViewState(pickLiveView(initialLiveView(), 'drive'));
     if (screen.endsWith('cockpitcam')) setProbeViewerStart('camera', 'cockpit');
     if (screen.endsWith('xray')) setProbeViewerStart('camera', 'drivetrain');
@@ -135,7 +136,7 @@ function ScreenProbe({ screen }: { screen: ProbeScreen }) {
       <DriveProbeTabs tab={screen === 'trips-history' ? 'trips' : 'data'} onTab={() => undefined}/>
     </SafeAreaView></SafeAreaProvider>
   );
-  if (screen.startsWith('live-drive-')) return (
+  if (screen.startsWith('live-drive-') || screen.startsWith('live-telemetry-')) return (
     <SafeAreaProvider><SafeAreaView style={{ flex: 1, backgroundColor: '#0B111E' }} edges={['top', 'bottom']}>
       <Dashboard goGarage={() => undefined} openCoach={() => undefined} openCockpit={() => undefined} probeDrive={driveFixture(screen, driveT)}/>
       <DriveProbeTabs tab="live" onTab={() => undefined}/>
