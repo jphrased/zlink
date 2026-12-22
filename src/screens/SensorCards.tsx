@@ -1,6 +1,5 @@
 /**
- * DATA tab overview: 2-column slate-glass sensor cards (engine thermals, boost & intake, timing, battery, tyre
- * pressures) with thin ice-cyan bars. Shown connected or not: every reading is "--" until the car reports it,
+ * DATA tab overview: 2-column slate-glass sensor cards (engine thermals, boost & intake, timing, battery) with thin ice-cyan bars. Shown connected or not: every reading is "--" until the car reports it,
  * and a temperature is called "Charge air" only when a verified charge-air sensor is the source.
  */
 import React from 'react';
@@ -24,8 +23,7 @@ export function SensorCards({ width }: { width: number }) {
   const tv = (c: number | undefined) => (c == null ? '--' : Math.round(fmt.temp(c, u)).toString());
   const cact = v.cact != null && set.verifiedSensors.includes('cact');
   const air = cact ? v.cact : v.iat;
-  const boost = r.live && r.s ? r.s.boost : null;
-  const psi = (k: string) => (v[`tp_${k}`] == null ? '--' : (u === 'imperial' ? v[`tp_${k}`] * 0.145038 : v[`tp_${k}`] / 100).toFixed(u === 'imperial' ? 1 : 2));
+  const boost = r.live && r.s && v.map != null ? r.s.boost : null;
   const cards: { title: string; items: Item[] }[] = [
     { title: 'ENGINE THERMALS', items: [
       { label: 'Oil', value: tv(v.oil), unit: fmt.tempUnit(u), f: T(v.oil), warn: v.oil != null && v.oil > set.oilHotC },
@@ -61,19 +59,6 @@ export function SensorCards({ width }: { width: number }) {
             ))}
           </View>
         ))}
-        <View style={[x.card, { width }]}>
-          <Text style={x.title}>TIRE PRESSURES</Text>
-          <View style={{ flexDirection: 'row', gap: 8, marginTop: 8 }}>
-            {(['fl', 'fr', 'rl', 'rr'] as const).map((k) => (
-              <View key={k} style={x.tyre}>
-                <Text style={x.label}>{k.toUpperCase()}</Text>
-                <Text style={[x.value, psi(k) === '--' && { color: C.faint }]}>{psi(k)}</Text>
-                <Text style={x.unit}>{u === 'imperial' ? 'PSI' : 'BAR'}</Text>
-              </View>
-            ))}
-          </View>
-          {!['fl', 'fr', 'rl', 'rr'].some((k) => v[`tp_${k}`] != null) && <Text style={x.note}>No TPMS reading from the car yet (needs a mapped Mode 22 channel).</Text>}
-        </View>
       </View>
     </View>
   );
@@ -89,6 +74,4 @@ const useS = themed(() => StyleSheet.create({
   unit: { color: C.dim, fontFamily: F.monoMed, fontSize: 10 },
   track: { height: 3, borderRadius: 2, backgroundColor: 'rgba(148,163,184,0.16)', marginTop: 5, overflow: 'hidden' },
   fill: { height: 3, borderRadius: 2, backgroundColor: C.accent },
-  tyre: { flex: 1, alignItems: 'center', borderRadius: 12, borderWidth: 1, borderColor: C.line, backgroundColor: C.panel2, paddingVertical: 8 },
-  note: { color: C.faint, fontFamily: F.label, fontSize: 11, marginTop: 8 },
 }));

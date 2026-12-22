@@ -1,11 +1,11 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Pressable, RefreshControl, ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
 import { C, F, RADIUS, themed } from '../ui/theme';
-import { Chips, PushRing, RouteSilhouette, ScreenHeader, StatPill } from '../ui/components';
+import { Chips, PushRing, RouteSilhouette, ScreenHeader } from '../ui/components';
 import { filterTrips, TRIP_FILTERS, TripFilter } from '../telemetry/tripFilter';
 import { fmt, useUnits } from '../ui/units';
 import { getBookmarks, getTripEvents, listMods, listTrips, ModEntry, TripSummary } from '../db/trips';
-import { captureLabels, DriveMoment, lastDriveMoments, pickLastDrive } from '../telemetry/lastDrive';
+import { captureLabels, DriveMoment, lastDriveMoments, partitionTripHistory } from '../telemetry/lastDrive';
 import { useEngineSel } from './useEngine';
 import { plausibleCarG } from '../telemetry/gForce';
 
@@ -24,6 +24,7 @@ export function Trips({ open }: { open: (t: TripSummary, moment?: DriveMoment) =
   const trips = hideShort ? pool.filter((x) => !x.short) : pool;
   const shortCount = pool.length - pool.filter((x) => !x.short).length;
 
+  const { recap, history } = partitionTripHistory(trips, all);
   const peakG = trips.length ? Math.max(...trips.map((x) => x.maxG)) : null;
   const suspectPeak = peakG != null && !plausibleCarG(peakG);
   const total = trips.reduce((a, t) => a + t.distanceKm, 0);
@@ -31,10 +32,7 @@ export function Trips({ open }: { open: (t: TripSummary, moment?: DriveMoment) =
     <ScrollView style={{ flex: 1, backgroundColor: C.bg }} contentContainerStyle={{ padding: 16, paddingBottom: 60 }}
       refreshControl={<RefreshControl refreshing={loading} onRefresh={load} tintColor={C.accent} />}>
       <ScreenHeader title="TRIPS" sub={`${trips.length} DRIVE${trips.length === 1 ? '' : 'S'} · ${fmt.dist(total, u).toFixed(0)} ${fmt.distUnit(u).toUpperCase()}`} />
-      <LastDrive trips={all} open={open} />
       <View style={[t.card, t.summary]}>
-        <Sum v={String(trips.length)} l="DRIVES" />
-        <Sum v={fmt.dist(total, u).toFixed(0)} l={fmt.distUnit(u).toUpperCase()} />
         <Sum v={trips.length ? fmt.speed(Math.max(...trips.map((x) => x.maxSpeed)), u).toFixed(0) : '--'} l={`TOP ${fmt.speedUnit(u).toUpperCase()}`} />
         <Sum v={peakG != null ? peakG.toFixed(2) : '--'} l={suspectPeak ? 'PEAK G?' : 'PEAK G'} c={suspectPeak ? C.warn : C.accent2} />
         <Sum v={trips.length ? String(Math.max(...trips.map((x) => x.hardScore))) : '--'} l="BEST PUSH" c={C.accent} />
@@ -52,9 +50,10 @@ export function Trips({ open }: { open: (t: TripSummary, moment?: DriveMoment) =
       )}
       {st.recording && <View style={[t.card, { borderColor: C.hot }]}><Text style={{ color: C.hot, fontFamily: F.head, letterSpacing: 1.5, textShadowColor: C.hot, textShadowRadius: 8 }}>● REC  Recording a trip now</Text></View>}
       {!trips.length && !st.recording && (
-        <View style={t.card}><Text style={{ color: C.dim }}>No trips yet. Trips record automatically once you're connected and moving. Try the demo drive in Garage.</Text></View>
+        <View style={t.card}><Text style={{ color: C.dim }}>{all.length ? 'No trips match these filters.' : "No trips yet. Trips record automatically once connected and moving. Try the demo drive in Garage."}</Text></View>
       )}
-      {trips.map((trip) => {
+      <LastDrive last={recap} open={open} />
+      {history.map((trip) => {
         const best60 = trip.runs?.find((r) => r.kind === '0-60 mph');
         const d = new Date(trip.startedAt);
         const mins = Math.round(((trip.endedAt ?? trip.startedAt) - trip.startedAt) / 60000);
@@ -68,16 +67,10 @@ export function Trips({ open }: { open: (t: TripSummary, moment?: DriveMoment) =
               </View>
               <View style={{ flex: 1 }}>
                 <Text style={t.date}>{d.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' }).toUpperCase()}</Text>
-                <Text style={t.time}>{d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })} · {mins} MIN · {(trip.mode ?? 'daily').toUpperCase()}{trip.short ? ' · ERRAND' : ''}{trip.source === 'sim' ? <Text style={{ color: C.warn }}> · DEMO · SIMULATED</Text> : null}</Text>
+                <Text style={t.time}>{d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })} · {mins} MIN · {fmt.dist(trip.distanceKm, u).toFixed(1)} {fmt.distUnit(u).toUpperCase()} · {(trip.mode ?? 'daily').toUpperCase()}{trip.short ? ' · ERRAND' : ''}{trip.source === 'sim' ? <Text style={{ color: C.warn }}> · DEMO · SIMULATED</Text> : null}</Text>
                 {best60 ? <Text style={[t.time, { color: C.accent }]}>0-60 {best60.seconds.toFixed(2)}s</Text> : null}
               </View>
               <PushRing score={trip.hardScore} size={56} />
-            </View>
-            <View style={t.stats}>
-              <StatPill label="DISTANCE" value={fmt.dist(trip.distanceKm, u).toFixed(1)} unit={fmt.distUnit(u)} />
-              <StatPill label="PEAK BOOST" value={fmt.boost(trip.maxBoost, u).toFixed(u === 'imperial' ? 1 : 2)} unit={fmt.boostUnit(u)} color={C.accent2} />
-              <StatPill label={plausibleCarG(trip.maxG) ? "MAX G" : "MAX G?"} value={trip.maxG.toFixed(2)} unit="g" />
-              <StatPill label="TOP" value={fmt.speed(trip.maxSpeed, u).toFixed(0)} unit={fmt.speedUnit(u)} />
             </View>
           </Pressable>
         );
@@ -92,10 +85,9 @@ const KIND_TAG: Record<DriveMoment['kind'], { label: string; color: () => string
 };
 
 /** Last Drive: the newest finished real trip (demo drives excluded), a recap from local data and up to 3 moments. */
-function LastDrive({ trips, open }: { trips: TripSummary[]; open: (t: TripSummary, m?: DriveMoment) => void }) {
+function LastDrive({ last, open }: { last: TripSummary | null; open: (t: TripSummary, m?: DriveMoment) => void }) {
   const u = useUnits();
   const t = useS();
-  const last = pickLastDrive(trips);
   const [extra, setExtra] = useState<{ id: number; labels: string[]; moments: DriveMoment[] } | null>(null);
   useEffect(() => {
     if (!last) return;

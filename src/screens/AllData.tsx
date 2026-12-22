@@ -5,7 +5,7 @@ import { captureHex } from '../obd/hexCapture';
 import { setSettings, useSettings } from '../telemetry/settings';
 import { demoteTile, promoteTile } from '../telemetry/liveTiles';
 import { fmtAge } from '../telemetry/tripFilter';
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View } from 'react-native';
 import { HealthCard, TireCard } from './LiveWidgets';
 import { Button, Chips, ScreenHeader, SectionTitle, Sparkline } from '../ui/components';
@@ -17,7 +17,7 @@ import { customChannels, CustomChannel, evalFormula, saveCustomChannels } from '
 import { parseChannelExport } from '../../packages/telemetry-core/src/mode22';
 import { saveHexCapture } from '../db/trips';
 import { SLOTS } from '../telemetry/derived';
-import { useEngine } from './useEngine';
+import { useEngineSel } from './useEngine';
 import { groupReadings, healthSummary, readingAge } from '../telemetry/dataGroups';
 
 const MODULES = [
@@ -25,24 +25,39 @@ const MODULES = [
 ] as const;
 
 /** Every parameter the car reported as supported, live, plus the Mode 22 scanner. */
-export function AllData() {
-  const st = useEngine();
+type DataPage = 'overview' | 'sensors' | 'diagnostics';
+export function AllData({ initialPage = 'overview' }: { initialPage?: DataPage } = {}) {
+  const st = useEngineSel((e) => e, 200);
   const u = useUnits();
   const a = useS();
   const [channels, setChannels] = useState(customChannels());
-  const v = st.sample?.v ?? {};
+  const live = st.status === 'live' && !st.reconnecting;
+  const sample = live ? st.sample : null;
+  const v = sample?.v ?? {};
   const W = Math.min(useWindowDimensions().width, 520);
   const set = useSettings();
   const remove = (key: string) => { const c = channels.filter((x) => x.key !== key); saveCustomChannels(c); setChannels(c); if (set.liveTiles.includes(key)) setSettings({ liveTiles: demoteTile(set.liveTiles, key) }); };
-  // entry points: Diagnostics and Advanced Sensors scroll to their sections
-  const scroll = useRef<any>(null);
-  const pos = useRef<{ diag: number; adv: number }>({ diag: 0, adv: 0 });
-  const go = (k: 'diag' | 'adv') => scroll.current?.scrollTo({ y: Math.max(0, pos.current[k] - 8), animated: true });
+  const scroll = useRef<React.ComponentRef<typeof ScrollView>>(null);
+  const [page, setPage] = useState<DataPage>(initialPage);
+  const [diagVisited, setDiagVisited] = useState(initialPage === 'diagnostics');
+  const [query, setQuery] = useState('');
+  const [details, setDetails] = useState<string | null>(null);
+  const matches = (...words: string[]) => words.some((w) => w.toLowerCase().includes(query.trim().toLowerCase()));
+  const go = (next: typeof page) => {
+    if (next === 'diagnostics') setDiagVisited(true);
+    setPage(next);
+    scroll.current?.scrollTo({ y: 0, animated: false });
+  };
   const health = healthSummary({ status: st.reconnecting ? 'reconnecting' : st.status, phoneOnly: engine.connectKind === 'phone', sim: engine.connectKind === 'sim', mil: st.mil, dtcs: st.dtcs, pending: st.dtcPending, permanent: st.dtcPermanent });
   const toggleTile = (key: string) => setSettings({ liveTiles: set.liveTiles.includes(key) ? demoteTile(set.liveTiles, key) : promoteTile(set.liveTiles, key) });
   return (
-    <ScrollView ref={scroll} style={{ flex: 1, backgroundColor: C.bg }} contentContainerStyle={{ padding: 16, paddingBottom: 60 }} keyboardShouldPersistTaps="handled">
-      <ScreenHeader title="DATA" sub={st.status === 'live' ? `${st.supported.length} PIDS · ${st.hz.toFixed(0)} HZ FAST CHANNELS` : 'OFFLINE · READINGS SHOW --'} />
+    <View style={{ flex: 1, backgroundColor: C.bg }}>
+      <View style={{ paddingHorizontal: 16, paddingTop: 16, paddingBottom: 8 }}>
+        <ScreenHeader title="DATA" sub={live ? engine.connectKind === 'phone' ? 'PHONE SENSORS ONLY' : `${engine.connectKind === 'sim' ? 'DEMO · SIMULATED · ' : ''}${st.supported.length} PIDS · ${st.hz.toFixed(0)} HZ` : st.reconnecting ? 'RECONNECTING · READINGS SHOW --' : 'OFFLINE · READINGS SHOW --'} />
+        <Chips value={page} options={[{ key: 'overview', label: 'Overview' }, { key: 'sensors', label: 'All sensors' }, { key: 'diagnostics', label: 'Diagnostics' }]} onChange={go} />
+      </View>
+      <ScrollView ref={scroll} style={{ flex: 1 }} contentContainerStyle={{ paddingHorizontal: 16, paddingTop: 8, paddingBottom: 60 }} keyboardShouldPersistTaps="handled">
+      {page === 'overview' && <>
       {/* health first: faults lead; no adapter, not read yet and "read, no fault" stay distinct */}
       <View style={a.health} accessibilityLabel="Vehicle health">
         <Text style={a.healthK}>HEALTH</Text>
@@ -52,40 +67,31 @@ export function AllData() {
             <Text style={[a.healthT, h.level === 'fault' && { color: C.hot }]}>{h.text}</Text>
           </View>
         ))}
-        {st.status === 'live' && engine.connectKind !== 'phone' && (
-          <View style={{ flexDirection: 'row', gap: 8, marginTop: 10 }}>
-            <Button small kind="ghost" title="DIAGNOSTICS ›" onPress={() => go('diag')} />
-            <Button small kind="ghost" title="ADVANCED SENSORS ›" onPress={() => go('adv')} />
-          </View>
-        )}
       </View>
       <SensorCards width={W - 32} />
-      <Text style={[a.h1, { marginTop: 18 }]}>All data</Text>
-      <Text style={a.p}>
-        {st.status === 'live' ? `${st.supported.length} standard parameters your car reports, plus phone sensors and your custom channels. ${st.hz.toFixed(0)} Hz on the fast channels.` : 'Connect to see every parameter your car reports.'}
-      </Text>
-      {st.status === 'live' && (
-        <>
-          <HealthCard width={W - 32} />
-          <TireCard width={W - 32} />
-          <SectionTitle>PHONE SENSORS</SectionTitle>
-          <Row name="Lateral G" value={(st.sample?.gLat ?? 0).toFixed(2)} unit="g" spark={st.history.map((h) => h.gLat)} />
-          <Row name="Longitudinal G" value={(st.sample?.gLon ?? 0).toFixed(2)} unit="g" spark={st.history.map((h) => h.gLon)} />
-          <Row name="Calculated gear" value={engine.connectKind === 'phone' ? '-- (needs rpm)' : st.sample?.gear ? String(st.sample.gear) : 'N'} unit="" />
-          <Row name="GPS" value={st.sample?.lat != null ? `${st.sample.lat.toFixed(5)}, ${st.sample.lon!.toFixed(5)}` : 'no fix'} unit="" />
-          <Row name="Altitude" value={st.sample?.alt != null ? st.sample.alt.toFixed(0) : '--'} unit="m" />
-
-          {channels.length > 0 && <SectionTitle>CUSTOM CHANNELS (MODE 22)</SectionTitle>}
-          {channels.map((c) => {
-            const lg = engine.lastGood(c.key);
+      <TireCard width={W - 32} />
+      {live && engine.connectKind !== 'phone' && <HealthCard width={W - 32} />}
+      </>}
+      {page === 'sensors' && <>
+        <TextInput style={a.input} value={query} onChangeText={setQuery} placeholder="Search sensors or PID" placeholderTextColor={C.faint} accessibilityLabel="Search sensors" autoCorrect={false} />
+        {!live && <Text style={a.p}>Connect to see live readings. Configured channels remain listed.</Text>}
+        {matches('Lateral G', 'Longitudinal G', 'Calculated gear', 'GPS', 'Altitude') && <SectionTitle>PHONE SENSORS</SectionTitle>}
+        {matches('Lateral G') && <Row name="Lateral G" value={sample?.gLat != null ? sample.gLat.toFixed(2) : '--'} unit="g" spark={live ? st.history.map((h) => h.gLat) : undefined} />}
+        {matches('Longitudinal G') && <Row name="Longitudinal G" value={sample?.gLon != null ? sample.gLon.toFixed(2) : '--'} unit="g" spark={live ? st.history.map((h) => h.gLon) : undefined} />}
+        {matches('Calculated gear') && <Row name="Calculated gear" value={engine.connectKind === 'phone' ? '-- (needs rpm)' : sample?.gear != null ? String(sample.gear) : sample && st.neutral ? 'N' : '--'} unit="" />}
+        {matches('GPS') && <Row name="GPS" value={sample?.lat != null && sample.lon != null ? `${sample.lat.toFixed(5)}, ${sample.lon.toFixed(5)}` : 'no fix'} unit="" />}
+        {matches('Altitude') && <Row name="Altitude" value={sample?.alt != null ? sample.alt.toFixed(0) : '--'} unit="m" />}
+          {channels.some((c) => matches(c.name, c.key, c.did.toString(16))) && <SectionTitle>CUSTOM CHANNELS (MODE 22)</SectionTitle>}
+          {channels.filter((c) => matches(c.name, c.key, c.did.toString(16))).map((c) => {
+            const lg = live ? engine.lastGood(c.key) : null;
             const stale = lg != null && lg.ageMs > 3000;
             const onTile = set.liveTiles.includes(c.key);
             return (
               <Pressable key={c.key} onLongPress={() => remove(c.key)}>
-                <Row name={`${c.name}  ·  ${c.header}:${c.did.toString(16).toUpperCase()}`} value={v[c.key] != null && !stale ? v[c.key].toFixed(1) : lg ? lg.v.toFixed(1) : '…'} unit={c.unit}
-                  spark={st.history.map((h) => h.v[c.key] ?? NaN).filter((x) => !isNaN(x))} />
+                <Row name={`${c.name}  ·  ${c.header}:${c.did.toString(16).toUpperCase()}`} value={v[c.key] != null && !stale ? v[c.key].toFixed(1) : '--'} unit={c.unit}
+                  spark={live ? st.history.map((h) => h.v[c.key] ?? NaN).filter((x) => !isNaN(x)) : undefined} />
                 <View style={a.chRow}>
-                  <Text style={[a.small, { marginTop: 0, flex: 1, color: stale ? C.accent : C.faint }]}>{stale ? `No reply · last good ${lg!.v.toFixed(1)} ${c.unit}, ${fmtAge(lg!.ageMs)}` : lg ? 'Live' : 'Waiting for the first reply'}{set.verifiedSensors.includes(c.key) ? ' · verified' : ''}</Text>
+                  <Text style={[a.small, { marginTop: 0, flex: 1, color: stale ? C.accent : C.faint }]}>{stale ? `No reply · last good ${lg!.v.toFixed(1)} ${c.unit}, ${fmtAge(lg!.ageMs)}` : lg ? 'Live' : live ? 'Waiting for the first reply' : 'Offline'}{set.verifiedSensors.includes(c.key) ? ' · verified' : ''}</Text>
                   <Button small kind="ghost" title={onTile ? 'ON LIVE ✓' : 'PROMOTE TO LIVE TILE'} onPress={() => toggleTile(c.key)} />
                 </View>
               </Pressable>
@@ -94,39 +100,44 @@ export function AllData() {
           {channels.length > 0 && <Text style={a.small}>Long-press a custom channel to remove it.</Text>}
 
           {/* every standard PID the car answered, grouped; each row names its source PID and the reading's age */}
-          {groupReadings(st.supported).map((g) => (
+          {groupReadings(st.supported.filter((p) => matches(p.name, p.key, p.pid.toString(16), p.pid.toString(16).padStart(2, '0')))).map((g) => (
             <React.Fragment key={g.group}>
               <SectionTitle>{g.group.toUpperCase()} · STANDARD OBD-II</SectionTitle>
               {g.items.map((p) => {
                 const val = v[p.key];
-                const age = readingAge(engine.lastGood(p.key)?.ageMs);
-                const dsp = val != null ? display(val, p.unit, u) : { v: '…', unit: '' };
+                const age = readingAge(live ? engine.lastGood(p.key)?.ageMs : null);
+                const dsp = val != null && !age.stale ? display(val, p.unit, u) : { v: '--', unit: '' };
                 const name = p.key === 'iat' && set.verifiedSensors.includes('cact') ? `${p.name} (not charge air)` : p.name;
-                return <Row key={p.key} name={name} value={dsp.v} unit={dsp.unit} sub={`PID ${p.pid.toString(16).toUpperCase().padStart(2, '0')} · ${engine.connectKind === 'sim' ? 'simulated' : 'measured'} · ${age.text}`} subWarn={age.stale} spark={st.history.map((h) => h.v[p.key] ?? NaN).filter((x) => !isNaN(x))} />;
+                const expanded = details === p.key;
+                return <Pressable key={p.key} onPress={() => setDetails(expanded ? null : p.key)} accessibilityRole="button" accessibilityState={{ expanded }}>
+                  <Row name={name} value={dsp.v} unit={dsp.unit} sub={age.stale ? age.text : val == null ? 'No current reading' : undefined} subWarn={age.stale} spark={live ? st.history.map((h) => h.v[p.key] ?? NaN).filter((x) => !isNaN(x)) : undefined} />
+                  {expanded && <Text style={[a.small, { marginBottom: 8 }]}>PID {p.pid.toString(16).toUpperCase().padStart(2, '0')} · {engine.connectKind === 'sim' ? 'simulated' : 'OBD-II'} · {age.text}{set.verifiedSensors.includes(p.key) ? ' · verified' : ''}</Text>}
+                </Pressable>;
               })}
             </React.Fragment>
           ))}
 
-          <View onLayout={(e) => { pos.current.diag = e.nativeEvent.layout.y; }}>
-            <SectionTitle>DIAGNOSTICS · TROUBLE CODES</SectionTitle>
-          </View>
+      </>}
+      {diagVisited && (
+        // Keep a running scanner and draft notes mounted when changing Data tabs.
+        <View style={page === 'diagnostics' ? undefined : { display: 'none' }} importantForAccessibility={page === 'diagnostics' ? 'auto' : 'no-hide-descendants'}>
+          <SectionTitle>TROUBLE CODES</SectionTitle>
           <Diagnostics />
-
-          <View onLayout={(e) => { pos.current.adv = e.nativeEvent.layout.y; }}>
-            <SectionTitle>ADVANCED SENSORS · VERIFY</SectionTitle>
-          </View>
-          <VerifySensors />
-
-          <Scanner onAdd={(c) => { const next = [...channels.filter((x) => x.key !== c.key), c]; saveCustomChannels(next); setChannels(next); }} />
-        </>
+          {live && engine.connectKind !== 'phone' && <>
+            <SectionTitle>VERIFY SENSORS</SectionTitle>
+            <VerifySensors />
+            <Scanner onAdd={(c) => { const next = [...channels.filter((x) => x.key !== c.key), c]; saveCustomChannels(next); setChannels(next); }} />
+          </>}
+          <SectionTitle>FROM ZLINK STUDIO</SectionTitle>
+          <StudioImport onAdd={(cs) => { const keys = new Set(cs.map((c) => c.key)); const next = [...channels.filter((x) => !keys.has(x.key)), ...cs]; saveCustomChannels(next); setChannels(next); }} />
+          <SectionTitle>DRIVE BLACK BOX</SectionTitle>
+          <DriveBlackBox />
+          <SectionTitle>EMISSIONS READINESS</SectionTitle>
+          <ReadinessTimeline />
+        </View>
       )}
-      <SectionTitle>FROM ZLINK STUDIO</SectionTitle>
-      <StudioImport onAdd={(cs) => { const keys = new Set(cs.map((c) => c.key)); const next = [...channels.filter((x) => !keys.has(x.key)), ...cs]; saveCustomChannels(next); setChannels(next); }} />
-      <SectionTitle>DRIVE BLACK BOX</SectionTitle>
-      <DriveBlackBox />
-      <SectionTitle>EMISSIONS READINESS</SectionTitle>
-      <ReadinessTimeline />
-    </ScrollView>
+      </ScrollView>
+    </View>
   );
 }
 
@@ -146,6 +157,7 @@ function Scanner({ onAdd }: { onAdd: (c: CustomChannel) => void }) {
   const [progress, setProgress] = useState<string>('');
   const [busy, setBusy] = useState(false);
   const stop = useRef(false);
+  useEffect(() => () => { stop.current = true; }, []);
   const [adding, setAdding] = useState<Hit | null>(null);
   const [name, setName] = useState('');
   const [formula, setFormula] = useState('A');

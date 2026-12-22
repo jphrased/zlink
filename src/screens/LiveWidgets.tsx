@@ -66,15 +66,16 @@ export function HealthCard({ width }: { width: number }) {
   const v = st.sample?.v ?? {};
   const ic = st.ic, k = st.knock;
   const icCol = ic == null ? C.faint : ic.eff > 70 ? C.good : ic.eff > 50 ? C.accent : C.hot;
-  const kCol = k.retard >= 2 ? C.accent : C.good;
+  const hasKnock = k.estimated ? v.timing != null : v.knock != null;
+  const kCol = !hasKnock ? C.faint : k.retard >= 2 ? C.accent : C.text;
   return (
     <View style={[x.card, { width }]}>
       <Text style={x.cardT}>VR30DDTT HEALTH</Text>
       <View style={{ flexDirection: 'row', marginTop: 6 }}>
         <Cell l="INTERCOOLER" v={ic ? `${ic.eff.toFixed(0)}%` : '--'} c={icCol} sub={ic ? (ic.estimated ? 'EST.' : 'MEASURED') : 'NEEDS BOOST'} />
-        <Cell l="KNOCK GUARD" v={k.retard >= 2 ? `-${k.retard.toFixed(1)}°` : 'OK'} c={kCol} sub={k.estimated ? 'FROM TIMING' : 'ECU KNOCK'} />
+        <Cell l="KNOCK GUARD" v={hasKnock ? `${k.retard.toFixed(1)}°` : '--'} c={kCol} sub={k.estimated ? 'TIMING EST.' : 'ECU KNOCK'} />
         <Cell l="WASTEGATE" v={v.wgdc != null ? `${v.wgdc.toFixed(0)}%` : '--'} c={C.accent2} sub={v.wgdc != null ? 'DUTY' : 'NEEDS CODE'} />
-        <Cell l="BOOST TAPER" v={st.taper > 3 ? `-${fmt.boost(st.taper, u).toFixed(1)}` : '0.0'} c={st.taper > 20 ? C.hot : st.taper > 10 ? C.accent : C.text} sub={fmt.boostUnit(u).toUpperCase()} />
+        <Cell l="BOOST TAPER" v={v.map != null && st.taper > 3 ? `-${fmt.boost(st.taper, u).toFixed(1)}` : '--'} c={st.taper > 20 ? C.hot : st.taper > 10 ? C.accent : C.text} sub={fmt.boostUnit(u).toUpperCase()} />
       </View>
     </View>
   );
@@ -97,7 +98,7 @@ export function TireCard({ width }: { width: number }) {
   const u = useUnits();
   const set = useSettings();
   const x = useS();
-  const v = st.sample?.v ?? {};
+  const v = st.status === 'live' && !st.reconnecting ? st.sample?.v ?? {} : {};
   const has = ['fl', 'fr', 'rl', 'rr'].some((k) => v[`tp_${k}`] != null || v[`tt_${k}`] != null);
   const band = { cold: '#4D8DFF', ok: C.good, hot: '#FF8A1F', over: C.hot } as const;
   const tire = (k: string) => {
@@ -116,7 +117,7 @@ export function TireCard({ width }: { width: number }) {
     <View style={[x.card, { width }]}>
       <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
         <Text style={x.cardT}>TIRES</Text>
-        <Text style={x.cellS}>{has ? 'COLD · OPTIMAL · HOT · OVER' : 'NEEDS TPMS CODES (DATA TAB)'}</Text>
+        <Text style={x.cellS}>{has ? 'COLD · OPTIMAL · HOT · OVER' : 'NO TPMS READING'}</Text>
       </View>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 8 }}>
         <View style={{ flex: 1, gap: 10 }}>{tire('fl')}{tire('rl')}</View>

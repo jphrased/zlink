@@ -21,6 +21,7 @@ export function Diagnostics() {
   const a = useS();
   const st = useEngine();
   const u = useUnits();
+  const live = st.status === 'live' && !st.reconnecting && engine.connectKind !== 'phone';
   const [cases, setCases] = useState<DtcCase[]>([]);
   const [busy, setBusy] = useState(false);
   const refresh = () => listDtcCases().then(setCases).catch(() => undefined);
@@ -31,10 +32,10 @@ export function Diagnostics() {
   );
   return (
     <View style={a.card}>
-      {line('STORED', st.dtcs, 'none')}
-      {line('PENDING', st.dtcs == null ? null : st.dtcPending, 'none')}
-      {line('PERMANENT', st.dtcs == null ? null : st.dtcPermanent, 'none')}
-      <Button small kind="ghost" title={busy ? 'READING…' : 'READ CODES + FREEZE FRAME'} onPress={read} style={{ marginTop: 10, alignSelf: 'flex-start' }} />
+      {line('STORED', live ? st.dtcs : null, 'none')}
+      {line('PENDING', !live || st.dtcs == null ? null : st.dtcPending, 'none')}
+      {line('PERMANENT', !live || st.dtcs == null ? null : st.dtcPermanent, 'none')}
+      {live ? <Button small kind="ghost" title={busy ? 'READING…' : 'READ CODES + FREEZE FRAME'} onPress={read} style={{ marginTop: 10, alignSelf: 'flex-start' }} /> : <Text style={a.hint}>Connect an adapter to read current codes. Saved case history remains available.</Text>}
       <Text style={a.hint}>Pending codes are faults the ECU saw once and is watching; stored codes turned the light on; permanent codes stay until the ECU re-tests the system.</Text>
 
       <Text style={a.section}>CASE HISTORY</Text>
