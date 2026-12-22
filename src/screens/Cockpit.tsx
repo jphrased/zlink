@@ -63,11 +63,11 @@ function liveAge(hist: Sample[], key: string): number | null {
 }
 const st8 = (present: boolean, age: number | null | undefined, derived = false): ValueState => valueState({ present, ageMs: age, derived, demo: isSim(), staleMs: 3000 });
 
-export function Cockpit({ exit, openCoach }: { exit: () => void; openCoach?: () => void }) {
+export function Cockpit({ exit, openCoach, initialTab = 'drive' }: { exit: () => void; openCoach?: () => void; /** Device probe only; default remains Drive. */ initialTab?: Tab }) {
   useLandscape();
   const { width, height } = useWindowDimensions();
   const accent = useAccent();
-  const [tab, setTab] = useState<Tab>('drive');
+  const [tab, setTab] = useState<Tab>(initialTab);
   // glass side panels with an 8 dp gutter; the outer sides keep 34 dp clear of the camera cut-out / rounded corners
   const GAP = 8, SIDE = 34;
   const leftW = Math.max(200, Math.round(width * 0.27));
@@ -171,8 +171,8 @@ function advisory(e: EngineState, set: ReturnType<typeof useSettings>, u: Return
     return { kind: KIND_LABEL[top.kind] + (alerts.length > 1 ? ` +${alerts.length - 1}` : ''), text: top.text, color, icon: top.level === 'crit' ? '⚠' : '!' };
   }
   if (e.cooldownSec > 0) return { kind: 'ZLINK ADVISORY', text: `Turbo cool-down: idle about ${e.cooldownSec} s`, color: SEM.boost, icon: 'i' };
-  if (v.oil != null && v.oil >= set.oilWarmC) return { kind: 'STATUS', text: `Oil warm · ${Math.round(fmt.temp(v.oil, u))}${fmt.tempUnit(u)} measured`, color: SEM.ok, icon: '✓' };
-  if (v.oil != null) return { kind: 'STATUS', text: `Oil cold · ${Math.round(fmt.temp(v.oil, u))}${fmt.tempUnit(u)}, warming up`, color: SEM.warn, icon: '!' };
+  if (v.oil != null && v.oil >= set.oilWarmC) return { kind: 'STATUS', text: 'Oil warm', color: SEM.ok, icon: '✓' };
+  if (v.oil != null) return { kind: 'STATUS', text: 'Oil warming up', color: SEM.warn, icon: '!' };
   return { kind: 'STATUS', text: e.status === 'live' ? 'No alerts' : 'Not connected', color: K.faint, icon: '·' };
 }
 
@@ -224,7 +224,7 @@ function Stage({ accent, tab, w, h }: { accent: string; tab: Tab; w: number; h: 
 function Context({ accent, tab, setTab }: { accent: string; tab: Tab; setTab: (t: Tab) => void }) {
   const u = useUnits();
   const set = useSettings();
-  const c = useEngineSel((e) => ({ smp: e.sample, hist: e.history, last: e.lastShiftLight, rev: e.shiftHud.revMatch, target: e.shiftLight.target, stage: e.shiftLight.stage, imu: e.imuLearned, hz: e.hz, adapter: e.adapter, drops: e.dropouts, supported: e.supported.length, dtcs: e.dtcs?.length ?? null, lastTrip: e.lastTrip, recording: e.recording, knock: e.knock }), 250);
+  const c = useEngineSel((e) => ({ smp: e.sample, hist: e.history, last: e.lastShiftLight, rev: e.shiftHud.revMatch, imu: e.imuLearned, hz: e.hz, adapter: e.adapter, drops: e.dropouts, supported: e.supported.length, dtcs: e.dtcs?.length ?? null, lastTrip: e.lastTrip, recording: e.recording, knock: e.knock }), 250);
   const [flash, setFlash] = useState<{ k: string; t: number } | null>(null);
   const smp = c.smp, v = smp?.v ?? {};
   const parked = !smp || smp.speed < 1;
@@ -241,16 +241,13 @@ function Context({ accent, tab, setTab }: { accent: string; tab: Tab; setTab: (t
       <Row key="k" label="KNOCK RETARD" value={c.knock.estimated ? '' : c.knock.retard.toFixed(1)} unit="°" tag={c.knock.estimated ? 'not measured on this car' : 'measured'} state={c.knock.estimated ? 'unavailable' : 'measured'} />,
     ];
     if (tab === 'shifts') return [
-      <Row key="cue" label="SHIFT CUE" value={c.stage === 'off' ? 'OFF' : c.stage.toUpperCase()} tag={`target ${(c.target ?? set.dashShiftRpm).toLocaleString()} rpm`} state={smp ? 'measured' : 'unavailable'} detail />,
       <Row key="last" label="LAST SHIFT" value={c.last ? `${c.last.from}→${c.last.to}` : ''} tag={c.last ? `${c.last.cueToLockMs != null ? `cue→lock ${c.last.cueToLockMs} ms · ` : ''}${c.last.quality}` : 'none yet'} state={c.last ? 'derived' : 'unavailable'} detail />,
       <Row key="rm" label={c.rev ? `REV-MATCH → ${c.rev.gear}` : 'REV-MATCH'} value={c.rev ? Math.round(c.rev.rpm).toLocaleString() : ''} unit="rpm" tag={c.rev ? (c.rev.inWindow ? 'in the window' : `blip to ${Math.round(c.rev.lo).toLocaleString()}–${Math.round(c.rev.hi).toLocaleString()}`) : 'shown while braking for a downshift'} state={c.rev ? 'derived' : 'unavailable'} detail />,
       <Row key="peak" label="PEAK RPM" value={c.last ? c.last.peakRpm.toLocaleString() : ''} tag="before last shift" state={c.last ? 'measured' : 'unavailable'} detail />,
       <Row key="slip" label="CLUTCH SLIP" value="" tag="no verified signal" state="unavailable" />,
     ];
     if (tab === 'thermals') return [
-      <Row key="o" label="OIL" value={temp('oil')} unit={fmt.tempUnit(u)} tag="OBD 5C" state={st8(v.oil != null, age('oil'))} />,
-      <Row key="c" label="COOLANT" value={temp('coolant')} unit={fmt.tempUnit(u)} tag="OBD 05" state={st8(v.coolant != null, age('coolant'))} />,
-      <Row key="i" label="INTAKE AIR" value={temp('iat')} unit={fmt.tempUnit(u)} tag={v.iatSensor != null ? 'OBD 0168 sensor 1' : 'OBD 0F'} state={st8(v.iat != null, age('iat'))} />,
+      ...(v.cact != null && set.verifiedSensors.includes('cact') ? [<Row key="i" label="INTAKE AIR" value={temp('iat')} unit={fmt.tempUnit(u)} tag={v.iatSensor != null ? 'OBD 0168 sensor 1' : 'OBD 0F'} state={st8(v.iat != null, age('iat'))} />] : []),
       <Row key="i2" label="INTAKE SENSOR 2" value={temp('iatSensor2')} unit={fmt.tempUnit(u)} tag="0168 S2 · identity unverified" tagColor={SEM.warn} state={st8(v.iatSensor2 != null, age('iatSensor2'))} />,
       <Row key="t" label="TURBO SPEED" value={v.turboRpm != null ? `${Math.round(v.turboRpm / 1000)}k` : ''} unit="rpm" tag="OBD 74" state={st8(v.turboRpm != null, age('turboRpm'))} />,
       <Row key="cat" label="CAT B1" value={temp('catTemp1')} unit={fmt.tempUnit(u)} tag="OBD 3C" state={st8(v.catTemp1 != null, age('catTemp1'))} />,

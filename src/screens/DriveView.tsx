@@ -11,12 +11,12 @@ import { ShiftHud } from './LiveWidgets';
 import { finiteReading, measuredDriveBoost } from '../ui/driveCluster';
 import { useEngineSel } from './useEngine';
 
-// Session preference is deliberately local to this screen, not app-wide settings.
+// Session preference controls only Portrait Drive effects; exposed in Garage display controls.
 let visualEffects = true;
 const listeners = new Set<() => void>();
 const subscribe = (fn: () => void) => { listeners.add(fn); return () => { listeners.delete(fn); }; };
 const useDriveEffects = () => useSyncExternalStore(subscribe, () => visualEffects);
-export function DriveEffectsToggle({ width }: { width: number }) {
+export function DriveEffectsToggle({ width = "100%" }: { width?: number | "100%" }) {
   const value = useDriveEffects();
   return <View style={{ width, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 12 }}>
     <Text style={{ flex: 1, color: C.dim, fontFamily: F.label, fontSize: 11 }}>Drive visual effects</Text>

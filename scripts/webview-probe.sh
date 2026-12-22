@@ -66,7 +66,7 @@ for i in range(75):
     print("%.6f %.6f" % (lon, lat))
 PY
 }
-for SCREEN in live-drive-offline live-drive-reference live-drive-pull live-drive-reduced live-drive-sweep live-drive-demo live-offline live-bloom-before live-bloom-after live-demo live-cockpitcam cockpit-offline cockpit-demo cockpit-xray live-route coach-charge coach-build coach-ready coach-shift coach-down coach-overrev coach-stale coach-reduced coach-sweep data-overview-offline data-sensors-demo data-diagnostics-offline trips-history garage-home garage-connections garage-vehicle garage-driving garage-advanced live-telemetry-offline live-telemetry-demo; do
+for SCREEN in live-drive-offline live-drive-reference live-drive-pull live-drive-reduced live-drive-sweep live-drive-demo live-offline live-bloom-before live-bloom-after live-demo live-cockpitcam cockpit-offline cockpit-demo cockpit-xray live-route coach-charge coach-build coach-ready coach-shift coach-down coach-overrev coach-stale coach-reduced coach-sweep data-overview-offline data-sensors-demo data-diagnostics-offline trips-history garage-home garage-connections garage-vehicle garage-driving garage-advanced live-telemetry-offline live-telemetry-demo cockpit-thermal-demo cockpit-shifts-demo; do
   adb shell am force-stop "$PKG"
   adb logcat -c
   # The emulator runner normally disables system animation; turn it back on only for the explicit effects probes.

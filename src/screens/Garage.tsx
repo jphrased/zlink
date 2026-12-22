@@ -16,6 +16,7 @@ import { UpdatesSection } from './Updates';
 import { ObdCautionCard, ReliabilitySection, ServicePlanner, TireSection } from './GarageReady';
 import { syncStatus, SyncBadge } from '../sync/driveSync';
 import { useWatchLink } from './LiveViews';
+import { DriveEffectsToggle } from './DriveView';
 import { MapsSection, WatchHapticsCard } from './GarageWatch';
 
 export type GaragePage = 'home' | 'connections' | 'vehicle' | 'driving' | 'advanced';
@@ -148,6 +149,8 @@ export function Garage({ onConnected, initialPage = 'home' }: { onConnected: () 
       <View style={g.card}>
         <Row label="Units"><Chips value={set.units} options={[{ key: 'imperial', label: 'mph · °F' }, { key: 'metric', label: 'km/h · °C' }]} onChange={(x) => setSettings({ units: x })} /></Row>
         <Row label="Theme"><Chips value={set.theme} options={[{ key: 'night', label: 'Night' }, { key: 'day', label: 'Day' }]} onChange={(x) => setSettings({ theme: x })} /></Row>
+        <Row label="Switch to Drive when moving"><Switch value={set.liveFollowMotion} onValueChange={(x) => setSettings({ liveFollowMotion: x })} trackColor={{ true: C.accent }} /></Row>
+        <DriveEffectsToggle />
         <Row label="Auto-record trips (starts above 400 RPM, saves 15 s after engine off)">
           <Switch value={set.autoRecord} onValueChange={(x) => setSettings({ autoRecord: x })} trackColor={{ true: C.accent }} />
         </Row>
