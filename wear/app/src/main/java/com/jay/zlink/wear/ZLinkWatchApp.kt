@@ -86,12 +86,13 @@ fun ZLinkWatchApp(vm: ZLinkWatchViewModel, enableDirectObd: () -> Unit = {}) {
                     when {
                         s.cockpit -> CockpitFace(s, ambient = false, onCenter = { nav.navigate("drive") }, onBookmark = { vm.bookmark() })
                         s.topology == Topology.WATCH_STANDALONE || s.topology == Topology.WATCH_DIRECT_OBD -> SoloScreen(s, vm) { nav.navigate("settings") }
-                        else -> ParkedScreen(s, vm, { vm.calibIntro(); nav.navigate("calib") }, { nav.navigate("haptics") }, { nav.navigate("settings") })
+                        else -> ParkedScreen(s, vm, { vm.calibIntro(); nav.navigate("calib") }, { nav.navigate("haptics") }, { nav.navigate("settings") }, { nav.navigate("modes") })
                     }
                 }
-                composable("drive") { DriveMenu(s, vm, { nav.navigate("thermal") }, { nav.navigate("settings") }) }
+                composable("drive") { DriveMenu(s, vm, { nav.navigate("thermal") }, { nav.navigate("settings") }, { nav.navigate("modes") }) }
                 composable("thermal") { ThermalScreen(s) }
-                composable("settings") { SettingsScreen(s, vm, { vm.calibIntro(); nav.navigate("calib") }, enableDirectObd, { nav.navigate("log") }) }
+                composable("modes") { ShiftModeScreen(s, vm) { nav.popBackStack() } }
+                composable("settings") { SettingsScreen(s, vm, enableDirectObd, { nav.navigate("log") }) }
                 composable("haptics") { TestHapticsScreen(s, vm) }
                 composable("calib") { CalibrationScreen(s, vm, { nav.navigate("profile") }) { nav.popBackStack() } }
                 composable("profile") { ProfileScreen(s, vm, { nav.navigate("calib") }) }
@@ -171,7 +172,7 @@ private fun CockpitFace(s: WatchUi, ambient: Boolean, onCenter: () -> Unit, onBo
 
 /** Drive menu (tap the cockpit centre): Bookmark, Mark Issue, launch, modes, thermal, settings, stop demo. */
 @Composable
-private fun DriveMenu(s: WatchUi, vm: ZLinkWatchViewModel, openThermal: () -> Unit, openSettings: () -> Unit) {
+private fun DriveMenu(s: WatchUi, vm: ZLinkWatchViewModel, openThermal: () -> Unit, openSettings: () -> Unit, openModes: () -> Unit) {
     val list = rememberScalingLazyListState()
     Scaffold(positionIndicator = { PositionIndicator(scalingLazyListState = list) }) {
         ScalingLazyColumn(state = list, modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -180,7 +181,7 @@ private fun DriveMenu(s: WatchUi, vm: ZLinkWatchViewModel, openThermal: () -> Un
             item { BigButton("BOOKMARK", if (s.bookmarks > 0) "${s.bookmarks} this drive · or double-press Back" else "or double-press Back", ZYellow) { vm.bookmark() } }
             item { BigButton("MARK ISSUE", "logs rpm · gear · boost · or triple-press Back", Red) { vm.markIssue() } }
             if (showLaunch(s, s.frame?.kph)) item { LaunchCard(s, vm) }
-            items(SHIFT_MODES.size) { i -> val (id, label) = SHIFT_MODES[i]; ModeCard(label, id == s.shiftMode) { vm.selectMode(id) } }
+            item { BigButton("SHIFT MODE", modeLabel(s.shiftMode), Amber, openModes) }
             item { BigButton("THERMAL & BOOST", "oil · coolant · IAT · boost", Cyan, openThermal) }
             item { BigButton("SETTINGS", "${s.linkMode.uppercase()} · haptics ${s.intensity}", Dim, openSettings) }
             s.frame?.let { f -> item { Text("${speedText(f)}   ♥ ${s.heartRate ?: "--"}   ${Topology.label(s.topology)}", color = Dim, fontSize = 10.sp, style = Tnum, textAlign = TextAlign.Center) } }
@@ -188,9 +189,21 @@ private fun DriveMenu(s: WatchUi, vm: ZLinkWatchViewModel, openThermal: () -> Un
     }
 }
 
+/** One mode picker shared by parked and drive menus. No change to cue logic. */
+@Composable
+private fun ShiftModeScreen(s: WatchUi, vm: ZLinkWatchViewModel, close: () -> Unit) {
+    val list = rememberScalingLazyListState()
+    Scaffold(positionIndicator = { PositionIndicator(scalingLazyListState = list) }) {
+        ScalingLazyColumn(state = list, modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            item { Text("SHIFT MODE", color = ZYellow, fontSize = 14.sp, fontWeight = FontWeight.Bold, fontFamily = Mono) }
+            items(SHIFT_MODES.size) { i -> val (id, label) = SHIFT_MODES[i]; ModeCard(label, id == s.shiftMode) { vm.selectMode(id); close() } }
+        }
+    }
+}
+
 // ---------------------------------------------------------------- parked view
 @Composable
-private fun ParkedScreen(s: WatchUi, vm: ZLinkWatchViewModel, openCalib: () -> Unit, openHaptics: () -> Unit, openSettings: () -> Unit) {
+private fun ParkedScreen(s: WatchUi, vm: ZLinkWatchViewModel, openCalib: () -> Unit, openHaptics: () -> Unit, openSettings: () -> Unit, openModes: () -> Unit) {
     val list = rememberScalingLazyListState()
     Scaffold(positionIndicator = { PositionIndicator(scalingLazyListState = list) }) {
         ScalingLazyColumn(state = list, modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -202,29 +215,21 @@ private fun ParkedScreen(s: WatchUi, vm: ZLinkWatchViewModel, openCalib: () -> U
             }
             item {
                 StatusLine(
-                    when { !s.phoneChecked -> "Checking phone link…"; s.phoneName == null -> "Not linked to a phone"; s.ack?.session == true -> "${shortName(s.phoneName)} · session live"; s.ack != null -> "${shortName(s.phoneName)} · ready"; else -> "${shortName(s.phoneName)} · open ZLink on the phone" },
+                    when { !s.phoneChecked || s.probing -> "Checking phone link…"; s.phoneName == null -> "Not linked to a phone"; s.phoneHasApp == false -> "ZLink not seen on phone · update it"; s.ack?.session == true -> "${shortName(s.phoneName)} · session live"; s.ack != null -> "${shortName(s.phoneName)} · ready"; else -> "${shortName(s.phoneName)} · open ZLink on the phone" },
                     if (s.phoneName == null) Red else Dim,
                 )
             }
             s.recap?.let { r -> item { RecapCard(r) { vm.dismissRecap() } } }
-            // Watch Solo trips: saved on the watch and waiting, or confirmed on the phone (tap to retry the link)
-            SoloStatus.line(s.pendingSync, s.syncNote)?.let { l -> item { BigButton(if (l.waiting) "WATCH TRIPS" else "WATCH SYNC", l.text, if (l.waiting) Amber else Green) { vm.ping() } } }
+            // One phone-link action; sync progress remains visible and truthful.
+            SoloStatus.line(s.pendingSync, s.syncNote)?.let { l -> item { StatusLine(l.text, if (l.waiting) Amber else Green) } }
             // the two parked tools first (Jay, 1.1 review), Calibrate Shifter directly under Test Haptics
             item { BigButton("TEST HAPTICS", "${s.hapticPreset.uppercase()} · Ready · Shift Now · Urgent", Amber) { openHaptics() } }
             item { BigButton("CALIBRATE SHIFTER", s.profileVersion?.let { v -> "v$v · ${CalibReview.scoreText(CalibReview.score(s.profileRows, s.profileRows.map { it.key }.toSet())).lowercase()}" } ?: if (s.gatesCalibrated) "older one-pass save · recalibrate" else "not set · parked, engine off", Ink, openCalib) }
             item { BigButton("DEMO DRIVE", "Ready · Shift Now · Post-Shift · Link Lost", ZYellow) { vm.toggleDemo() } }
             s.calibNote?.let { n -> item { StatusLine(n, Green) } }
-            item { StatusLine("Theme (ring)", Dim) }
-            items(3) { i -> val v = listOf("auto", "full", "night")[i]; ModeCard(when (v) { "auto" -> "AUTO NIGHT-DIM"; "full" -> "FULL BRIGHT"; else -> "NIGHT" }, s.ringBrightness == v) { vm.setRingBrightness(v) } }
-            item { StatusLine("Phone", Dim) }
-            item {
-                val a = s.ack
-                StatusLine(when { s.phoneHasApp == false -> "ZLink not seen on the phone (update it)"; a == null -> "Phone app: no reply yet"; a.session -> "Phone app: session live"; else -> "Phone app replied ${ago(s.now - a.at)}" }, if (a == null) Dim else Green)
-            }
-            if (s.probing) item { StatusLine("Looking for the phone…", ZYellow) }
-            item { BigButton("PING PHONE", s.lastHeard?.let { "last heard ${ago(s.now - it)}" } ?: "wake the phone app", Cyan) { vm.ping() } }
+            item { BigButton("PING PHONE", s.lastHeard?.let { "last heard ${ago(s.now - it)}" } ?: "wake phone / sync trips", Cyan) { vm.ping() } }
             if (s.linkMode == "manual") item { BigButton("START SOLO", if (s.locationAllowed) "record on the watch only" else "needs location permission", Ink) { vm.startSolo() } }
-            items(SHIFT_MODES.size) { i -> val (id, label) = SHIFT_MODES[i]; ModeCard(label, id == s.shiftMode) { vm.selectMode(id) } }
+            item { BigButton("SHIFT MODE", modeLabel(s.shiftMode), Amber, openModes) }
             item { BigButton("SETTINGS", "${s.linkMode.uppercase()} · other buzzes ${s.intensity}", Dim, openSettings) }
             if (s.heartRate != null) item { Text("♥ ${s.heartRate}", color = Red, fontSize = 13.sp, style = Tnum) }
         }
@@ -269,7 +274,7 @@ private fun TestHapticsScreen(s: WatchUi, vm: ZLinkWatchViewModel) {
 }
 
 @Composable
-private fun SettingsScreen(s: WatchUi, vm: ZLinkWatchViewModel, openCalib: () -> Unit, enableDirectObd: () -> Unit, openLog: () -> Unit) {
+private fun SettingsScreen(s: WatchUi, vm: ZLinkWatchViewModel, enableDirectObd: () -> Unit, openLog: () -> Unit) {
     val list = rememberScalingLazyListState()
     Scaffold(positionIndicator = { PositionIndicator(scalingLazyListState = list) }) {
         ScalingLazyColumn(state = list, modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -285,7 +290,8 @@ private fun SettingsScreen(s: WatchUi, vm: ZLinkWatchViewModel, openCalib: () ->
             item { ModeCard(if (s.keepScreenOn) "KEEP SCREEN ON: ON" else "KEEP SCREEN ON: OFF", s.keepScreenOn) { vm.setKeepScreenOn(!s.keepScreenOn) } }
             item { Text("On: the cockpit never times out (more battery). Off: wrist down dims it; cues still buzz and the drive stays open.", color = Dim, fontSize = 9.sp, textAlign = TextAlign.Center) }
             item { BigButton("SESSION LOG", s.lastCueOut?.let { "last cue played: $it" } ?: "activity, service, link, cues, wrist", Cyan, openLog) }
-            item { BigButton("CALIBRATE SHIFTER", s.profileVersion?.let { "profile v$it" } ?: "not set", ZYellow, openCalib) }
+            item { StatusLine("Ring brightness", Dim) }
+            items(3) { i -> val v = listOf("auto", "full", "night")[i]; ModeCard(when (v) { "auto" -> "AUTO NIGHT-DIM"; "full" -> "FULL BRIGHT"; else -> "NIGHT" }, s.ringBrightness == v) { vm.setRingBrightness(v) } }
             item { StatusLine("Direct OBD-II (experimental)", Dim) }
             item { ModeCard(if (s.directObd) "DIRECT OBD: ON" else "DIRECT OBD: OFF", s.directObd) { if (s.directObd) vm.setDirectObd(false) else enableDirectObd() } }
             item { Text("Solo drives only. BLE adapters (Vgate, Veepeak BLE, vLinker BLE mode). Not the OBDLink MX+ (Classic Bluetooth). The phone must not be connected to the adapter at the same time.", color = Dim, fontSize = 9.sp, textAlign = TextAlign.Center) }
@@ -448,7 +454,7 @@ private fun SoloScreen(s: WatchUi, vm: ZLinkWatchViewModel, openSettings: () -> 
             item { BigButton("BOOKMARK", if (so.bookmarks > 0) "${so.bookmarks} this trip · or double-press Back" else "or double-press Back", Color.White) { vm.bookmark() } }
             item { BigButton("RETRY PHONE LINK", s.syncNote ?: if (s.pendingSync > 0) "${s.pendingSync} trip(s) waiting to sync" else "phone out of range", Cyan) { vm.ping() } }
             if (so.recording) item { BigButton("END TRIP", "saves it; syncs when the phone is back", Red) { vm.endSolo() } }
-            item { BigButton("TEST BUZZ", "${modeLabel(s.shiftMode)} pattern", Amber) { vm.testBuzz() } }
+            if (!so.recording) item { BigButton("TEST BUZZ", "${modeLabel(s.shiftMode)} pattern", Amber) { vm.testBuzz() } }
             item { BigButton("SETTINGS", "${s.linkMode.uppercase()} · haptics ${s.intensity}", Dim, openSettings) }
         }
     }
