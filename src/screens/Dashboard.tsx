@@ -8,7 +8,7 @@ import { heroLayout } from '../ui/stageGeometry';
 import { CoachCard, PerfCard, RouteCard, SpeedDial, StatusBadge, TraceCard, ViewKey, ViewPill } from './LiveBento';
 import { C, F, RADIUS, themed } from '../ui/theme';
 import { fmt, useUnits } from '../ui/units';
-import { autoConnect, engine } from '../telemetry/engine';
+import { engine } from '../telemetry/engine';
 import { customChannels } from '../telemetry/custom';
 import { fmtAge } from '../telemetry/tripFilter';
 import { ModeChoice, setSettings, useSettings } from '../telemetry/settings';
@@ -21,8 +21,8 @@ import { ChannelSheet, confColor, SourceBadge } from './ChannelSheet';
 import { dragPreflight, factoryLaunchControl } from '../telemetry/dragPreflight';
 import type { RunResult } from '../telemetry/runs';
 import { listMods, ModEntry } from '../db/trips';
-import { FollowMotionToggle, LastDriveShortcut, LiveViewSwitch, ParkedActions, ReadinessCard } from './LiveViews';
-import { DriveView, DriveEffectsToggle } from './DriveView';
+import { LastDriveShortcut, LiveViewSwitch, ParkedActions, ReadinessCard } from './LiveViews';
+import { DriveView } from './DriveView';
 import { DriveCluster, type ClusterReadings } from './DriveCluster';
 import { LiveView, liveViewState, pickLiveView, setLiveViewState, stepLiveView } from '../ui/liveView';
 
@@ -209,7 +209,6 @@ export function Dashboard({ goGarage, openCockpit, askCoach, openCoach, openTrip
 
           <ParkedActions width={W - 28} goGarage={goGarage} />
           {openTrips && <LastDriveShortcut width={W - 28} onOpen={openTrips} />}
-          <View style={{ width: W - 28 }}><FollowMotionToggle /></View>
         </>
       )}
       {lvView === 'drive' && (
@@ -237,8 +236,6 @@ export function Dashboard({ goGarage, openCockpit, askCoach, openCoach, openTrip
 
           {!probeDrive && <ParkedActions width={W - 28} goGarage={goGarage} />}
           {st.status === 'live' && st.imuLearned < 0.5 && <Text style={d.note}>G-sensor is learning which way the phone faces. Drive normally for a minute.</Text>}
-          {/* Drive-only preference: do not add controls or appearance changes to Garage or other tabs. */}
-          {!probeDrive && <DriveEffectsToggle width={W - 28}/>}
         </>
       )}
       {lvView === 'telemetry' && (

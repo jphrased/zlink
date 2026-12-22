@@ -40,7 +40,7 @@ import type { ClusterReadings } from './DriveCluster';
  * "live-route" starts a phone-only GPS session through the app's real location pipeline (expo-location); the CI
  * script drives the emulator's GPS along a route (adb emu geo fix) while it records, then shoots the route card.
  */
-const SCREENS = ['live-telemetry-offline', 'live-telemetry-demo', 'garage-home', 'garage-connections', 'garage-vehicle', 'garage-driving', 'garage-advanced', 'data-overview-offline', 'data-sensors-demo', 'data-diagnostics-offline', 'trips-history', 'live-offline', 'live-bloom-before', 'live-bloom-after', 'live-demo', 'live-cockpitcam', 'cockpit-offline', 'cockpit-demo', 'cockpit-xray', 'live-route', 'live-drive-offline', 'live-drive-reference', 'live-drive-pull', 'live-drive-reduced', 'live-drive-sweep', 'live-drive-demo',
+const SCREENS = ['cockpit-thermal-demo', 'cockpit-shifts-demo', 'live-telemetry-offline', 'live-telemetry-demo', 'garage-home', 'garage-connections', 'garage-vehicle', 'garage-driving', 'garage-advanced', 'data-overview-offline', 'data-sensors-demo', 'data-diagnostics-offline', 'trips-history', 'live-offline', 'live-bloom-before', 'live-bloom-after', 'live-demo', 'live-cockpitcam', 'cockpit-offline', 'cockpit-demo', 'cockpit-xray', 'live-route', 'live-drive-offline', 'live-drive-reference', 'live-drive-pull', 'live-drive-reduced', 'live-drive-sweep', 'live-drive-demo',
   'coach-charge', 'coach-build', 'coach-ready', 'coach-shift', 'coach-down', 'coach-overrev', 'coach-stale', 'coach-reduced', 'coach-sweep'] as const;
 type ProbeScreen = typeof SCREENS[number];
 /** Reference-board states fed straight into the Coach face (Skia fill + readout); fixed test values, 6,400 rpm target */
@@ -145,7 +145,7 @@ function ScreenProbe({ screen }: { screen: ProbeScreen }) {
   return (
     <SafeAreaProvider>
       <View style={{ flex: 1, backgroundColor: '#0B111E', paddingTop: screen.startsWith('live') || screen.startsWith('coach') ? 32 : 0 }}>
-        {screen.startsWith('coach') ? <CoachProbe screen={screen} /> : screen === 'live-route' ? <RouteProbe /> : screen.startsWith('live') ? <Dashboard goGarage={() => undefined} /> : <Cockpit exit={() => undefined} />}
+        {screen.startsWith('coach') ? <CoachProbe screen={screen} /> : screen === 'live-route' ? <RouteProbe /> : screen.startsWith('live') ? <Dashboard goGarage={() => undefined} /> : <Cockpit initialTab={screen === 'cockpit-thermal-demo' ? 'thermals' : screen === 'cockpit-shifts-demo' ? 'shifts' : 'drive'} exit={() => undefined} />}
       </View>
     </SafeAreaProvider>
   );
