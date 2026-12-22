@@ -87,6 +87,8 @@ function Track({ dur, cs, gaps, markers, seek, onMarker, stepFrames, win, pct }:
       onPointerDown={(e) => { dragging.current = true; (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId); seek(at(e.clientX)); }}
       onPointerMove={(e) => { if (dragging.current) seek(at(e.clientX)); }}
       onPointerUp={() => { dragging.current = false; }}
+      onPointerCancel={() => { dragging.current = false; }}
+      onLostPointerCapture={() => { dragging.current = false; }}
       onKeyDown={(e) => {
         // arrows are handled by the global shortcut map (frame steps); Home/End/PageUp/PageDown here
         if (e.key === 'Home') { e.preventDefault(); seek(0); }
@@ -124,6 +126,7 @@ function ZoomTrack({ cs, win, gaps, markers, seek, onMarker }: { cs: ClockState;
       onPointerMove={(e) => { if (frozen.current) seek(at(e.clientX, frozen.current)); }}
       onPointerUp={() => { frozen.current = null; }}
       onPointerCancel={() => { frozen.current = null; }}
+      onLostPointerCapture={() => { frozen.current = null; }}
       aria-label="Magnified timeline">
       {ticks.map((t) => <div key={t} className="ztick" style={{ left: pos(t) }}><span className="mono">{step < 1000 ? fmtFine(t) : fmtClock(t)}</span></div>)}
       {gaps.filter((g) => g.to >= w.from && g.from <= w.to).map((g, i) => <div key={i} className="gapmark" style={{ left: pos(Math.max(w.from, g.from)), width: `${((Math.min(w.to, g.to) - Math.max(w.from, g.from)) / span) * 100}%` }} />)}

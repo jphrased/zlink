@@ -79,9 +79,9 @@ export function Cockpit({ exit, openCoach }: { exit: () => void; openCoach?: () 
       <StatusBar hidden />
       <TopRail accent={accent} exit={exit} openCoach={openCoach} />
       <View style={{ flex: 1, flexDirection: 'row', paddingHorizontal: SIDE, paddingVertical: GAP, gap: GAP }}>
-        <View style={[s.left, { width: leftW }]}><Instruments accent={accent} /></View>
+        <View style={[s.left, { width: leftW, borderTopColor: accent }]}><Instruments accent={accent} /></View>
         <View style={{ width: centerW }}><Stage accent={accent} tab={tab} w={centerW} h={height - railH - GAP * 2} /></View>
-        <View style={[s.right, { width: rightW }]}>
+        <View style={[s.right, { width: rightW, borderTopColor: accent }]}>
           <Context accent={accent} tab={tab} setTab={setTab} />
         </View>
       </View>
@@ -234,10 +234,10 @@ function Context({ accent, tab, setTab }: { accent: string; tab: Tab; setTab: (t
   const tabs: { key: Tab; label: string }[] = [{ key: 'drive', label: 'DRIVE' }, { key: 'shifts', label: 'SHIFTS' }, { key: 'thermals', label: 'THERM' }, ...(parked ? [{ key: 'diag' as Tab, label: 'DIAG' }] : [])];
   const rows = (() => {
     if (tab === 'drive') return [
-      <Row key="b" label="BOOST" value={smp ? fmt.boost(smp.boost, u).toFixed(1) : ''} unit={fmt.boostUnit(u)} tag="MAP 0B − baro 33" state={st8(!!smp && !isPhone(), age('map'), true)} bar={smp ? smp.boost / 140 : null} accent={accent} />,
-      <Row key="p" label="PEDAL" value={v.pedal != null ? Math.round(smp!.throttle).toString() : smp ? Math.round(smp.throttle).toString() : ''} unit="%" tag={v.pedal != null ? 'PID 49, RZ34 scaled' : 'throttle plate'} state={st8(!!smp && !isPhone(), age('pedal'), true)} bar={smp ? smp.throttle / 100 : null} accent={accent} />,
-      <Row key="lg" label="LONG G" value={smp ? (smp.gLon >= 0 ? '+' : '') + smp.gLon.toFixed(2) : ''} unit="g" tag={c.imu > 0 ? 'phone IMU · calibrated' : 'phone IMU · learning'} state={st8(!!smp, null, true)} bar={smp ? Math.abs(smp.gLon) / 1.2 : null} accent={accent} />,
-      <Row key="la" label="LAT G" value={smp ? Math.abs(smp.gLat).toFixed(2) : ''} unit="g" tag="phone IMU" state={st8(!!smp, null, true)} bar={smp ? Math.abs(smp.gLat) / 1.2 : null} accent={accent} />,
+      <Row key="b" label="BOOST" value={smp ? fmt.boost(smp.boost, u).toFixed(1) : ''} unit={fmt.boostUnit(u)} tag="MAP 0B − baro 33" state={st8(!!smp && !isPhone(), age('map'), true)} bar={smp ? smp.boost / 140 : null} accent={accent} meter />,
+      <Row key="p" label="PEDAL" value={v.pedal != null ? Math.round(smp!.throttle).toString() : smp ? Math.round(smp.throttle).toString() : ''} unit="%" tag={v.pedal != null ? 'PID 49, RZ34 scaled' : 'throttle plate'} state={st8(!!smp && !isPhone(), age('pedal'), true)} bar={smp ? smp.throttle / 100 : null} accent={accent} meter />,
+      <Row key="lg" label="LONG G" value={smp ? (smp.gLon >= 0 ? '+' : '') + smp.gLon.toFixed(2) : ''} unit="g" tag={c.imu > 0 ? 'phone IMU · calibrated' : 'phone IMU · learning'} state={st8(!!smp, null, true)} bar={smp ? Math.abs(smp.gLon) / 1.2 : null} accent={accent} meter />,
+      <Row key="la" label="LAT G" value={smp ? Math.abs(smp.gLat).toFixed(2) : ''} unit="g" tag="phone IMU" state={st8(!!smp, null, true)} bar={smp ? Math.abs(smp.gLat) / 1.2 : null} accent={accent} meter />,
       <Row key="k" label="KNOCK RETARD" value={c.knock.estimated ? '' : c.knock.retard.toFixed(1)} unit="°" tag={c.knock.estimated ? 'not measured on this car' : 'measured'} state={c.knock.estimated ? 'unavailable' : 'measured'} />,
     ];
     if (tab === 'shifts') return [

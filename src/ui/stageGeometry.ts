@@ -182,7 +182,7 @@ export function heroLayout(sw: number) {
  */
 /** how far down the stage the spotlight cone may reach: never into the viewer box (the car) */
 export function coneHeight(height: number, topInset: number, viewerTop: number, legacy = false): number {
-  // landscape cockpit / replay (no hero band, viewerTop 0) keep their lighting as it was: only Portrait Live changed
-  if (legacy || viewerTop <= 0) return height - topInset;
+  // A landscape viewer has no isolated overhead band; any cone there would wash over the car.
+  if (legacy) return Math.max(0, height - topInset);
   return Math.max(0, viewerTop - topInset);
 }

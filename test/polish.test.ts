@@ -325,13 +325,14 @@ describe('phone calibration wizard (watch captures and saves, phone mirrors)', (
 
 // ---------------------------------------------------------------- Portrait Live bloom
 describe('Portrait Live white bloom', () => {
-  test('the host spotlight cone no longer reaches into the viewer box (the car); landscape unchanged', () => {
+  test('the host spotlight cone no longer reaches into the viewer box (the car); including landscape', () => {
     expect(coneHeight(600, 0, 180, true)).toBe(600); // the old cone: whole stage, over the car
     expect(coneHeight(600, 0, 180, false)).toBe(180); // now: the halo band above the car only
-    expect(coneHeight(400, 72, 0, false)).toBe(328); // landscape cockpit (no hero band): as before
+    expect(coneHeight(400, 72, 0, false)).toBe(0); // landscape has no isolated halo band
   });
   test('shared/viewer is not touched by the fix (host overlay only)', () => {
     expect(read('src/ui/Showroom.tsx')).toContain('coneHeight(height, topInset, viewerTop, legacyCone)');
+    expect(read('src/ui/Showroom.tsx')).toContain('{legacyCone && <Ellipse');
   });
 });
 

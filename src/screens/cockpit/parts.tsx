@@ -50,7 +50,7 @@ export function SpeedGear({ speed, unit, source, gear, gearSub, gearSmall, accen
         <Text style={[x.num, { fontSize: 60 * scale, lineHeight: 62 * scale }]} numberOfLines={1} adjustsFontSizeToFit>{speed}</Text>
         <Text style={x.lab}>{unit.toUpperCase()}</Text>
       </View>
-      <View style={[x.gearBox, { width: 66 * scale + (gearSmall ? 16 : 0) }]} accessibilityLabel={`Gear ${gear}, ${gearSub}`}>
+      <View style={[x.gearBox, { width: 66 * scale + (gearSmall ? 16 : 0), borderLeftColor: accent }]} accessibilityLabel={`Gear ${gear}, ${gearSub}`}>
         <Text style={x.lab}>GEAR</Text>
         <Text style={[x.num, { color: gear === '—' ? K.faint : accent, fontSize: (gearSmall ? 24 : 54) * scale, lineHeight: 62 * scale }]} numberOfLines={1}>{gear}</Text>
         <Text style={[x.lab, { fontSize: 7.5 }]} numberOfLines={1}>{gearSub}</Text>
@@ -74,7 +74,7 @@ export function Tile({ label, value, unit, state, note, style }: { label: string
 }
 
 /** One row of the right-hand context panel. */
-export function Row({ label, value, unit, tag, state, tagColor, detail, bar, accent }: { label: string; value: string; unit?: string; tag?: string; state: ValueState; tagColor?: string; detail?: boolean; bar?: number | null; accent?: string }) {
+export function Row({ label, value, unit, tag, state, tagColor, detail, bar, accent, meter }: { label: string; value: string; unit?: string; tag?: string; state: ValueState; tagColor?: string; detail?: boolean; bar?: number | null; accent?: string; meter?: boolean }) {
   const off = state === 'unavailable';
   // primary cards stay crisp: provenance (PIDs, formulas) shows only in detail views; signal state always shows
   const showTag = !!tag && (detail || !!tagColor || off);
@@ -84,7 +84,7 @@ export function Row({ label, value, unit, tag, state, tagColor, detail, bar, acc
       <View style={{ flex: 1, minWidth: 0 }}>
         <Text style={x.lab} numberOfLines={1}>{label}{stateWord && !showTag ? <Text style={{ color: state === 'demo' ? SEM.warn : K.faint }}>  {stateWord}</Text> : null}</Text>
         {showTag && <Text style={[x.note, tagColor ? { color: tagColor } : null]} numberOfLines={1}>{STATE_TEXT[state]}{tag}</Text>}
-        {bar != null && !off && <View style={x.barTrack}><View style={[x.barFill, { width: `${Math.max(0, Math.min(1, bar)) * 100}%`, backgroundColor: accent ?? K.text }]} /></View>}
+        {meter ? <View style={x.meterTrack}>{Array.from({ length: 12 }, (_, i) => <View key={i} style={[x.meterSegment, !off && !held(state) && bar != null && bar * 12 > i && { backgroundColor: accent ?? K.text }]} />)}</View> : bar != null && !off && <View style={x.barTrack}><View style={[x.barFill, { width: `${Math.max(0, Math.min(1, bar)) * 100}%`, backgroundColor: accent ?? K.text }]} /></View>}
       </View>
       <Text style={[x.num, { fontSize: 19, color: off ? K.faint : K.text }]} numberOfLines={1}>{off ? '—' : value}{!off && unit ? <Text style={{ fontSize: 9, color: K.sub }}> {unit}</Text> : null}</Text>
     </View>
@@ -99,8 +99,8 @@ export function Seg<T extends string | number>({ value, options, onChange, accen
         const on = o.key === value;
         return (
           <Pressable key={String(o.key)} onPress={() => onChange(o.key)} accessibilityRole="button" accessibilityState={{ selected: on }}
-            style={[x.segB, size === 's' && { paddingHorizontal: 8, minHeight: 30 }, on && { backgroundColor: accent }]}>
-            <Text style={[x.segT, on && { color: K.ink }]}>{o.label}</Text>
+            style={[x.segB, size === 's' && { paddingHorizontal: 3, minWidth: 0, flex: 1, minHeight: 30 }, on && { backgroundColor: accent }]}>
+            <Text numberOfLines={1} adjustsFontSizeToFit style={[x.segT, size === 's' && { fontSize: 9, letterSpacing: 0.15 }, on && { color: K.ink }]}>{o.label}</Text>
           </Pressable>
         );
       })}
@@ -142,11 +142,13 @@ export const x = StyleSheet.create({
   lab: { color: K.sub, fontFamily: F.label, fontSize: 8.5, letterSpacing: 1.1 },
   note: { color: K.faint, fontFamily: F.label, fontSize: 8, letterSpacing: 0.3 },
   num: { color: K.text, fontFamily: F.mono, fontVariant: ['tabular-nums'] },
-  gearBox: { alignItems: 'flex-end', justifyContent: 'flex-end', paddingBottom: 2 },
+  gearBox: { alignItems: 'center', justifyContent: 'center', paddingBottom: 2, backgroundColor: K.panel2, borderColor: K.line, borderWidth: 1, borderRadius: 8 },
   tile: { flex: 1, backgroundColor: K.panel2, borderRadius: 12, borderWidth: 1, borderColor: K.line, borderTopColor: K.top, paddingHorizontal: 8, paddingVertical: 6, minWidth: 0 },
   row: { flexDirection: 'row', alignItems: 'flex-end', gap: 6, paddingVertical: 5, borderBottomWidth: 1, borderBottomColor: 'rgba(148,163,184,0.10)' },
   barTrack: { height: 3, borderRadius: 2, backgroundColor: 'rgba(148,163,184,0.14)', marginTop: 4, marginRight: 8, overflow: 'hidden' },
   barFill: { height: 3, borderRadius: 2 },
+  meterTrack: { flexDirection: 'row', gap: 2, marginTop: 4, marginRight: 6, height: 4 },
+  meterSegment: { flex: 1, borderRadius: 1, backgroundColor: 'rgba(148,163,184,0.15)' },
   tick: { position: 'absolute', top: 0, color: K.faint, fontFamily: F.mono, fontSize: 8 },
   seg: { flexDirection: 'row', backgroundColor: 'rgba(11,17,30,0.7)', borderWidth: 1, borderColor: K.line, borderRadius: 10, padding: 2, gap: 2 },
   segB: { minHeight: 36, paddingHorizontal: 10, borderRadius: 8, alignItems: 'center', justifyContent: 'center', flexGrow: 1 },

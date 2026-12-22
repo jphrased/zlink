@@ -7,6 +7,7 @@ import { simTransport } from '../obd/sim';
 import { Transport } from '../obd/transport';
 import { SimModel } from './simModel';
 import { MAX_PLAUSIBLE_G, PhoneGps, PhoneImu } from './sensors';
+import { SpeedAcceleration, safeFallbackG } from './gForce';
 import { DownCue, DownshiftAdvisor } from '../../packages/telemetry-core/src/downshift';
 import { bookmarkBelongs, failureAfterPause, failureIsKeyOff, fresh, GPS_RESTART_AFTER_MS, GPS_STALE_MS, IMU_RESTART_AFTER_MS, IMU_STALE_MS, pauseNote, RuntimeState, runtimeText, serviceRunning, shouldCloseForEngineOff, shouldRestartSensor } from './sessionGuard';
 import { Sample, intensityOf } from './types';
@@ -235,7 +236,7 @@ class TelemetryEngine {
   private tripKind: 'obd' | 'phone' | 'sim' = 'obd';
   private buffer: Sample[] = [];
   private lastFlush = 0;
-  private lastSpeed: { t: number; v: number } | null = null;
+  private speedAcceleration = new SpeedAcceleration();
   private gLonObd = 0;
   private zeroRpmSince: number | null = null;
   private ecuSilentSince: number | null = null;
@@ -384,6 +385,8 @@ class TelemetryEngine {
     await this.elm?.close().catch(() => undefined);
     this.elm = null;
     this.values = {};
+    this.seenAt = {}; this.interval = {}; this.freshKeys.clear();
+    this.speedAcceleration.reset(); this.gLonObd = 0; this.lastWatchRetry = -Infinity;
     this.hist = [];
     this.manualStop = false;
     this.runs = new RunTracker();
@@ -606,11 +609,7 @@ class TelemetryEngine {
     const throttle = v.pedal != null ? (this.sim ? v.pedal : this.pedal.feed(v.pedal)) : v.throttle ?? 0;
     if (!this.sim && this.kind !== 'phone') blackBox.engineOff = rpm < 1; // NO DATA with the engine off is expected, not a fault
     const boost = v.map != null ? v.map - (v.baro ?? 101.3) : 0;
-    if (this.lastSpeed && t > this.lastSpeed.t) {
-      const a = ((speed - this.lastSpeed.v) / 3.6) / ((t - this.lastSpeed.t) / 1000) / 9.81;
-      this.gLonObd += (a - this.gLonObd) * 0.3;
-    }
-    this.lastSpeed = { t, v: speed };
+    if (!this.sim) this.gLonObd = this.speedAcceleration.read(speed, this.seenAt.speed ?? null, t);
     let gLat: number, gLon: number, lat: number | null = null, lon: number | null = null, alt: number | null = null, heading: number | null = null;
     if (this.sim) {
       ({ gLat, gLon, lat, lon, alt, heading } = this.sim.st);
@@ -618,9 +617,9 @@ class TelemetryEngine {
       const now = Date.now();
       const imuOk = fresh(this.imu.lastAt, now, IMU_STALE_MS);
       if (imuOk) { this.imu.teach(this.gLonObd, speed); this.imu.autoZero(speed, t); }
-      if (imuOk && this.imu.learned > 0.5 && Math.abs(this.imu.gLat) <= MAX_PLAUSIBLE_G && Math.abs(this.imu.gLon) <= MAX_PLAUSIBLE_G) { gLat = this.imu.gLat; gLon = this.imu.gLon; }
+      if (imuOk && this.imu.learned > 0.5 && Math.abs(this.imu.gLat) <= MAX_PLAUSIBLE_G && Math.abs(this.imu.gLon) <= MAX_PLAUSIBLE_G && Math.hypot(this.imu.gLat, this.imu.gLon) <= MAX_PLAUSIBLE_G) { gLat = this.imu.gLat; gLon = this.imu.gLon; }
       // IMU paused by Android: OBD speed change for longitudinal, no lateral guess (a frozen yaw rate isn't one)
-      else { gLon = this.gLonObd; gLat = imuOk ? ((speed / 3.6) * this.imu.yawRate) / 9.81 : 0; }
+      else { ({ gLat, gLon } = safeFallbackG(imuOk ? ((speed / 3.6) * this.imu.yawRate) / 9.81 : 0, this.gLonObd)); }
       if (settings().flipLateral) gLat = -gLat;
       if (this.fix && fresh(this.fixAt, now, GPS_STALE_MS)) ({ lat, lon, alt, heading } = this.fix);
       if (this.state.recording) {
@@ -964,6 +963,7 @@ class TelemetryEngine {
   /** Watch link watchdog (once a second): the watch app handshakes every 10 s, so 25 s of silence is a drop. */
   watchUp: boolean | null = null;
   private watchDownAt = 0;
+  private lastWatchRetry = -Infinity;
   private watchHealth(now: number, enabled: boolean) {
     if (!enabled || this.kind === 'sim') { this.watchUp = null; return; }
     const h = watchLastHeard();
@@ -971,6 +971,12 @@ class TelemetryEngine {
     if (this.watchUp === true && !up) { this.watchDownAt = h ?? now; blackBox.event('watchDrop', `Galaxy Watch went quiet (no handshake for ${Math.round((now - (h ?? now)) / 1000)} s: ZLinkWearModule / PhoneLink)`, now); }
     if (this.watchUp === false && up && this.watchDownAt) blackBox.event('watchBack', 'Galaxy Watch link back', now, now - this.watchDownAt);
     this.watchUp = up;
+    // A sleeping/disconnected watch needs a fresh session wake after the link returns.
+    // Retry only during an ongoing recording, never keep an idle watch awake.
+    if (!up && this.state.recording && now - this.lastWatchRetry >= 15_000) {
+      this.lastWatchRetry = now;
+      this.refreshWatch().catch(() => undefined);
+    }
   }
 
   /** Spoken callouts over car Bluetooth / speaker: always, or only while no watch is linked. */
