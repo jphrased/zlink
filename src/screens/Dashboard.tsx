@@ -22,6 +22,7 @@ import { dragPreflight, factoryLaunchControl } from '../telemetry/dragPreflight'
 import type { RunResult } from '../telemetry/runs';
 import { listMods, ModEntry } from '../db/trips';
 import { DriveView, FollowMotionToggle, LastDriveShortcut, LiveViewSwitch, ParkedActions, ReadinessCard } from './LiveViews';
+import { Bevel, DriveCluster, type ClusterReadings } from './DriveCluster';
 import { LiveView, liveViewState, pickLiveView, setLiveViewState, stepLiveView } from '../ui/liveView';
 
 const MODES: { key: ModeChoice; label: string }[] = [
@@ -57,7 +58,30 @@ function RecButton() {
   );
 }
 
-export function Dashboard({ goGarage, openCockpit, askCoach, openCoach, openTrips }: { goGarage: () => void; openCockpit?: () => void; askCoach?: (q?: string) => void; openCoach?: () => void; openTrips?: () => void }) {
+/** Drive header combines the genuine connection and record controls into the single reference-style pill. */
+function DriveRecordPill({ fixture }: { fixture?: ClusterReadings }) {
+  const st = useEngineSel((e) => ({ status: e.status, source: e.source, recording: e.recording, tripStartedAt: e.tripStartedAt, reconnecting: e.reconnecting }));
+  const d = useS();
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!st.recording) return;
+    const t = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, [st.recording]);
+  if (!fixture && (st.status !== 'live' || st.reconnecting)) return <StatusPill />;
+  const rec = fixture ? fixture.recording : st.recording;
+  const sim = fixture?.sim || engine.connectKind === 'sim';
+  const source = sim ? 'DEMO · SIMULATED' : engine.connectKind === 'phone' ? 'PHONE GPS' : (st.source || 'OBD').replace(/\s*\(.*\)$/, '').toUpperCase();
+  const secs = fixture ? 756 : st.tripStartedAt ? Math.max(0, Math.floor((now - st.tripStartedAt) / 1000)) : 0;
+  const time = `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, '0')}`;
+  const color = rec ? C.hot : C.accent;
+  return <Pressable disabled={!!fixture} onPress={() => rec ? engine.stopTrip(true) : engine.startTrip()} accessibilityLabel={rec ? 'Stop recording trip' : 'Start recording trip'} style={[d.driveRec, { borderColor: color }]}>
+    <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 4 }}><View style={[d.recDot, { backgroundColor: color }]}/><Text style={[d.driveRecTitle, { color }]} numberOfLines={1}>{rec ? `REC · ${time}` : 'LIVE · TAP REC'}</Text></View>
+    <Text numberOfLines={1} style={d.driveRecSource}>{source}</Text>
+  </Pressable>;
+}
+
+export function Dashboard({ goGarage, openCockpit, askCoach, openCoach, openTrips, probeDrive }: { goGarage: () => void; openCockpit?: () => void; askCoach?: (q?: string) => void; openCoach?: () => void; openTrips?: () => void; /** Only the explicit CI test route supplies a clearly labelled simulated fixture. */ probeDrive?: ClusterReadings }) {
   const st = useEngineSel((e) => e, 200); // numbers and tiles at ~5 Hz; tach + shift lights subscribe on their own
   const u = useUnits();
   const set = useSettings();
@@ -120,15 +144,15 @@ export function Dashboard({ goGarage, openCockpit, askCoach, openCoach, openTrip
   const cw = (W - 28 - 10) / 2;
 
   return (
-    <ScrollView style={{ flex: 1, backgroundColor: C.bg }} contentContainerStyle={{ padding: 14, paddingTop: 4, paddingBottom: 40, alignItems: 'center' }}>
+    <ScrollView style={{ flex: 1, backgroundColor: lvView === 'drive' && set.theme === 'night' ? '#061019' : C.bg }} contentContainerStyle={{ padding: 14, paddingTop: 4, paddingBottom: 40, alignItems: 'center' }}>
       <View style={{ width: W - 28 }}>
         <View style={d.header}>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
             <Svg width={20} height={16} viewBox="0 0 26 20"><Path d="M2 2h20L6 16h18" stroke={C.text} strokeWidth={3.2} fill="none" strokeLinejoin="round" strokeLinecap="round" /><Path d="M5 9h14" stroke={C.accent} strokeWidth={2.4} strokeLinecap="round" /></Svg>
-            <Text style={d.brand}>Link</Text>
+            <Text style={[d.brand, lvView === 'drive' && { color: C.accent2, fontFamily: F.headItalic, fontSize: 25 }]}>Link</Text>
           </View>
           <View style={{ flexDirection: 'row', gap: 6, alignItems: 'center', flexShrink: 1 }}>
-            <RecButton />
+            {lvView !== 'drive' && <RecButton />}
             {openCockpit && (
               <Pressable onPress={openCockpit} hitSlop={8} style={d.iconBtn} accessibilityLabel="Landscape cockpit">
                 <Svg width={17} height={15} viewBox="0 0 24 20"><Path d="M2 4h20v12H2zM6 8h4M14 8h4M6 12h12" stroke={C.text} strokeWidth={1.8} fill="none" strokeLinejoin="round" /></Svg>
@@ -137,14 +161,15 @@ export function Dashboard({ goGarage, openCockpit, askCoach, openCoach, openTrip
             <Pressable onPress={() => setSettings({ stealth: true })} hitSlop={8} style={d.iconBtn} accessibilityLabel="Stealth mode">
               <Svg width={15} height={15} viewBox="0 0 24 24"><Path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z" stroke={C.text} strokeWidth={1.8} fill="none" strokeLinejoin="round" /></Svg>
             </Pressable>
-            <StatusPill />
+            {lvView === 'drive' ? <DriveRecordPill fixture={probeDrive}/> : <StatusPill />}
           </View>
         </View>
         <LiveViewSwitch value={lvView} onChange={pickView} />
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-          <ModeBar value={set.driveMode} onChange={mode} />
-          <SourceBadge />
+          <ModeBar value={set.driveMode} onChange={mode} cluster={lvView === 'drive'} />
+          {lvView !== 'drive' && <SourceBadge />}
         </View>
+        {lvView === 'drive' && st.status === 'live' && <View style={{ alignItems: 'flex-end', marginTop: 3 }}><SourceBadge /></View>}
       </View>
 
       <ChannelSheet channel={sheet} onClose={() => setSheet(null)} />
@@ -207,10 +232,11 @@ export function Dashboard({ goGarage, openCockpit, askCoach, openCoach, openTrip
       )}
       {lvView === 'drive' && (
         <>
-          <DriveView width={W - 28} openCoach={openCoach} onSheet={setSheet} />
+          {probeDrive ? <DriveCluster width={W - 28} units={u} r={probeDrive} onCoach={openCoach} onSheet={() => undefined} onBookmark={() => undefined} onMark={() => undefined} bookmarked={false} marked={false}/>
+            : <DriveView width={W - 28} openCoach={openCoach} onSheet={setSheet} warning={!!top && top.color !== C.accent2} />}
       {/* one strip for the shift guide and the most serious alert (tap the alert for the rest) */}
-      {(st.status === 'live' || top) && (
-        <CueStrip width={W - 28} live={st.status === 'live'} top={top} more={ranked.length - 1} open={peek}
+      {top && (
+        <CueStrip width={W - 28} live={false} top={top} more={ranked.length - 1} open={peek}
           onAlert={() => (ranked.length > 1 ? setPeek((p) => !p) : undefined)} />
       )}
       {top && peek && ranked.length > 1 && (
@@ -227,7 +253,7 @@ export function Dashboard({ goGarage, openCockpit, askCoach, openCoach, openTrip
         </View>
       )}
 
-          <ParkedActions width={W - 28} goGarage={goGarage} />
+          {!probeDrive && <ParkedActions width={W - 28} goGarage={goGarage} />}
           {st.status === 'live' && st.imuLearned < 0.5 && <Text style={d.note}>G-sensor is learning which way the phone faces. Drive normally for a minute.</Text>}
         </>
       )}
@@ -335,16 +361,17 @@ export function Dashboard({ goGarage, openCockpit, askCoach, openCoach, openTrip
 }
 
 /** Drive modes as one compact segmented bar (never wraps). */
-function ModeBar({ value, onChange }: { value: ModeChoice; onChange: (m: ModeChoice) => void }) {
+function ModeBar({ value, onChange, cluster = false }: { value: ModeChoice; onChange: (m: ModeChoice) => void; cluster?: boolean }) {
   const d = useS();
   const eff = useEngineSel((e) => e.auto?.eff ?? null);
   return (
-    <View style={d.modeBar}>
+    <View style={[d.modeBar, cluster && { height: 34, borderWidth: 0, borderRadius: 0, backgroundColor: 'transparent', padding: 0, gap: 4 }]}>
       {MODES.map((m) => {
         const on = m.key === value;
         return (
-          <Pressable key={m.key} onPress={() => onChange(m.key)} style={[d.modeSeg, on && d.modeOn, on && m.key === 'auto' && { flex: 2.2 }]} accessibilityLabel={`${m.key === 'auto' && on ? autoLabel(eff ?? 'daily') : m.label} drive mode`}>
-            <Text style={[d.modeT, on && { color: C.accent }]} numberOfLines={1} adjustsFontSizeToFit>{m.key === 'auto' && on ? autoLabel(eff ?? 'daily') : m.label}</Text>
+          <Pressable key={m.key} onPress={() => onChange(m.key)} style={[d.modeSeg, !cluster && on && d.modeOn, cluster && { borderRadius: 0, minWidth: 0, paddingHorizontal: 3 }, on && m.key === 'auto' && { flex: 2.2 }]} accessibilityLabel={`${m.key === 'auto' && on ? autoLabel(eff ?? 'daily') : m.label} drive mode`}>
+            {cluster && <Bevel kind={on ? "button" : "tab"} color={C.accent} active={on}/>}
+            <Text style={[d.modeT, cluster && { letterSpacing: 0.1, fontSize: 10 }, on && { color: C.accent }]} numberOfLines={1} adjustsFontSizeToFit>{m.key === 'auto' && on ? autoLabel(eff ?? 'daily') : m.label}</Text>
           </Pressable>
         );
       })}
@@ -470,6 +497,9 @@ function DragPanel({ width }: { width: number }) {
 }
 
 const useS = themed(() => StyleSheet.create({
+  driveRec: { borderWidth: 1.25, borderRadius: 22, paddingHorizontal: 8, paddingVertical: 5, maxWidth: 145, minWidth: 112, flexShrink: 1, backgroundColor: C.panel },
+  driveRecTitle: { fontSize: 10.5, fontFamily: F.head, letterSpacing: 0.25 },
+  driveRecSource: { fontSize: 9.5, color: C.dim, fontFamily: F.label, textAlign: 'center' },
   header: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginTop: 4, marginBottom: 8 },
   brand: { color: C.text, fontSize: 21, fontFamily: F.head, letterSpacing: 0.3, marginLeft: -3, textShadowColor: 'rgba(56,189,248,0.35)', textShadowRadius: 10 },
   iconBtn: { width: 30, height: 30, borderRadius: 12, borderWidth: 1, borderColor: C.line, backgroundColor: C.panel, alignItems: 'center', justifyContent: 'center' },

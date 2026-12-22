@@ -13,9 +13,10 @@ import { viewerPacket } from '@core/viewer';
 import type { Sample } from '../telemetry/types';
 import { ReplayMap } from './ReplayMap';
 import { setProbeViewerStart, TwinView, twinAvailable } from './DigitalTwin';
-import { SafeAreaProvider } from 'react-native-safe-area-context';
+import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { engine } from '../telemetry/engine';
 import { Dashboard } from './Dashboard';
+import { AppTabs } from './AppTabs';
 import { Cockpit } from './Cockpit';
 import { RouteCard } from './LiveBento';
 import { useEngineSel } from './useEngine';
@@ -23,6 +24,8 @@ import { CoachFace } from './Coach';
 import { setShowroomProbe } from '../ui/Showroom';
 import { coachLevel } from '../ui/chargeBar';
 import type { CoachState } from '../../packages/telemetry-core/src/coach';
+import { initialLiveView, pickLiveView, setLiveViewState } from '../ui/liveView';
+import type { ClusterReadings } from './DriveCluster';
 
 /**
  * Screen routes for the redesign check (scripts/webview-probe.sh screenshots each one on the emulator):
@@ -34,7 +37,7 @@ import type { CoachState } from '../../packages/telemetry-core/src/coach';
  * "live-route" starts a phone-only GPS session through the app's real location pipeline (expo-location); the CI
  * script drives the emulator's GPS along a route (adb emu geo fix) while it records, then shoots the route card.
  */
-const SCREENS = ['live-offline', 'live-bloom-before', 'live-bloom-after', 'live-demo', 'live-cockpitcam', 'cockpit-offline', 'cockpit-demo', 'cockpit-xray', 'live-route',
+const SCREENS = ['live-offline', 'live-bloom-before', 'live-bloom-after', 'live-demo', 'live-cockpitcam', 'cockpit-offline', 'cockpit-demo', 'cockpit-xray', 'live-route', 'live-drive-offline', 'live-drive-reference', 'live-drive-pull', 'live-drive-sweep', 'live-drive-demo',
   'coach-charge', 'coach-build', 'coach-ready', 'coach-shift', 'coach-down', 'coach-overrev', 'coach-stale', 'coach-reduced', 'coach-sweep'] as const;
 type ProbeScreen = typeof SCREENS[number];
 /** Reference-board states fed straight into the Coach face (Skia fill + readout); fixed test values, 6,400 rpm target */
@@ -79,11 +82,36 @@ function CoachProbe({ screen }: { screen: string }) {
     topLeft={c.rpm ? `${c.rpm.toLocaleString('en-US')} RPM` : ''} topRight={null} night={false} />;
 }
 
+/** Fixed reference readings, deliberately separate from the live engine and recording pipeline. */
+function driveFixture(screen: ProbeScreen, seconds = 0): ClusterReadings | undefined {
+  if (screen !== 'live-drive-reference' && screen !== 'live-drive-pull' && screen !== 'live-drive-sweep') return undefined;
+  const pull = screen === 'live-drive-pull' || (screen === 'live-drive-sweep' && seconds % 6 >= 2 && seconds % 6 < 4.5);
+  return {
+    speedKmh: (pull ? 74 : 47) / 0.621371, rpm: pull ? 5400 : 3780, gear: '3',
+    throttle: pull ? 94 : 34, throttleLabel: 'THROTTLE', gLon: pull ? .36 : .08,
+    target: 6600, activeTarget: 6600, stage: pull ? 'approach' : 'off', shiftFill: pull ? 0.2 : 0,
+    sim: true, phone: false, recording: true, neutral: false, effects: true, warning: false,
+    thermal: [
+      { key: 'oil', label: 'OIL', c: pull ? 90 : 80, hot: 130, cold: !pull },
+      { key: 'coolant', label: 'COOLANT', c: 86.67, hot: 108 },
+      { key: 'iat', label: 'INTAKE AIR', c: 40, hot: 57.2 },
+    ],
+  };
+}
+
 function ScreenProbe({ screen }: { screen: ProbeScreen }) {
   const [ready, setReady] = useState(false);
+  const [driveT, setDriveT] = useState(0);
+  useEffect(() => {
+    if (screen !== 'live-drive-sweep') return;
+    const start = Date.now();
+    const timer = setInterval(() => setDriveT((Date.now() - start) / 1000), 100);
+    return () => clearInterval(timer);
+  }, [screen]);
   useEffect(() => {
     // white bloom check: same screen, same camera, offline; only the host's old spotlight cone differs
     setShowroomProbe({ legacyCone: screen === 'live-bloom-before' });
+    if (screen.startsWith('live-drive-')) setLiveViewState(pickLiveView(initialLiveView(), 'drive'));
     if (screen.endsWith('cockpitcam')) setProbeViewerStart('camera', 'cockpit');
     if (screen.endsWith('xray')) setProbeViewerStart('camera', 'drivetrain');
     if (screen.endsWith('demo') || screen.endsWith('xray')) engine.connect('sim').catch(() => undefined);
@@ -92,6 +120,12 @@ function ScreenProbe({ screen }: { screen: ProbeScreen }) {
     setReady(true);
   }, [screen]);
   if (!ready) return null;
+  if (screen.startsWith('live-drive-')) return (
+    <SafeAreaProvider><SafeAreaView style={{ flex: 1, backgroundColor: '#0B111E' }} edges={['top', 'bottom']}>
+      <Dashboard goGarage={() => undefined} openCoach={() => undefined} openCockpit={() => undefined} probeDrive={driveFixture(screen, driveT)}/>
+      <AppTabs tab="live" onTab={() => undefined}/>
+    </SafeAreaView></SafeAreaProvider>
+  );
   return (
     <SafeAreaProvider>
       <View style={{ flex: 1, backgroundColor: '#0B111E', paddingTop: screen.startsWith('live') || screen.startsWith('coach') ? 32 : 0 }}>
