@@ -33,7 +33,7 @@ export function Mode22Lab({ captures }: { captures: CaptureRef[] }) {
     <div className="lab empty scroll">
       <h3>Mode 22 Lab</h3>
       <p>No raw Mode 22 captures in the loaded trips.</p>
-      <p className="muted">On the phone: Data → Mode 22 scanner → capture a DID (parked, engine running, rev it), then turn on <b>Garage → Cloud &amp; Backup → Raw Mode 22 captures</b> so they travel with the next synced trip. The demo trip includes one capture to try the Lab.</p>
+      <p className="muted">On the phone: Data → Diagnostics → Mode 22 scanner → capture a DID (parked, engine running, rev it), then turn on <b>Garage → Connections → Google Drive → Raw Mode 22 captures</b> so they travel with the next synced trip. The demo trip includes one capture to try the Lab.</p>
     </div>
   );
 

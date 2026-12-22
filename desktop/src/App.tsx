@@ -2,7 +2,7 @@ import { LiveTwin } from './components/DigitalTwin';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { analyze, idxAt, type Trip } from './analysis';
 import { PRESETS, type Preset, type XMode } from './channels';
-import { importFiles, isDemo, loadDemos, startLibrary, syncNow, useLibrary } from './library';
+import { importFiles, isDemo, startLibrary, syncNow, useLibrary } from './library';
 import { isTauri, onDropFiles, prefs } from './platform';
 import { PlaybackClock, indexAt, type ClockState } from './playback';
 import { ABDyno } from './components/ABDyno';
@@ -85,12 +85,11 @@ export function App() {
   const [preset, setPreset] = usePref<Preset>('preset', 'engine');
   const [xMode, setX] = useState<XMode>('time');
   const { cs, act } = usePlayback();
-  const [insp, setInsp] = usePref('inspector', true);
   const [pullSel, setPullSel] = useState<[number, number]>([0, 0]);
   const [toast, setToast] = useState<string | null>(null);
   const [pinnedK, setPinnedK] = useState<number | null>(null);
   // inspector opens on Moments every launch (not persisted)
-  const [inspTab, setInspTab] = useState<'moments' | 'measure' | 'ask'>('moments');
+  const [inspTab, setInspTab] = useState<'moments' | 'measure' | 'channels' | 'ask'>('moments');
   // workspace chrome (all remembered except the stage view, which opens on Both every launch)
   const [sideOpen, setSideOpen] = usePref('sidebar', true);
   const [sideOverlay, setSideOverlay] = useState(false);
@@ -271,20 +270,14 @@ export function App() {
       <header className={`tripbar ${topCollapsed ? 'collapsed' : ''}`} aria-label="Trip and Sync">
         <div className="tb-full" aria-hidden={topCollapsed}>
           <div className="brand"><span className="z">Z</span>LINK <b>STUDIO</b></div>
-          {lib.entries.length > 0 && (
-            <label className="tbtrip"><span className="tbl">TRIP</span>
-              <select className="trippick" value={aId ?? ''} onChange={(e) => pickTrip(e.target.value)} title="Open trip" tabIndex={topCollapsed ? -1 : 0}>
-                {lib.entries.filter((e) => !isDemo(e)).length > 0 && <optgroup label="Trips">{lib.entries.filter((e) => !isDemo(e)).map((e) => <option key={e.id} value={e.id}>{tripLabel(e)}</option>)}</optgroup>}
-                {lib.entries.some(isDemo) && <optgroup label="Sample trips · simulated">{lib.entries.filter(isDemo).map((e) => <option key={e.id} value={e.id}>{tripLabel(e)}</option>)}</optgroup>}
-              </select>
-            </label>
-          )}
+          <button className="trippick" onClick={() => { if (layoutFor(width, true, coachOpen).sidebar === 'open') setSideOpen(true); else setSideOverlay(true); }} title="Open trip library" tabIndex={topCollapsed ? -1 : 0}>
+            <span className="tbl">TRIP</span> {eA ? tripLabel(eA) : 'Choose a trip'} <span aria-hidden="true">▾</span>
+          </button>
           {eA && isDemo(eA) && <span className="pill demo">DEMO</span>}
           <span className="grow" />
           <Updates />
           <div className="status">
             <span className={`syncdot tone-${syncTone}`} /><span className={lib.lastSync ? `tone-${lib.lastSync.tone}` : 'muted'}>{syncText}</span>
-            {isTauri() && <button className="mini sync-mini" disabled={lib.syncing} onClick={() => syncNow()} tabIndex={topCollapsed ? -1 : 0}>⟳ Sync Now</button>}
           </div>
           <button className="icon ghost" onClick={() => setTopCollapsed(true)} title={`Collapse the Trip & Sync bar (${MOD}+Shift+H)`} aria-label="Collapse the Trip and Sync bar" tabIndex={topCollapsed ? -1 : 0}><Icon.chevUp /></button>
         </div>
@@ -308,9 +301,10 @@ export function App() {
           </select>
         </nav>
         <span className="grow" />
+        {isTauri() && <button className="navbtn" disabled={lib.syncing} onClick={() => syncNow()} title="Check Drive folder and Google Drive">{lib.syncing ? 'Syncing…' : '⟳ Sync Now'}</button>}
         {tab === 'replay' && A && <button className={`navbtn ${timelineOpen ? 'on' : ''}`} onClick={() => setTimelineOpen(!timelineOpen)} title={`Telemetry timeline (${MOD}+Shift+T)`} aria-pressed={timelineOpen}>Timeline <kbd>{MOD}⇧T</kbd></button>}
         <button className={`navbtn ${topCollapsed && !timelineOpen ? 'on' : ''}`} onClick={toggleFull} title={`Full view: hide the Trip & Sync bar and the timeline (F or ${MOD}+Shift+F)`} aria-pressed={topCollapsed && !timelineOpen}><Icon.expand />Full view <kbd>F</kbd></button>
-        {A && <button className={`navbtn ${coachVisible ? 'on' : ''}`} onClick={() => (layout.coach === 'docked' ? setCoachOpen(false) : openCoach())} title={layout.coach === 'docked' ? 'Hide inspector' : 'Show inspector (Moments, Measurements, Ask Coach)'} aria-pressed={coachVisible}><Icon.coach />Inspector</button>}
+        {A && <button className={`navbtn ${coachVisible ? 'on' : ''}`} onClick={() => (layout.coach === 'docked' ? setCoachOpen(false) : openCoach())} title={layout.coach === 'docked' ? 'Hide inspector' : 'Show inspector (Moments, Measurements, Channels, Ask Coach)'} aria-pressed={coachVisible}><Icon.coach />Inspector</button>}
         <div className="helpwrap">
           <button className={`navbtn ${help ? 'on' : ''}`} onClick={() => setHelp(!help)} title="Keyboard shortcuts (?)" aria-expanded={help}><Icon.keyboard /><span className="sr">Shortcuts</span></button>
           {help && (
@@ -330,7 +324,7 @@ export function App() {
             {sideOverlay && <><div className="scrim" onClick={() => setSideOverlay(false)} /><Sidebar overlay a={aId} b={bId} pickA={(id) => { pickTrip(id); setSideOverlay(false); }} pickB={setB} onImported={(id) => { if (id) { setA(id); setTab('replay'); setSideOverlay(false); } }} onCollapse={() => setSideOverlay(false)} /></>}
           </>}
         <section className="center">
-          {tab === 'live' ? <LiveTwin /> : !A ? <NoTrip onOpenTrips={openTrips} onDemo={(id) => { if (id) setA(id); }} /> : tab === 'replay' ? (
+          {tab === 'live' ? <LiveTwin /> : !A ? <NoTrip libraryOpen={layout.sidebar === 'open' || sideOverlay} onOpenTrips={openTrips} /> : tab === 'replay' ? (
             <Replay tr={A} units={units} idx={cursor ?? 0} elapsedMs={elapsed} playing={cs.playing} seekIdx={seekIdx} shifts={shifts} pinnedK={pinnedK} onPickShift={pickShift}
               view={stageView} setView={setStageView} timelineOpen={timelineOpen} tl={tl} setTl={setTl} accent={accent} setAccent={setAccent} demoPull={demoPull} setDemoPull={setDemoPull} />
           ) : tab === 'report' ? (
@@ -352,7 +346,6 @@ export function App() {
               </div>
               <div className="toprow">
                 <RouteMap tr={A} range={visible} cursor={cursor} onPick={(i) => jump(A.s[i].t, Math.max(10, view.x1 - view.x0))} />
-                <Findings tr={A} onJump={jump} />
               </div>
               <div className="wbhead">
                 {preset === 'compare' && !Bt && <span className="warn-text">Pick trip B with + B in the inbox.</span>}
@@ -369,7 +362,6 @@ export function App() {
             </>
           ) : tab === 'ab' ? <ABDyno A={A} B={Bt} /> : <Mode22Lab captures={captures} />}
         </section>
-        {A && tab === 'workbench' && <Inspector tr={A} cursor={cursor} open={insp} toggle={() => setInsp(!insp)} />}
         {coachVisible && A && (
           <>
             {layout.coach === 'drawer' && <div className="scrim" onClick={() => setCoachDrawer(false)} />}
@@ -379,11 +371,16 @@ export function App() {
                 <button className="icon ghost" onClick={() => (layout.coach === 'drawer' ? setCoachDrawer(false) : setCoachOpen(false))} title="Hide inspector" aria-label="Hide inspector"><Icon.close /></button>
               </div>
               <div className="insptabs" role="tablist" aria-label="Inspector sections">
-                {([['moments', 'Moments'], ['measure', 'Measurements'], ['ask', 'Ask Coach']] as const).map(([k, l]) => (
+                {([['moments', 'Moments'], ['measure', 'Measurements'], ['channels', 'Channels'], ['ask', 'Ask Coach']] as const).map(([k, l]) => (
                   <button key={k} role="tab" aria-selected={inspTab === k} className={inspTab === k ? 'on' : ''} onClick={() => setInspTab(k)}>{l}</button>
                 ))}
               </div>
-              {inspTab === 'moments' && <MomentsList markers={markers} elapsed={elapsed} onGo={(m) => { if (tab !== 'replay') setTab('replay'); goMarker(m); }} demo={!!eA && isDemo(eA)} />}
+              {inspTab === 'moments' && <div className="inspector-moments">
+                <MomentsList markers={markers} elapsed={elapsed} onGo={(m) => { if (tab !== 'replay') setTab('replay'); goMarker(m); }} demo={!!eA && isDemo(eA)} />
+                <details className="inspector-findings"><summary>Detailed shift grades &amp; engineer findings</summary><Findings tr={A} onJump={jump} /></details>
+              </div>}
+              {inspTab === 'channels' && <Inspector tr={A} cursor={!onPlayback || inGap(A.b.columns.t as number[], A.t0, elapsed) ? null : cursor} />}
+
               {inspTab === 'measure' && (onPlayback ? (
                 <div className="diagwrap">
                   <LiveDiagnostics tr={A} idx={cursor ?? 0} gap={inGap(A.b.columns.t as number[], A.t0, elapsed)} units={units} setUnits={setUnits}
@@ -418,29 +415,13 @@ export function App() {
   );
 }
 
-function NoTrip({ onOpenTrips, onDemo }: { onOpenTrips: () => void; onDemo: (id: string | null) => void }) {
+function NoTrip({ onOpenTrips, libraryOpen }: { onOpenTrips: () => void; libraryOpen: boolean }) {
   const lib = useLibrary();
-  const file = useRef<HTMLInputElement>(null);
-  const [note, setNote] = useState<string | null>(null);
-  const app = isTauri();
-  const doImport = async (fs: FileList | null) => {
-    if (!fs || !fs.length) return;
-    const r = await importFiles([...fs].map((f) => ({ name: f.name, read: () => f.text() })));
-    setNote(r.text);
-  };
   return (
     <div className="empty notrip">
-      <div className="brand big"><span className="z">Z</span>LINK <b>STUDIO</b></div>
-      <p>{lib.syncing ? 'Looking for your trips…' : 'No real trip yet.'}</p>
-      <p className="muted small">Studio opens your last drive here. Bring one in from the phone, or look around with simulated sample trips.</p>
-      <div className="btns notrip-choices">
-        <button onClick={() => file.current?.click()}>Import Trip File</button>
-        <button disabled={!app || lib.syncing} onClick={() => syncNow()} title={app ? 'Check the Drive folder and Google Drive now' : 'Sync runs in the desktop app'}>{lib.syncing ? 'Syncing…' : 'Sync Now'}</button>
-        <button className="ghost" onClick={async () => onDemo(await loadDemos())}>Try Demo <span className="muted small">(simulated)</span></button>
-      </div>
-      <input ref={file} type="file" multiple accept=".zlink-trip,.json,.md,.csv" style={{ display: 'none' }} onChange={(e) => { doImport(e.target.files); e.target.value = ''; }} />
-      {note && <p className="small">{note}</p>}
-      <button className="linkbtn small" onClick={onOpenTrips}>Trips &amp; Sync settings ›</button>
+      <p>{lib.syncing ? 'Looking for your trips…' : 'No trip open'}</p>
+      <p className="muted small">Choose a recorded drive or a simulated sample from Trips &amp; Sync.</p>
+      {!libraryOpen && <button onClick={onOpenTrips}>Open Trips &amp; Sync</button>}
     </div>
   );
 }

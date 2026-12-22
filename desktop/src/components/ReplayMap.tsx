@@ -184,7 +184,7 @@ export function ReplayMap({ tr, idx, onSeek, units = 'us', onTiles }: { tr: Trip
     return (
       <div className="rmap nogps">
         <b>No GPS recorded</b>
-        <p className="muted small">This trip has no GPS route (precise GPS is opt-in on the phone: Garage → Cloud &amp; Backup → Precise GPS route). Charts, readouts and the Engineer Report still work.</p>
+        <p className="muted small">This trip has no GPS route (precise GPS is opt-in on the phone: Garage → Connections → Google Drive → Precise GPS route). Charts, readouts and the Engineer Report still work.</p>
       </div>
     );
   }
