@@ -84,7 +84,7 @@ export function decide(m: ReleaseManifest, phoneBuild: number, watchBuild: numbe
 export function explain(e: unknown): string {
   const code = String((e as any)?.code ?? '');
   const msg = String((e as any)?.message ?? e);
-  if (code === 'E_HTTP_401' || /HTTP 401/.test(msg)) return 'GitHub token rejected (expired or mistyped). Paste a new one in Garage → App updates.';
+  if (code === 'E_HTTP_401' || /HTTP 401/.test(msg)) return 'GitHub token rejected (expired or mistyped). Paste a new one in Garage → Advanced & Privacy → App updates.';
   if (code === 'E_HTTP_404' || /HTTP 404/.test(msg)) return "The token can't see the zlink repo (or nothing is published yet). It needs Contents: Read-only on jphrased/zlink.";
   if (code === 'E_HTTP_403' || /HTTP 403/.test(msg)) return 'GitHub refused the request (token permissions or rate limit). Try again later.';
   if (/Unable to resolve host|timeout|timed out|Network|ECONN/i.test(msg)) return 'No connection to GitHub. ZLink will check again next time it opens.';
@@ -170,7 +170,7 @@ function assetFor(f: ManifestFile): Asset {
 
 async function fetchApk(f: ManifestFile): Promise<string> {
   const token = await getToken();
-  if (!token) throw new Error('No GitHub token (Garage → App updates).');
+  if (!token) throw new Error('No GitHub token (Garage → Advanced & Privacy → App updates).');
   const sub = native!.addListener('progress', (p) => set({ progress: p }));
   try {
     const path = await native!.download(assetFor(f).url, token, f.asset, f.sha256, f.size);
@@ -240,7 +240,7 @@ export function startUpdater(appState?: { addEventListener(ev: 'change', fn: (s:
   onWatchUpdateStatus((s: WatchUpdateStatus) => {
     const note = s.state === 'received' ? `Watch has build ${s.build}. Open ZLink on the watch to install.`
       : s.state === 'installed' ? `Watch updated to build ${s.build}.`
-      : s.state === 'needs_permission' ? 'Watch needs "Install unknown apps" for ZLink once (see Garage → App updates → Help).'
+      : s.state === 'needs_permission' ? 'Watch needs "Install unknown apps" for ZLink once (see Garage → Advanced & Privacy → App updates → Help).'
       : s.state === 'failed' ? `Watch update failed: ${s.message ?? 'unknown error'}` : null;
     if (note) set({ watchNote: note, ...(s.state === 'installed' ? { watch: null, watchBuild: s.build } : {}) });
   });

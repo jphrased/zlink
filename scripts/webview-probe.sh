@@ -66,7 +66,7 @@ for i in range(75):
     print("%.6f %.6f" % (lon, lat))
 PY
 }
-for SCREEN in live-drive-offline live-drive-reference live-drive-pull live-drive-reduced live-drive-sweep live-drive-demo live-offline live-bloom-before live-bloom-after live-demo live-cockpitcam cockpit-offline cockpit-demo cockpit-xray live-route coach-charge coach-build coach-ready coach-shift coach-down coach-overrev coach-stale coach-reduced coach-sweep data-overview-offline data-sensors-demo data-diagnostics-offline trips-history; do
+for SCREEN in live-drive-offline live-drive-reference live-drive-pull live-drive-reduced live-drive-sweep live-drive-demo live-offline live-bloom-before live-bloom-after live-demo live-cockpitcam cockpit-offline cockpit-demo cockpit-xray live-route coach-charge coach-build coach-ready coach-shift coach-down coach-overrev coach-stale coach-reduced coach-sweep data-overview-offline data-sensors-demo data-diagnostics-offline trips-history garage-home garage-connections garage-vehicle garage-driving garage-advanced live-telemetry-offline live-telemetry-demo cockpit-thermal-demo cockpit-shifts-demo; do
   adb shell am force-stop "$PKG"
   adb logcat -c
   # The emulator runner normally disables system animation; turn it back on only for the explicit effects probes.
@@ -92,7 +92,7 @@ for SCREEN in live-drive-offline live-drive-reference live-drive-pull live-drive
     adb logcat -d | grep -o "ZLINKPROBE route.*" | tail -3
   else
     # live telemetry keeps the emulator's software GPU busy: give the car's first frame longer at S25 density
-    case "$SCREEN" in data-*|trips-history) sleep 12 ;; live-drive-demo) sleep 24 ;; live-drive-*) sleep 12 ;; *demo|*xray) sleep 90 ;; coach-*) sleep 12 ;; *) sleep 40 ;; esac
+    case "$SCREEN" in data-*|trips-history|garage-*|live-telemetry-*) sleep 12 ;; live-drive-demo) sleep 24 ;; live-drive-*) sleep 12 ;; *demo|*xray) sleep 90 ;; coach-*) sleep 12 ;; *) sleep 40 ;; esac
   fi
   adb exec-out screencap -p > "screen-$SCREEN.png" || true
   timeout 25 adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1 && adb shell cat /sdcard/ui.xml > "screen-$SCREEN.xml" || true

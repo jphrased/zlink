@@ -60,7 +60,7 @@ export function SetupAB({ visible, onClose }: { visible: boolean; onClose: () =>
           <Text style={x.close} onPress={onClose}>✕</Text>
         </View>
         <Text style={x.hint}>Pick a mod from your Garage log. ZLink compares full-throttle pulls before it (A) with pulls after it (B), only in the same gear, at similar outside temperature and on flat road.</Text>
-        {!mods.length && <Text style={x.empty}>No mods logged yet. Add one in Garage → Mods, setup & fuel log (for example "Z1 intake"), then drive a few pulls before and after.</Text>}
+        {!mods.length && <Text style={x.empty}>No mods logged yet. Add one in Garage → My Vehicle → Mods, setup & fuel log (for example "Z1 intake"), then drive a few pulls before and after.</Text>}
         <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginTop: 12 }} contentContainerStyle={{ gap: 6 }}>
           {mods.map((m) => (
             <Pressable key={m.id} onPress={() => { setPick(m.id); setKind(guessKind(m.title)); }} style={[x.chip, pick === m.id && { borderColor: C.accent, backgroundColor: C.accent + '22' }]}>

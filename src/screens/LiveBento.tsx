@@ -19,6 +19,7 @@ import { askYourZ } from '../ai/raceEngineer';
 import type { ChatTurn } from '../../packages/telemetry-core/src/llm';
 import type { Sample } from '../telemetry/types';
 import { traceSeries } from '../ui/trace';
+import { measuredDriveBoost } from '../ui/driveCluster';
 
 const polar = (cx: number, cy: number, r: number, deg: number) => {
   const a = ((deg - 90) * Math.PI) / 180;
@@ -236,8 +237,10 @@ export function PerfCard({ width, height, onPick }: { width: number; height: num
   const p = useEngineSel((e) => {
     const live = isLive(e), s = e.sample, obd = live && kind() !== 'phone';
     const sp = e.history.filter((h) => h.speed != null).map((h) => h.speed);
+    const current = (k: string) => { const m = engine.channelInfo(k); return m.ageMs != null && m.confidence !== 'STALE' && m.confidence !== 'UNAVAILABLE'; };
+    const boost = obd && s && current('boost') ? measuredDriveBoost(s.v.map, s.v.baro, engine.channelInfo('baro').ageMs) : null;
     return {
-      live, obd, boost: obd && s ? s.boost : null, g: live && s ? s.gTot : null, rpm: obd && s ? s.rpm : null,
+      live, obd, boost, g: live && s ? s.gTot : null, rpm: obd && s && current('rpm') ? s.rpm : null,
       avg: live && sp.length > 5 ? sp.reduce((a, b) => a + b, 0) / sp.length : null,
       start: e.recording ? e.tripStartedAt : null,
     };

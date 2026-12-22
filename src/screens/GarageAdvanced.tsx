@@ -9,40 +9,17 @@ import { getOpenAiKey, looksLikeOpenAiKey, setOpenAiKey } from '../ai/openai';
 import { addMod, deleteMod, listMods, listTrips, loadHabits, ModEntry } from '../db/trips';
 import { BaselineProfile, buildProfile } from '../telemetry/baseline';
 import { SetupAB } from './SetupAB';
-import { MapsSection, WatchHapticsCard } from './GarageWatch';
 import { beyondStockFuel, FUEL_CHOICES, fuelLabel } from '../telemetry/service';
 import { exportBackup, restoreBackup } from '../db/backup';
 import { connectDrive, disconnectDrive, setDriveOption, syncNow, syncStatus, SyncBadge } from '../sync/driveSync';
 import { engine } from '../telemetry/engine';
 import { TOPOLOGY_LABEL } from '../telemetry/topology';
-import { bondedDevices, canAutoOpen, carDevice, openAutoOpenSettings, setCarDevice, startSoundMeter, stopSoundMeter } from '../telemetry/phoneNative';
+import { bondedDevices, carDevice, setCarDevice, startSoundMeter, stopSoundMeter } from '../telemetry/phoneNative';
 import { getWatchShiftMode, initWatch, onWatchMessage, onWatchShiftMode, setWatchShiftMode, testWatch, WATCH_MODES, WatchShiftMode, watchStatus, WatchStatus, watchAvailable, watchLastHeard } from '../wear/watchBridge';
 
-/** Garage → Advanced: PID verification flags, vehicle setup, cues, watch. */
-export function AdvancedSection() {
+export function VehicleSensorSection() {
   const set = useSettings();
   const g = useS();
-  const [watchOk, setWatchOk] = useState(watchAvailable());
-  const [watchMsg, setWatchMsg] = useState<string | null>(null);
-  const [heard, setHeard] = useState<number | null>(watchLastHeard());
-  const [ws, setWs] = useState<WatchStatus | null>(null);
-  const [wMode, setWMode] = useState<WatchShiftMode>(getWatchShiftMode());
-  useEffect(() => onWatchShiftMode(setWMode), []);
-  const [now, setNow] = useState(Date.now());
-  // Live link status while the watch switch is on: re-check the Bluetooth link every 5 s and
-  // listen for the watch app (it sends heart rate every second while it's open).
-  useEffect(() => {
-    if (!set.watch) return;
-    let alive = true;
-    const check = () => { initWatch().then((ok) => alive && setWatchOk(ok)); watchStatus().then((st) => alive && setWs(st)); setNow(Date.now()); };
-    check();
-    const iv = setInterval(check, 5000);
-    const off = onWatchMessage((t) => alive && setHeard(t));
-    return () => { alive = false; clearInterval(iv); off(); };
-  }, [set.watch]);
-  const appOpen = heard != null && now - heard < 15000;
-  const [habitTrips, setHabitTrips] = useState<number | null>(null);
-  useEffect(() => { loadHabits().then((h) => setHabitTrips(h.trips)).catch(() => undefined); }, []);
   const imp = set.units === 'imperial';
   const kg = (k: number) => (imp ? `${Math.round(k * 2.20462)} lb` : `${k} kg`);
   return (
@@ -70,6 +47,17 @@ export function AdvancedSection() {
         <Text style={g.hint}>Weights feed the virtual dyno. 1% of weight is about 1% of horsepower.</Text>
       </View>
 
+    </>
+  );
+}
+
+export function ShiftConfigSection() {
+  const set = useSettings();
+  const g = useS();
+  const [habitTrips, setHabitTrips] = useState<number | null>(null);
+  useEffect(() => { loadHabits().then((h) => setHabitTrips(h.trips)).catch(() => undefined); }, []);
+  return (
+    <>
       <SectionTitle>SHIFT COACH</SectionTitle>
       <View style={g.card}>
         <Text style={g.row}>Daily: {habitTrips == null ? '…' : habitTrips >= 5 ? 'learned your shift habits' : `learning your shift habits (${habitTrips}/5 trips)`}</Text>
@@ -99,6 +87,15 @@ export function AdvancedSection() {
         </Row>
       </View>
 
+    </>
+  );
+}
+
+export function WeatherSection() {
+  const set = useSettings();
+  const g = useS();
+  return (
+    <>
       <SectionTitle>WEATHER</SectionTitle>
       <View style={g.card}>
         <Row label="Fetch weather at trip start (Open-Meteo)">
@@ -107,9 +104,16 @@ export function AdvancedSection() {
         <Text style={g.hint}>Sends the trip's start location, rounded to about 1 km, to open-meteo.com once per trip. Nothing else leaves the phone. Used for humidity-corrected density altitude, dyno correction, heat-soak context and wet/cold grip notes.</Text>
       </View>
 
-      <CarSection />
+    </>
+  );
+}
 
-      <SectionTitle>CUES & WATCH</SectionTitle>
+export function PhoneCueSection() {
+  const set = useSettings();
+  const g = useS();
+  return (
+    <>
+      <SectionTitle>PHONE CUES</SectionTitle>
       <View style={g.card}>
         <Row label="Phone vibration for shift, rev-match and critical alerts">
           <Switch value={set.haptics} onValueChange={(x) => setSettings({ haptics: x })} trackColor={{ true: C.accent }} />
@@ -117,6 +121,37 @@ export function AdvancedSection() {
         <Row label="Spoken cues and end-of-drive recap (car Bluetooth audio)">
           <Switch value={set.voiceCues} onValueChange={(x) => setSettings({ voiceCues: x })} trackColor={{ true: C.accent }} />
         </Row>
+      </View>
+    </>
+  );
+}
+
+export function WatchConnectionSection() {
+  const set = useSettings();
+  const g = useS();
+  const [watchOk, setWatchOk] = useState(watchAvailable());
+  const [watchMsg, setWatchMsg] = useState<string | null>(null);
+  const [heard, setHeard] = useState<number | null>(watchLastHeard());
+  const [ws, setWs] = useState<WatchStatus | null>(null);
+  const [wMode, setWMode] = useState<WatchShiftMode>(getWatchShiftMode());
+  useEffect(() => onWatchShiftMode(setWMode), []);
+  const [now, setNow] = useState(Date.now());
+  // Live link status while the watch switch is on: re-check the Bluetooth link every 5 s and
+  // listen for the watch app (it sends heart rate every second while it's open).
+  useEffect(() => {
+    if (!set.watch) return;
+    let alive = true;
+    const check = () => { initWatch().then((ok) => alive && setWatchOk(ok)); watchStatus().then((st) => alive && setWs(st)); setNow(Date.now()); };
+    check();
+    const iv = setInterval(check, 5000);
+    const off = onWatchMessage((t) => alive && setHeard(t));
+    return () => { alive = false; clearInterval(iv); off(); };
+  }, [set.watch]);
+  const appOpen = heard != null && now - heard < 15000;
+  return (
+    <>
+      <SectionTitle>GALAXY WATCH & LINK MODE</SectionTitle>
+      <View style={g.card}>
         <Text style={[g.hint, { color: C.text, marginTop: 0 }]}>Connection: {TOPOLOGY_LABEL[engine.topology(now)]}</Text>
         <Chips value={set.linkMode} options={[{ key: 'auto', label: 'AUTO' }, { key: 'manual', label: 'MANUAL' }]} onChange={(x) => setSettings({ linkMode: x })} />
         <Text style={g.hint}>{set.linkMode === 'auto' ? 'Auto: the watch link turns on when the watch app opens, and watch-only trips import by themselves.' : 'Manual: nothing connects or starts until you do it here or on the Live screen.'}</Text>
@@ -146,19 +181,16 @@ export function AdvancedSection() {
         {set.watch && watchMsg && <Text style={[g.hint, { color: watchOk ? C.text : C.hot }]}>{watchMsg}</Text>}
         <Text style={g.hint}>Needs the ZLink watch app (ZLink-Wear.apk) installed on the watch. Opening ZLink on the watch turns this on by itself. The test plays the selected mode's shift buzz on your wrist.</Text>
       </View>
-      <WatchHapticsCard />
-      <MapsSection />
     </>
   );
 }
 
 /** Garage → Car: zero-touch trips from the head unit's Bluetooth, callouts, cabin sound. */
-function CarSection() {
+export function CarSection() {
   const set = useSettings();
   const g = useS();
   const [car, setCar] = useState(carDevice());
   const [list, setList] = useState<{ name: string; address: string }[] | null>(null);
-  const [autoOpen, setAutoOpen] = useState(canAutoOpen());
   return (
     <>
       <SectionTitle>CAR BLUETOOTH & PHONE-ONLY</SectionTitle>
@@ -172,9 +204,7 @@ function CarSection() {
           <Button key={d.address} small kind={car.address === d.address ? 'primary' : 'ghost'} title={d.name} onPress={() => { setCarDevice(d.name, d.address); setCar({ name: d.name, address: d.address }); setList(null); }} style={{ marginTop: 4 }} />
         ))}
         {list && list.length === 0 && <Text style={g.hint}>No paired devices visible (allow Nearby devices for ZLink).</Text>}
-        <Button small kind="ghost" title={autoOpen ? 'ZLINK CAN OPEN ITSELF ✓' : 'LET ZLINK OPEN ITSELF'} onPress={() => { openAutoOpenSettings(); setTimeout(() => setAutoOpen(canAutoOpen()), 4000); }} style={{ marginTop: 6 }} />
-        <Text style={g.hint}>{autoOpen ? 'ZLink opens when the car connects.' : 'Android blocks apps from opening in the background. Without "Display over other apps" you get a notification to tap instead.'}</Text>
-
+        <Text style={g.hint}>To manage automatic opening permissions, use Advanced &amp; Privacy → Android reliability.</Text>
         <Text style={[g.hint, { color: C.text, marginTop: 10 }]}>Voice callouts (oil ready, 0-60, bookmark)</Text>
         <Chips value={set.voiceCallouts} options={[{ key: 'off', label: 'Off' }, { key: 'noWatch', label: 'When no watch' }, { key: 'always', label: 'Always' }]} onChange={(x) => setSettings({ voiceCallouts: x })} />
         <Row label="Cabin sound level (mic level only, nothing recorded)">
@@ -370,8 +400,7 @@ export function DataSection() {
   ]);
   return (
     <>
-      <SectionTitle>{'CLOUD & BACKUP'}</SectionTitle>
-      <DriveSyncCard />
+      <SectionTitle>BACKUP &amp; RESTORE</SectionTitle>
       <View style={g.card}>
         <Text style={g.hint}>One .zlink file with every trip (raw frames included), bookmarks, watch data, dyno runs, mods and fuel log, code history, Garage settings and your saved Mode 22 channels. Your Claude API key is not included; paste it again after restoring.</Text>
         <View style={{ flexDirection: 'row', gap: 8, marginTop: 10 }}>
@@ -388,7 +417,7 @@ export function DataSection() {
  * Garage → Cloud & Backup → Google Drive: one-way trip inbox for ZLink Studio on the PC.
  * Wi-Fi only by default (clearly labeled), cellular toggle, Sync Now, status badge, privacy opt-ins.
  */
-function DriveSyncCard() {
+export function DriveSyncCard() {
   const g = useS();
   const set = useSettings();
   const d = set.drive;

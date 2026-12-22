@@ -621,3 +621,15 @@ button.linkbtn { border: 0; background: transparent; color: var(--sub); text-dec
 .cmpchecks .chk.warn { color: var(--z); }
 .cmpchecks .chk.info { color: var(--sub); }
 .delta.unsuitable .dv { color: var(--ink2); text-decoration: line-through; }
+
+
+/* Single Studio trip library and Inspector; scoped to Studio workspace chrome. */
+button.trippick { max-width: 380px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; text-align: left; }
+.toprow .map { width: 100%; min-width: 0; }
+.coachdock .inspector-embedded { width: auto; flex: 1; min-height: 0; border-left: 0; }
+.coachdock .inspector-moments { flex: 1; min-height: 0; overflow: auto; }
+.coachdock .inspector-findings { padding: 8px 12px; }
+.coachdock .inspector-findings .findings { display: block; }
+.coachdock .inspector-findings .findings section { border-right: 0; padding: 10px 0; }
+.coachdock .inspector-findings .row { flex-wrap: wrap; }
+.inbox .sync-sources > summary, .coachdock .inspector-findings > summary { cursor: pointer; color: var(--ink2); padding: 6px 0; }

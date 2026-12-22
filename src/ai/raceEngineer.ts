@@ -411,7 +411,7 @@ export async function askContext(t: TripSummary, recent: TripSummary[], debrief:
  * `turns` is the whole conversation so far, ending with the new question.
  */
 export async function askYourZ(t: TripSummary, turns: ChatTurn[], ctx: { recent: TripSummary[]; debrief: string | null; mods?: ModEntry[] }): Promise<{ text: string; model: string }> {
-  if (settings().ai !== 'cloud' || !(await cloudReady())) throw new Error(`Ask Your Z needs Cloud AI with a ${PROVIDER_LABEL[provider()]} key (Garage → AI Race Engineer). The free Gemini key works.`);
+  if (settings().ai !== 'cloud' || !(await cloudReady())) throw new Error(`Ask Your Z needs Cloud AI with a ${PROVIDER_LABEL[provider()]} key (Garage → Advanced & Privacy → AI Race Engineer). The free Gemini key works.`);
   const system = `${askSystem(unitsLabel(), 'phone')}
 
 ${await askContext(t, ctx.recent, ctx.debrief, ctx.mods ?? [])}`;
