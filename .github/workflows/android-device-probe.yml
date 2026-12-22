@@ -71,6 +71,7 @@ jobs:
             probe.png
             screen-*.png
             screen-*.xml
+            drive-sweep.mp4
             probe-early.png
             probe-summary.txt
             probe-logcat.txt

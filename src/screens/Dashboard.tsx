@@ -21,7 +21,9 @@ import { ChannelSheet, confColor, SourceBadge } from './ChannelSheet';
 import { dragPreflight, factoryLaunchControl } from '../telemetry/dragPreflight';
 import type { RunResult } from '../telemetry/runs';
 import { listMods, ModEntry } from '../db/trips';
-import { DriveView, FollowMotionToggle, LastDriveShortcut, LiveViewSwitch, ParkedActions, ReadinessCard } from './LiveViews';
+import { FollowMotionToggle, LastDriveShortcut, LiveViewSwitch, ParkedActions, ReadinessCard } from './LiveViews';
+import { DriveView, DriveEffectsToggle } from './DriveView';
+import { DriveCluster, type ClusterReadings } from './DriveCluster';
 import { LiveView, liveViewState, pickLiveView, setLiveViewState, stepLiveView } from '../ui/liveView';
 
 const MODES: { key: ModeChoice; label: string }[] = [
@@ -57,7 +59,7 @@ function RecButton() {
   );
 }
 
-export function Dashboard({ goGarage, openCockpit, askCoach, openCoach, openTrips }: { goGarage: () => void; openCockpit?: () => void; askCoach?: (q?: string) => void; openCoach?: () => void; openTrips?: () => void }) {
+export function Dashboard({ goGarage, openCockpit, askCoach, openCoach, openTrips, probeDrive }: { goGarage: () => void; openCockpit?: () => void; askCoach?: (q?: string) => void; openCoach?: () => void; openTrips?: () => void; /** Explicit Drive-only CI fixture. */ probeDrive?: ClusterReadings }) {
   const st = useEngineSel((e) => e, 200); // numbers and tiles at ~5 Hz; tach + shift lights subscribe on their own
   const u = useUnits();
   const set = useSettings();
@@ -207,10 +209,11 @@ export function Dashboard({ goGarage, openCockpit, askCoach, openCoach, openTrip
       )}
       {lvView === 'drive' && (
         <>
-          <DriveView width={W - 28} openCoach={openCoach} onSheet={setSheet} />
+          {probeDrive ? <DriveCluster width={W - 28} units={u} r={probeDrive} onCoach={openCoach} onSheet={() => undefined} onBookmark={() => undefined} onMark={() => undefined} bookmarked={false} marked={false}/>
+            : <DriveView width={W - 28} openCoach={openCoach} onSheet={setSheet} warning={!!top && top.color !== C.accent2} />}
       {/* one strip for the shift guide and the most serious alert (tap the alert for the rest) */}
-      {(st.status === 'live' || top) && (
-        <CueStrip width={W - 28} live={st.status === 'live'} top={top} more={ranked.length - 1} open={peek}
+      {top && (
+        <CueStrip width={W - 28} live={false} top={top} more={ranked.length - 1} open={peek}
           onAlert={() => (ranked.length > 1 ? setPeek((p) => !p) : undefined)} />
       )}
       {top && peek && ranked.length > 1 && (
@@ -227,8 +230,10 @@ export function Dashboard({ goGarage, openCockpit, askCoach, openCoach, openTrip
         </View>
       )}
 
-          <ParkedActions width={W - 28} goGarage={goGarage} />
+          {!probeDrive && <ParkedActions width={W - 28} goGarage={goGarage} />}
           {st.status === 'live' && st.imuLearned < 0.5 && <Text style={d.note}>G-sensor is learning which way the phone faces. Drive normally for a minute.</Text>}
+          {/* Drive-only preference: do not add controls or appearance changes to Garage or other tabs. */}
+          {!probeDrive && <DriveEffectsToggle width={W - 28}/>}
         </>
       )}
       {lvView === 'telemetry' && (

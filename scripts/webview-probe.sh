@@ -66,9 +66,11 @@ for i in range(75):
     print("%.6f %.6f" % (lon, lat))
 PY
 }
-for SCREEN in live-offline live-bloom-before live-bloom-after live-demo live-cockpitcam cockpit-offline cockpit-demo cockpit-xray live-route coach-charge coach-build coach-ready coach-shift coach-down coach-overrev coach-stale coach-reduced coach-sweep; do
+for SCREEN in live-drive-offline live-drive-reference live-drive-pull live-drive-reduced live-drive-sweep live-drive-demo live-offline live-bloom-before live-bloom-after live-demo live-cockpitcam cockpit-offline cockpit-demo cockpit-xray live-route coach-charge coach-build coach-ready coach-shift coach-down coach-overrev coach-stale coach-reduced coach-sweep; do
   adb shell am force-stop "$PKG"
   adb logcat -c
+  # The emulator runner normally disables system animation; turn it back on only for the explicit effects probes.
+  case "$SCREEN" in live-drive-pull|live-drive-sweep) adb shell settings put global animator_duration_scale 1 ;; *) adb shell settings put global animator_duration_scale 0 ;; esac
   adb shell am start -W -n "$PKG/.MainActivity" -a android.intent.action.VIEW -d "zlinkprobe://$SCREEN" >/dev/null 2>&1 || true
   if [ "$SCREEN" = coach-sweep ]; then
     # Android screen recording of the scripted loop: rise, Shift Now, fall, downshift chevrons (base64 in chunks)
@@ -80,13 +82,17 @@ for SCREEN in live-offline live-bloom-before live-bloom-after live-demo live-coc
       base64 -w 60000 coach-sweep.mp4
       echo "PROBE_MP4_END"
     fi
+  elif [ "$SCREEN" = live-drive-sweep ]; then
+    sleep 5
+    adb shell screenrecord --time-limit 12 --bit-rate 2000000 --size 540x1170 /sdcard/drive-sweep.mp4 || true
+    adb pull /sdcard/drive-sweep.mp4 drive-sweep.mp4 >/dev/null 2>&1 || true
   elif [ "$SCREEN" = live-route ]; then
     sleep 6
     route | while read -r LON LAT; do adb emu geo fix "$LON" "$LAT" </dev/null >/dev/null 2>&1; sleep 1; done
     adb logcat -d | grep -o "ZLINKPROBE route.*" | tail -3
   else
     # live telemetry keeps the emulator's software GPU busy: give the car's first frame longer at S25 density
-    case "$SCREEN" in *demo|*xray) sleep 90 ;; coach-*) sleep 12 ;; *) sleep 40 ;; esac
+    case "$SCREEN" in live-drive-demo) sleep 24 ;; live-drive-*) sleep 12 ;; *demo|*xray) sleep 90 ;; coach-*) sleep 12 ;; *) sleep 40 ;; esac
   fi
   adb exec-out screencap -p > "screen-$SCREEN.png" || true
   timeout 25 adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1 && adb shell cat /sdcard/ui.xml > "screen-$SCREEN.xml" || true
