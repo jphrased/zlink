@@ -215,6 +215,25 @@ def attach(bm, name, mat, parent=None, origin=(0, 0, 0)):
 
 
 refine_body()
+# Both front covers and the rear lenses use the same dark transparent shell.
+# Split its triangle indices only, retaining UVs and original rear material.
+covers = doc["meshes"][nodes["TailLens"]["mesh"]]["primitives"]
+cover = covers[0]
+xyz = read(cover["attributes"]["POSITION"], "<f4", 3)
+assert doc["accessors"][cover["indices"]]["componentType"] == 5123
+faces = read(cover["indices"], "<u2", 1).reshape(-1, 3)
+front_mask = xyz[faces, 2] > 0
+assert np.all(front_mask.all(axis=1) == front_mask.any(axis=1))
+front_mask = front_mask.all(axis=1)
+assert front_mask.any() and not front_mask.all()
+cover["indices"] = append(faces[~front_mask].reshape(-1, 1), True)
+covers.append(
+    dict(
+        cover,
+        indices=append(faces[front_mask].reshape(-1, 1), True),
+        material=material("FrontCover", (0.09, 0.13, 0.16), 0, 0.12),
+    )
+)
 red = material("CaliperRed", (0.48, 0.009, 0.006), 0.26, 0.27)
 steel = material("MachinedEdge", (0.23, 0.25, 0.26), 0.84, 0.29)
 dark = material("RadiatorCore", (0.004, 0.006, 0.008), 0.08, 0.76)
