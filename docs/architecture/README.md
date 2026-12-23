@@ -1,0 +1,37 @@
+# ZLink architecture migration
+
+Baseline: main fc653fa6fa4d11e07a261739da5bdfb9aa4366d1.
+This is an incremental migration, **not** a rewrite or app redesign. Existing public APIs, trip data, user settings, sync behavior, native bridge and visual assets remain compatible.
+
+## Ownership and dependency policy
+
+| Context | Current owners | Future policy |
+|---|---|---|
+| Telemetry acquisition | src/obd, src/telemetry/engine.ts, sources.ts | Transport and native adapters at edge; validated readings inward |
+| Performance | core dyno, runs, gearRatio, abtest | Framework-free calculations |
+| Coaching | core shiftLight, coach, downshift; mobile shiftCoach; Kotlin ShiftLightCore | Shared decision contracts, native delivery |
+| Trip lifecycle | engine, db/trips, sessionGuard | Explicit use cases and trip repository |
+| Vehicle profile | settings, tires, shifterProfile | Recorded setup snapshots, validated model |
+| Vehicle health | alerts, derived, healthCheck, watchCoach, CockpitCore | Shared signal assessment and typed decision, presentation outside |
+| Maintenance | service, db/garage | Service policy distinct from persistence |
+| Drive intelligence | raceEngineer, trends, desktop aiContext | Domain analysis independent of AI provider |
+| Trip exchange | bundle, driveSync, desktop library/platform | Versioned contract and replaceable adapters |
+
+Dependency direction: presentation -> use case -> domain. Platform adapters implement ports defined by the application/domain, not vice versa. Shared telemetry-core must not import app or external packages. New core/src/domain modules must avoid the mixed barrel and known outbound client, visualization and simulation modules. This first guard checks static module edges (including type imports, literal dynamic imports and require), not every transitive or runtime behavior. Existing mixed modules are explicitly migration debt, not an invitation to add new coupling.
+
+Run `node --test scripts/tests/architecture.test.mjs` and `node scripts/check-architecture.mjs`. For the current dependency inventory, run `node scripts/check-architecture.mjs --graph > architecture-graph.json` outside tracked paths. CI also verifies the protected viewer Git tree and working tree. Never bypass that guard to alter shared/viewer without explicit owner approval.
+
+## Migration order and gates
+
+1. Baseline and protection — inventory, import gate, viewer lock, tests (this change).
+2. Historical vehicle setup — record at trip start; legacy/solo history explicitly unknown; no retroactive guesses. Preserve bundle schema, checksums and existing trip IDs.
+3. Trip analysis and repository — extract deterministic analysis, transactional/idempotent finalization; preserve DB/API compatibility.
+4. Signal and health — shared typed severity/validity, retain verified/stale and device-specific presentation rules.
+5. Engine decomposition — introduce narrow use cases behind compatibility facade; do not change polling scheduler or cue timing without measurements.
+6. Cross-platform consistency — shared replay gap/cursor policy, parity vectors for Kotlin gear and calibration, standalone profile availability; preserve platform scheduling.
+7. Events/use cases — typed lifecycle, deduplicated asynchronous sync and AI; no blocking of live sample processing.
+8. Shared package cleanup — separate domain, contracts, simulation and provider adapters incrementally; no premature removal of existing exports.
+
+Each slice requires characterization and new behavior tests, TypeScript/Jest, Wear native tests/contract gate, applicable APK/Studio/device probes, and no viewer diff. Device testing with physical car/phone/watch/Windows remains distinct from automated CI.
+
+Keep PRs draft and do not mark ready, merge, release, or install without owner approval: this repository has an automatic merge workflow for non-draft PRs.
