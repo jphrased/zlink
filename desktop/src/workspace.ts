@@ -81,7 +81,7 @@ export type Action =
   | 'frameBack' | 'frameFwd' | 'frameBack10' | 'frameFwd10' | 'prevMarker' | 'nextMarker' | 'help';
 
 export type KeyLike = { key: string; code?: string; ctrlKey: boolean; metaKey: boolean; shiftKey: boolean; altKey: boolean };
-type TargetLike = { tagName?: string; isContentEditable?: boolean; type?: string } | null;
+type TargetLike = { tagName?: string; isContentEditable?: boolean; type?: string; role?: string | null; getAttribute?: (name: string) => string | null } | null;
 
 const TEXT_INPUTS = new Set(['text', 'search', 'password', 'email', 'number', 'url', 'tel', '']);
 /** Is focus somewhere the user types (Coach input, key fields, search, trip picker)? */
@@ -107,6 +107,9 @@ export function shortcutFor(e: KeyLike, target: TargetLike): Action | null {
     return null;
   }
   if (mod || e.altKey || isTyping(target)) return null;
+  const tag = target?.tagName?.toUpperCase(), role = target?.getAttribute?.('role') ?? target?.role;
+  // Focused native controls and ARIA sliders own their keyboard input.
+  if (tag === 'BUTTON' || tag === 'A' || tag === 'INPUT' || role === 'slider' || role === 'button' || role === 'tab') return null;
   if (e.code === 'Space' || e.key === ' ') return 'playPause';
   if (k === 'f' && !e.shiftKey) return 'fullscreen';
   if (e.key === 'ArrowLeft') return e.shiftKey ? 'frameBack10' : 'frameBack';

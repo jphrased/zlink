@@ -16,6 +16,9 @@ const REQUIRED_JEST = [
   'test/updater.test.ts',
   'test/freeai.test.ts',
   'test/drivesync.test.ts',
+  'test/salvage-recording.test.ts',
+  'test/salvage-watch-import.test.ts',
+  'test/salvage-replay.test.ts',
   'test/askz.test.ts', // no GPS reaches Gemini/OpenAI/share prompt; trends; multi-turn roles
   'test/studioask.test.ts', // Studio chat context has no GPS; citations land on the trace
   'test/diagnostics.test.ts', // drive black box: report + bundle have no GPS; Drive gets <trip>-report.md

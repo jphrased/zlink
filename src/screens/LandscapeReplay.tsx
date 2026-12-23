@@ -8,7 +8,7 @@
  * lane and the shift card never disagree. Recording gaps stay gaps; unknown values show "—".
  */
 import React, { memo, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
-import { AppState, Modal, PanResponder, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import { Modal, PanResponder, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import * as ScreenOrientation from 'expo-screen-orientation';
 import { StatusBar } from 'expo-status-bar';
 import Svg, { Defs, G, Line, Path, Pattern, Rect } from 'react-native-svg';
@@ -27,7 +27,6 @@ import { RZ34Stage } from './cockpit/RZ34Stage';
 import { replayPacket, TwinView, twinAvailable, useViewerControl } from './DigitalTwin';
 import { Showroom, stageModeFor } from '../ui/Showroom';
 import { ReplayMap } from './ReplayMap';
-import { useReplayLifecycle } from './ReplayViews';
 
 type Range = [number, number]; // ms epoch
 const RAIL_H = 34, BAR_H = 54;
@@ -49,17 +48,18 @@ export function useLandscapeLock(on: boolean) {
 }
 
 /** Full-screen landscape replay. `samples` null = still loading; fewer than 2 = nothing to replay (in-modal notice). */
-export function LandscapeReplay({ trip, samples, onClose, onPickTrip }: { trip: TripSummary; samples: Sample[] | null; onClose: () => void; onPickTrip?: (t: TripSummary) => void }) {
+export function LandscapeReplay({ trip, samples, cursor, failed, onRetry, onClose, onPickTrip }: { trip: TripSummary; samples: Sample[] | null; cursor: ReplayCursor | null; failed?: string | null; onRetry?: () => void; onClose: () => void; onPickTrip?: (t: TripSummary) => void }) {
   const accent = useAccent();
   return (
     <Modal visible animationType="none" supportedOrientations={['landscape', 'landscape-left', 'landscape-right']} onRequestClose={onClose} statusBarTranslucent>
       <StatusBar hidden />
-      {samples && samples.length > 1 ? (
-        <ReplayBody trip={trip} samples={samples} onClose={onClose} onPickTrip={onPickTrip} />
+      {cursor && samples && samples.length > 1 ? (
+        <ReplayBody trip={trip} samples={samples} cursor={cursor} onClose={onClose} onPickTrip={onPickTrip} />
       ) : (
         <View style={[s.root, { alignItems: 'center', justifyContent: 'center', gap: 10 }]}>
-          <Text style={[P.lab, { color: K.text, fontSize: 11 }]}>{samples ? 'THIS TRIP HAS NO SAMPLES TO REPLAY' : 'LOADING TRIP…'}</Text>
+          <Text style={[P.lab, { color: K.text, fontSize: 11 }]}>{failed ? 'TRIP READ FAILED' : samples ? 'THIS TRIP HAS NO SAMPLES TO REPLAY' : 'LOADING TRIP…'}</Text>
           <View style={{ flexDirection: 'row', gap: 8 }}>
+            {failed && onRetry && <Pressable onPress={onRetry} style={s.railBtn}><Text style={s.railBtnT}>RETRY</Text></Pressable>}
             {samples && onPickTrip && <TripsPicker trip={trip} accent={accent} onPick={onPickTrip} />}
             <Pressable onPress={onClose} style={s.railBtn} accessibilityLabel="Close landscape replay"><Text style={s.railBtnT}>CLOSE</Text></Pressable>
           </View>
@@ -69,9 +69,8 @@ export function LandscapeReplay({ trip, samples, onClose, onPickTrip }: { trip: 
   );
 }
 
-function ReplayBody({ trip, samples, onClose, onPickTrip }: { trip: TripSummary; samples: Sample[]; onClose: () => void; onPickTrip?: (t: TripSummary) => void }) {
-  const cursor = useMemo(() => new ReplayCursor(samples), [samples]);
-  useReplayLifecycle(cursor, AppState);
+function ReplayBody({ trip, samples, cursor, onClose, onPickTrip }: { trip: TripSummary; samples: Sample[]; cursor: ReplayCursor; onClose: () => void; onPickTrip?: (t: TripSummary) => void }) {
+  // The portrait TripDetail owns the same cursor and app-state lifecycle.
   const set = useSettings();
   useEffect(() => { cursor.setLoop(set.replayLoop); }, [cursor, set.replayLoop]);
   const accent = useAccent();
