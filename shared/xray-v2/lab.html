@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+    <title>ZLink X-Ray Powertrain V2</title>
+    <style>
+      html, body { margin: 0; height: 100%; background: #070b10; overflow: hidden; font: 13px/1.3 system-ui, sans-serif; color: #c1d8e8; }
+      #status[hidden] { display: none; }
+      canvas { position: fixed; inset: 0; width: 100%; height: 100%; touch-action: none; display: block; }
+      nav { position: fixed; left: 0; right: 0; display: flex; gap: 6px; overflow-x: auto; padding: 0 12px; scrollbar-width: none; }
+      nav::-webkit-scrollbar { display: none; }
+      #views { top: calc(10px + env(safe-area-inset-top)); }
+      #focus { bottom: calc(14px + env(safe-area-inset-bottom)); }
+      nav::before, nav::after { content: ""; margin: auto; }
+      button { flex: none; min-height: 44px; padding: 0 14px; border-radius: 12px; border: 1px solid #2b3b4a; background: #0b1421e6; color: inherit; font: inherit; }
+      button[aria-pressed="true"] { border-color: #38bdf8; color: #fff; background: #10324a; }
+      #focus button[aria-pressed="true"][data-hue="amber"] { border-color: #f59e0b; background: #45300c; }
+      #status { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); }
+      #result { position: fixed; left: 0; right: 0; margin: 0; text-align: center; bottom: calc(72px + env(safe-area-inset-bottom)); pointer-events: none; }
+      .bare nav { display: none; }
+    </style>
+    <script type="importmap">
+      { "imports": { "three": "../viewer/three.module.js", "three/addons/": "./node_modules/three/examples/jsm/" } }
+    </script>
+  </head>
+  <body>
+    <nav id="views" aria-label="Views"></nav>
+    <nav id="focus" aria-label="Highlight"></nav>
+    <p id="result" role="status"></p>
+    <p id="status" role="status">Loading drivetrain…</p>
+    <script type="module" src="./lab.mjs"></script>
+  </body>
+</html>
