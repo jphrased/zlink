@@ -1,4 +1,10 @@
-# Showroom V2 preview
+# Showroom V3 geometry preview
+
+With Blender 4.3.2 on PATH, run `node shared/showroom/geometry.mjs` from the project root. It builds and checks the original preview, refines only the disposable GLB and validates the rig. Serve the resulting dist directory with the command below. Running check.mjs alone resets dist to V2 geometry.
+
+The V3 pass uses a pinned GLB digest and a single subdivision pass on the paint mesh. Midpoint offsets are limited to 2.5 mm with fixed open edges and a fold check. Body triangles increase from 3,962 to 15,848. The complete vehicle increases from 78,708 to 108,974 triangles. Added details include rounded red calipers, rotor edges, sidewall ribs, projector bezels and radiator fins. These are visual approximations fitted to the existing geometry, not OEM CAD. Brake mounts stay outside spin pivots. Front cover triangles are separated from the dark rear lens material while retaining the same UVs. The thermal core is shown in X-Ray only.
+
+## Baseline comparison
 
 Run `node shared/showroom/check.mjs` from the project root, then
 `python -m http.server 8090 --bind 127.0.0.1 --directory shared/showroom/dist`.
