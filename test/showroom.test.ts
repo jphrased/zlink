@@ -66,6 +66,6 @@ describe('studio bundle shipped in the app', () => {
       for (const m of readFileSync(dir + f, 'utf8').matchAll(/^\s*(?:import|export)[^'";]*from\s*['"]\.\/([^'"]+)['"]/gm)) expect(files).toContain(m[1]);
     expect(readFileSync(dir + 'viewer.js', 'utf8')).toContain("from './studio.js'");
     expect(readFileSync(dir + 'zlink_nissan_z.glb').equals(readFileSync('shared/showroom/model.glb'))).toBe(true);
-    expect(readFileSync('plugins/withViewer.js', 'utf8')).toContain('shared/showroom/release.mjs');
+    for (const f of ['plugins/withViewer.js', 'desktop/vite.config.ts']) expect(readFileSync(f, 'utf8')).toContain('shared/showroom/release.mjs');
   });
 });

@@ -51,14 +51,14 @@ Stationary exterior rendering falls back to 2 fps after 800 ms without input.
 Controls, incoming packets and camera changes wake it. The simulation loop
 continues. This does not establish a hardware frame rate or thermal budget.
 
-## In the Android app
+## In the apps
 
-The phone app ships this studio since 2026-12-23. `release.mjs` combines shared/viewer, the studio modules and the
-committed `model.glb` into the ignored `app/` directory, and Gradle (plugins/withViewer.js) copies that into the APK as
-its only viewer bundle. It needs plain Node, not Blender. ZLink Studio (desktop) still uses shared/viewer directly.
+The phone app and ZLink Studio (desktop) ship this studio since 2026-12-23. `release.mjs` combines shared/viewer, the studio modules and the
+committed `model.glb` into the ignored `app/` directory, and Gradle (plugins/withViewer.js) and Vite (desktop/vite.config.ts)
+package that as their only viewer bundle. It needs plain Node, not Blender.
 
 After changing refine.py, run geometry.mjs and inspect.mjs, then copy `dist/zlink_nissan_z.glb` to `model.glb`.
-To go back to the old viewer, sync `../shared/viewer` in plugins/withViewer.js again and restore the previous
+To go back to the old viewer, use `../shared/viewer` in plugins/withViewer.js and desktop/vite.config.ts again and restore the previous
 src/ui/Showroom.tsx and stageGeometry.ts, which framed and lit the old scene.
 
 ## Device review checklist

@@ -6,7 +6,7 @@ type Packet = ReturnType<typeof viewerPacket>;
 type Viewer = Window & { updateZLinkTelemetry?: (packet: Packet) => void };
 
 /**
- * The offline viewer (shared/viewer, read-only) embedded with ?embed=1. Packets go through
+ * The offline viewer (shared/viewer with the shared/showroom studio) embedded with ?embed=1. Packets go through
  * window.updateZLinkTelemetry at most ~30 times a second (scrubbing can seek far faster than that); the
  * last packet always lands (trailing send), and it is re-sent as soon as the viewer reports ready, so a freshly
  * loaded viewer or a newly selected trip shows the cursor's state at once.

@@ -1,6 +1,6 @@
 # Offline 3D Digital Twin
 
-The phone ships `shared/viewer` with the `shared/showroom` studio on top (see its README); ZLink Studio ships `shared/viewer` as is. Rebuild both apps after a change. The Three.js r187 modules and their helper modules came from the supplied standalone HTML. Their license is in `LICENSE-three.txt`. The separate GLB is the only model loaded at startup. Serve the directory over HTTP for standalone use. Opening the HTML from a file URL will fail browser module security checks.
+Both apps ship `shared/viewer` with the `shared/showroom` studio on top, built by `node shared/showroom/release.mjs` (see its README). Rebuild both apps after a change. The Three.js r187 modules and their helper modules came from the supplied standalone HTML. Their license is in `LICENSE-three.txt`. The separate GLB is the only model loaded at startup. Serve the directory over HTTP for standalone use. Opening the HTML from a file URL will fail browser module security checks.
 
 ## Phone
 
@@ -10,7 +10,7 @@ The twin is the only car view on Android: portrait Live shows it under the drive
 
 ## Studio
 
-Vite copies the bundle into public/viewer at startup. Restart Vite after editing the source. The import map has a SHA-256 entry in the Tauri content security policy. Recompute it if the inline import map text changes.
+Vite builds that bundle and copies it into public/viewer at startup. Restart Vite after editing the source. The import map has a SHA-256 entry in the Tauri content security policy. Recompute it if the inline import map text changes.
 
 - In Replay, select 3D Digital Twin (the wireframe and its Static switch are gone). Playing or seeking a trip sends the selected sample. Recording gaps clear readings.
 - `npm run build` fails if dist/viewer is missing zlink-viewer.html, zlink_nissan_z.glb, viewer.js or three.module.js.
