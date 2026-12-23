@@ -31,7 +31,7 @@ patch(
 );
 patch(
   "camera.position.set(2.35, 1.05, -2.15);",
-  "camera.position.set(3.6, 1.45, -3.35);",
+  "camera.position.set(5.4, 3.35, 3.1);",
 );
 patch("state.xray = enabled;", "state.xray = enabled; studio.xray(enabled);");
 patch(
@@ -42,8 +42,34 @@ patch(
   "if (dock.hidden) renderer.render(scene, camera);",
   "if (dock.hidden && studio.shouldDraw(now,state,speedMps)) renderer.render(scene, camera);",
 );
+patch(
+  "controls.target.set(0, 0.48, -0.2);",
+  "controls.target.set(0,.29,0);studio.resize();",
+);
+patch(
+  "camera.position.set(0.319, 0.952, -0.386);",
+  "camera.position.set(.307,.973,-.448);",
+);
+patch(
+  "controls.target.set(0.083, 0.778, 0.27);",
+  "controls.target.set(.103,.772,.27);",
+);
+patch(
+  "if(value?.isTexture&&!value.isCanvasTexture)",
+  "if(value?.isTexture&&!value.isCanvasTexture&&value!==scene.environment)",
+);
+patch(
+  "} else if (mode === 'drivetrain') {",
+  ` } else if(mode==="wheel"){
+  setXRayMode(false);
+  camera.position.set(1.98,.55,1.64);
+  controls.target.set(.737,.365,1.25);
+  studio.resize();
+} else if (mode === 'drivetrain') {`,
+);
 mkdirSync(out, { recursive: true });
 cpSync(source, out, { recursive: true });
+cpSync(join(here, "details.mjs"), join(out, "details.mjs"));
 cpSync(join(here, "studio.mjs"), join(out, "studio.mjs"));
 writeFileSync(
   join(out, "viewer.js"),
