@@ -7,9 +7,9 @@ import { describe, expect, test } from '@jest/globals';
  */
 import * as fs from 'fs';
 import { pullSession } from '../src/telemetry/simScript';
-import { appendSamples, createTrip, finishTrip, setDebrief } from '../src/db/trips';
+import { appendSamples, createTrip, finishTrip, setDebrief, tripsPendingDrive } from '../src/db/trips';
 import { setSettings } from '../src/telemetry/settings';
-import { __setDriveNative, applyResults, onTripFinished, queueDocs, queueTrip, syncNow, syncStatus, tripUuid } from '../src/sync/driveSync';
+import { __setDriveNative, applyResults, onTripFinished, catchUpDrive, queueDocs, queueTrip, syncNow, syncStatus, tripUuid } from '../src/sync/driveSync';
 import { parseTripBundle } from '../packages/telemetry-core/src/bundle';
 
 type Job = { key: string; localPath: string; name: string; folder: string; revision: number; sha256: string; appProperties: Record<string, string> };
@@ -102,4 +102,24 @@ describe('Drive trip inbox (phone side)', () => {
     await new Promise((res) => setTimeout(res, 50));
     expect(jobs.length).toBe(0); // sync off: nothing leaves the phone
   });
+});
+
+test('finalized trip handoff survives a failed enqueue and is retried without duplicate upload', async () => {
+  setSettings({drive:{enabled:true,auto:true,unmeteredOnly:true,gps:false,heartRate:false,mode22Raw:false,csv:false}});
+  const S=pullSession({},2).samples;
+  const data=Array.from({length:130},(_,i)=>({...S[i%S.length],t:1700000000000+i*1000,speed:60}));
+  const id=await createTrip(data[0].t,'daily');
+  await appendSamples(id,data);
+  await finishTrip(id,data.at(-1)!.t,'daily','obd');
+  const uuid=await tripUuid(id);
+  let fail=true; const saved:string[]=[];
+  __setDriveNative({
+    connect:async()=>({connected:true}), enqueue:(j)=>{ const k=JSON.parse(j).key; if(fail && k===`trip:${uuid}`){fail=false;throw Error('queue unavailable');} saved.push(k); },
+    syncNow:()=>undefined,status:()=>({connected:true,needsConsent:false,pending:0,state:'ENQUEUED',attempts:0,unmeteredOnly:true,lastError:null,lastResult:null,bytes:-1,total:-1}),drainResults:()=> '[]',disconnect:()=>undefined,
+  });
+  expect(await onTripFinished(id)).toBe('error');
+  expect(await tripsPendingDrive()).toContain(id);
+  await catchUpDrive(); await catchUpDrive();
+  expect(await tripsPendingDrive()).not.toContain(id);
+  expect(saved.filter(k=>k===`trip:${uuid}`)).toHaveLength(1);
 });

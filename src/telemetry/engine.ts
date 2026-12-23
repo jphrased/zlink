@@ -22,15 +22,15 @@ import { raceShiftTarget } from './shiftCoach';
 import { CooldownTracker } from './cooldown';
 import { decodeReadiness, Readiness, readinessWorthLogging } from '../obd/readiness';
 import { addReadiness, discardRun, listReadiness, saveLabeledPull } from '../db/garage';
-import { setTripReason, TripEndReason, TripStartReason } from '../db/trips';
-import { addBookmark, addWatchEvent, appendSamples, createTrip, finishTrip, listDynoRuns, listTrips, loadHabits, recoverOpenTrips, saveHabits, setTripWeather, Weather } from '../db/trips';
+import { TripEndReason, TripStartReason } from '../db/trips';
+import { listDynoRuns, listTrips, loadHabits, recoverOpenTrips, saveHabits, setTripWeather, Weather } from '../db/trips';
 import { CoachOut, curveFromDyno, ShiftCoach } from './shiftCoach';
 import { fetchWeather } from './weather';
 import { filterDtcs, OpcEvent, OpcWatchdog } from './virtualDyno';
 import { CueEdges } from './cues';
 import { cooldownPrompt, currentHr, shiftLightCue, getWatchShiftMode, initWatch, initWatchHub, onWatchBookmark, onWatchMessage, sendFrame, setHrTrip, setWatchSession, startHeartRate, watchBuzz } from '../wear/watchBridge';
 import { toCoachFrame, WatchAlerts, WatchShiftCues, watchTempLimits } from '../wear/watchCoach';
-import { onTripFinished } from '../sync/driveSync';
+import { catchUpDrive, onTripFinished } from '../sync/driveSync';
 import { SHIFT_LIGHT, ShiftLight, ShiftLightLog, ShiftLightOut } from '../../packages/telemetry-core/src/shiftLight';
 import { AutoEff, AutoMode, ShiftTargetHold } from '../../packages/telemetry-core/src/autoMode';
 import { AutoConnector, AutoConnectState } from './autoConnect';
@@ -66,7 +66,11 @@ export type ConnectKind = 'sim' | 'phone' | { ble: string } | { classic: string 
 /** Phone-only (no OBD-II) live numbers. */
 export type PhoneState = { gear: number | null; shifts: number; lastShiftMs: number | null; avgShiftMs: number | null; gradePct: number | null; gainM: number; db: number | null; dbPeak: number | null; best060: number | null; last060: number | null; best600: number | null };
 
+import * as tripStore from '../db/trips';
+import { REC_IDLE, type RecStatus, TripRecorder } from './tripRecorder';
+
 export type EngineState = {
+  rec: RecStatus;
   status: Status;
   source: string;
   message: string;
@@ -121,6 +125,7 @@ export type EngineState = {
 };
 
 const initial: EngineState = {
+  rec: REC_IDLE,
   status: 'idle', source: '', message: '', sample: null, supported: [], recording: false, tripId: null, tripStartedAt: null,
   history: [], dtcs: null, dtcPending: [], dtcPermanent: [], peaks: {}, hz: 0, runs: [], drag: { status: 'idle', elapsed: 0, distM: 0 }, imuLearned: 0, adapter: '',
   reconnecting: false, dropouts: 0, shiftHud: { upshift: false, revMatch: null, smode: null, last: null }, shifts: [],
@@ -234,7 +239,12 @@ class TelemetryEngine {
     });
   }
   private tripKind: 'obd' | 'phone' | 'sim' = 'obd';
-  private buffer: Sample[] = [];
+  private startRetryAt = 0;
+  readonly rec = new TripRecorder(tripStore, {
+    onStatus: rec => this.set({ rec }),
+    beforeSummary: async (id, meta, endedAt) => { await finishTripDiagnostics(id, meta.startedAt ?? endedAt, endedAt); },
+    onFinalized: (id, summary, meta) => this.afterTrip(id, summary, meta.source),
+  });
   private lastFlush = 0;
   private speedAcceleration = new SpeedAcceleration();
   private gLonObd = 0;
@@ -298,9 +308,9 @@ class TelemetryEngine {
     if (this.kind === 'phone' && this.running && kind !== 'phone' && kind !== 'sim') return this.upgradeFromPhone(kind, opts);
     await this.disconnect();
     if (kind === 'phone') return this.startPhone();
-    await recoverOpenTrips().catch(() => undefined);
+    await this.recover();
     this.cueSid = Date.now().toString(36); this.cueSeq = 0;
-    this.set({ ...initial, autoConnect: this.state.autoConnect, status: 'connecting', message: 'Connecting to adapter…' });
+    this.set({ ...initial, rec: this.rec.status, autoConnect: this.state.autoConnect, status: 'connecting', message: 'Connecting to adapter…' });
     this.kind = kind;
     try {
       let transport: Transport;
@@ -354,7 +364,7 @@ class TelemetryEngine {
       const quiet = opts.auto != null && opts.auto > 1;
       if (kind !== 'sim' && !quiet) { blackBox.event('obdError', `Connect failed${opts.auto ? ' (auto-connect)' : ''}: ${e?.message ?? e}`); blackBox.snapshot('connect failed', Date.now(), true); }
       await this.disconnect(false);
-      if (opts.auto != null) this.set({ ...initial, autoConnect: this.state.autoConnect, status: 'idle', message: `Adapter not answering yet: ${e?.message ?? e}` });
+      if (opts.auto != null) this.set({ ...initial, rec: this.rec.status, autoConnect: this.state.autoConnect, status: 'idle', message: `Adapter not answering yet: ${e?.message ?? e}` });
       else this.set({ status: 'error', message: e?.message ?? String(e) });
       return false;
     }
@@ -367,7 +377,7 @@ class TelemetryEngine {
 
   async disconnect(reset = true) {
     this.running = false;
-    if (this.state.recording) await this.stopTrip(false, this.endHint ?? 'disconnect');
+    if (this.state.recording || this.rec.status.phase === 'starting') await this.stopTrip(false, this.endHint ?? 'disconnect');
     this.endHint = null; this.sessionOrigin = null;
     if (this.simTimer) clearInterval(this.simTimer);
     this.simTimer = null;
@@ -399,7 +409,7 @@ class TelemetryEngine {
     this.shiftDet = new StandaloneShiftDetector();
     this.baro = new BaroGrade();
     deactivateKeepAwake('zlink');
-    if (reset) this.set({ ...initial, autoConnect: this.state.autoConnect });
+    if (reset) this.set({ ...initial, rec: this.rec.status, autoConnect: this.state.autoConnect });
   }
 
   /** Let the scanner use the adapter exclusively. */
@@ -553,7 +563,7 @@ class TelemetryEngine {
     await this.disconnect(false);
     blackBox.rollover(t);
     blackBox.event('note', `Previous session closed: ${why} (nothing left running in the background)`, t);
-    this.set({ ...initial, autoConnect: this.state.autoConnect, status: 'idle', message: 'Engine off: ZLink stopped to save battery. It starts again with the car.' });
+    this.set({ ...initial, rec: this.rec.status, autoConnect: this.state.autoConnect, status: 'idle', message: 'Engine off: ZLink stopped to save battery. It starts again with the car.' });
   }
 
   /** Last time Android froze the app (a poll cycle over APP_PAUSE_MS), for telling a frozen app from a dropout. */
@@ -595,7 +605,7 @@ class TelemetryEngine {
     const text = { obdDrop: 'Adapter stopped answering: reconnecting', obdBack: 'Adapter back (fast resume)', obdLost: 'Adapter lost: gave up reconnecting', obdConnect: 'Adapter connected mid-trip (phone-only → OBD-II)' }[kind];
     blackBox.event(kind, text, t, ms);
     const id = this.state.tripId;
-    if (id != null) addWatchEvent(id, t, kind, ms).catch(() => undefined);
+    if (id != null) this.rec.event(t, kind, ms);
   }
 
   /** One live sample. A bug here must not freeze the gauges: it's logged to the black box and the loop goes on. */
@@ -721,17 +731,15 @@ class TelemetryEngine {
   private async record(s: Sample) {
     const set = settings();
     const phoneOnly = this.kind === 'phone';
-    if (!this.state.recording && set.autoRecord && !this.manualStop && (phoneOnly ? s.speed > 15 : s.rpm > 400)) await this.startTrip(this.sessionOrigin === 'car_bt' ? 'car_bt_connect' : phoneOnly ? 'speed_threshold' : 'engine_start');
+    if (!this.state.recording && set.autoRecord && !this.manualStop && s.t >= this.startRetryAt && this.rec.status.phase !== 'starting' && (phoneOnly ? s.speed > 15 : s.rpm > 400)) await this.startTrip(this.sessionOrigin === 'car_bt' ? 'car_bt_connect' : phoneOnly ? 'speed_threshold' : 'engine_start');
     if (!this.state.recording || this.state.tripId == null) return;
-    this.buffer.push(s);
+    this.rec.add(s);
     // time spent in each drive mode: a trip is filed under the mode it was mostly driven in
     if (this.tripModeAt && s.t > this.tripModeAt) this.tripModeMs.set(set.driveMode, (this.tripModeMs.get(set.driveMode) ?? 0) + Math.min(5000, s.t - this.tripModeAt));
     this.tripModeAt = s.t;
     if (s.t - this.lastFlush > 2000) {
       this.lastFlush = s.t;
-      const batch = this.buffer;
-      this.buffer = [];
-      appendSamples(this.state.tripId, batch).catch(() => undefined);
+      this.rec.cut();
       if (s.t - this.lastDiagFlush > 30000 && this.state.tripStartedAt != null) { this.lastDiagFlush = s.t; flushTripDiagnostics(this.state.tripId, this.state.tripStartedAt); }
     }
     if (phoneOnly) {
@@ -748,24 +756,31 @@ class TelemetryEngine {
   }
 
   private lastDiagFlush = 0;
-  async startTrip(reason: TripStartReason = 'manual_rec') {
-    if (this.state.recording) return;
+  private startingTrip: Promise<void> | null = null;
+  startTrip(reason: TripStartReason = 'manual_rec'): Promise<void> {
+    if (this.startingTrip) return this.startingTrip;
+    if (this.state.recording) return Promise.resolve();
+    const run = this.startTripOnce(reason);
+    this.startingTrip = run;
+    void run.finally(() => { if (this.startingTrip === run) this.startingTrip = null; }).catch(() => undefined);
+    return run;
+  }
+  private async startTripOnce(reason: TripStartReason) {
+    if (this.recovery) await this.recovery;
     const t = Date.now();
-    this.lastDiagFlush = t;
     this.manualStop = false;
-    this.set({ recording: true, tripStartedAt: t });
     this.tripKind = this.kind === 'sim' ? 'sim' : this.kind === 'phone' ? 'phone' : 'obd';
-    const id = await createTrip(t, settings().driveMode);
-    setTripReason(id, 'start', reason).catch(() => undefined);
-    // 5 s pre-roll so the summary sees the crank (cold-crank battery dip) and the launch
-    this.buffer = this.hist.filter((x) => x.t >= t - 5000 && x.t < t);
+    const id = await this.rec.start(settings().driveMode, reason);
+    if (id == null) { this.startRetryAt = Date.now() + 5000; return; }
+    for (const x of this.hist) if (x.t >= t - 5000) this.rec.add(x);
+    this.lastDiagFlush = t;
+    this.set({ recording: true, tripStartedAt: t, tripId: id });
     setHrTrip(id);
     this.set({ weather: null });
     if (settings().weather) this.weatherFor = id;
     this.lastFlush = t;
     this.zeroRpmSince = null;
     this.tripModeMs = new Map(); this.tripModeAt = 0;
-    this.set({ tripId: id });
     // every drive gets fresh GPS / G-sensor subscriptions and a re-checked watch link
     if (this.kind !== 'sim') {
       this.restartSensors('both', 'trip start').catch(() => undefined); this.refreshWatch().catch(() => undefined);
@@ -775,29 +790,41 @@ class TelemetryEngine {
       blackBox.event('note', `Recording with ZLink ${blackBox.app}${wb != null && wb > 0 ? `, watch app build ${wb}` : ''}: ${runtimeText(this.runtime())}`, t);
     }
   }
+  private recovery: Promise<void> | null = null;
+  recover(): Promise<void> {
+    if (this.recovery) return this.recovery;
+    if (this.startingTrip || this.rec.status.phase === 'starting') return Promise.resolve();
+    const run = (async () => {
+      await recoverOpenTrips(() => this.rec.ownedTrips()).catch(() => undefined);
+      await catchUpDrive().catch(() => undefined);
+    })();
+    this.recovery = run;
+    void run.finally(() => { if (this.recovery === run) this.recovery = null; });
+    return run;
+  }
 
-  /** manual = user pressed stop: no auto-restart until reconnect */
+  /** Exactly one finalization owns the recording and its queue. */
   async stopTrip(manual = false, reason?: TripEndReason) {
-    const id = this.state.tripId;
-    const startedAt = this.state.tripStartedAt;
-    this.set({ recording: false, tripId: null, tripStartedAt: null });
+    if (this.startingTrip) await this.startingTrip;
+    const id = this.state.tripId, startedAt = this.state.tripStartedAt;
     if (manual) this.manualStop = true;
-    if (id == null) return;
-    await appendSamples(id, this.buffer).catch(() => undefined);
-    await setTripReason(id, 'end', reason ?? (manual ? 'manual_stop' : 'disconnect')).catch(() => undefined);
-    this.buffer = [];
+    if (id == null) {
+      return;
+    }
+    this.set({ recording: false, tripId: null, tripStartedAt: null });
     setHrTrip(null);
     this.weatherFor = null;
     this.coach.habits.endTrip();
     saveHabits([...this.coach.habits.cells.values()], this.coach.habits.trips).catch(() => undefined);
     const restingV = this.restingV;
-    this.restingV = null; // one resting reading per connect: it belongs to the first trip
-    const endedAt = Date.now();
+    this.restingV = null;
     const mode = [...this.tripModeMs.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? settings().driveMode;
-    const summary = await finishTrip(id, endedAt, mode, this.tripKind, { restingV }).catch(() => null);
-    if (this.tripKind === 'obd' && settings().transmission === 'MT' && summary && !summary.short) await this.learnTires(id).catch(() => undefined);
-    await finishTripDiagnostics(id, startedAt ?? endedAt, endedAt); // before the Drive upload below picks it up
     this.zeroRpmSince = null;
+    await this.rec.stop({ reason: reason ?? (manual ? 'manual_stop' : 'disconnect'), mode: () => mode, source: this.tripKind, restingV, startedAt });
+  }
+
+  private async afterTrip(id: number, summary: import('../db/trips').TripSummary | null, source: 'obd' | 'phone' | 'sim') {
+    if (source === 'obd' && settings().transmission === 'MT' && summary && !summary.short) await this.learnTires(id).catch(() => undefined);
     if (summary && !summary.short) {
       const order = ['0-60 mph', '0-100 km/h', '1/4 mile', '1/8 mile', '60 ft', '30-70 mph', '40-80 mph'];
       const runs = [...(summary.runs ?? [])].filter((r) => order.includes(r.kind)).sort((a, b) => order.indexOf(a.kind) - order.indexOf(b.kind) || a.seconds - b.seconds);
@@ -807,7 +834,7 @@ class TelemetryEngine {
         const lt = this.state.lastTrip;
         if (d && lt?.id === id) this.set({ lastTrip: { ...lt, debrief: d.text, model: d.model } });
       }).catch(() => undefined);
-      onTripFinished(id); // Google Drive inbox: queue the .zlink-trip upload (no-op unless Drive sync is on)
+      void onTripFinished(id); // Google Drive inbox: queue the .zlink-trip upload (no-op unless Drive sync is on)
       if (settings().voiceCues) Speech.speak(spokenRecap(buildDebriefInput(summary)), { rate: 1.05 });
     }
   }
@@ -877,7 +904,7 @@ class TelemetryEngine {
     }
     if (sl.log && this.state.tripId != null) {
       // logged into the trip: quality + cue→lock time (boost recovery for the same shift comes from the samples at trip end)
-      addWatchEvent(this.state.tripId, sl.log.t, `sl:${sl.log.quality}:${sl.log.from}${sl.log.to}`, sl.log.cueToLockMs, sl.log.overRev ? 1 : 0).catch(() => undefined);
+      this.rec.event(sl.log.t, `sl:${sl.log.quality}:${sl.log.from}${sl.log.to}`, sl.log.cueToLockMs, sl.log.overRev ? 1 : 0);
     }
     // one timestamped shift event for every output: Coach colour (state), phone buzz, watch buzz
     let cue: ShiftCue | null = null;
@@ -933,9 +960,10 @@ class TelemetryEngine {
     if (id == null) return;
     // a bookmark the watch saved days ago (pending sync) is not a moment of this drive
     if (!bookmarkBelongs(t, this.state.tripStartedAt, Date.now())) { blackBox.event('note', `Ignored an old watch bookmark from ${new Date(t).toLocaleString()}`); return; }
-    addBookmark(id, t).catch(() => undefined);
-    if (settings().haptics) Haptics.selectionAsync().catch(() => undefined);
-    this.callout('Bookmark saved');
+    void this.rec.bookmark(t)?.then(() => {
+      if (settings().haptics) Haptics.selectionAsync().catch(() => undefined);
+      this.callout('Bookmark saved');
+    });
   }
 
   /**
@@ -953,7 +981,7 @@ class TelemetryEngine {
     });
     const id = this.state.tripId;
     if (id != null) {
-      addWatchEvent(id, t, 'diagMark').catch(() => undefined); // shows on the replay timeline
+      this.rec.event(t, 'diagMark'); // shows on the replay timeline
       if (this.state.tripStartedAt != null) flushTripDiagnostics(id, this.state.tripStartedAt);
     }
     if (settings().haptics) Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning).catch(() => undefined);
@@ -990,7 +1018,7 @@ class TelemetryEngine {
   /** Phone-only session: GPS + 100 Hz IMU + barometer (+ optional cabin sound level). No adapter needed. */
   private async startPhone() {
     this.kind = 'phone';
-    this.set({ ...initial, autoConnect: this.state.autoConnect, status: 'connecting', message: 'Starting phone sensors…' });
+    this.set({ ...initial, rec: this.rec.status, autoConnect: this.state.autoConnect, status: 'connecting', message: 'Starting phone sensors…' });
     await this.imu.start().catch(() => undefined);
     await this.gps.start(this.onFix).catch(() => undefined);
     askNotifications();
@@ -1024,8 +1052,8 @@ class TelemetryEngine {
         this.onPhoneShift(shift.ms);
         const id = this.state.tripId;
         if (id != null) {
-          addWatchEvent(id, t, 'phoneShift', shift.ms, null).catch(() => undefined);
-          if (shift.fromGear === 2 && shift.toGear === 3) addWatchEvent(id, t, 'shift23', shift.ms, null).catch(() => undefined);
+          this.rec.event(t, 'phoneShift', shift.ms, null);
+          if (shift.fromGear === 2 && shift.toGear === 3) this.rec.event(t, 'shift23', shift.ms, null);
         }
         if (this.launch && shift.fromGear === 1 && this.launch.shift12Ms == null) this.launch.shift12Ms = shift.ms;
       }
@@ -1062,8 +1090,8 @@ class TelemetryEngine {
       sendToWatch('/zlink/launch_result', res);
       const id = this.state.tripId;
       if (id != null) {
-        if (L.reactionMs != null) addWatchEvent(id, L.goAt, 'launch', L.reactionMs, res.t060).catch(() => undefined);
-        addWatchEvent(id, L.goAt, 'launchG', null, res.peakG).catch(() => undefined);
+        if (L.reactionMs != null) this.rec.event(L.goAt, 'launch', L.reactionMs, res.t060);
+        this.rec.event(L.goAt, 'launchG', null, res.peakG);
       }
       if (r060) this.callout(`Launch: ${r060.seconds.toFixed(1)} seconds, reaction ${L.reactionMs ?? '--'} milliseconds`);
       this.launch = null;
@@ -1233,9 +1261,9 @@ onWatchEvent((path, m) => {
   const id = engine.state.tripId;
   const t = typeof m.t === 'number' ? m.t : Date.now();
   if (path === '/zlink/launch_arm') { engine.armLaunch(); return; }
-  if (path === '/zlink/wrist_shift') { engine.wristThrow(Date.now(), typeof m.gate === 'string' ? m.gate : null); if (id != null) addWatchEvent(id, t, 'wristShift', m.ms ?? null, m.smooth ?? null).catch(() => undefined); }
-  if (path === '/zlink/habit' && m.kind === 'shifterRest' && id != null) addWatchEvent(id, t, 'shifterRest').catch(() => undefined);
-  if (path === '/zlink/habit' && m.kind === 'dwell' && id != null) for (const e of dwellEvents(t, m)) addWatchEvent(id, e.t, e.kind, e.ms).catch(() => undefined);
+  if (path === '/zlink/wrist_shift') { engine.wristThrow(Date.now(), typeof m.gate === 'string' ? m.gate : null); if (id != null) engine.rec.event(t, 'wristShift', m.ms ?? null, m.smooth ?? null); }
+  if (path === '/zlink/habit' && m.kind === 'shifterRest' && id != null) engine.rec.event(t, 'shifterRest');
+  if (path === '/zlink/habit' && m.kind === 'dwell' && id != null) for (const e of dwellEvents(t, m)) engine.rec.event(e.t, e.kind, e.ms);
 });
 // shifter calibration from the watch: kept on the phone so the gear cross-check knows it is calibrated
 onGateProfile((g) => setSettings({ gateProfile: Object.keys(g.gates ?? {}).length ? g : null }));
