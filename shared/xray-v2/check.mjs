@@ -15,7 +15,8 @@ const CLOSE = {
   "engine-front": [[0.75, 1.0, 2.75], [0, 0.55, 1.35]],
   "belt-drive-without-cooling-loop": [[0.1, 0.5, 2.9], [0, 0.45, 1.5], "ChargeCoolers"],
   "turbo-left": [[1.55, 0.72, 1.35], [0.28, 0.48, 1.18]],
-  "top-end": [[0.75, 1.55, 0.45], [0, 0.68, 1.08]],
+  "top-end": [[0, 2.6, 2.6], [0, 0.75, 1.3]],
+  "engine-cover": [[0.7, 1.75, 2.25], [0, 0.82, 1.17]],
   gearbox: [[1.15, 0.85, -0.55], [0, 0.36, 0.3]],
   "y-pipe": [[0.75, -0.55, 0.75], [0, 0.22, 0.15]],
   driveshaft: [[0.6, 0.62, -1.25], [0, 0.32, -0.62]],
@@ -28,7 +29,7 @@ const errors = [];
 const page = await browser.newPage({ viewport: { width: W, height: H }, deviceScaleFactor: quick ? 1 : 2 });
 page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
 page.on("pageerror", (e) => errors.push(e.message));
-await page.goto(`http://127.0.0.1:${server.address().port}/xray-v2/lab.html?bare`);
+await page.goto(`http://127.0.0.1:${server.address().port}/xray-v2/lab.html?bare${process.argv.includes("--metal") ? "&look=metal" : ""}`);
 try {
   await page.waitForFunction(() => window.lab?.ready, null, { timeout: 60000 });
 } catch {

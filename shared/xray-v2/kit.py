@@ -10,7 +10,7 @@ from mathutils import Matrix, Vector
 # Texture tile size in metres per material; UV0 is laid out in tiles.
 TILE = dict(
     Cast=0.06, Machined=0.05, Core=0.021, Composite=0.035, Rubber=0.03,
-    Shield=0.055, Stainless=0.08, Carbon=0.024, Steel=0.05, Badge=1.0,
+    Shield=0.055, Stainless=0.08, Carbon=0.024, Steel=0.05, Badge=0.05,
 )
 # Left and right share draw calls: the app highlights air boxes, turbos and coolers as pairs.
 DRAW = {f"{g}_{s}": n for g, n in (("AirBox", "AirBoxes"), ("Turbo", "Turbos"), ("Cooler", "ChargeCoolers"), ("HalfShaft", "Driveline")) for s in "LR"}
@@ -49,12 +49,8 @@ def emit(group, mat, name, verts, faces, uvs=None, colour=None):
             k = max(range(3), key=lambda a: abs(n[a]))
             a, b = [(2, 1), (0, 2), (0, 1)][k]
             uvs.append([(verts[i][a], verts[i][b]) for i in f])
-    if mat == "Badge":  # one picture across the plate, upright from the nose
-        lo, hi = [min(v[a] for v in verts) for a in (0, 2)], [max(v[a] for v in verts) for a in (0, 2)]
-        uvs = [[((verts[i].x - lo[0]) / (hi[0] - lo[0]), 1 - (verts[i].z - lo[1]) / (hi[1] - lo[1])) for i in f] for f in faces]
-    else:
-        t = TILE[mat]
-        uvs = [[(u / t, v / t) for u, v in f] for f in uvs]
+    t = TILE[mat]
+    uvs = [[(u / t, v / t) for u, v in f] for f in uvs]
     cols = [colour(v) for v in verts] if colour else [COLD if mat == "Stainless" else (1, 1, 1)] * len(verts)
     parts.setdefault((group, mat), []).append((verts, faces, uvs, cols, name))
 

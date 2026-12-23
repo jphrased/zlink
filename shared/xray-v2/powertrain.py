@@ -157,14 +157,6 @@ def engine():
         lathe(G, "Machined", "throttle body", (side * 0.066, 0.735, 0.9), (side * 0.07, 0.742, 0.83), [(0, 0.036), (0.012, 0.036), (0.013, 0.042), (0.02, 0.042), (0.021, 0.036), (0.052, 0.036), (0.053, 0.032), (0.062, 0.032)], 24)
         box(G, "Composite", "throttle actuator", (side * 0.066, 0.692, 0.868), (0.05, 0.036, 0.036), 0.006)
 
-    # Engine cover: ribbed black composite, recessed badge field.
-    loft(G, "Composite", "engine cover", [((0, y, 1.135), a, b, 7) for y, a, b in [(0.77, 0.124, 0.234), (0.806, 0.134, 0.244), (0.822, 0.132, 0.242), (0.832, 0.122, 0.232), (0.832, 0.113, 0.223), (0.827, 0.11, 0.22)]], 40, (1, 0, 0), (0, 0, 1))
-    for side in (1, -1):
-        for i in range(9):
-            box(G, "Composite", "engine cover rib", (side * 0.07, 0.8285, 0.955 + i * 0.022), (0.068, 0.007, 0.009), 0.002)
-    box(G, "Machined", "badge frame", (0, 0.8275, 1.245), (0.168, 0.006, 0.066), 0.002)
-    box(G, "Badge", "badge plate", (0, 0.8295, 1.245), (0.158, 0.005, 0.056), 0.001)
-
     # Rear face: flexplate-side seal carrier and coolant outlet, so the back is not a blank slab.
     for side in (1, -1):
         for x, y in ((0.0, 0.25), (0.05, 0.325), (-0.045, 0.325)):
@@ -173,6 +165,123 @@ def engine():
     tube(G, "Cast", "coolant crossover", [(0.12, 0.62, 0.862), (0.06, 0.6, 0.842), (0, 0.595, 0.838), (-0.06, 0.6, 0.842), (-0.12, 0.62, 0.862)], 0.015, 14, 0.02)
 
     accessories()
+
+
+def between(x, x0, x1):
+    return max(0.0, min(1.0, (x - x0) / (x1 - x0)))
+
+
+def shell(name, stations, thick=0.005, skirt=0.012):
+    """Moulded cover: stations are (z, [(x, y), ...]) top profiles of equal length, closed underneath with turned-down sides."""
+    rr = []
+    for z, top in stations:
+        (xa, ya), (xb, yb) = top[0], top[-1]
+        under = [(x + (thick if k == 0 else -thick if k == len(top) - 1 else 0), y - thick) for k, (x, y) in enumerate(top)]
+        rr.append([Vector((x, y, z)) for x, y in [(xa, ya - skirt), *top, (xb, yb - skirt)]] + [Vector((x, y, z)) for x, y in [(xb - thick, yb - skirt), *reversed(under), (xa + thick, ya - skirt)]])
+    rows("Engine", "Composite", name, rr)
+
+
+def engine_cover():
+    """Two-piece factory cover, shaped from Jay's engine-bay photos: tall V6 section at the back, Nissan section in front of the strut bar."""
+    G = "Engine"
+    # Rear section. Fractions of the half-width: spine, recessed honeycomb panel, sculpted ridge, falling shoulder.
+    rear = lambda t: 0.225 + 0.15 * t ** 0.85
+    crown = lambda t: 0.872 + 0.012 * sin(pi * min(1, 0.25 + t * 0.6))
+    def section(t):
+        w, y = rear(t), crown(t)
+        spine = 0.052 + 0.03 * between(t, 0.62, 1)
+        half = [(spine, y), (spine + 0.006, y - 0.008), (0.40 * w + 0.022, y - 0.009), (0.40 * w + 0.03, y + 0.001), (0.66 * w, y - 0.001), (0.72 * w, y - 0.009), (0.97 * w, y - 0.017), (w, y - 0.022)]
+        return [(-x, h) for x, h in reversed(half)] + half
+    n = 9
+    shell("engine cover rear", [(0.838, [(x * 0.985, y - 0.012) for x, y in section(0)])] + [(0.85 + 0.345 * k / n, section(k / n)) for k in range(n + 1)])
+    # Front section: raised badge block, and a wing each side that drops towards the radiator.
+    zf, zb = 1.215, 1.365
+    block = lambda y, x: [(-x, y - 0.012), (-x + 0.01, y), (x - 0.01, y), (x, y - 0.012)]
+    shell("engine cover badge block", [(zf, block(0.874, 0.1)), (1.35, block(0.87, 0.1)), (zb, block(0.86, 0.095))], skirt=0.01)
+    for side in (1, -1):
+        st = []
+        for k in range(8):
+            z = zf + 0.25 * k / 7
+            inner = 0.097 + 0.062 * between(z, 1.35, 1.45)
+            outer = 0.375 - 0.085 * between(z, 1.24, 1.465) ** 1.3
+            y = 0.867 - 0.03 * between(z, 1.26, 1.465) ** 1.5
+            mid = inner + (outer - inner) * 0.42
+            top = [(inner, y), (inner + 0.012, y - 0.001), (inner + 0.018, y - 0.007), (mid, y - 0.007), (mid + 0.008, y), (outer - 0.02, y - 0.004), (outer, y - 0.012)]
+            st.append((z, [(side * x, h) for x, h in (top if side > 0 else reversed(top))]))
+        shell("engine cover wing", st, skirt=0.008)
+        # Ribbed panels either side of the spine and the badge block.
+        for k in range(11):
+            t = 0.1 + 0.082 * k
+            a, b = 0.062 + 0.03 * between(t, 0.62, 1), 0.40 * rear(t) + 0.02
+            box(G, "Composite", "cover panel rib", (side * (a + b) / 2, crown(t) - 0.0075, 0.85 + 0.345 * t), (b - a, 0.006, 0.007), 0)
+        for k in range(7):
+            z = 1.232 + 0.027 * k
+            a = 0.119 + 0.062 * between(z, 1.35, 1.45)
+            b = 0.097 + 0.062 * between(z, 1.35, 1.45)
+            b += (0.375 - 0.085 * between(z, 1.24, 1.465) ** 1.3 - b) * 0.42
+            box(G, "Composite", "cover panel rib", (side * (a + b) / 2, 0.8605 - 0.03 * between(z, 1.26, 1.465) ** 1.5, z), (b - a, 0.006, 0.007), 0)
+        # Fasteners and the grommet posts that carry the cover on the plenum.
+        bolt(G, (side * 0.115, 0.872, 1.135), (0, 1, 0), 0.009, 0.004)
+        bolt(G, (side * 0.17, 0.8585, 1.31), (0, 1, 0), 0.009, 0.004)
+        cyl(G, "Rubber", "cover grommet post", (side * 0.055, 0.77, 0.95), (side * 0.055, 0.8745, 0.95), 0.008, 10)
+        cyl(G, "Rubber", "cover grommet post", (side * 0.06, 0.77, 1.28), (side * 0.06, 0.868, 1.28), 0.008, 10)
+        tube(G, "Rubber", "cover wing grommet", [(side * 0.06, 0.842, 1.28), (side * 0.085, 0.845, 1.28), (side * 0.11, 0.8565, 1.28)], 0.005, 8, 0.02)
+    # Oil filler: collar and cap in the car-left wing, as in the photos.
+    c = Vector((0.262, 0.862, 1.29))
+    ring(G, "Composite", "oil filler collar", c, (0, 1, 0), 0.052, 0.045, 0.01, 28, 0.0015)
+    lathe(G, "Rubber", "oil filler cap", c - Vector((0, 0.008, 0)), c + Vector((0, 1, 0)), [(0, 0.03), (0.012, 0.03), (0.014, 0.027), (0.015, 0.012)], 20)
+    box(G, "Rubber", "oil filler cap grip", c + Vector((0, 0.01, 0)), (0.05, 0.012, 0.011), 0.002)
+    # Badges, raised 2 mm, reading from the nose of the car.
+    lettering(G, "V6", (0, 0.8835, 1.098), 0.052, 0.088)
+    lettering(G, "TWIN TURBO", (0, 0.8815, 1.158), 0.0125, 0.112)
+    c = Vector((0, 0.8705, 1.285))
+    ring(G, "Badge", "Nissan emblem ring", c, (0, 1, 0), 0.037, 0.0325, 0.005, 36, 0.001)
+    lettering(G, "NISSAN", (0, 0.872, 1.285), 0.0125, 0.074)
+
+
+def lettering(group, text, centre, height, width):
+    """Raised letters lying on a cover, sized by cap height and overall width."""
+    import bmesh
+    import bpy
+
+    curve = bpy.data.curves.new("text", "FONT")
+    curve.body, curve.extrude, curve.resolution_u = text, 0.02, 2
+    ob = bpy.data.objects.new("text", curve)
+    bpy.context.scene.collection.objects.link(ob)
+    bpy.context.view_layer.update()
+    mesh = ob.to_mesh()
+    bm = bmesh.new()
+    bm.from_mesh(mesh)
+    ob.to_mesh_clear()
+    lo = [min(v.co[k] for v in bm.verts) for k in range(3)]
+    hi = [max(v.co[k] for v in bm.verts) for k in range(3)]
+    bmesh.ops.remove_doubles(bm, verts=bm.verts, dist=1e-5)
+    for v in bm.verts:
+        x, y, z = ((v.co[k] - (lo[k] + hi[k]) / 2) / (hi[k] - lo[k]) for k in range(3))
+        v.co = (centre[0] + x * width, centre[1] + z * 0.005, centre[2] - y * height)
+    from_bmesh(group, "Badge", "lettering " + text, bm)
+    bpy.data.objects.remove(ob)
+    bpy.data.curves.remove(curve)
+
+
+def strut_bar():
+    """Straight tube between the front strut towers, with the looped three-stud brackets from the photos. It bolts to the body, not the engine."""
+    G = "StrutBar"
+    tube(G, "Composite", "strut tower bar", [(-0.5, 0.868, 1.2), (-0.44, 0.892, 1.203), (-0.3, 0.899, 1.205), (0.3, 0.899, 1.205), (0.44, 0.892, 1.203), (0.5, 0.868, 1.2)], 0.0115, 14, 0.02)
+    for side in (1, -1):
+        c = Vector((side * 0.585, 0.838, 1.185))
+        loop = [c + Vector((side * x, y, z)) for x, y, z in [(-0.09, 0.024, 0.022), (-0.045, 0.004, 0.05), (0.03, 0, 0.055), (0.056, 0, 0.02), (0.05, 0, -0.045), (0.01, 0, -0.062), (-0.05, 0.004, -0.03), (-0.09, 0.024, 0.006)]]
+        path = spline(loop + loop[:1], 0.02)[:-1]
+        rr = []
+        for k, p in enumerate(path):
+            t = (path[(k + 1) % len(path)] - path[k - 1]).normalized()
+            s = t.cross(Vector((0, 1, 0))).normalized() * 0.011
+            u = Vector((0, 0.004, 0))
+            rr.append([p - s - u, p + s - u, p + s + u, p - s + u])
+        rows(G, "Composite", "strut bar bracket", rr, caps=False, closed=True)
+        lathe(G, "Cast", "strut tower top", (c.x, 0.792, c.z), (c.x, 1, c.z), [(0, 0.078), (0.03, 0.076), (0.038, 0.07), (0.043, 0.055), (0.043, 0.028), (0.034, 0.024)], 30)
+        for x, z in ((0.03, 0.04), (0.04, -0.035), (-0.035, -0.012)):
+            bolt(G, c + Vector((side * x * 0.98, 0.0, z)), (0, 1, 0), 0.0085, 0.009)
 
 
 def accessories():
@@ -555,15 +664,11 @@ def gearbox():
         d = Vector((cos(radians(a)), sin(radians(a)), 0))
         spoke(G, "extension rib", Vector((0, 0.349, 0.2)) + d * 0.083, Vector((0, 0.326, -0.09)) + d * 0.048, d, 0.0065, 0.014)
     ring(G, "Rubber", "tail seal", (0, 0.322, -0.153), (0, -0.01, -1), 0.037, 0.022, 0.012, 26)
-    # Shifter turret on top of the extension, right behind the main case, with the lever.
+    # Control lever housing on top of the extension, right behind the main case. The lever itself is left out on request.
     loft(G, "Cast", "shifter turret", [((0, y, z), a, b, e) for y, z, a, b, e in
          [(0.375, 0.09, 0.05, 0.075, 4), (0.425, 0.085, 0.045, 0.068, 4), (0.448, 0.08, 0.042, 0.06, 4), (0.449, 0.08, 0.05, 0.068, 5), (0.459, 0.08, 0.05, 0.068, 5)]], 28, (1, 0, 0), (0, 0, 1))
     for sx, z in ((1, 0.13), (-1, 0.13), (0, 0.022)):
         bolt(G, (sx * 0.04, 0.46, z), (0, 1, 0), 0.0055, 0.006)
-    lathe(G, "Machined", "shifter ball socket", (0, 0.457, 0.075), (0, 1, 0.075), [(0, 0.032), (0.014, 0.03), (0.02, 0.022), (0.022, 0.012)], 24)
-    lathe(G, "Rubber", "shifter boot", (0, 0.474, 0.074), (0, 0.98, -0.03), [(0, 0.024), (0.006, 0.027), (0.012, 0.021), (0.018, 0.0235), (0.024, 0.0175), (0.03, 0.019), (0.036, 0.013), (0.045, 0.009)], 22)
-    tube(G, "Steel", "shift lever", [(0, 0.47, 0.075), (0, 0.54, 0.062), (0, 0.6, 0.047), (0, 0.655, 0.03)], 0.0065, 12, 0.02)
-    lathe(G, "Rubber", "shift knob", (0, 0.648, 0.032), (0, 0.9, -0.05), [(0, 0.01), (0.008, 0.016), (0.022, 0.021), (0.036, 0.02), (0.044, 0.013)], 24)
     # Starter, drain and fill plugs, transmission mount and crossmember.
     lathe(G, "Cast", "starter motor", (-0.165, 0.29, 0.855), (-0.165, 0.29, 0), [(0, 0.03), (0.02, 0.036), (0.05, 0.036), (0.052, 0.033), (0.13, 0.033), (0.135, 0.028)], 24)
     cyl(G, "Steel", "starter solenoid", (-0.165, 0.342, 0.835), (-0.165, 0.342, 0.74), 0.0185, 18)
@@ -657,6 +762,8 @@ def joint(G, c, axis):
 
 def build():
     engine()
+    engine_cover()
+    strut_bar()
     turbos()
     intake()
     coolers()

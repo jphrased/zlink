@@ -1,4 +1,5 @@
 // build/powertrain.raw.glb + build/tex -> powertrain.glb (PBR materials, KTX2 textures, Meshopt geometry).
+// --preview writes build/preview.glb instead: occlusion only, as a plain JPEG, for the single-file X-ray page.
 import { mkdirSync, readFileSync, statSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { Logger, NodeIO, Verbosity } from "@gltf-transform/core";
@@ -12,6 +13,7 @@ import { ktx2 } from "ktx2-encoder/gltf-transform";
 import { MeshoptDecoder, MeshoptEncoder } from "meshoptimizer";
 import sharp from "sharp";
 
+const PREVIEW = process.argv.includes("--preview");
 const at = (p) => fileURLToPath(new URL(p, import.meta.url));
 const png = (name) => readFileSync(at(`build/tex/${name}.png`));
 await Promise.all([MeshoptDecoder.ready, MeshoptEncoder.ready]);
@@ -26,32 +28,11 @@ const clearcoat = doc.createExtension(KHRMaterialsClearcoat);
 const anisotropy = doc.createExtension(KHRMaterialsAnisotropy);
 
 const textures = new Map();
-function texture(name, bytes) {
+function texture(name, bytes, type = "image/png") {
   if (!textures.has(name))
-    textures.set(name, doc.createTexture(name).setImage(bytes ?? png(name)).setMimeType("image/png"));
+    textures.set(name, doc.createTexture(name).setImage(bytes ?? png(name)).setMimeType(type));
   return textures.get(name);
 }
-
-// Badge: bright raised lettering on the cover's black plastic, from one mask.
-const mask = await sharp(at("badge.png")).resize(512, 180).removeAlpha().greyscale().raw().toBuffer();
-async function badge(pick) {
-  const out = Buffer.alloc(512 * 180 * 3);
-  for (let i = 0; i < mask.length; i++) pick(mask[i] / 255, i).forEach((v, k) => (out[i * 3 + k] = Math.round(v)));
-  return sharp(out, { raw: { width: 512, height: 180, channels: 3 } }).png().toBuffer();
-}
-const mix = (a, b, t) => a + (b - a) * t;
-texture("badge_c", await badge((t) => [mix(20, 205, t), mix(23, 210, t), mix(27, 216, t)]));
-texture("badge_r", await badge((t) => [255, mix(166, 82, t), mix(0, 235, t)]));
-const height = (i) => (mask[i] ?? 0) / 255;
-texture(
-  "badge_n",
-  await badge((_, i) => {
-    const x = (height(i - 1) - height(i + 1)) * 0.8;
-    const y = (height(i + 512) - height(i - 512)) * 0.8;
-    const l = Math.hypot(x, y, 1);
-    return [x, y, 1].map((v) => (v / l + 1) * 127.5);
-  }),
-);
 
 // colour, metalness, roughness ceiling (maps only lower it), maps. Values are from the V2 material spec.
 const SPEC = {
@@ -64,12 +45,17 @@ const SPEC = {
   Stainless: { c: "B59A7A", m: 0.92, r: 0.36, n: "brush_n", ns: 0.6, rt: "brush_r" },
   Carbon: { c: "FFFFFF", m: 0.15, r: 0.24, n: "weave_n", ns: 0.35, ct: "weave_c", tint: "343A42", coat: 0.6 },
   Steel: { c: "70757B", m: 0.9, r: 0.42, n: "brush_n", ns: 0.4, rt: "brush_r" },
-  Badge: { c: "FFFFFF", m: 1, r: 1, n: "badge_n", ns: 1, ct: "badge_c", rt: "badge_r" },
+  Badge: { c: "D5DADF", m: 0.9, r: 0.3, n: "brush_n", ns: 0.2 },
 };
 const linear = (hex) => [0, 2, 4].map((i) => ((parseInt(hex.slice(i, i + 2), 16) / 255 + 0.055) / 1.055) ** 2.4);
 for (const mat of doc.getRoot().listMaterials()) {
   const s = SPEC[mat.getName()];
   if (!s) throw Error("No material spec for " + mat.getName());
+  if (PREVIEW) {
+    mat.setOcclusionTexture(texture("ao", await sharp(png("ao")).jpeg({ quality: 82 }).toBuffer(), "image/jpeg"));
+    mat.getOcclusionTextureInfo().setTexCoord(1);
+    continue;
+  }
   mat
     .setBaseColorFactor([...linear(s.tint ?? s.c), 1])
     .setMetallicFactor(s.m)
@@ -87,6 +73,7 @@ for (const mat of doc.getRoot().listMaterials()) {
     mat.setExtension("KHR_materials_anisotropy", anisotropy.createAnisotropy().setAnisotropyStrength(s.aniso).setAnisotropyRotation(Math.PI / 2));
 }
 // Keep the floor shadow in the same file so it is compressed with the rest.
+if (!PREVIEW) {
 const shadow = doc.createMaterial("FloorShadow").setBaseColorTexture(texture("shadow"));
 doc.getRoot().getDefaultScene().addChild(
   doc.createNode("FloorShadow").setMesh(
@@ -101,13 +88,14 @@ doc.getRoot().getDefaultScene().addChild(
     ),
   ),
 );
+}
 
 const imageDecoder = async (buffer) => {
   const { data, info } = await sharp(buffer).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
   return { data: new Uint8Array(data), width: info.width, height: info.height };
 };
 // ETC1S for soft or low-frequency maps; UASTC where block artefacts would show in reflections.
-const small = /^(ao|shadow|cast_r|brush_r|fin_c|badge_r)$/;
+const small = /^(ao|shadow|cast_r|brush_r|fin_c)$/;
 const base = { generateMipmap: true, imageDecoder, enableDebug: false };
 // The encoder prints a table per mip level.
 const log = console.log;
@@ -116,13 +104,15 @@ await doc.transform(
   dedup({ propertyTypes: ["Accessor", "Mesh"] }),
   weld(),
   prune({ keepAttributes: true, keepSolidTextures: true }),
+  ...(PREVIEW ? [] : [
   ktx2({ ...base, isUASTC: false, qualityLevel: 200, compressionLevel: 2, pattern: small }),
-  ktx2({ ...base, isUASTC: true, needSupercompression: true, pattern: /^(?!(ao|shadow|cast_r|brush_r|fin_c|badge_r)$).*/ }),
+  ktx2({ ...base, isUASTC: true, needSupercompression: true, pattern: /^(?!(ao|shadow|cast_r|brush_r|fin_c)$).*/ }),
+  ]),
   meshopt({ encoder: MeshoptEncoder, level: "medium", quantizePosition: 14, quantizeTexcoord: 14 }),
 );
 console.log = log;
 mkdirSync(at("build"), { recursive: true });
-const out = at("powertrain.glb");
+const out = at(PREVIEW ? "build/preview.glb" : "powertrain.glb");
 await io.write(out, doc);
 
 let triangles = 0;

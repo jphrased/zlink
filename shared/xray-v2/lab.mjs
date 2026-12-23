@@ -1,12 +1,12 @@
 // Isolated X-Ray V2 preview. Reads powertrain.glb; nothing here touches ../viewer.
-// ?view=1..8  ?focus=air|turbo|cooler  ?bare  ?bench
+// ?view=1..8  ?focus=air|turbo|cooler  ?bare  ?look=metal (the solid studio materials; default is the ice-blue X-ray)
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
-import { KTX2Loader } from "three/addons/loaders/KTX2Loader.js";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { MeshoptDecoder } from "three/addons/libs/meshopt_decoder.module.js";
 
 const params = new URLSearchParams(location.search);
+const METAL = params.get("look") === "metal";
 const FOV = 24;
 // Direction the camera looks from, in car axes (+X car left, +Z nose).
 export const VIEWS = [
@@ -42,6 +42,24 @@ let dirty = 3;
 const wake = () => (dirty = 3);
 
 function studio() {
+  if (METAL) metalLighting();
+
+  // Seamless floor: a soft pool of light that falls to the backdrop colour.
+  const floor = new THREE.Mesh(
+    new THREE.CircleGeometry(5, 96),
+    new THREE.ShaderMaterial({
+      transparent: true,
+      depthWrite: false,
+      vertexShader: "varying vec2 p; void main(){ p = position.xy; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.); }",
+      fragmentShader: `varying vec2 p; void main(){ float r = length(p*vec2(1.25,.8))/3.3; gl_FragColor = vec4(vec3(.17,.215,.26), ${METAL ? ".8" : ".22"}*pow(max(0.,1.-r),1.6)); }`,
+    }),
+  );
+  floor.rotation.x = -Math.PI / 2;
+  floor.renderOrder = -2;
+  scene.add(floor);
+}
+
+function metalLighting() {
   // Everything the metal reflects: a dark room, one round overhead softbox, two side strips, a rear strip.
   const room = new THREE.Scene();
   room.background = new THREE.Color(0x27303a);
@@ -69,20 +87,6 @@ function studio() {
   };
   light(0xffffff, 1.9, 1.2, 5, 2.6);
   light(0xbfe3ff, 1.5, -1, 2.4, -5); // rear rim
-
-  // Seamless floor: a soft pool of light that falls to the backdrop colour.
-  const floor = new THREE.Mesh(
-    new THREE.CircleGeometry(5, 96),
-    new THREE.ShaderMaterial({
-      transparent: true,
-      depthWrite: false,
-      vertexShader: "varying vec2 p; void main(){ p = position.xy; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.); }",
-      fragmentShader: "varying vec2 p; void main(){ float r = length(p*vec2(1.25,.8))/3.3; gl_FragColor = vec4(vec3(.17,.215,.26), .8*pow(max(0.,1.-r),1.6)); }",
-    }),
-  );
-  floor.rotation.x = -Math.PI / 2;
-  floor.renderOrder = -2;
-  scene.add(floor);
 }
 
 const GRIME = new THREE.Color(0x2a2e33);
@@ -118,6 +122,59 @@ function dress(material) {
   if (material.aoMap) material.aoMap.anisotropy = 4;
   if (material.map) material.map.anisotropy = 4;
   if (material.normalMap) material.normalMap.anisotropy = 4;
+}
+
+/**
+ * Ice-blue glass. Each part is drawn as a faint layer that shows through everything, then as a clear front surface
+ * with thin crease lines. Screen blending cannot clip to white, and needs no sorting.
+ */
+const GAIN = { Badge: 3.2, Composite: 1, Rubber: 0.8, Cast: 0.85, Machined: 0.95, Core: 0.8, Shield: 0.95, Stainless: 1, Carbon: 0.9, Steel: 0.85 };
+const glass = new THREE.ShaderMaterial({
+  uniforms: { ao: { value: null }, strength: { value: 1 }, gain: { value: 1 }, focusTint: { value: new THREE.Color(0) }, focusOn: { value: 0 } },
+  vertexShader: `attribute vec2 uv1; varying vec2 vAo; varying vec3 vN, vP; varying float vUp;
+    void main(){ vAo = uv1; vN = normalMatrix * normal; vUp = normalize(mat3(modelMatrix) * normal).y;
+      vec4 p = modelViewMatrix * vec4(position, 1.); vP = p.xyz; gl_Position = projectionMatrix * p; }`,
+  fragmentShader: `uniform sampler2D ao; uniform float strength, gain, focusOn; uniform vec3 focusTint;
+    varying vec2 vAo; varying vec3 vN, vP; varying float vUp;
+    void main(){
+      float edge = 1. - abs(dot(normalize(vN), normalize(vP)));
+      float shade = mix(.45, 1., texture2D(ao, vAo).r);
+      float glow = (.055 + .1 * max(vUp, 0.) + 1. * pow(edge, 2.2)) * shade * gain;
+      vec3 ice = mix(vec3(.24, .5, .72), vec3(.82, .95, 1.), clamp(glow * 1.3, 0., 1.));
+      ice = mix(ice, focusTint, focusOn * .75);
+      gl_FragColor = vec4(ice * min(glow * (1. + focusOn * .6), 1.) * strength, 1.);
+      #include <colorspace_fragment>
+    }`,
+  transparent: true,
+  depthWrite: false,
+  blending: THREE.CustomBlending,
+  blendSrc: THREE.OneMinusDstColorFactor,
+  blendDst: THREE.OneFactor,
+});
+function makeGlass(mesh) {
+  const source = mesh.material;
+  const layer = (strength, options, order) => {
+    const m = glass.clone();
+    Object.assign(m, options);
+    m.uniforms.ao.value = source.aoMap;
+    m.uniforms.strength.value = strength;
+    m.uniforms.gain.value = GAIN[source.name] ?? 1;
+    const o = new THREE.Mesh(mesh.geometry, m);
+    o.renderOrder = order;
+    mesh.add(o);
+    return m;
+  };
+  const inner = layer(0.15, { depthTest: false }, 1);
+  layer(0, { colorWrite: false, depthWrite: true, blending: THREE.NoBlending }, 2);
+  const front = layer(0.85, { depthFunc: THREE.LessEqualDepth }, 3);
+  const lines = new THREE.LineSegments(
+    new THREE.EdgesGeometry(mesh.geometry, 40),
+    new THREE.LineBasicMaterial({ color: 0x9fd4f2, transparent: true, opacity: 0.38, blending: THREE.AdditiveBlending, depthWrite: false }),
+  );
+  lines.renderOrder = 4;
+  mesh.add(lines);
+  mesh.userData.glass = [inner, front];
+  mesh.material = new THREE.MeshBasicMaterial({ visible: false });
 }
 
 let car;
@@ -188,8 +245,12 @@ function focus(key) {
   focused = key;
   const [, match, hue] = FOCUS[key] ?? [];
   car.traverse((o) => {
-    if (!o.isMesh || !o.userData.own) return;
     const on = Boolean(match?.test(o.userData.part));
+    for (const m of o.userData.glass ?? []) {
+      m.uniforms.focusOn.value = Number(on);
+      if (on) m.uniforms.focusTint.value.set(hue);
+    }
+    if (!o.isMesh || !o.userData.own) return;
     if (on && !o.userData.lit) {
       o.userData.lit = o.userData.own.clone();
       dress(o.userData.lit);
@@ -225,48 +286,56 @@ addEventListener("resize", resize);
 studio();
 resize();
 const started = performance.now();
-// The single-file preview supplies its own copies of these files as data URLs.
-const manager = new THREE.LoadingManager().setURLModifier((url) => globalThis.XRAY_FILES?.[url.split("/").pop()] ?? url);
-const textures = new KTX2Loader(manager).setTranscoderPath("./node_modules/three/examples/jsm/libs/basis/").detectSupport(renderer);
-const loader = new GLTFLoader(manager).setMeshoptDecoder(MeshoptDecoder).setKTX2Loader(textures);
-loader.load(
-  "./powertrain.glb",
-  (gltf) => {
-    car = gltf.scene;
-    const seen = new Set();
-    car.traverse((o) => {
-      if (!o.isMesh) return;
-      if (o.material.name === "FloorShadow") {
-        o.name = "FloorShadow";
-        o.renderOrder = -1;
-        o.position.y += 0.002;
-        o.material = new THREE.ShaderMaterial({
-          uniforms: { light: { value: o.material.map } },
-          transparent: true,
-          depthWrite: false,
-          vertexShader: "varying vec2 p; void main(){ p = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.); }",
-          fragmentShader: "uniform sampler2D light; varying vec2 p; void main(){ float s = 1.-texture2D(light,p).r; vec2 e = smoothstep(vec2(0.),vec2(.12),p)*smoothstep(vec2(0.),vec2(.12),1.-p); gl_FragColor = vec4(0.004,0.006,0.009, min(1.,s*1.5)*e.x*e.y); }",
-        });
-        return;
-      }
-      if (!seen.has(o.material)) dress(o.material);
-      seen.add(o.material);
-      let part = o;
-      while (part.parent && part.parent !== car) part = part.parent;
-      o.userData.part = part.name;
-      o.userData.own = o.material;
-    });
-    scene.add(car);
-    measure();
-    view(Number(params.get("view")) || 1);
-    focus(params.get("focus") ?? "");
-    document.getElementById("status").hidden = true;
-    renderer.render(scene, camera);
-    window.lab = { ready: true, loadMs: Math.round(performance.now() - started), view, focus, info: () => ({ ...renderer.info.render, ...renderer.info.memory }), look, bench };
-  },
-  undefined,
-  (error) => (document.getElementById("status").textContent = "Couldn't load the drivetrain: " + error.message),
-);
+const loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
+function show(gltf) {
+  car = gltf.scene;
+  const seen = new Set();
+  const meshes = [];
+  car.traverse((o) => {
+    if (!o.isMesh) return;
+    if (o.material.name === "FloorShadow") {
+      o.visible = METAL;
+      o.name = "FloorShadow";
+      o.renderOrder = -1;
+      o.position.y += 0.002;
+      o.material = new THREE.ShaderMaterial({
+        uniforms: { light: { value: o.material.map } },
+        transparent: true,
+        depthWrite: false,
+        vertexShader: "varying vec2 p; void main(){ p = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.); }",
+        fragmentShader: "uniform sampler2D light; varying vec2 p; void main(){ float s = 1.-texture2D(light,p).r; vec2 e = smoothstep(vec2(0.),vec2(.12),p)*smoothstep(vec2(0.),vec2(.12),1.-p); gl_FragColor = vec4(0.004,0.006,0.009, min(1.,s*1.5)*e.x*e.y); }",
+      });
+      return;
+    }
+    let part = o;
+    while (part.parent && part.parent !== car) part = part.parent;
+    o.userData.part = part.name;
+    if (!METAL) return void meshes.push(o);
+    if (!seen.has(o.material)) dress(o.material);
+    seen.add(o.material);
+    o.userData.own = o.material;
+  });
+  scene.add(car);
+  measure();
+  meshes.forEach(makeGlass);
+  view(Number(params.get("view")) || 1);
+  focus(params.get("focus") ?? "");
+  document.getElementById("status").hidden = true;
+  renderer.render(scene, camera);
+  window.lab = { ready: true, loadMs: Math.round(performance.now() - started), view, focus, info: () => ({ ...renderer.info.render, ...renderer.info.memory }), look, bench };
+}
+const fail = (error) => (document.getElementById("status").textContent = "Couldn't load the drivetrain: " + (error?.message ?? error));
+if (globalThis.XRAY_MODEL) {
+  // Single-file page: no fetch, worker or blob request, since Android file viewers may block them.
+  loader.parse(Uint8Array.from(atob(globalThis.XRAY_MODEL), (c) => c.charCodeAt(0)).buffer, "", show, fail);
+} else {
+  import("three/addons/loaders/KTX2Loader.js")
+    .then(({ KTX2Loader }) => {
+      loader.setKTX2Loader(new KTX2Loader().setTranscoderPath("./node_modules/three/examples/jsm/libs/basis/").detectSupport(renderer));
+      loader.load("./powertrain.glb", show, undefined, fail);
+    })
+    .catch(fail);
+}
 
 /** Close-up used by check.mjs: camera position and target in car axes, optionally without one draw group. */
 function look(from, to, without) {

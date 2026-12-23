@@ -50,6 +50,8 @@ def audit():
     for r, count in islands.items():
         if r != main:
             names = sorted({f"{shells[i][0]}/{shells[i][1]} at {tuple(round(q, 3) for q in shells[i][5][0])}" for i in range(n) if root(i) == r})
+            if all(shells[i][0] == "StrutBar" for i in range(n) if root(i) == r):
+                continue  # carried by the body, which this model leaves out
             problems.append(f"not connected to the assembly ({count} shells): {', '.join(names[:8])}")
     return shells, problems, touch
 

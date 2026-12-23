@@ -7,7 +7,7 @@
     "pack": "node pack.mjs",
     "serve": "node serve.mjs",
     "check": "node check.mjs",
-    "preview": "node preview.mjs"
+    "preview": "node pack.mjs --preview && node preview.mjs"
   },
   "devDependencies": {
     "@gltf-transform/core": "4.5.1",

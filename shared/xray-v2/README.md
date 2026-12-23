@@ -13,6 +13,8 @@ npm run preview    # build/ZLink-XRay-V2.html, one offline file for a phone; Spi
 npm run check      # renders the 8 audit views and close-ups to build/views
 ```
 
+The default look is translucent ice-blue X-ray. Add `?look=metal` to the served page (or `-- --metal` to the check) for the solid materials.
+
 `powertrain.glb` is committed. To rebuild it (Blender 4.3, or Python 3.11 with `bpy==4.3.0` and `numpy<2`):
 
 ```bash
@@ -25,10 +27,10 @@ npm run pack
 | `kit.py` | Closed-shell modelling helpers |
 | `powertrain.py` | The parts, in the car's glTF axes (metres, +X car left, +Y up, +Z nose) |
 | `audit.py` | Fails the build on open, inside-out, floating or clipping parts, then drops faces sealed inside other parts |
-| `textures.py`, `badge.png` | Procedural cast, grain, fin, dimple, brush and twill maps; badge lettering (Inter, OFL) |
+| `textures.py` | Procedural cast, grain, fin, dimple, brush and twill maps |
 | `build.py` | Model, audit, unwrap, bake occlusion and floor shadow |
 | `pack.mjs` | Materials, KTX2 textures, Meshopt geometry |
-| `lab.html`, `lab.mjs` | Viewer: studio lighting, 8 views, highlights for air boxes, turbos and charge coolers |
+| `lab.html`, `lab.mjs` | Viewer: X-ray and metal looks, 8 views, highlights for air boxes, turbos and charge coolers |
 
 ## What each source supports
 
@@ -42,6 +44,7 @@ npm run pack
 | Engine | [Nissan VR engine](https://en.wikipedia.org/wiki/Nissan_VR_engine) | 60 degree V6, turbos mounted directly to the heads, electronic wastegates |
 | Gearbox | [FS6R31A service section](https://www.slideshare.net/rlarnsdk/tm-31814613) | Case, adapter plate, rear extension with the control lever housing |
 | Gearbox | [Nissan bulletin on NHTSA, 2023 Z manual](https://static.nhtsa.gov/odi/tsbs/2023/MC-10231535-0001.pdf) | Shifter plate held by three bolts, shaft slides out of the gearbox, four-bolt flange at the differential, starter, crossmember |
+| Engine top | Two engine-bay photos Jay supplied on 2026-12-23 | Two-piece cover outline, V6 and Nissan badges, recessed panels, oil filler on the car-left side, strut tower bar with three-stud brackets |
 | Car | [2023 Z specifications](https://zcca.org/wp-content/uploads/2025/10/Specifications-2023-Nissan-Z.pdf) | Carbon composite driveshaft on the manual, dual exhaust, ground clearance |
 
 ## Simplified or not confirmed
@@ -52,5 +55,6 @@ The sources above are parts lists and text. No factory drawing with dimensions w
 - **Flex bellows and centre resonator:** included because the V2 spec asks for them. No source confirmed either on the factory RZ34 system.
 - **Side of the single pipe:** drawn on the passenger side of the driveshaft. Not confirmed.
 - **Hoses, brackets, bolt counts, pump and heat exchanger positions:** plausible routing, not traced from a drawing.
-- **Badge text** (`V6 / TWIN TURBO`) comes from the V2 spec, not from a photo of the cover.
+- **Engine cover and strut bar:** shape and proportions follow the photos; sizes are estimated from them. The honeycomb texture is drawn as ribs.
+- **Shifter:** the lever, knob, boot and ball socket are left out at Jay's request. The control lever housing stays because it is part of the gearbox.
 - Wiring, fuel lines, the radiator, subframes and suspension are left out.
