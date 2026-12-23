@@ -210,6 +210,7 @@ export function createStudio(
       now - lastFrame < 500
     )
       return false;
+    projectParts();
     lastFrame = now;
     return true;
   }
@@ -223,20 +224,69 @@ export function createStudio(
   const caption = document.createElement("div");
   const options = {
     all: ["All", "Illustrative components · colors identify systems"],
-    engine: ["Engine", "V6 · twin turbos · intake · dual exhaust"],
+    engine: ["Engine", "VR30DDTT · schematic · vehicle left / right"],
     drive: ["Driveline", "Clutch · 6MT · prop shaft · differential · axles"],
     chassis: ["Chassis", "Control arms · springs · dampers · anti-roll bars"],
   };
+  // Project the centers of the actual model parts. Pins have no telemetry semantics.
+  let anchors = null,
+    chosen = "Turbos";
+  const picker = document.createElement("div");
+  const pins = ["L", "R"].map((side) => {
+    const pin = document.createElement("span");
+    pin.textContent = side;
+    pin.hidden = true;
+    pin.style.cssText =
+      "position:fixed;pointer-events:none;z-index:2;transform:translate(-50%,-50%);width:22px;height:22px;border-radius:50%;background:#092235da;border:1px solid #a3ecff;color:white;text-align:center;font:600 12px/20px system-ui;box-shadow:0 0 0 5px #7ee4ff45";
+    document.body.append(pin);
+    return pin;
+  });
+  for (const name of ["Air boxes", "Turbos", "Charge coolers"]) {
+    const button = document.createElement("button");
+    button.textContent = name;
+    button.style.cssText =
+      "font:12px system-ui;color:#bdd9ed;background:none;border:0;padding:6px;cursor:pointer";
+    button.onclick = () => {
+      chosen = name;
+      syncPicker();
+      wake();
+    };
+    picker.append(button);
+  }
+  function syncPicker() {
+    picker.hidden = !(xrayOn && filter === "engine" && anchors);
+    for (const p of pins) p.hidden = true;
+    for (const b of picker.children) {
+      b.setAttribute("aria-pressed", String(b.textContent === chosen));
+      b.style.color = b.textContent === chosen ? "#6fe0ff" : "#adc1cf";
+      b.style.fontWeight = b.textContent === chosen ? "700" : "400";
+    }
+  }
+  const projected = new T.Vector3();
+  function projectParts() {
+    if (picker.hidden) return;
+    camera.updateMatrixWorld();
+    const rect = renderer.domElement.getBoundingClientRect();
+    anchors[chosen].forEach((point, i) => {
+      const pos = projected.copy(point).project(camera);
+      const pin = pins[i];
+      pin.hidden =
+        Math.abs(pos.x) > 1 || Math.abs(pos.y) > 1 || Math.abs(pos.z) > 1;
+      pin.style.left = rect.left + (rect.width * (1 + pos.x)) / 2 + "px";
+      pin.style.top = rect.top + (rect.height * (1 - pos.y)) / 2 + "px";
+    });
+  }
   const buttons = [];
   function select(id) {
     filter = id;
+    syncPicker();
     for (const button of buttons) {
       const on = button.value === id;
       button.setAttribute("aria-pressed", String(on));
       button.style.background = on ? "#1c5871" : "#152333";
     }
     caption.textContent = options[id][1];
-    kit?.set(xrayOn, filter);
+    kit?.set(xrayOn, filter, cameraMode);
     wake();
   }
   for (const [id, [label]] of Object.entries(options)) {
@@ -245,20 +295,37 @@ export function createStudio(
     b.textContent = label;
     b.style.cssText =
       "border:0;padding:9px;color:#e1f7ff;border-radius:6px;font:12px system-ui;margin:0 2px 5px;cursor:pointer";
-    b.onclick = () => select(id);
+    b.onclick = () => {
+      select(id);
+      if (cameraMode !== "drivetrain") return;
+      if (id === "engine") {
+        camera.position.set(1.63, 2.32, 3.05);
+        controls.target.set(0, 0.48, 1.32);
+      } else {
+        camera.position.set(5.4, 3.35, 3.1);
+        controls.target.set(0, 0.29, 0);
+      }
+      resize();
+      controls.update();
+    };
     buttons.push(b);
     bar.appendChild(b);
   }
+  bar.appendChild(picker);
   bar.appendChild(caption);
   bar.hidden = true;
   select("all");
   function xray(enabled) {
     bar.hidden = !enabled || !kit;
-    kit?.set(enabled, filter);
+    kit?.set(enabled, filter, cameraMode);
     wake();
     xrayOn = enabled;
-    if (heatCore) heatCore.visible = enabled;
-    contacts.forEach((o) => (o.visible = enabled));
+    syncPicker();
+    if (heatCore)
+      heatCore.visible = enabled && ["all", "engine"].includes(filter);
+    contacts.forEach(
+      (o) => (o.visible = enabled && ["all", "chassis"].includes(filter)),
+    );
     for (const [m, transparent, opacity, depthWrite] of shell) {
       m.transparent = enabled || transparent;
       m.opacity = enabled ? 0.07 : opacity;
@@ -323,6 +390,24 @@ export function createStudio(
     });
     kit?.dispose();
     kit = detail(root);
+    anchors =
+      kit && root.getObjectByName("VR_AirCleaner_L")
+        ? {
+            "Air boxes": ["L", "R"].map((side) =>
+              new T.Box3()
+                .setFromObject(root.getObjectByName("VR_AirCleaner_" + side))
+                .getCenter(new T.Vector3()),
+            ),
+            Turbos: ["L", "R"].map((side) =>
+              root
+                .getObjectByName("Turbo_" + side)
+                .getWorldPosition(new T.Vector3()),
+            ),
+            "Charge coolers": [1, -1].map(
+              (s) => new T.Vector3(s * 0.242, 0.826, 1.158),
+            ),
+          }
+        : null;
     mask.needsUpdate = true;
     xray(xrayOn);
   }
@@ -331,13 +416,22 @@ export function createStudio(
     if (!exterior) {
       if (cameraMode === "drivetrain")
         camera.fov =
-          (2 * Math.atan(Math.max(0.275, 0.416 / camera.aspect)) * 180) /
+          (2 *
+            Math.atan(
+              filter === "engine"
+                ? Math.max(0.365, 0.37 / camera.aspect)
+                : Math.max(0.275, 0.416 / camera.aspect),
+            ) *
+            180) /
           Math.PI;
       if (cameraMode === "cockpit")
         camera.fov = Math.max(
           47,
           (360 / Math.PI) * Math.atan(0.69 / camera.aspect),
         );
+      if (cameraMode === "console")
+        camera.fov =
+          (360 / Math.PI) * Math.atan(Math.max(0.42, 0.36 / camera.aspect));
       if (cameraMode === "wheel")
         camera.fov =
           (2 * Math.atan(Math.max(0.39, 0.45 / camera.aspect)) * 180) / Math.PI;
@@ -359,8 +453,15 @@ export function createStudio(
   wheel.dataset.cam = "wheel";
   wheel.textContent = "Wheel";
   document.getElementById("btn-demo").before(wheel);
+  const consoleView = wheel.cloneNode(false);
+  consoleView.dataset.cam = "console";
+  consoleView.textContent = "Console";
+  document.querySelector('[data-cam="cockpit"]').after(consoleView);
   frame();
   return {
+    update(s) {
+      kit?.update(s);
+    },
     shouldDraw,
     wake,
     finish,
@@ -368,6 +469,7 @@ export function createStudio(
     resize,
     xray,
     mode(name) {
+      if (name === "drivetrain") select("all");
       cameraMode = name;
       exterior = name === "exterior";
     },

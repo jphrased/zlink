@@ -285,6 +285,87 @@ for sign in [-1, 1]:
     ring(bm, (sign * 0.693, 0.68 - base, 1.73), 0.031, 0.0026, 2)
 attach(bm, "ProjectorBezels", steel, pivot)
 
+
+# 2025 Nissan Z OM WAA0400X. Horizontal landmark fractions measured on
+# the 850px page rendering, using the two bay edges at 50 and 520.
+# This is an oblique illustration: no depth/height inferred from pixels.
+def bay_x(pixel):
+    return (285 - pixel) * (1.704 / 470)
+
+
+def barrel(mesh, center, radius, depth, axis):
+    rot = Matrix.Rotation(-tau / 4, 4, "X") if axis == "Y" else Matrix.Identity(4)
+    bmesh.ops.create_cone(
+        mesh,
+        cap_ends=True,
+        segments=8 if radius < 0.001 else 48,
+        radius1=radius,
+        radius2=radius,
+        depth=depth,
+        matrix=Matrix.Translation(center) @ rot,
+    )
+
+
+# Engine-only geometry. Use the existing rig as the depth datum, not OEM CAD.
+coal = material("VRCast", (0.027, 0.035, 0.047), 0.22, 0.59)
+silver = material("VRAlloy", (0.32, 0.37, 0.42), 0.69, 0.40)
+for side, px in [("L", 143), ("R", 428)]:
+    sign = 1 if side == "L" else -1
+    tx, ty, tz = nodes["Turbo_" + side]["translation"]
+    ax = bay_x(px)
+    bm = bmesh.new()
+    box(bm, (ax, 0.562 - base, 1.678), (0.235, 0.185, 0.232), 0.018)
+    box(bm, (ax, 0.662 - base, 1.678), (0.245, 0.044, 0.243), 0.01)
+    for i in range(6):
+        box(bm, (ax, 0.687 - base, 1.591 + 0.035 * i), (0.19, 0.010, 0.013), 0.004)
+    barrel(bm, (ax, 0.585 - base, 1.526), 0.052, 0.092, "Z")
+    # Air intake exploded view, items 6, 8 and 10: clips, MAF and ribbed duct.
+    for lip in [-0.078, 0.078]:
+        box(bm, (ax + lip, 0.657 - base, 1.553), (0.023, 0.048, 0.019), 0.004)
+    box(bm, (ax, 0.639 - base, 1.528), (0.041, 0.024, 0.041), 0.004)
+    for k in range(6):
+        ring(bm, (ax, 0.585 - base, 1.48 + k * 0.009), 0.052, 0.003, 2)
+    attach(bm, "VR_AirCleaner_" + side, coal, pivot)
+    # Twin charge coolers beside the centre plenum. Z1 fig. 27.
+    bm = bmesh.new()
+    cx = sign * 0.242
+    box(bm, (cx, 0.766 - base, 1.158), (0.164, 0.117, 0.411), 0.021)
+    for i in range(12):
+        box(bm, (cx, 0.826 - base, 1.003 + 0.028 * i), (0.141, 0.009, 0.009), 0.003)
+    # Turbo diagram 2, callout 1: forward inlet and upper outlet.
+    barrel(bm, (tx, ty - base, tz + 0.102), 0.052, 0.098, "Z")
+    barrel(bm, (tx, ty + 0.102 - base, tz), 0.045, 0.108, "Y")
+    ring(bm, (tx, ty - base, tz + 0.14), 0.055, 0.006, 2)
+    attach(bm, "VR_ChargeCooler_" + side, silver, pivot)
+
+# SAA2277: fan, temperature and mode. WAA0399X: spacing and centre
+# hazard switch. The original three knob positions were measured in Blender.
+trim = material("ControlSoftBlack", (0.012, 0.016, 0.022), 0.035, 0.76)
+edge = material("ControlSatin", (0.17, 0.195, 0.22), 0.69, 0.39)
+bm = bmesh.new()
+box(bm, (0.001, 0.635 - base, 0.199), (0.225, 0.103, 0.052), 0.016)
+box(bm, (0.003, 0.893 - base, 0.24), (0.037, 0.056, 0.032), 0.008)
+for x in [0.066, 0.001, -0.064]:
+    barrel(bm, (x, 0.64 - base, 0.167), 0.028, 0.027, "Z")
+for x in [0.121, -0.119]:
+    barrel(bm, (x, 0.724 - base, 0.194), 0.011, 0.023, "Z")
+attach(bm, "ControlPanel", trim, pivot)
+bm = bmesh.new()
+for x in [0.066, 0.001, -0.064]:
+    ring(bm, (x, 0.64 - base, 0.154), 0.0267, 0.0019, 2)
+    for i in range(48):
+        a = i * tau / 48
+        barrel(
+            bm,
+            (x + 0.0279 * cos(a), 0.64 - base + 0.0279 * sin(a), 0.164),
+            0.00058,
+            0.014,
+            "Z",
+        )
+for x in [0.121, -0.119]:
+    ring(bm, (x, 0.724 - base, 0.182), 0.010, 0.0013, 2)
+attach(bm, "ControlBezels", edge, pivot)
+
 doc["buffers"][0]["byteLength"] = len(binary)
 meta = json.dumps(doc, separators=(",", ":")).encode()
 meta += b" " * (-len(meta) % 4)

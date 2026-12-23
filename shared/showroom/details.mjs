@@ -1,3 +1,4 @@
+import { cockpit } from "./cockpit.mjs";
 import * as T from "three";
 import { mergeGeometries } from "./BufferGeometryUtils.js";
 
@@ -76,7 +77,6 @@ function systems(root) {
     graphite = finish("Carbon", 0x263342),
     pipe = finish("Exhaust", 0xc38c58, 0.74),
     blue = finish("Intake", 0x1697c4),
-    red = finish("Bank", 0xaf2533),
     gold = finish("Coupling", 0xf79f36),
     mint = finish("Suspension", 0x35b5a0);
   const e = batch(engine),
@@ -93,16 +93,6 @@ function systems(root) {
       0,
       -s * 0.48,
     ]);
-    e.box([s * 0.245, 0.717, 1.15], [0.18, 0.074, 0.556], red, [
-      0,
-      0,
-      -s * 0.48,
-    ]);
-    e.box([s * 0.256, 0.762, 1.15], [0.096, 0.018, 0.46], graphite, [
-      0,
-      0,
-      -s * 0.48,
-    ]);
     for (let i = 0; i < 3; i++) {
       const z = 0.984 + i * 0.16;
       e.tube(
@@ -114,39 +104,39 @@ function systems(root) {
         0.031,
         alloy,
       );
-      e.tube(
-        [
-          [s * 0.282, 0.57, z],
-          [s * 0.35, 0.499, z],
-          [s * 0.39, 0.48, 1.333],
-        ],
-        0.023,
-        pipe,
-      );
-      e.drum([s * 0.26, 0.76, z], [s * 0.27, 0.78, z], 0.017, alloy);
     }
-    e.box([s * 0.465, 0.58, 1.677], [0.226, 0.21, 0.277], graphite);
-    for (let j = 0; j < 6; j++)
-      e.box([s * 0.465, 0.69, 1.58 + 0.035 * j], [0.198, 0.015, 0.013], alloy);
+    // Stock MAF outlet to compressor. Coordinates match the Blender mounts.
     e.tube(
       [
-        [s * 0.46, 0.57, 1.6],
-        [s * 0.46, 0.54, 1.48],
-        [s * 0.38, 0.54, 1.36],
+        [s * 0.517, 0.585, 1.5],
+        [s * 0.472, 0.584, 1.45],
+        [s * 0.415, 0.55, 1.545],
+        [s * 0.381, 0.537, 1.542],
+        [s * 0.381, 0.537, 1.481],
       ],
-      0.046,
+      0.044,
       blue,
     );
     e.tube(
       [
-        [s * 0.38, 0.62, 1.36],
-        [s * 0.362, 0.749, 1.48],
-        [s * 0.16, 0.761, 1.437],
-        [s * 0.07, 0.765, 1.32],
+        [s * 0.381, 0.675, 1.35],
+        [s * 0.377, 0.743, 1.426],
+        [s * 0.242, 0.765, 1.4],
+        [s * 0.242, 0.765, 1.34],
       ],
-      0.041,
+      0.036,
       blue,
     );
+    e.tube(
+      [
+        [s * 0.242, 0.77, 0.972],
+        [s * 0.22, 0.782, 0.893],
+        [s * 0.1, 0.772, 0.94],
+      ],
+      0.035,
+      blue,
+    );
+    e.box([s * 0.287, 0.549, 1.187], [0.093, 0.14, 0.386], graphite);
     e.tube(
       [
         [s * 0.38, 0.497, 1.34],
@@ -372,8 +362,8 @@ export function detail(root) {
   for (const s of [-1, 1]) {
     for (let i = 0; i < 5; i++)
       dash.box(
-        [0.003 + s * 0.08, 0.865 + i * 0.014, 0.246],
-        [0.135, 0.005, 0.017],
+        [0.003 + s * (0.08 - i * 0.002), 0.865 + i * 0.014, 0.246],
+        [0.129 - i * 0.004, 0.004, 0.014],
         black,
         [0.17, 0, 0],
       );
@@ -405,21 +395,31 @@ export function detail(root) {
   }
   lens.flush();
   const parts = systems(root);
-  function set(enabled, filter) {
+  const controls = cockpit(root);
+  function set(enabled, filter, mode) {
     parts.all.visible = enabled;
     for (const key of ["engine", "drive", "chassis"])
       parts[key].visible = filter === "all" || filter === key;
+    const isolate = enabled && filter === "engine";
+    for (const id of ["FL", "FR", "RL", "RR"])
+      find("Hub_" + id).visible = !isolate;
     cabin.visible = !enabled;
     knob.visible = !enabled;
     lamps.visible = !enabled;
     for (const [o, was] of stock) {
       const n = o.name;
+      if (n.startsWith("VR_")) {
+        o.visible = enabled && parts.engine.visible;
+        continue;
+      }
+      if (n === "ControlPanel" || n === "ControlBezels") continue;
       if (!enabled) {
         o.visible = was && n !== "Heat_Exchanger_Core";
         continue;
       }
       if (/Turbo_[LR]$|Heat_Exchanger|Exhaust_Flow/.test(n))
         o.visible = parts.engine.visible;
+      else if (isolate) o.visible = false;
       else if (n === "Propeller_Shaft") o.visible = parts.drive.visible;
       else if (n.startsWith("Contact_Ring")) o.visible = parts.chassis.visible;
       else
@@ -428,10 +428,13 @@ export function detail(root) {
             n,
           );
     }
+    controls.enable((mode === "cockpit" || mode === "console") && !enabled);
   }
   return {
+    update: controls.update,
     set,
     dispose() {
+      controls.dispose();
       grain.dispose();
       cap.dispose();
       labels.forEach((m) => m.map.dispose());

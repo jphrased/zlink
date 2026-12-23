@@ -19,7 +19,7 @@ patch("pmrem.fromScene(new RoomEnvironment(), 0.04).texture", "null");
 patch("bindScreens(carRoot);", "studio.finish(carRoot); bindScreens(carRoot);");
 patch(
   "const mode = btn.dataset.cam;",
-  "const mode = btn.dataset.cam; studio.mode(mode);",
+  "const mode = btn.dataset.cam; studio.mode(mode); document.querySelectorAll('[data-cam]').forEach(item=>item.setAttribute('aria-pressed',String(item===btn)));",
 );
 patch(
   "setXRayMode(false);\n          camera.position.set(3.4, 1.55, 3.6);\n          controls.target.set(0, 0.65, 0);",
@@ -60,15 +60,30 @@ patch(
 );
 patch(
   "} else if (mode === 'drivetrain') {",
-  ` } else if(mode==="wheel"){
+  ` } else if(mode==="console"){
+  setXRayMode(false);
+  camera.position.set(.003,1.069,-.392);
+  controls.target.set(.003,.762,.223);
+  studio.resize();
+} else if(mode==="wheel"){
   setXRayMode(false);
   camera.position.set(1.98,.55,1.64);
   controls.target.set(.737,.365,1.25);
   studio.resize();
 } else if (mode === 'drivetrain') {`,
 );
+patch(
+  "updateDisplays(now);",
+  "updateDisplays(now); studio.update(displayState);",
+);
+
+patch(
+  "document.getElementById('status').textContent = `Loaded",
+  "if(document.body.dataset.start==='xray'||new URLSearchParams(location.search).get('start')==='xray')window.zlinkViewer.camera('drivetrain');document.getElementById('status').textContent = `Loaded",
+);
 mkdirSync(out, { recursive: true });
 cpSync(source, out, { recursive: true });
+cpSync(join(here, "cockpit.mjs"), join(out, "cockpit.mjs"));
 cpSync(join(here, "details.mjs"), join(out, "details.mjs"));
 cpSync(join(here, "studio.mjs"), join(out, "studio.mjs"));
 writeFileSync(

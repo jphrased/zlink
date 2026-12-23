@@ -38,6 +38,9 @@ root.updateMatrixWorld(true);
 globalThis.document = {
   createElement: () => ({
     getContext: () => ({
+      lineTo() {},
+      beginPath() {},
+      stroke() {},
       fillText() {},
       fillRect() {},
       translate() {},
@@ -76,6 +79,33 @@ assert.equal(find("CabinDetail").visible, true);
 assert.equal(find("Cutaway").visible, false);
 assert.equal(find("ShiftCap").parent.name, "Shifter_Pivot");
 assert.equal(find("Hub_FL").parent.name, "Wheel_FL_Spin");
+for (const id of ["L", "R"]) {
+  assert.equal(find("VR_AirCleaner_" + id).visible, false);
+  assert.equal(find("VR_ChargeCooler_" + id).visible, false);
+}
+kit.set(true, "engine", "drivetrain");
+for (const id of ["L", "R"]) {
+  assert.equal(find("VR_AirCleaner_" + id).visible, true);
+  assert.equal(find("VR_ChargeCooler_" + id).visible, true);
+}
+assert.equal(find("FL_Tire").visible, false);
+kit.set(false, "all", "cockpit");
+assert.equal(find("ConsoleV5").visible, true);
+assert.equal(find("ControlPanel").visible, true);
+kit.update({ boostPsi: 9, voltage: 13.7 });
+const needles = find("ConsoleV5")
+  .children.filter((o) => o.children.length)
+  .map((o) => o.children[0]);
+assert.deepEqual(
+  needles.map((o) => o.visible),
+  [true, false, true],
+);
+kit.update({ boostPsi: null, voltage: null });
+assert.ok(needles.every((o) => !o.visible));
+kit.set(false, "all", "exterior");
+assert.equal(find("ControlPanel").visible, false);
+assert.equal(find("ConsoleV5").visible, false);
+assert.equal(find("FL_Tire").visible, true);
 kit.dispose();
 console.log(
   "Verified visibility, mount points and",
