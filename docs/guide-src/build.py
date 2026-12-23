@@ -33,10 +33,10 @@ cover=f'''<section class="cover">
 <div class="logo"><svg width="34" height="42" viewBox="0 0 16 20"><path d="M10 1L2 11h5l-2 8 9-11H9z" fill="#F5B800"/></svg><span>ZLink</span></div>
 <div class="cv-k">RZ34 TELEMETRY · COMPLETE FEATURE GUIDE</div>
 <h1 class="cv-t">Everything ZLink<br>does, what real drives<br>proved, and what's next</h1>
-<p class="cv-s">The 2025 Nissan Z telemetry app, its Galaxy Watch Ultra companion and ZLink Studio for the PC: live cockpit and 3D twin, the Shift Coach, automatic trips with Drive sync, replay and analysis, VR30DDTT health, AI debriefs, wrist cues, and what eight real drives showed. Every feature is tagged proven in car, built, untested, in review or planned.</p>
-<div class="cv-m"><div><b>Car</b>2025 Nissan Z · 6MT</div><div><b>Phone</b>0.11 · build 147</div><div><b>Watch</b>1.1 · build 147</div><div><b>Studio</b>0.13 · build 53</div><div><b>Date</b>December 21, 2026</div><div><b>Adapter</b>OBDLink MX+</div></div>
+<p class="cv-s">The 2025 Nissan Z telemetry app, its Galaxy Watch Ultra companion and ZLink Studio for the PC: Showroom, Drive and Telemetry views with the 3D twin, the Shift Coach, automatic trips with Drive sync, replay and analysis, VR30DDTT health, AI debriefs, wrist cues, and what eight real drives showed. Every feature is tagged proven in car, built, untested or planned.</p>
+<div class="cv-m"><div><b>Car</b>2025 Nissan Z · 6MT</div><div><b>Phone</b>0.11 · build 202</div><div><b>Watch</b>1.1 · build 202</div><div><b>Studio</b>0.13 · build 70</div><div><b>Date</b>December 23, 2026</div><div><b>Adapter</b>OBDLink MX+</div></div>
 </div>
-<div class="cv-r"><img src="img/p-live-demo.jpg"><img class="cv-w" src="img/w-shiftnow.png"></div>
+<div class="cv-r"><img src="img/p-drive.jpg"><img class="cv-w" src="img/w-shiftnow.png"></div>
 </section>'''
 head=f'<!DOCTYPE html><html><head><meta charset="utf-8"><base href="file://{SRC}/"><style>{css}</style></head><body>'
 open(os.path.join(OUT,'zlink.html'),'w').write(head+tochtml+'<main>'+body+'</main></body></html>')

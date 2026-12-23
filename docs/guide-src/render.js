@@ -6,5 +6,5 @@ await p.pdf({ path: `${OUT}/cover.pdf`, format: 'Letter', printBackground: true,
 await p.goto(`file://${OUT}/zlink.html`, { waitUntil: 'networkidle' }); await p.waitForTimeout(800);
 await p.pdf({ path: `${OUT}/body.pdf`, format: 'Letter', printBackground: true, preferCSSPageSize: true,
   displayHeaderFooter: true, headerTemplate: '<div></div>',
-  footerTemplate: '<div style="width:100%;font-size:7pt;color:#8a909a;padding:0 16mm;display:flex;justify-content:space-between;font-family:Inter,sans-serif"><span>ZLink · Complete Feature Guide · December 21, 2026</span><span>Page <span class="pageNumber"></span></span></div>' });
+  footerTemplate: '<div style="width:100%;font-size:7pt;color:#8a909a;padding:0 16mm;display:flex;justify-content:space-between;font-family:Inter,sans-serif"><span>ZLink · Complete Feature Guide · December 23, 2026</span><span>Page <span class="pageNumber"></span></span></div>' });
 await b.close(); })();
