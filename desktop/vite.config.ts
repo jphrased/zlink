@@ -25,7 +25,7 @@ export default defineConfig({
     // a build without the viewer must fail here, not show an empty stage on Jay's PC
     closeBundle() {
       if (!building) return;
-      for (const f of ['zlink-viewer.html', 'zlink_nissan_z.glb', 'viewer.js', 'studio.js', 'three.module.js']) {
+      for (const f of ['zlink-viewer.html', 'zlink_nissan_z.glb', 'viewer.js', 'studio.js', 'xray.glb', 'three.module.js']) {
         if (!existsSync(fileURLToPath(new URL(`./dist/viewer/${f}`, import.meta.url)))) throw new Error(`offline viewer missing from dist: viewer/${f}`);
       }
     },

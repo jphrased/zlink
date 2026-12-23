@@ -1,4 +1,8 @@
 import { detail } from "./details.mjs";
+import { anchors as v2Anchors, xrayModel } from "./xray.mjs";
+
+// false brings the first X-Ray back in the phone app and ZLink Studio. Nothing else has to change.
+const XRAY_V2 = true;
 // All positions are in the GLB's Y-up coordinate system. Front is +Z.
 export function createStudio(
   T,
@@ -200,8 +204,8 @@ export function createStudio(
   function shouldDraw(now, state, speed) {
     if (document.hidden) return false;
     if (
-      exterior &&
-      !xrayOn &&
+      // The first X-Ray has always drawn every frame; V2 rests with the car to save the battery.
+      (xrayOn ? v2?.ready : exterior) &&
       !state.demo &&
       !state.turnL &&
       !state.turnR &&
@@ -211,10 +215,12 @@ export function createStudio(
     )
       return false;
     projectParts();
+    v2?.move();
     lastFrame = now;
     return true;
   }
   let cameraMode = "exterior";
+  const v2 = XRAY_V2 ? xrayModel(scene, wake) : null;
   let kit,
     filter = "all";
   const bar = document.createElement("section");
@@ -223,8 +229,8 @@ export function createStudio(
   document.body.appendChild(bar);
   const caption = document.createElement("div");
   const options = {
-    all: ["All", "Illustrative components · colors identify systems"],
-    engine: ["Engine", "VR30DDTT · schematic · vehicle left / right"],
+    all: ["All", XRAY_V2 ? "Drivetrain and chassis · fitted model, not factory CAD" : "Illustrative components · colors identify systems"],
+    engine: ["Engine", XRAY_V2 ? "VR30DDTT · vehicle left / right" : "VR30DDTT · schematic · vehicle left / right"],
     drive: ["Driveline", "Clutch · 6MT · prop shaft · differential · axles"],
     chassis: ["Chassis", "Control arms · springs · dampers · anti-roll bars"],
   };
@@ -249,6 +255,7 @@ export function createStudio(
     button.onclick = () => {
       chosen = name;
       syncPicker();
+      v2?.show(xrayOn, filter, chosen);
       wake();
     };
     picker.append(button);
@@ -286,8 +293,19 @@ export function createStudio(
       button.style.background = on ? "#1c5871" : "#152333";
     }
     caption.textContent = options[id][1];
-    kit?.set(xrayOn, filter, cameraMode);
+    showParts();
     wake();
+  }
+  /** Shows V2 once it is loaded, the first cutaway until then. */
+  function showParts() {
+    const ready = Boolean(v2?.ready);
+    kit?.set(xrayOn, filter, cameraMode, ready);
+    v2?.show(xrayOn, filter, chosen);
+    if (heatCore)
+      heatCore.visible = xrayOn && !ready && ["all", "engine"].includes(filter);
+    contacts.forEach(
+      (o) => (o.visible = xrayOn && ["all", "chassis"].includes(filter)),
+    );
   }
   for (const [id, [label]] of Object.entries(options)) {
     const b = document.createElement("button");
@@ -317,15 +335,15 @@ export function createStudio(
   select("all");
   function xray(enabled) {
     bar.hidden = !enabled || !kit;
-    kit?.set(enabled, filter, cameraMode);
-    wake();
     xrayOn = enabled;
+    wake();
     syncPicker();
-    if (heatCore)
-      heatCore.visible = enabled && ["all", "engine"].includes(filter);
-    contacts.forEach(
-      (o) => (o.visible = enabled && ["all", "chassis"].includes(filter)),
-    );
+    if (enabled && kit)
+      v2?.load(() => {
+        if (anchors) anchors = v2Anchors;
+        xray(xrayOn);
+      });
+    showParts();
     for (const [m, transparent, opacity, depthWrite] of shell) {
       m.transparent = enabled || transparent;
       m.opacity = enabled ? 0.07 : opacity;
@@ -408,6 +426,8 @@ export function createStudio(
             ),
           }
         : null;
+    if (anchors && v2?.ready) anchors = v2Anchors;
+    v2?.follow(root);
     mask.needsUpdate = true;
     xray(xrayOn);
   }
@@ -461,6 +481,7 @@ export function createStudio(
   return {
     update(s) {
       kit?.update(s);
+      v2?.update(s);
     },
     shouldDraw,
     wake,

@@ -57,6 +57,11 @@ The phone app and ZLink Studio (desktop) ship this studio since 2026-12-23. `rel
 committed `model.glb` into the ignored `app/` directory, and Gradle (plugins/withViewer.js) and Vite (desktop/vite.config.ts)
 package that as their only viewer bundle. It needs plain Node, not Blender.
 
+X-Ray opens the V2 model from `shared/xray-v2` (`xray.mjs`, `xray.glb`), loaded the first time X-Ray is used. Until it has loaded, or if it
+can't load, the first cutaway from `details.mjs` is shown. **To bring the first X-Ray back, set `XRAY_V2` to `false` in `studio.mjs`.**
+To rebuild `xray.glb`, run `build.py` and then `npm run pack:app` in `shared/xray-v2`. V2 uses the published track width, so its wheels stand
+6 to 7 cm further out than the exterior car's; X-Ray hides the exterior car's wheels.
+
 After changing refine.py, run geometry.mjs and inspect.mjs, then copy `dist/zlink_nissan_z.glb` to `model.glb`.
 To go back to the old viewer, use `../shared/viewer` in plugins/withViewer.js and desktop/vite.config.ts again and restore the previous
 src/ui/Showroom.tsx and stageGeometry.ts, which framed and lit the old scene.

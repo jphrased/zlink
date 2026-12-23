@@ -3,6 +3,7 @@
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
+import { GAIN, makeGlass } from "./glass.mjs";
 import { MeshoptDecoder } from "three/addons/libs/meshopt_decoder.module.js";
 
 const params = new URLSearchParams(location.search);
@@ -122,59 +123,6 @@ function dress(material) {
   if (material.aoMap) material.aoMap.anisotropy = 4;
   if (material.map) material.map.anisotropy = 4;
   if (material.normalMap) material.normalMap.anisotropy = 4;
-}
-
-/**
- * Ice-blue glass. Each part is drawn as a faint layer that shows through everything, then as a clear front surface
- * with thin crease lines. Screen blending cannot clip to white, and needs no sorting.
- */
-const GAIN = { Badge: 3.2, Composite: 1, Rubber: 0.8, Cast: 0.85, Machined: 0.95, Core: 0.8, Shield: 0.95, Stainless: 1, Carbon: 0.9, Steel: 0.85, Alloy: 0.8, Tyre: 0.3 };
-const glass = new THREE.ShaderMaterial({
-  uniforms: { ao: { value: null }, strength: { value: 1 }, gain: { value: 1 }, focusTint: { value: new THREE.Color(0) }, focusOn: { value: 0 } },
-  vertexShader: `attribute vec2 uv1; varying vec2 vAo; varying vec3 vN, vP; varying float vUp;
-    void main(){ vAo = uv1; vN = normalMatrix * normal; vUp = normalize(mat3(modelMatrix) * normal).y;
-      vec4 p = modelViewMatrix * vec4(position, 1.); vP = p.xyz; gl_Position = projectionMatrix * p; }`,
-  fragmentShader: `uniform sampler2D ao; uniform float strength, gain, focusOn; uniform vec3 focusTint;
-    varying vec2 vAo; varying vec3 vN, vP; varying float vUp;
-    void main(){
-      float edge = 1. - abs(dot(normalize(vN), normalize(vP)));
-      float shade = mix(.45, 1., texture2D(ao, vAo).r);
-      float glow = (.055 + .1 * max(vUp, 0.) + 1. * pow(edge, 2.2)) * shade * gain;
-      vec3 ice = mix(vec3(.24, .5, .72), vec3(.82, .95, 1.), clamp(glow * 1.3, 0., 1.));
-      ice = mix(ice, focusTint, focusOn * .75);
-      gl_FragColor = vec4(ice * min(glow * (1. + focusOn * .6), 1.) * strength, 1.);
-      #include <colorspace_fragment>
-    }`,
-  transparent: true,
-  depthWrite: false,
-  blending: THREE.CustomBlending,
-  blendSrc: THREE.OneMinusDstColorFactor,
-  blendDst: THREE.OneFactor,
-});
-function makeGlass(mesh) {
-  const source = mesh.material;
-  const layer = (strength, options, order) => {
-    const m = glass.clone();
-    Object.assign(m, options);
-    m.uniforms.ao.value = source.aoMap;
-    m.uniforms.strength.value = strength;
-    m.uniforms.gain.value = GAIN[source.name] ?? 1;
-    const o = new THREE.Mesh(mesh.geometry, m);
-    o.renderOrder = order;
-    mesh.add(o);
-    return m;
-  };
-  const inner = layer(0.15, { depthTest: false }, 1);
-  layer(0, { colorWrite: false, depthWrite: true, blending: THREE.NoBlending }, 2);
-  const front = layer(0.85, { depthFunc: THREE.LessEqualDepth }, 3);
-  const lines = new THREE.LineSegments(
-    new THREE.EdgesGeometry(mesh.geometry, 40),
-    new THREE.LineBasicMaterial({ color: 0x9fd4f2, transparent: true, opacity: 0.38, blending: THREE.AdditiveBlending, depthWrite: false }),
-  );
-  lines.renderOrder = 4;
-  mesh.add(lines);
-  mesh.userData.glass = [inner, front];
-  mesh.material = new THREE.MeshBasicMaterial({ visible: false });
 }
 
 let car;
@@ -317,7 +265,7 @@ function show(gltf) {
   });
   scene.add(car);
   measure();
-  meshes.forEach(makeGlass);
+  for (const m of meshes) makeGlass(m, { gain: GAIN[m.material.name] });
   view(Number(params.get("view")) || 1);
   focus(params.get("focus") ?? "");
   document.getElementById("status").hidden = true;

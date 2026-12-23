@@ -396,25 +396,32 @@ export function detail(root) {
   lens.flush();
   const parts = systems(root);
   const controls = cockpit(root);
-  function set(enabled, filter, mode) {
-    parts.all.visible = enabled;
+  /** v2: the X-Ray V2 model replaces every drawn drivetrain and wheel part, so only the ghosted body stays. */
+  function set(enabled, filter, mode, v2 = false) {
+    parts.all.visible = enabled && !v2;
     for (const key of ["engine", "drive", "chassis"])
       parts[key].visible = filter === "all" || filter === key;
     const isolate = enabled && filter === "engine";
     for (const id of ["FL", "FR", "RL", "RR"])
-      find("Hub_" + id).visible = !isolate;
+      find("Hub_" + id).visible = !isolate && !(enabled && v2);
     cabin.visible = !enabled;
     knob.visible = !enabled;
     lamps.visible = !enabled;
     for (const [o, was] of stock) {
       const n = o.name;
       if (n.startsWith("VR_")) {
-        o.visible = enabled && parts.engine.visible;
+        o.visible = enabled && !v2 && parts.engine.visible;
         continue;
       }
       if (n === "ControlPanel" || n === "ControlBezels") continue;
       if (!enabled) {
         o.visible = was && n !== "Heat_Exchanger_Core";
+        continue;
+      }
+      if (v2) {
+        o.visible = n.startsWith("Contact_Ring")
+          ? parts.chassis.visible
+          : !isolate && /GunMetallic|Roof|Windows/.test(n);
         continue;
       }
       if (/Turbo_[LR]$|Heat_Exchanger|Exhaust_Flow/.test(n))

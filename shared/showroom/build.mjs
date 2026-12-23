@@ -87,6 +87,9 @@ cpSync(source, out, { recursive: true });
 cpSync(join(here, "cockpit.mjs"), join(out, "cockpit.mjs"));
 cpSync(join(here, "details.mjs"), join(out, "details.mjs"));
 cpSync(join(here, "studio.mjs"), join(out, "studio.mjs"));
+cpSync(join(here, "xray.mjs"), join(out, "xray.mjs"));
+cpSync(join(here, "xray.glb"), join(out, "xray.glb"));
+cpSync(join(here, "../xray-v2/glass.mjs"), join(out, "glass.mjs"));
 writeFileSync(
   join(out, "viewer.js"),
   "import {createStudio} from './studio.mjs';\n" + js,

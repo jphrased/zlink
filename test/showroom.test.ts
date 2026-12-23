@@ -57,6 +57,17 @@ describe('portrait hero framing', () => {
 });
 
 describe('studio bundle shipped in the app', () => {
+  test('X-Ray V2 needs no decoder, and has every part the viewer moves or filters', () => {
+    const glb = readFileSync('shared/showroom/xray.glb');
+    expect(glb.readUInt32LE(8)).toBe(glb.length);
+    const gltf = JSON.parse(glb.toString('utf8', 20, 20 + glb.readUInt32LE(12)));
+    // WebAssembly decoders (Meshopt, KTX2) are blocked by ZLink Studio's content security policy.
+    expect(gltf.extensionsRequired).toEqual(['KHR_mesh_quantization']);
+    const names = gltf.nodes.map((n: { name: string }) => n.name);
+    for (const n of ['Engine', 'StrutBar', 'Turbos', 'ChargeCoolers', 'Exhaust', 'AirBoxes', 'Gearbox', 'Driveshaft', 'Driveline', 'Suspension', 'Brakes', 'Wheels_FL', 'Wheels_FR', 'Wheels_RL', 'Wheels_RR'])
+      { expect(names).toContain(n); expect(names).toContain(n + '_Lines'); }
+    expect(names).toHaveLength(30);
+  });
   test('release.mjs builds a complete offline bundle with the refined car, without touching shared/viewer', () => {
     execFileSync('node', ['shared/showroom/release.mjs']);
     const dir = 'shared/showroom/app/';
@@ -66,6 +77,7 @@ describe('studio bundle shipped in the app', () => {
       for (const m of readFileSync(dir + f, 'utf8').matchAll(/^\s*(?:import|export)[^'";]*from\s*['"]\.\/([^'"]+)['"]/gm)) expect(files).toContain(m[1]);
     expect(readFileSync(dir + 'viewer.js', 'utf8')).toContain("from './studio.js'");
     expect(readFileSync(dir + 'zlink_nissan_z.glb').equals(readFileSync('shared/showroom/model.glb'))).toBe(true);
+    expect(readFileSync(dir + 'xray.glb').equals(readFileSync('shared/showroom/xray.glb'))).toBe(true);
     for (const f of ['plugins/withViewer.js', 'desktop/vite.config.ts']) expect(readFileSync(f, 'utf8')).toContain('shared/showroom/release.mjs');
   });
 });
