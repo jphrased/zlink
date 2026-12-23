@@ -35,3 +35,12 @@ Run `node --test scripts/tests/architecture.test.mjs` and `node scripts/check-ar
 Each slice requires characterization and new behavior tests, TypeScript/Jest, Wear native tests/contract gate, applicable APK/Studio/device probes, and no viewer diff. Device testing with physical car/phone/watch/Windows remains distinct from automated CI.
 
 Keep PRs draft and do not mark ready, merge, release, or install without owner approval: this repository has an automatic merge workflow for non-draft PRs.
+
+## First draft integration checkpoint
+
+- Implemented: architecture guard and viewer pin, historical setup provenance for newly recorded phone trips, retry-safe transactional finalization.
+- Extracted: deterministic trip analysis and trip record types from SQLite; existing imports remain compatible. A full repository port and application orchestration are still pending.
+- Extracted: health severity, kind and signal predicates into core; existing mobile alert wording, units and ordering remain in the presentation adapter. Native wrist policies retain their existing behavior.
+- Shared: mobile and Studio replay cursor and recording-gap rules. Both now use a gap strictly greater than 2 seconds and the first 250 ms as normal sample grace; this deliberately aligns Studio's former 1-second threshold and mobile's former zero-grace behavior. Clocks remain independent.
+- Pending: acquisition engine lifecycle decomposition, repository/application ports, standalone watch profile and Kotlin parity extensions, typed lifecycle event delivery and sync/AI deduplication, and remaining core package exports/boundaries. Historical trips lacking setup continue to be explicitly unknown; fallback numeric calculations may use assumptions.
+- Device acceptance: test adapter connection/reconnection, recording/database migration and repeat finalization, phone/watch cues, standalone watch capture, existing-trip replay and Studio sync before any release. Native and device acceptance are not established by TypeScript/Jest or a Studio web build.
