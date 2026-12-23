@@ -1,4 +1,22 @@
-# Showroom V3 geometry preview
+# Showroom V4
+
+Build with Node 24 and Blender 4.3.2. From the repository root run these commands in order.
+
+```sh
+node shared/showroom/geometry.mjs
+node shared/showroom/inspect.mjs
+python -m http.server 8090 --bind 127.0.0.1 --directory shared/showroom/dist
+```
+
+Open http://127.0.0.1:8090/zlink-viewer.html?embed=1 and switch between Exterior, Cockpit, Drivetrain X-Ray and Wheel. The filter panel appears only in X-Ray. Drag to orbit or pinch to zoom. Exercise Demo Pull, return to Exterior and check the cockpit displays and the gear lever.
+
+The GLB contains the V3 geometry. The V4 module adds geometry and materials at runtime. It draws the tire designations from the [2025 US Z brochure](https://www.nissanusa.com/content/dam/Nissan/us/vehicle-brochures/2025/2025-nissan-z-brochure-en.pdf) for the Performance trim. These do not identify the owner's installed tires. The shift pattern is attached to the original pivot. Wheel trim and sidewall graphics use the existing spin pivots.
+
+The 21,344 additional cutaway triangles illustrate component locations and relationships. Engine includes intake and exhaust, Driveline follows the gearbox to the rear wheels and Chassis highlights suspension components. The schematic has no sensor bindings of its own. Its colors do not indicate temperature or component health. Existing telemetry animations and the simulation remain in the original viewer. The illustration is unsuitable for repair, clearance or fitment decisions.
+
+The scene-graph test uses a canvas stub and the GLB hierarchy to check visibility, attachment points, finite geometry and protection from the viewer's ghost material pass. Profile the actual Android WebView before release.
+
+## Underlying V3 geometry
 
 With Blender 4.3.2 on PATH, run `node shared/showroom/geometry.mjs` from the project root. It builds and checks the original preview, refines only the disposable GLB and validates the rig. Serve the resulting dist directory with the command below. Running check.mjs alone resets dist to V2 geometry.
 
