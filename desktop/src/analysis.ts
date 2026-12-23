@@ -6,6 +6,7 @@ import { bitsetDecode, bundleSamples, distanceKm, type TripBundle } from '@core/
 import { boostRetention, findPulls, saeCorrection, type BoostRetention, type Pull } from '@core/dyno';
 import { pullMetrics, type PullAB } from '@core/abtest';
 import type { Sample } from '@core/types';
+import { isRecordingIntervalGap } from '@core/domain/trips/replay';
 
 export type Trip = {
   b: TripBundle;
@@ -14,7 +15,7 @@ export type Trip = {
   sec: number[]; // seconds from start
   km: number[];
   fresh: Record<string, boolean[]>;
-  gaps: { i: number; fromT: number; toT: number; explained: boolean }[]; // recording gaps (no samples for > 1 s)
+  gaps: { i: number; fromT: number; toT: number; explained: boolean }[]; // recording gaps (no samples for > 2 s)
   atmos: { baroKpa: number | null; ambientC: number | null; dewC: number | null; from: string };
   pullsRaw: Pull[];
   pullsAdj: Pull[];
@@ -36,7 +37,7 @@ export function analyze(b: TripBundle): Trip {
   for (const [k, v] of Object.entries(b.readings)) fresh[k] = bitsetDecode(v, b.n);
   const drops = b.events.filter((e) => e.kind === 'obdDrop').map((e) => e.t);
   const gaps: Trip['gaps'] = [];
-  for (let i = 1; i < t.length; i++) if (t[i] - t[i - 1] > 1000) gaps.push({ i, fromT: t[i - 1], toT: t[i], explained: drops.some((d) => d >= t[i - 1] - 500 && d <= t[i]) });
+  for (let i = 1; i < t.length; i++) if (isRecordingIntervalGap(t[i - 1], t[i])) gaps.push({ i, fromT: t[i - 1], toT: t[i], explained: drops.some((d) => d >= t[i - 1] - 500 && d <= t[i]) });
   // weather for SAE: the car's own baro/ambient PIDs first, else the phone's weather snapshot
   const w = (b.weather ?? {}) as Record<string, number | undefined>;
   const baroPid = median(s.map((x) => x.v.baro ?? NaN));
