@@ -1,3 +1,4 @@
+import { detail } from "./details.mjs";
 // All positions are in the GLB's Y-up coordinate system. Front is +Z.
 export function createStudio(
   T,
@@ -212,7 +213,48 @@ export function createStudio(
     lastFrame = now;
     return true;
   }
+  let cameraMode = "exterior";
+  let kit,
+    filter = "all";
+  const bar = document.createElement("section");
+  bar.style.cssText =
+    "position:fixed;bottom:12px;left:50%;transform:translateX(-50%);background:#0b1421ee;color:#c1d8e8;padding:9px;border-radius:12px;text-align:center;font:11px system-ui;border:1px solid #32465c;max-width:96vw;width:max-content;z-index:3";
+  document.body.appendChild(bar);
+  const caption = document.createElement("div");
+  const options = {
+    all: ["All", "Illustrative components · colors identify systems"],
+    engine: ["Engine", "V6 · twin turbos · intake · dual exhaust"],
+    drive: ["Driveline", "Clutch · 6MT · prop shaft · differential · axles"],
+    chassis: ["Chassis", "Control arms · springs · dampers · anti-roll bars"],
+  };
+  const buttons = [];
+  function select(id) {
+    filter = id;
+    for (const button of buttons) {
+      const on = button.value === id;
+      button.setAttribute("aria-pressed", String(on));
+      button.style.background = on ? "#1c5871" : "#152333";
+    }
+    caption.textContent = options[id][1];
+    kit?.set(xrayOn, filter);
+    wake();
+  }
+  for (const [id, [label]] of Object.entries(options)) {
+    const b = document.createElement("button");
+    b.value = id;
+    b.textContent = label;
+    b.style.cssText =
+      "border:0;padding:9px;color:#e1f7ff;border-radius:6px;font:12px system-ui;margin:0 2px 5px;cursor:pointer";
+    b.onclick = () => select(id);
+    buttons.push(b);
+    bar.appendChild(b);
+  }
+  bar.appendChild(caption);
+  bar.hidden = true;
+  select("all");
   function xray(enabled) {
+    bar.hidden = !enabled || !kit;
+    kit?.set(enabled, filter);
     wake();
     xrayOn = enabled;
     if (heatCore) heatCore.visible = enabled;
@@ -279,12 +321,29 @@ export function createStudio(
           shell.push([m, m.transparent, m.opacity, m.depthWrite]);
       }
     });
+    kit?.dispose();
+    kit = detail(root);
     mask.needsUpdate = true;
     xray(xrayOn);
   }
   function resize() {
     wake();
-    if (!exterior) return;
+    if (!exterior) {
+      if (cameraMode === "drivetrain")
+        camera.fov =
+          (2 * Math.atan(Math.max(0.275, 0.416 / camera.aspect)) * 180) /
+          Math.PI;
+      if (cameraMode === "cockpit")
+        camera.fov = Math.max(
+          47,
+          (360 / Math.PI) * Math.atan(0.69 / camera.aspect),
+        );
+      if (cameraMode === "wheel")
+        camera.fov =
+          (2 * Math.atan(Math.max(0.39, 0.45 / camera.aspect)) * 180) / Math.PI;
+      camera.updateProjectionMatrix();
+      return;
+    }
     camera.fov =
       (2 * Math.atan(Math.max(0.155, 0.326 / camera.aspect)) * 180) / Math.PI;
     camera.updateProjectionMatrix();
@@ -295,6 +354,11 @@ export function createStudio(
     resize();
     controls.update();
   }
+  const wheel = document.createElement("button");
+  wheel.className = "btn";
+  wheel.dataset.cam = "wheel";
+  wheel.textContent = "Wheel";
+  document.getElementById("btn-demo").before(wheel);
   frame();
   return {
     shouldDraw,
@@ -304,6 +368,7 @@ export function createStudio(
     resize,
     xray,
     mode(name) {
+      cameraMode = name;
       exterior = name === "exterior";
     },
   };
