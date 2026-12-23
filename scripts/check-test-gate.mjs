@@ -30,13 +30,13 @@ const REQUIRED_JEST = [
   'test/replay.test.ts', // Trip Replay Play regression (real 5.2 Hz timing), shared cursor, route checks
   'test/coach.test.ts', // Coach view, stale rpm, one cue per transition, CueGate TS == Kotlin, wrist gear cross-check
   'test/cockpit.test.ts', // landscape cockpit/replay: one gear answer per timestamp, linear RPM strip, honest shift analysis
-  'test/showroom.test.ts', // slate-glass stage: floor ring projection/occlusion, trace gaps, accent migration
+  'test/showroom.test.ts', // studio stage: hero layout, shipped studio bundle, trace gaps, accent migration
   'test/studio-map.test.ts', // Studio street map: MapLibre/WebGL start-up failure falls back, never throws
   'test/studio-replay.test.ts', // Studio Replay shifts: same gear answer / rev-match / boost recovery as the phone
   'test/downshift.test.ts', // Coach downshift advice (lugging / braking, never a money shift) + charge-up bar rules
   'test/dec17.test.ts', // Dec 17 drives: key-off closes the session, no stale GPS/IMU, watch relink + clock offset, Coach calibrate, replay stage
   'test/dec20.test.ts', // Dec 18-20 drives: app-pause logging, no GPS-lag knock buzz, shift cue not swallowed, G clamp, tire circ learning, recording build
-  'test/polish.test.ts', // Dec 21 polish: Coach lag path, fill motion, AUTO mode, auto-connect, guided calibration wizard, PSAS4 tires, bloom cone
+  'test/polish.test.ts', // Dec 21 polish: Coach lag path, fill motion, AUTO mode, auto-connect, guided calibration wizard, PSAS4 tires
   'test/redesign.test.ts', // Dec 21 phone redesign: Live view follow-motion, truthful watch label, Last Drive moments + seek, Data groups/health
 ];
 const REQUIRED_JUNIT = [

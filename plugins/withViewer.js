@@ -7,8 +7,13 @@ module.exports = config => {
   });
   return withAppBuildGradle(config, mod => {
     if (!mod.modResults.contents.includes('syncZLinkViewer')) mod.modResults.contents += `
+def buildZLinkStudio = tasks.register("buildZLinkStudio", Exec) {
+    workingDir rootProject.file("..")
+    commandLine "node", "shared/showroom/release.mjs"
+}
 def syncZLinkViewer = tasks.register("syncZLinkViewer", Sync) {
-    from rootProject.file("../shared/viewer")
+    dependsOn buildZLinkStudio
+    from rootProject.file("../shared/showroom/app")
     into layout.projectDirectory.dir("src/main/assets/viewer")
 }
 tasks.named("preBuild").configure { dependsOn syncZLinkViewer }

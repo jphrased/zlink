@@ -244,14 +244,16 @@ function WireStage({ cursor, samples, windows, accent, w, h }: { cursor: ReplayC
   const stale = snap.inGap;
   const fx = { drive: !!sh && !stale, intake: !stale && smp.boost > 5 ? smp.boost / 110 : 0, wheels: !stale && smp.speed > 3, engine: false };
   const { control, state: vs } = useViewerControl('wrap');
+  // X-Ray puts the viewer's system picker along the bottom
+  const labelAt = twinAvailable && vs.xray ? { top: 78 } : { bottom: 6 };
   return (
     <View style={{ flex: 1 }}>
-      {/* the offline 3D twin plays the sample at the cursor, on the same host-drawn showroom stage as the live cockpit */}
+      {/* the offline 3D twin plays the sample at the cursor, in the same studio as the live cockpit */}
       {twinAvailable ? (
-        <Showroom width={w} height={h} mode={stageModeFor(vs, true)} topInset={72} radius={14} viewer={<TwinView packet={replayPacket(smp, stale)} control={control} />} />
+        <Showroom width={w} height={h} mode={stageModeFor(vs, true)} radius={14} viewer={<TwinView packet={replayPacket(smp, stale)} control={control} />} />
       ) : <RZ34Stage width={w} height={h} accent={accent} fx={fx} dim={stale} />}
-      {sh && <Text pointerEvents="none" style={[P.lab, { position: 'absolute', left: 8, bottom: 6, color: accent, fontFamily: F.head }]}>DRIVETRAIN · {sh.from} → {sh.to}</Text>}
-      {stale && <Text pointerEvents="none" style={[P.lab, { position: 'absolute', right: 8, bottom: 6, color: SEM.warn }]}>RECORDING GAP · NO DATA</Text>}
+      {sh && <Text pointerEvents="none" style={[P.lab, { position: 'absolute', left: 8, ...labelAt, color: accent, fontFamily: F.head }]}>DRIVETRAIN · {sh.from} → {sh.to}</Text>}
+      {stale && <Text pointerEvents="none" style={[P.lab, { position: 'absolute', right: 8, ...labelAt, color: SEM.warn }]}>RECORDING GAP · NO DATA</Text>}
     </View>
   );
 }

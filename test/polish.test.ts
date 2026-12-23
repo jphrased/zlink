@@ -12,7 +12,6 @@ import { ATTEMPTS_PER_WINDOW, AutoConnector, autoConnectText, backoffMs } from '
 import { LagProbe, lagText } from '../src/telemetry/lagProbe';
 import { coachLevel, fillDuration, FILL_MOTION } from '../src/ui/chargeBar';
 import { instruction, onProfile, onWatchState, pressed, startWizard, stepRows, tickWizard, LINK_LOST_MS, OPEN_WAIT_MS } from '../src/wear/calibWizard';
-import { coneHeight } from '../src/ui/stageGeometry';
 import { ShiftLight } from '../packages/telemetry-core/src/shiftLight';
 import { toCoachFrame, WatchShiftCues } from '../src/wear/watchCoach';
 import { shiftPoint } from '../src/telemetry/derived';
@@ -320,19 +319,6 @@ describe('phone calibration wizard (watch captures and saves, phone mirrors)', (
     const w = pressed(startWizard(T0, { speedKmh: 0, prevVersion: 3 }), 'cancel', T0);
     expect(w.phase).toBe('cancelled');
     expect(w.message).toContain('v3 stays in use');
-  });
-});
-
-// ---------------------------------------------------------------- Portrait Live bloom
-describe('Portrait Live white bloom', () => {
-  test('the host spotlight cone no longer reaches into the viewer box (the car); including landscape', () => {
-    expect(coneHeight(600, 0, 180, true)).toBe(600); // the old cone: whole stage, over the car
-    expect(coneHeight(600, 0, 180, false)).toBe(180); // now: the halo band above the car only
-    expect(coneHeight(400, 72, 0, false)).toBe(0); // landscape has no isolated halo band
-  });
-  test('shared/viewer is not touched by the fix (host overlay only)', () => {
-    expect(read('src/ui/Showroom.tsx')).toContain('coneHeight(height, topInset, viewerTop, legacyCone)');
-    expect(read('src/ui/Showroom.tsx')).toContain('{legacyCone && <Ellipse');
   });
 });
 

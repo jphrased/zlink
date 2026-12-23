@@ -5,9 +5,9 @@ name: Build ZLink Studio (Windows)
 on:
   push:
     branches: [main]
-    paths: ['desktop/**', 'packages/telemetry-core/**', 'scripts/release-manifest.mjs', '.github/workflows/studio-windows.yml']
+    paths: ['desktop/**', 'packages/telemetry-core/**', 'shared/**', 'scripts/release-manifest.mjs', '.github/workflows/studio-windows.yml']
   pull_request:
-    paths: ['desktop/**', 'packages/telemetry-core/**', 'scripts/release-manifest.mjs', '.github/workflows/studio-windows.yml']
+    paths: ['desktop/**', 'packages/telemetry-core/**', 'shared/**', 'scripts/release-manifest.mjs', '.github/workflows/studio-windows.yml']
   workflow_dispatch:
 concurrency:
   group: studio-windows-${{ github.ref }}

@@ -25,9 +25,6 @@ class ViewerModule : Module() {
       // "full" = the viewer's own button bar; "wrap" = same bar, wrapping onto a second row instead of scrolling
       // (landscape cockpit: every button stays visible); "bare" = bar hidden (portrait Live has its own pill bar)
       Prop("chrome") { view: Viewer, mode: String -> view.setChrome(mode) }
-      // Exterior framing: how far to pull the camera back from the viewer's own Exterior preset (1 = unchanged),
-      // applied through the viewer's own OrbitControls zoom so the whole car fits a short, wide stage.
-      Prop("fit") { view: Viewer, k: Double -> view.setFit(k) }
       OnViewDestroys { view: Viewer -> view.dispose() }
     }
   }
@@ -41,7 +38,6 @@ class Viewer(context: Context, appContext: AppContext) : ExpoView(context, appCo
   private var disposed = false
   private var latest = "{}"
   private var chrome = "full"
-  private var fit = 1.0
   private var pendingCmd: String? = null
   private var lastCmd = ""
   private var downX = 0f
@@ -69,7 +65,6 @@ class Viewer(context: Context, appContext: AppContext) : ExpoView(context, appCo
         if (ready) {
           view.evaluateJavascript(HOST_JS, null)
           applyChrome()
-          applyFit()
           update(latest)
           pendingCmd?.let { pendingCmd = null; run(it) }
         }
@@ -146,15 +141,6 @@ class Viewer(context: Context, appContext: AppContext) : ExpoView(context, appCo
     web.evaluateJavascript("document.body.classList.toggle('zl-bare',${chrome == "bare"});document.body.classList.toggle('zl-wrap',${chrome == "wrap"})", null)
   }
 
-  fun setFit(k: Double) {
-    fit = if (k.isFinite()) k.coerceIn(0.5, 3.0) else 1.0
-    if (ready && !disposed) applyFit()
-  }
-
-  private fun applyFit() {
-    web.evaluateJavascript("window.__zlFit&&window.__zlFit($fit)", null)
-  }
-
   private fun emit(json: String?, orbit: Boolean) {
     if (disposed) return
     val m = mutableMapOf<String, Any>("orbit" to orbit)
@@ -181,17 +167,15 @@ class Viewer(context: Context, appContext: AppContext) : ExpoView(context, appCo
     private const val TAG = "ZLinkViewer"
     private const val ORBIT_PX = 14f
     private val CAMERAS = setOf("exterior", "cockpit", "drivetrain")
-    // Injected after load (shared/viewer stays untouched): reports which camera button was used and whether
+    // Injected after load: reports which camera button was used and whether
     // X-Ray / Demo Pull are on, and adds the host-only "bare" style that hides the viewer's own button bar.
     private const val HOST_JS = """(function(){if(window.__zlHost)return;window.__zlHost=1;
 var st=document.createElement('style');st.textContent='body.zl-bare #topbar{display:none!important}body.zl-wrap #topbar{flex-wrap:wrap!important;white-space:normal!important;overflow:visible!important;justify-content:center;background:rgba(19,28,46,.82)!important;border-color:rgba(148,163,184,.2)!important;border-radius:12px!important}body.zl-wrap .btn{border-radius:8px}';document.head.appendChild(st);
-var cam='exterior',fit=1,cur=1;
-function dolly(r){var c=document.querySelector('#canvas-container canvas');if(!c)return false;if(Math.abs(r-1)>0.002)c.dispatchEvent(new WheelEvent('wheel',{deltaY:100*Math.log(r)/-Math.log(0.95),deltaMode:0,bubbles:true,cancelable:true}));return true}
-window.__zlFit=function(k){fit=k;if(cam!=='exterior')return;if(dolly(fit/cur))cur=fit;else setTimeout(function(){window.__zlFit(fit)},200)};
-function diag(w){var c=document.querySelector('#canvas-container canvas');console.warn('[zlhost] '+w+' vp '+innerWidth+'x'+innerHeight+' canvas '+(c?c.clientWidth+'x'+c.clientHeight+' buf '+c.width+'x'+c.height:'none')+' dpr '+devicePixelRatio+' fit '+fit+' cur '+cur+' cam '+cam)}
+var cam='exterior';
+function diag(w){var c=document.querySelector('#canvas-container canvas');console.warn('[zlhost] '+w+' vp '+innerWidth+'x'+innerHeight+' canvas '+(c?c.clientWidth+'x'+c.clientHeight+' buf '+c.width+'x'+c.height:'none')+' dpr '+devicePixelRatio+' cam '+cam)}
 diag('host');setTimeout(function(){diag('t+15s')},15000);
 function send(pick){try{ZLinkHost.state(JSON.stringify({pick:!!pick,cam:cam,xray:!!document.querySelector('#btn-xray.active'),demo:!!document.querySelector('#btn-demo.active'),ready:!!window.zlinkViewer}))}catch(e){}}
-document.addEventListener('click',function(e){var b=e.target&&e.target.closest&&e.target.closest('[data-cam]');if(b)cam=b.dataset.cam;setTimeout(function(){if(b&&cam==='exterior'){cur=1;if(dolly(fit))cur=fit}send(!!b)},0)},true);
+document.addEventListener('click',function(e){var b=e.target&&e.target.closest&&e.target.closest('[data-cam]');if(b)cam=b.dataset.cam;setTimeout(function(){send(!!b)},0)},true);
 var mo=new MutationObserver(function(){send(false)});['btn-xray','btn-demo'].forEach(function(id){var el=document.getElementById(id);if(el)mo.observe(el,{attributes:true,attributeFilter:['class']})});
 send(false);})()"""
   }

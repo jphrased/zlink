@@ -1,33 +1,9 @@
 import { describe, expect, test } from '@jest/globals';
 import type { Sample } from '../src/telemetry/types';
-import { CAR_BOX, carExtent, dollyCam, EXTERIOR_CAM, fitFor, heroLayout, hidden, pedestalFace, project, ringArcs, TYRES } from '../src/ui/stageGeometry';
+import { carExtent, EXTERIOR_CAM, heroLayout } from '../src/ui/stageGeometry';
+import { execFileSync } from 'node:child_process';
+import { readdirSync, readFileSync } from 'node:fs';
 import { migrateDesign, settings } from '../src/telemetry/settings';
-
-describe('showroom floor ring (host-drawn over the 3D twin)', () => {
-  test('Exterior camera looks at the car: tyre contacts land in the lower half of the stage', () => {
-    for (const aspect of [1.04, 1.2, 1.6]) {
-      for (const t of TYRES) {
-        const p = project(t, EXTERIOR_CAM, aspect)!;
-        expect(p.x).toBeGreaterThan(0); expect(p.x).toBeLessThan(1);
-        expect(p.y).toBeGreaterThan(0.5); expect(p.y).toBeLessThan(0.9);
-      }
-    }
-  });
-  test('ring points under the car are hidden, points beside it are not', () => {
-    expect(hidden([0, 0, 1.5], EXTERIOR_CAM)).toBe(true); // under the nose
-    expect(hidden([2.3 * Math.cos(Math.PI / 4), 0, 2.3 * Math.sin(Math.PI / 4)], EXTERIOR_CAM)).toBe(false); // front-right, toward the camera
-    expect(hidden([0, 0, -2.6], EXTERIOR_CAM)).toBe(true); // behind the car
-  });
-  test('visible arcs never pass through the car footprint', () => {
-    const arcs = ringArcs(2.3, 1.1, { steps: 240 });
-    expect(arcs.length).toBeGreaterThan(0);
-    const fp = (x: number, z: number) => Math.abs(x) <= CAR_BOX.max[0] && z <= CAR_BOX.max[2] && z >= CAR_BOX.min[2];
-    for (let a = 0; a < 360; a += 3) {
-      const r = (a * Math.PI) / 180, p: [number, number, number] = [2.3 * Math.cos(r), 0, -2.3 * Math.sin(r)];
-      if (fp(p[0], p[2])) expect(hidden(p, EXTERIOR_CAM)).toBe(true);
-    }
-  });
-});
 
 describe('slate-glass migration', () => {
   test('old default Z-Yellow moves to Ice Cyan once; a later pick sticks', () => {
@@ -58,34 +34,38 @@ describe('rolling 60 s trace', () => {
 });
 
 describe('portrait hero framing', () => {
-  test('fitFor pulls the Exterior camera back until the whole car and the pedestal rim fit a wide strip', () => {
-    const aspect = 1.5, k = fitFor(aspect);
-    expect(k).toBeGreaterThan(1);
-    const cam = dollyCam(k);
-    for (const x of [CAR_BOX.min[0], CAR_BOX.max[0]]) for (const y of [CAR_BOX.min[1], CAR_BOX.max[1]]) for (const z of [CAR_BOX.min[2], CAR_BOX.max[2]]) {
-      const s = project([x, y, z], cam, aspect)!;
-      expect(s.x).toBeGreaterThan(0.03); expect(s.x).toBeLessThan(0.97);
-      expect(s.y).toBeGreaterThan(0.03); expect(s.y).toBeLessThan(0.97);
+  test('the whole car stays inside the stage at phone, landscape and wide shapes', () => {
+    for (const aspect of [0.8, 0.9, 1.2, 1.6, 2]) {
+      const e = carExtent(aspect);
+      expect(e.x0).toBeGreaterThan(0.03); expect(e.x1).toBeLessThan(0.97);
+      expect(e.y0).toBeGreaterThan(0.03); expect(e.y1).toBeLessThan(0.97);
     }
-    // dolly keeps the target and the viewing direction (the viewer's own wheel zoom)
-    expect(cam.target).toEqual(EXTERIOR_CAM.target);
-    const d0 = EXTERIOR_CAM.pos.map((v, i) => v - EXTERIOR_CAM.target[i]), d1 = cam.pos.map((v, i) => v - cam.target[i]);
-    d1.forEach((v, i) => expect(v / d0[i]).toBeCloseTo(k, 6));
   });
-
-  test('the pedestal front face is one contiguous band below the rim', () => {
-    const k = fitFor(1.5), face = pedestalFace(1.5, dollyCam(k));
-    expect(face.length).toBeGreaterThan(40);
-    const half = face.length / 2;
-    for (let i = 1; i < half; i++) expect(Math.hypot(face[i].x - face[i - 1].x, face[i].y - face[i - 1].y)).toBeLessThan(0.05);
-  });
-
   test('heroLayout puts the dial and badge above the roof line', () => {
-    for (const sw of [292, 356, 384]) {
+    for (const sw of [292, 356, 384, 492]) {
       const h = heroLayout(sw);
-      const vh = h.height - h.viewerTop;
-      const roof = h.viewerTop + carExtent(dollyCam(h.fit), sw / vh).y0 * vh;
-      expect(roof).toBeGreaterThanOrEqual(h.hudTop + h.dial * 0.86 + 26);
+      expect(carExtent(sw / h.height).y0 * h.height).toBeGreaterThanOrEqual(h.hudTop + h.dial * 0.86 + 26);
+      expect(h.height).toBeLessThan(sw * 1.25);
     }
+  });
+  test('the layout uses the studio\'s own Exterior camera', () => {
+    const studio = readFileSync('shared/showroom/studio.mjs', 'utf8');
+    expect(studio).toContain(`camera.position.set(${EXTERIOR_CAM.pos.join(', ')})`);
+    expect(studio).toContain(`controls.target.set(${EXTERIOR_CAM.target.join(', ')})`);
+    expect(studio).toContain('Math.max(0.155, 0.326 / camera.aspect)');
+  });
+});
+
+describe('studio bundle shipped in the app', () => {
+  test('release.mjs builds a complete offline bundle with the refined car, without touching shared/viewer', () => {
+    execFileSync('node', ['shared/showroom/release.mjs']);
+    const dir = 'shared/showroom/app/';
+    const files = readdirSync(dir);
+    expect(files.filter((f) => f.endsWith('.mjs'))).toEqual([]); // the WebView can't tell a .mjs MIME type
+    for (const f of files.filter((x) => x.endsWith('.js')))
+      for (const m of readFileSync(dir + f, 'utf8').matchAll(/^\s*(?:import|export)[^'";]*from\s*['"]\.\/([^'"]+)['"]/gm)) expect(files).toContain(m[1]);
+    expect(readFileSync(dir + 'viewer.js', 'utf8')).toContain("from './studio.js'");
+    expect(readFileSync(dir + 'zlink_nissan_z.glb').equals(readFileSync('shared/showroom/model.glb'))).toBe(true);
+    for (const f of ['plugins/withViewer.js', 'desktop/vite.config.ts']) expect(readFileSync(f, 'utf8')).toContain('shared/showroom/release.mjs');
   });
 });

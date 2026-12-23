@@ -197,9 +197,9 @@ function Stage({ accent, tab, w, h }: { accent: string; tab: Tab; w: number; h: 
   return (
     <View style={{ flex: 1, gap: 8 }}>
       {/* The offline 3D twin is the only car view. The old wireframe stays only where the twin can't run (not Android). */}
-      <Showroom width={w} height={stageH} mode={stageModeFor(vs, twinAvailable)} topInset={twinAvailable ? 72 : 0}
+      <Showroom width={w} height={stageH} mode={stageModeFor(vs, twinAvailable)}
         viewer={twinAvailable ? <DigitalTwin control={control} /> : <RZ34Stage width={w} height={stageH} accent={accent} fx={fx} dim={!f.live} staticOnly />}>
-        {(isSim() || vs.demo) && <View pointerEvents="none" style={{ position: 'absolute', right: 10, bottom: 10 }}><Chip text={vs.demo ? 'DEMO PULL · SIMULATED' : 'SIMULATED INPUTS'} accent={accent} color={SEM.warn} /></View>}
+        {(isSim() || vs.demo) && <View pointerEvents="none" style={{ position: 'absolute', right: 10, ...(vs.xray ? { top: 78 } : { bottom: 10 }) }}><Chip text={vs.demo ? 'DEMO PULL · SIMULATED' : 'SIMULATED INPUTS'} accent={accent} color={SEM.warn} /></View>}
         {f.cue && (
           <View pointerEvents="none" style={[s.cue, { borderColor: SEM.crit }]}>
             <Text style={{ color: '#fff', fontFamily: F.head, fontSize: 34, letterSpacing: 2 }}>{f.cue}</Text>

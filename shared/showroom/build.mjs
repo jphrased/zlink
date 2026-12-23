@@ -5,7 +5,8 @@ import { join } from "node:path";
 const here = fileURLToPath(new URL(".", import.meta.url));
 const source = join(here, "../viewer");
 const out = join(here, "dist");
-let js = readFileSync(join(source, "viewer.js"), "utf8");
+// Windows checkouts may have CRLF line endings; the anchors below are LF.
+let js = readFileSync(join(source, "viewer.js"), "utf8").replace(/\r\n/g, "\n");
 function patch(anchor, replacement) {
   if (js.split(anchor).length !== 2) throw Error("Viewer changed at " + anchor);
   js = js.replace(anchor, () => replacement);

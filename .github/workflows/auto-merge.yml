@@ -82,9 +82,9 @@ jobs:
         run: |
           gh workflow run android-apk.yml -R "$GH_REPO" --ref main
           echo "Started Build Android APK on main (tests, APKs, R8 + smoke checks, publish to latest)" >> "$GITHUB_STEP_SUMMARY"
-          # ZLink Studio only builds when the desktop app or shared core changed (same paths as its push trigger)
+          # ZLink Studio only builds when the desktop app shared core or 3D viewer changed (same paths as its push trigger)
           if gh api "repos/$GH_REPO/pulls/$PR/files?per_page=100" --paginate --jq '.[].filename' \
-               | grep -qE '^(desktop/|packages/telemetry-core/|scripts/release-manifest\.mjs$|\.github/workflows/studio-windows\.yml$)'; then
+               | grep -qE '^(desktop/|packages/telemetry-core/|shared/|scripts/release-manifest\.mjs$|\.github/workflows/studio-windows\.yml$)'; then
             gh workflow run studio-windows.yml -R "$GH_REPO" --ref main
             echo "Started Build ZLink Studio (Windows) on main" >> "$GITHUB_STEP_SUMMARY"
           fi

@@ -1,16 +1,16 @@
 # Offline 3D Digital Twin
 
-Edit `shared/viewer` and rebuild both apps. The Three.js r187 modules and their helper modules came from the supplied standalone HTML. Their license is in `LICENSE-three.txt`. The separate GLB is the only model loaded at startup. Serve the directory over HTTP for standalone use. Opening the HTML from a file URL will fail browser module security checks.
+Both apps ship `shared/viewer` with the `shared/showroom` studio on top, built by `node shared/showroom/release.mjs` (see its README). Rebuild both apps after a change. The Three.js r187 modules and their helper modules came from the supplied standalone HTML. Their license is in `LICENSE-three.txt`. The separate GLB is the only model loaded at startup. Serve the directory over HTTP for standalone use. Opening the HTML from a file URL will fail browser module security checks.
 
 ## Phone
 
-Use an Android development or release build with the local Expo module. After pulling native changes, run `npx expo prebuild --platform android` and rebuild. The config plugin adds a Gradle Sync task to preBuild. Generated files under android/app/src/main/assets/viewer are disposable.
+Use an Android development or release build with the local Expo module. After pulling native changes, run `npx expo prebuild --platform android` and rebuild. The config plugin adds a preBuild task that runs `node shared/showroom/release.mjs` and syncs the result. Generated files under android/app/src/main/assets/viewer are disposable.
 
 The twin is the only car view on Android: portrait Live shows it under the drive modes, and the landscape cockpit and landscape trip replay (3D TWIN) show it in the stage. The old wireframe is only a fallback where the native viewer isn't available (not Android). Drag on the car to orbit; inside the portrait Live scroll view the viewer keeps the drag. The existing engine supplies OBD and watch data. The phone forwards the latest snapshot at most once per 33 ms. Missing raw PIDs stay null even if the engine uses zero internally. The viewer converts no units itself. The shared adapter supplies mph, psi, degrees Fahrenheit and heart rate in bpm.
 
 ## Studio
 
-Vite copies the bundle into public/viewer at startup. Restart Vite after editing the source. The import map has a SHA-256 entry in the Tauri content security policy. Recompute it if the inline import map text changes.
+Vite builds that bundle and copies it into public/viewer at startup. Restart Vite after editing the source. The import map has a SHA-256 entry in the Tauri content security policy. Recompute it if the inline import map text changes.
 
 - In Replay, select 3D Digital Twin (the wireframe and its Static switch are gone). Playing or seeking a trip sends the selected sample. Recording gaps clear readings.
 - `npm run build` fails if dist/viewer is missing zlink-viewer.html, zlink_nissan_z.glb, viewer.js or three.module.js.
