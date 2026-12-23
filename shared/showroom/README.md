@@ -1,0 +1,60 @@
+# Showroom V5 reference preview
+
+Use Node 24 and Blender 4.3.2. From the repository root run
+
+```sh
+node shared/showroom/geometry.mjs
+node shared/showroom/inspect.mjs
+python -m http.server 8090 --bind 127.0.0.1 --directory shared/showroom/dist
+```
+
+Open http://127.0.0.1:8090/zlink-viewer.html?embed=1&start=xray with WebGL2.
+Select Engine to focus on the intake and engine bay. The Air boxes, Turbos and Charge coolers buttons identify each pair in vehicle coordinates. Return to All for the full drivetrain. Cockpit and Console share the same interior. The controls are visual references. They cannot operate the car.
+
+## Evidence and limits
+
+- [2025 US Z owner's manual](https://www.nissanusa.com/content/dam/Nissan/us/manuals-and-guides/nissan-z/2025/2025-nissan-z-owner-manual.pdf), PDF pages 18–20 and 177. WAA0399X locates vents, hazard, media and climate controls. WAA0406X sets the left-to-right triple meter order. SAA2277 identifies the three climate dials and push functions. WAA0400X locates the two factory air cleaners at the front corners. Only the lateral fractions of that illustration are used in Blender.
+- [Nissan turbo catalog](https://parts.nissanusa.com/v/2025/nissan/z/fuel-system--turbo-charger?assembly=2) and [turbocharger exploded view 2](https://www.nissanpartsdeal.com/parts-list/2025-nissan-z/turbocharger-components.html) show left and right assemblies, integrated manifolds, inlet and outlet orientation. [Intake exploded view](https://www.nissanpartsdeal.com/parts-list/2025-nissan-z/air-intake.html) shows air cleaner clips, sensor and flexible duct.
+- [Z1 intake removal, step 5](https://cdn.z1motorsports.com/upload/Install_Z1_New_Z_VR30_Cold_Air_Intake.pdf) and [stock intercooler removal, figure 27](https://cdn.z1motorsports.com/upload/Install_Z1_Z_Air_to_Air_Intercooler_Kit.pdf) provide context for the original equipment before conversion. No aftermarket kit is presumed installed.
+- [2025 Z US brochure](https://www.nissanusa.com/content/dam/Nissan/us/vehicle-brochures/2025/2025-nissan-z-brochure-en.pdf) identifies Performance leather and synthetic-suede trim. Roughness, lighting and metallic values are artistic settings. The original cabin has shared textured surfaces and some hard seams remain.
+
+These sources lack assembled 3D mounting coordinates. Turbo centers remain at the original rig anchors. Heights, depths, pipe bends, controls and component envelopes are approximations. Pins mark modeled components. Do not use this for fitment, service or diagnosis. The turbo speed needle is intentionally blank without a sensor channel. Boost and voltage use available display data or Demo Pull.
+
+The production viewer, mobile host and original GLB remain untouched. Rebuilding check.mjs alone resets the disposable GLB. Run geometry.mjs again before inspecting V5.
+## Standalone review build
+
+With esbuild available to Node, run `node shared/showroom/offline.cjs` after the geometry build. The offline HTML opens in X-Ray without external downloads. This separate review file does not change the installed mobile app. It includes the local Three.js and repository license notices.
+
+The V5 GLB has 134,266 indexed triangles including hidden cabin and engine parts. The X-Ray layer adds 19,952 runtime triangles. The node test checks the engine filters, console visibility, simulated missing gauge data and restore path. It is not a GPU benchmark.
+
+## Underlying V3 geometry
+
+With Blender 4.3.2 on PATH, run `node shared/showroom/geometry.mjs` from the project root. It builds and checks the original preview, refines only the disposable GLB and validates the rig. Serve the resulting dist directory with the command below. Running check.mjs alone resets dist to V2 geometry.
+
+The V3 pass uses a pinned GLB digest and a single subdivision pass on the paint mesh. Midpoint offsets are limited to 2.5 mm with fixed open edges and a fold check. Body triangles increase from 3,962 to 15,848. The complete vehicle increases from 78,708 to 108,974 triangles. Added details include rounded red calipers, rotor edges, sidewall ribs, projector bezels and radiator fins. These are visual approximations fitted to the existing geometry, not OEM CAD. Brake mounts stay outside spin pivots. Front cover triangles are separated from the dark rear lens material while retaining the same UVs. The thermal core is shown in X-Ray only.
+
+The build works only on an ignored copy. It fails if any insertion point
+changes or is ambiguous. No change to the production asset bundle or native
+app is required. Do not ship the generated directory as a second asset bundle.
+
+## What this experiment tests
+
+The existing GLB contains 97 meshes and 78,708 indexed triangles. The body
+already uses clear coat. Blender reported 3,962 smooth triangles for the main
+GunMetallic mesh. Wheel centers come from the four tire transforms.
+The shadow mask assumes the stock vehicle remains centered on its platform.
+Softboxes are baked into a filtered environment on startup. The overhead
+fixture is a separate visible mesh. The platform glow and underbody shadows
+are approximations. Material colors are visual tuning, not measured paint data.
+
+Stationary exterior rendering falls back to 2 fps after 800 ms without input.
+Controls, incoming packets and camera changes wake it. The simulation loop
+continues. This does not establish a hardware frame rate or thermal budget.
+
+## Before integration
+
+Review panel edges, grille, wheel wells, lights and tire detail at close range.
+Verify the same framing at phone portrait, landscape and desktop widths.
+Profile frame time, memory, battery, thermal throttling and telemetry latency
+on the target Android WebView. Keep the original viewer as fallback until
+visual review and device testing are complete.
