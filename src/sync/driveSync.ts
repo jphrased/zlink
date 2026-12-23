@@ -17,7 +17,7 @@ import { requireOptionalNativeModule } from 'expo';
 import { Directory, File, Paths } from 'expo-file-system';
 import { buildTripBundle, BundleEvent, BUNDLE_EXT, canonicalJson, TripBundle, uuidV4 } from '../../packages/telemetry-core/src/bundle';
 import { sha256 } from '../../packages/telemetry-core/src/sha256';
-import { getDebrief, getInsights, getSamples, getTripDiagnosticsJson, getTripEvents, getVehicleSetupSnapshot, listHexCaptures, listMods, listTrips, rawDb, TripSummary } from '../db/trips';
+import { getDebrief, getInsights, getSamples, getTripDiagnosticsJson, getTripEvents, getVehicleSetupSnapshot, listHexCaptures, listMods, listTrips, rawDb, TripSummary, clearDrivePending, tripsPendingDrive } from '../db/trips';
 import { listService } from '../db/garage';
 import { buildProfile } from '../telemetry/baseline';
 import { customChannels } from '../telemetry/custom';
@@ -209,10 +209,27 @@ export async function applyResults(): Promise<number> {
 }
 
 /** Called by the engine when a trip is finalized. */
+const finalizingDrive = new Map<number, Promise<'queued' | 'unchanged' | 'missing' | 'off' | 'error'>>();
 export function onTripFinished(tripId: number) {
-  const c = cfg();
-  if (!native || !c.enabled || !c.auto) return;
-  (async () => { await applyResults(); await queueTrip(tripId); await queueDocs(); })().catch(() => undefined);
+  const existing = finalizingDrive.get(tripId);
+  if (existing) return existing;
+  const p = (async (): Promise<'queued' | 'unchanged' | 'missing' | 'off' | 'error'> => {
+    try {
+      const c = cfg();
+      if (!native || !c.enabled || !c.auto) { await clearDrivePending(tripId); return 'off'; }
+      await applyResults();
+      const r = await queueTrip(tripId);
+      if (r !== 'off') await clearDrivePending(tripId);
+      await queueDocs().catch(() => undefined);
+      return r;
+    } catch { return 'error'; }
+  })();
+  finalizingDrive.set(tripId,p);
+  void p.finally(() => finalizingDrive.delete(tripId));
+  return p;
+}
+export async function catchUpDrive() {
+  for (const id of await tripsPendingDrive()) await onTripFinished(id);
 }
 
 /** Garage → Sync Now: queue every finished trip not yet up (or edited since), plus the docs, and start right away. */

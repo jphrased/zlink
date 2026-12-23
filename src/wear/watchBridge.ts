@@ -327,9 +327,11 @@ export function onCarBt(fn: (connected: boolean) => void) { carHandler = fn; }
 export function onSoloTrip(fn: () => void) { soloHandler = fn; setTimeout(fn, 3000); }
 export const soloInbox = () => native?.listSoloTrips?.() ?? [];
 export const readSoloTrip = (id: string) => native?.readSoloTrip?.(id) ?? null;
-export function finishSoloTrip(id: string) {
-  native?.deleteSoloTrip?.(id);
-  if (native) native.sendMessage('/zlink/solo_trip_ack', JSON.stringify({ id })).catch(() => undefined);
+export const deleteSoloInbox = (id: string) => { native?.deleteSoloTrip?.(id); };
+/** Transport acceptance is best-effort; watch redelivery is safe because the persisted trip key is unique. */
+export async function ackSoloTrip(id: string): Promise<boolean> {
+  if (!native) return false;
+  try { await native.sendMessage('/zlink/solo_trip_ack', JSON.stringify({ id })); return true; } catch { return false; }
 }
 /** Tells the native side the current topology (included in the watch handshake reply). */
 export function setPhoneTopology(t: string) { native?.setTopology?.(t); }

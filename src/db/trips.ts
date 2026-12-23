@@ -9,11 +9,11 @@ import { labeledToPull, pullMetrics } from '../telemetry/abtest';
 import { tripBaseline } from '../telemetry/baseline';
 import { findPulls } from '../telemetry/virtualDyno';
 import { analyzeTrip, buildMoments as analyzeMoments, bookmarkMoments, gripContext } from '../telemetry/tripAnalyzer';
-import type { TripSummary, Moment, EngineerInsight, Weather } from '../telemetry/tripModels';
+import type { TripSummary, Moment, EngineerInsight, Weather, SaveGap } from '../telemetry/tripModels';
 export { gripContext, crankMinimum } from '../telemetry/tripAnalyzer';
 
 // Compatibility surface for existing screens and callers; domain records no longer live in persistence.
-export type { ShiftLog, Health, TripEvent, TripSummary, FocusChannel, Moment, EngineerInsight, Weather, GripContext } from '../telemetry/tripModels';
+export type { ShiftLog, Health, TripEvent, TripSummary, FocusChannel, Moment, EngineerInsight, Weather, GripContext, SaveGap } from '../telemetry/tripModels';
 
 /** Mod / fuel / setup change log. Stamped onto trend charts and used by the drift analyzer. */
 export type ModEntry = {
@@ -165,6 +165,13 @@ const MIGRATIONS: string[] = [
   `,
   // v10: preserve the configured analysis inputs of each newly recorded trip.
   `ALTER TABLE trips ADD COLUMN vehicle_setup_json TEXT;`,
+  // v11: reliable batch identity and stable watch import identity (v10 remains intact).
+  `
+  CREATE TABLE IF NOT EXISTS frame_batches (trip_id INTEGER NOT NULL, seq INTEGER NOT NULL, PRIMARY KEY(trip_id,seq));
+  ALTER TABLE trips ADD COLUMN import_key TEXT;
+  CREATE UNIQUE INDEX IF NOT EXISTS trips_import_key ON trips(import_key) WHERE import_key IS NOT NULL;
+  ALTER TABLE trips ADD COLUMN drive_pending INTEGER;
+  `,
 ];
 
 export type TripStartReason = 'manual_rec' | 'engine_start' | 'speed_threshold' | 'car_bt_connect' | 'watch_solo';
@@ -175,12 +182,12 @@ export async function setTripReason(tripId: number, which: 'start' | 'end', reas
 
 export async function addWatchEvent(tripId: number, t: number, kind: string, ms: number | null = null, score: number | null = null) {
   const d = await db();
-  await d.runAsync('INSERT INTO watch_events (trip_id, t, kind, ms, score) VALUES (?, ?, ?, ?, ?)', tripId, t, kind, ms, score);
+  await d.runAsync('INSERT INTO watch_events (trip_id, t, kind, ms, score) SELECT ?, ?, ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM watch_events WHERE trip_id=? AND t=? AND kind=? AND ms IS ? AND score IS ?)', tripId, t, kind, ms, score, tripId, t, kind, ms, score);
 }
 
 export async function addBookmark(tripId: number, t: number) {
   const d = await db();
-  await d.runAsync('INSERT INTO bookmarks (trip_id, t) VALUES (?, ?)', tripId, t);
+  await d.runAsync('INSERT INTO bookmarks (trip_id, t) SELECT ?, ? WHERE NOT EXISTS (SELECT 1 FROM bookmarks WHERE trip_id=? AND t=?)', tripId, t, tripId, t);
 }
 
 /** Driver bookmark times for one trip, oldest first (the same order bookmarkMoments numbers them bm-1, bm-2…). */
@@ -218,21 +225,57 @@ export async function getVehicleSetupSnapshot(tripId: number): Promise<VehicleSe
   } catch { return null; }
 }
 
-export async function appendSamples(tripId: number, samples: Sample[]) {
-  if (!samples.length) return;
-  const d = await db();
+async function insertFrames(d: SQLite.SQLiteDatabase, tripId: number, samples: Sample[]) {
   const st = await d.prepareAsync(
     'INSERT INTO telemetry_frames (trip_id,t,lat,lon,alt,heading,speed,rpm,throttle,boost,gear,glat,glon,intensity,extra) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
   );
   try {
-    await d.withTransactionAsync(async () => {
-      for (const s of samples) {
-        await st.executeAsync(tripId, s.t, s.lat, s.lon, s.alt, s.heading, s.speed, s.rpm, s.throttle, s.boost, s.gear, s.gLat, s.gLon, s.intensity, JSON.stringify(s.fresh ? { ...s.v, _f: s.fresh.join(',') } : s.v));
-      }
-    });
-  } finally {
-    await st.finalizeAsync();
-  }
+    for (const s of samples) await st.executeAsync(tripId, s.t, s.lat, s.lon, s.alt, s.heading, s.speed, s.rpm, s.throttle, s.boost, s.gear, s.gLat, s.gLon, s.intensity, JSON.stringify(s.fresh ? { ...s.v, _f: s.fresh.join(',') } : s.v));
+  } finally { await st.finalizeAsync(); }
+}
+
+export async function appendSamples(tripId: number, samples: Sample[], seq?: number) {
+  if (!samples.length) return;
+  const d = await db();
+  await d.withExclusiveTransactionAsync(async txn => {
+    if (seq != null && !(await txn.runAsync('INSERT OR IGNORE INTO frame_batches (trip_id,seq) VALUES (?,?)', tripId, seq)).changes) return;
+    await insertFrames(txn, tripId, samples);
+  });
+}
+
+export type ImportRecord = {
+  key: string; startedAt: number; mode: string; startReason: string; endReason: string;
+  samples: Sample[]; hr: { t: number; hr: number }[]; bookmarks: number[];
+  events: { t: number; kind: string; ms?: number | null; score?: number | null }[];
+};
+export async function tripByImportKey(key: string) {
+  return (await db()).getFirstAsync<{ id: number; summary: string | null }>('SELECT id, summary FROM trips WHERE import_key = ?', key);
+}
+/** One exclusive transaction owns the import; a stable unique key makes redelivery safe. */
+export async function importRecording(r: ImportRecord): Promise<{ id: number; existed: boolean }> {
+  const d = await db();
+  let result: { id: number; existed: boolean } | null = null;
+  await d.withExclusiveTransactionAsync(async txn => {
+    const prev = await txn.getFirstAsync<{ id: number }>('SELECT id FROM trips WHERE import_key = ?', r.key);
+    if (prev) { result = { id: prev.id, existed: true }; return; }
+    const t = await txn.runAsync('INSERT INTO trips (started_at, mode, start_reason, end_reason, import_key) VALUES (?, ?, ?, ?, ?)', r.startedAt, r.mode, r.startReason, r.endReason, r.key);
+    const id = Number(t.lastInsertRowId);
+    await insertFrames(txn, id, r.samples);
+    for (const h of r.hr) await txn.runAsync('INSERT INTO biometrics (trip_id,t,hr,source) VALUES (?,?,?,?)', id, h.t, h.hr, 'wear');
+    for (const b of r.bookmarks) await txn.runAsync('INSERT INTO bookmarks (trip_id,t) VALUES (?,?)', id, b);
+    for (const e of r.events) await txn.runAsync('INSERT INTO watch_events (trip_id,t,kind,ms,score) VALUES (?,?,?,?,?)', id, e.t, e.kind, e.ms ?? null, e.score ?? null);
+    result = { id, existed: false };
+  });
+  if (!result) throw new Error('Import transaction did not produce a trip');
+  return result;
+}
+
+export async function tripsPendingDrive() {
+  const rows = await (await db()).getAllAsync<{id:number}>('SELECT id FROM trips WHERE drive_pending = 1 AND summary IS NOT NULL ORDER BY started_at');
+  return rows.map(r => r.id);
+}
+export async function clearDrivePending(id: number) {
+  await (await db()).runAsync('UPDATE trips SET drive_pending = NULL WHERE id = ?', id);
 }
 
 type Row = { t: number; lat: number | null; lon: number | null; alt: number | null; heading: number | null; speed: number; rpm: number; throttle: number; boost: number; gear: number | null; glat: number; glon: number; intensity: number; extra: string };
@@ -251,7 +294,7 @@ export async function getSamples(tripId: number): Promise<Sample[]> {
   });
 }
 
-export async function finishTrip(tripId: number, endedAt: number, mode: string, source?: 'obd' | 'phone' | 'sim' | 'watch', extra: { restingV?: number | null } = {}) {
+export async function finishTrip(tripId: number, endedAt: number, mode: string, source?: 'obd' | 'phone' | 'sim' | 'watch', extra: { restingV?: number | null; saveGaps?: SaveGap[] } = {}) {
   const d = await db();
   const existing = await d.getFirstAsync<{ summary: string | null }>('SELECT summary FROM trips WHERE id = ?', tripId);
   if (!existing) return null;
@@ -294,6 +337,7 @@ export async function finishTrip(tripId: number, endedAt: number, mode: string, 
   // v0.8: runs you discarded in Drag mode don't count
   const disc = await d.getAllAsync<{ t: number; run_name: string }>('SELECT t, run_name FROM discarded_runs WHERE trip_id = ?', tripId).catch(() => []);
   if (disc.length) summary.runs = summary.runs.filter((r) => !disc.some((x) => Math.abs(x.t - r.t) < 1500 && x.run_name === r.kind));
+  if (extra.saveGaps?.length) summary.saveGaps = extra.saveGaps;
   if (extra.restingV != null) summary.restingV = extra.restingV;
   summary.chargeV = (() => { const v = samples.filter((x) => x.rpm > 1500 && x.speed > 5 && x.v.voltage != null).map((x) => x.v.voltage).sort((a, b) => a - b); return v.length ? Math.round(v[v.length >> 1] * 100) / 100 : null; })();
   summary.baseline = tripBaseline(samples, summary);
@@ -301,15 +345,15 @@ export async function finishTrip(tripId: number, endedAt: number, mode: string, 
   if (bio.length) { summary.hrMax = Math.max(...bio.map((b) => b.hr)); summary.hrAvg = Math.round(bio.reduce((a, b) => a + b.hr, 0) / bio.length); }
   // Commit finalization and its dependent dyno rows together; a failed insert must not leave a closed trip behind.
   let result: TripSummary | null = summary;
-  await d.withTransactionAsync(async () => {
-    const updated = await d.runAsync('UPDATE trips SET ended_at = ?, short = ?, summary = ?, density_altitude = ?, mode = ? WHERE id = ? AND summary IS NULL', endedAt, summary.short ? 1 : 0, JSON.stringify(summary), summary.densityAltFt ?? null, mode, tripId);
+  await d.withExclusiveTransactionAsync(async txn => {
+    const updated = await txn.runAsync('UPDATE trips SET ended_at = ?, short = ?, summary = ?, density_altitude = ?, mode = ?, drive_pending = ? WHERE id = ? AND summary IS NULL', endedAt, summary.short ? 1 : 0, JSON.stringify(summary), summary.densityAltFt ?? null, mode, summary.short ? null : 1, tripId);
     if (!updated.changes) {
-      const current = await d.getFirstAsync<{ summary: string | null }>('SELECT summary FROM trips WHERE id = ?', tripId);
+      const current = await txn.getFirstAsync<{ summary: string | null }>('SELECT summary FROM trips WHERE id = ?', tripId);
       result = current?.summary ? JSON.parse(current.summary) as TripSummary : null;
       return;
     }
     for (const p of summary.pulls ?? []) {
-      await d.runAsync(
+      await txn.runAsync(
         'INSERT INTO dyno_runs (trip_id, at, gear, peak_whp, peak_whp_rpm, peak_tq, peak_tq_rpm, density_altitude, corrected, curve) VALUES (?,?,?,?,?,?,?,?,?,?)',
         tripId, p.t, p.gear, p.peakWhp, p.peakWhpRpm, p.peakTq, p.peakTqRpm, summary.densityAltFt ?? null, p.corrected ? 1 : 0, JSON.stringify(p.curve),
       );
@@ -407,14 +451,15 @@ export async function listTrips(includeShort = true): Promise<TripSummary[]> {
 
 export async function deleteTrip(tripId: number) {
   const d = await db();
+  await d.runAsync('DELETE FROM frame_batches WHERE trip_id = ?', tripId);
   await d.runAsync('DELETE FROM telemetry_frames WHERE trip_id = ?', tripId);
   await d.runAsync('DELETE FROM trips WHERE id = ?', tripId);
 }
 
 /** Close any trip left open by a crash or the app being killed. */
-export async function recoverOpenTrips() {
-  const rows = await (await db()).getAllAsync<{ id: number; mode: string | null }>('SELECT id, mode FROM trips WHERE summary IS NULL');
-  for (const r of rows) await finishTrip(r.id, Date.now(), r.mode ?? 'daily');
+export async function recoverOpenTrips(owned: () => number[] = () => []) {
+  const rows = await (await db()).getAllAsync<{ id: number; mode: string | null }>('SELECT id, mode FROM trips WHERE summary IS NULL AND import_key IS NULL');
+  for (const r of rows) { if (owned().includes(r.id)) continue; try { const last = await (await db()).getFirstAsync<{t:number|null}>('SELECT MAX(t) AS t FROM telemetry_frames WHERE trip_id = ?', r.id); await finishTrip(r.id, last?.t ?? Date.now(), r.mode ?? 'daily'); } catch { /* keep for next recovery */ } }
 }
 
 // Legacy facade: only here may defaults read current preferences or wall time.

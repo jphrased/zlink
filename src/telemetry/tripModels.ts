@@ -10,7 +10,9 @@ export type Health = { knockEvents: number; maxKnock: number; minIcEff: number |
 
 export type TripEvent = { kind: 'topSpeed' | 'peakBoost' | 'hardBrake' | 'peakLateral' | 'hardPull'; label: string; idx: number; t: number; value: number };
 
+export type SaveGap = { from: number; to: number; samples: number };
 export type TripSummary = {
+  saveGaps?: SaveGap[];
   id: number;
   startedAt: number;
   endedAt: number | null;

@@ -1,0 +1,31 @@
+import { afterEach, expect, jest, test } from "@jest/globals";
+import { importRecording, rawDb, tripByImportKey } from '../src/db/trips';
+import { parseSolo, importTransfer, type SoloInbox } from '../src/wear/soloImport';
+const faults = require('expo-sqlite').__faults;
+const sid = '1700000000000';
+const text = [{meta:1,id: Number(sid)}, ...Array.from({length:20}, (_,i)=>({t: Number(sid)+1000*i,kph:50,hr:100})), {t:Number(sid)+3000,bm:1}, {end:Number(sid)+20000}].map(x=>JSON.stringify(x)).join('\n');
+afterEach(()=>faults.clear());
+test('incomplete and failed-read transfers are never acknowledged', async()=>{
+  const ack=jest.fn(async()=>true), remove=jest.fn();
+  const box: SoloInbox={list:()=>[sid], read:()=>null, ack, remove};
+  expect((await importTransfer(sid,box)).disposition).toBe('readFailed');
+  expect(ack).not.toHaveBeenCalled(); expect(remove).not.toHaveBeenCalled();
+  expect(parseSolo(sid,text.split('\n').slice(0,-1).join('\n')).kind).toBe('incomplete');
+});
+test('atomic import rolls back on failure and retry after lost ack does not duplicate', async()=>{
+  const p=parseSolo(sid,text); if(p.kind!=='ok') throw Error('fixture');
+  faults.add({match:/INSERT INTO biometrics/});
+  await expect(importRecording(p.rec)).rejects.toThrow();
+  expect(await tripByImportKey('watch:'+sid)).toBeNull();
+  const ack=jest.fn(async () => true).mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+  const remove=jest.fn();
+  const box: SoloInbox={list:()=>[sid],read:()=>text,ack,remove};
+  const one=await importTransfer(sid,box);
+  expect(one).toMatchObject({disposition:'imported',acked:false});
+  expect(remove).not.toHaveBeenCalled();
+  const two=await importTransfer(sid,box);
+  expect(two).toMatchObject({disposition:'duplicate',tripId:one.tripId,acked:true});
+  expect(remove).toHaveBeenCalledTimes(1);
+  const d=await rawDb();
+  for(const [table,n] of [['telemetry_frames',20],['biometrics',20],['bookmarks',1]] as const) expect((await d.getFirstAsync<{n:number}>(`SELECT COUNT(*) AS n FROM ${table} WHERE trip_id = ?`,one.tripId!))?.n).toBe(n);
+});

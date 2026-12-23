@@ -21,6 +21,8 @@ import { listTrips, TripSummary } from './src/db/trips';
 import type { DriveMoment } from './src/telemetry/lastDrive';
 import { applyTheme, C, F, themed } from './src/ui/theme';
 import { useSettings } from './src/telemetry/settings';
+import { RecordingBanner } from './src/screens/RecordingBanner';
+import { engine } from './src/telemetry/engine';
 import { UpdateBanner } from './src/screens/Updates';
 import { startUpdater } from './src/update/updater';
 import { Probe, PROBE_SCHEME } from './src/screens/Probe';
@@ -44,6 +46,7 @@ export default function App() {
   const [probe, setProbe] = useState<string | null>(null);
   const [intro, setIntro] = useState(shouldShowIntro); // first launch only; a tap skips it
   useEffect(() => { Linking.getInitialURL().then((u) => { if (u?.startsWith(PROBE_SCHEME)) setProbe(u); }).catch(() => undefined); }, []);
+  useEffect(() => { void engine.recover(); }, []);
   applyTheme(theme);
   if (!fontsLoaded && !fontError) return <View style={{ flex: 1, backgroundColor: '#0B111E' }} />;
   if (probe) return <Probe url={probe} />;
@@ -78,6 +81,7 @@ function Shell({ theme }: { theme: 'night' | 'day' }) {
       <StatusBar style={theme === 'day' ? 'dark' : 'light'} />
       <SafeAreaView style={{ flex: 1, backgroundColor: C.bg }} edges={['top', 'bottom']}>
         <UpdateBanner />
+        <RecordingBanner />
         {/* Edge-to-edge Android: the window no longer resizes for the keyboard, so composers pad up themselves. */}
         <KeyboardAvoidingView style={{ flex: 1 }} behavior="padding">
           {trip ? (
