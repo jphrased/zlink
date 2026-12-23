@@ -63,6 +63,7 @@ export function Inspector({ tr, cursor }: { tr: Trip; cursor: number | null }) {
         <dt>Source</dt><dd>{b.trip.source ?? '—'}{b.trip.source === 'sim' ? ' (simulated)' : ''}</dd>
         <dt>Mode</dt><dd>{b.trip.mode}</dd>
         <dt>Setup</dt><dd>{b.trip.setupTags.join(', ') || '—'}</dd>
+        <dt>Setup provenance</dt><dd>{b.car.setupStatus === 'recorded' ? 'Configured at trip start' : 'Historical setup unknown · calculations use assumptions'}</dd>
         <dt>Weather</dt><dd>{w.tempC != null ? `${w.tempC} °C · ${w.pressureHpa} hPa` : '—'}</dd>
         <dt>SAE</dt><dd>{tr.sae != null ? `×${tr.sae.toFixed(3)} (${tr.atmos.from})` : 'no weather → raw only'}</dd>
         <dt>Revision</dt><dd>{b.revision} · app {b.app.version}</dd>
