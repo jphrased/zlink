@@ -65,9 +65,14 @@ def coil(group, name, a, b, r, wire, turns, seg=7):
     rows(group, "Steel", name, rr)
 
 
+def corner(side, spec):
+    """Everything that turns with one wheel is its own draw group, so the app can spin and steer it."""
+    return "Wheels_" + ("F" if spec is FRONT else "R") + ("L" if side > 0 else "R")
+
+
 def wheel(side, spec):
     c = (spec["x"], spec["r"], spec["z"])
-    G = "Wheels"
+    G = corner(side, spec)
     w, R = spec["w"] / 2, spec["r"]
     # Tyre: bead, sidewall, shoulder, tread with three water grooves.
     half = [(w - 0.012, 0.238), (w - 0.004, 0.258), (w, 0.285), (w - 0.002, 0.308), (w - 0.010, R - 0.012), (w - 0.022, R - 0.002), (w - 0.040, R)]
@@ -106,21 +111,22 @@ def wheel(side, spec):
 
 def brake(side, spec, pistons):
     G = "Brakes"
+    W = corner(side, spec)
     X = Vector((side, 0, 0))
     c = Vector((side * DISC_X, spec["r"], spec["z"]))
     R, t = spec["disc"], spec["thick"] / 2
     face = min(0.007, t * 0.6)
     inner = R - 0.062
     for k in (1, -1):
-        ring(G, "Machined", "rotor face", c + X * k * (t - face / 2), X, R, inner, face, 48, 0.001)
+        ring(W, "Machined", "rotor face", c + X * k * (t - face / 2), X, R, inner, face, 48, 0.001)
     # Cooling vanes join the two faces.
     for i in range(30):
         a = i * tau / 30
         d = Vector((0, cos(a), sin(a)))
-        box(G, "Machined", "rotor vane", c + d * (R - 0.031), (2 * (t - face) + 0.002, 0.056, 0.004), 0, ("X", a))
+        box(W, "Machined", "rotor vane", c + d * (R - 0.031), (2 * (t - face) + 0.002, 0.056, 0.004), 0, ("X", a))
     # Hat: from the outer face to the hub flange.
     out = FACE_X - DISC_X
-    lathe(G, "Cast", "rotor hat", c + X * (t - face), c + X * 9, [(0, inner - 0.02), (0.001, inner + 0.003), (face, inner + 0.003), (face + 0.004, 0.083), (out - t + face - 0.003, 0.08), (out - t + face, 0.077), (out - t + face, 0.036), (out - t + face - 0.007, 0.036)], 40)
+    lathe(W, "Cast", "rotor hat", c + X * (t - face), c + X * 9, [(0, inner - 0.02), (0.001, inner + 0.003), (face, inner + 0.003), (face + 0.004, 0.083), (out - t + face - 0.003, 0.08), (out - t + face, 0.077), (out - t + face, 0.036), (out - t + face - 0.007, 0.036)], 40)
     # Fixed caliper: one casting that straddles the rotor behind the axle, as on the app's car.
     long = len(pistons) > 1
     span = radians(37 if long else 27)

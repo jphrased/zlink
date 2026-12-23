@@ -1,7 +1,7 @@
-# X-Ray Powertrain V2 (isolated preview)
+# X-Ray Powertrain V2
 
 A new drivetrain model for X-Ray: VR30DDTT, FS6R31A 6MT, carbon driveshaft, differential, the dual-single-dual exhaust, and the full running gear: wheels, brakes, steering and suspension.
-Nothing in the phone app, watch or ZLink Studio loads this folder yet, and `shared/viewer/` is only read (its copy of three.js).
+The phone app and ZLink Studio show it behind the X-Ray button (`shared/showroom/xray.mjs`). `shared/viewer/` is only read (its copy of three.js).
 
 ## Look at it
 
@@ -19,7 +19,8 @@ The default look is translucent ice-blue X-ray. Add `?look=metal` to the served 
 
 ```bash
 blender -b -P build.py     # or: python build.py   (--audit stops after the geometry checks)
-npm run pack
+npm run pack       # powertrain.glb for the lab page
+npm run pack:app   # ../showroom/xray.glb for the phone app and ZLink Studio
 ```
 
 | File | Job |
@@ -31,6 +32,8 @@ npm run pack
 | `textures.py` | Procedural cast, grain, fin, dimple, brush and twill maps |
 | `build.py` | Model, audit, unwrap, bake occlusion and floor shadow |
 | `pack.mjs` | Materials, KTX2 textures, Meshopt geometry |
+| `pack-app.mjs` | The apps' version: one mesh per system, crease lines prepared, no decoder needed |
+| `glass.mjs` | The ice-blue X-ray look, shared by the lab page and the apps |
 | `lab.html`, `lab.mjs` | Viewer: X-ray and metal looks, 8 views, highlights for air boxes, turbos and charge coolers |
 
 ## What each source supports
@@ -61,7 +64,7 @@ The sources above are parts lists and text. No factory drawing with dimensions w
 - **Engine cover and strut bar:** shape and proportions follow the photos; sizes are estimated from them. The honeycomb texture is drawn as ribs.
 - **Shifter:** the lever, knob, boot and ball socket are left out at Jay's request. The control lever housing stays because it is part of the gearbox.
 - **Suspension:** the layout, track, tyre, wheel and rotor sizes are published. Arm shapes, pivot points, the steering rack position, both subframes, anti-roll bar routes and the brake hoses are fitted to the space available. The rear lower link that carries the spring and the single upper arm follow the Z34 platform. No RZ34 drawing was found.
-- **Track:** the wheels use the published track, so they stand 6 to 7 cm further out than the wheels of the app's car model. The two need lining up before this model goes inside that car.
+- **Track:** the wheels use the published track, so they stand 6 to 7 cm further out than the wheels of the app's car model. In the apps, X-Ray shows this model's wheels and hides the car's.
 - **Calipers:** placed behind the axle, as on the app's car. Pad and piston shapes are generic.
 - **Wheels:** five spoke pairs, matching the app's car, not traced from the RAYS wheel.
 - **Dampers and upper arms** end where the body would hold them, since the body is not modelled.

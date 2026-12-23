@@ -5,6 +5,7 @@
   "description": "Tools for the isolated X-Ray V2 preview. Not part of the app build.",
   "scripts": {
     "pack": "node pack.mjs",
+    "pack:app": "node pack-app.mjs",
     "serve": "node serve.mjs",
     "check": "node check.mjs",
     "preview": "node pack.mjs --preview && node preview.mjs"

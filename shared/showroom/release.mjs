@@ -18,13 +18,13 @@ for (const name of ["Chassis_Body_Pivot", "ProjectorBezels", "ControlPanel", "VR
   if (!names.has(name)) throw Error("model.glb is not the refined car: no " + name);
 
 rmSync(app, { recursive: true, force: true });
-cpSync(join(here, "dist"), app, { recursive: true, filter: (f) => !/\.(glb|html)$/.test(f) || f.endsWith("zlink-viewer.html") });
+cpSync(join(here, "dist"), app, { recursive: true, filter: (f) => !/\.(glb|html)$/.test(f) || /(zlink-viewer\.html|xray\.glb)$/.test(f) });
 writeFileSync(join(app, "zlink_nissan_z.glb"), model);
 // The WebView refuses a module script whose MIME type it can't tell, so ship .js names only.
 for (const file of readdirSync(app)) {
   if (!/\.m?js$/.test(file)) continue;
   const text = readFileSync(join(app, file), "utf8");
-  const fixed = text.replace(/(from\s*['"]\.\/(?:studio|details|cockpit))\.mjs/g, "$1.js");
+  const fixed = text.replace(/(from\s*['"]\.\/(?:studio|details|cockpit|xray|glass))\.mjs/g, "$1.js");
   if (file.endsWith(".mjs")) rmSync(join(app, file));
   if (file.endsWith(".mjs") || fixed !== text) writeFileSync(join(app, file.replace(/\.mjs$/, ".js")), fixed);
 }

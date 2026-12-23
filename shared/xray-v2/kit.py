@@ -15,7 +15,7 @@ TILE = dict(
 )
 # Left and right share draw calls: the app highlights air boxes, turbos and coolers as pairs.
 DRAW = {f"{g}_{s}": n for g, n in (("AirBox", "AirBoxes"), ("Turbo", "Turbos"), ("Cooler", "ChargeCoolers"), ("HalfShaft", "Driveline")) for s in "LR"}
-DRAW |= dict(Accessories="Engine", Driveshaft="Driveline", Differential="Driveline", HeatExchanger="ChargeCoolers")
+DRAW |= dict(Accessories="Engine", Differential="Driveline", HeatExchanger="ChargeCoolers")
 COLD = (0.56, 0.63, 0.84)  # unheated stainless (#8C7D70) relative to the hottest tint
 parts = {}  # (group, material) -> list of (verts, faces, uvs, colours, part name)
 
