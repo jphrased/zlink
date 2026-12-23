@@ -175,14 +175,16 @@ export function createStudio(
     GrilleChrome: [0x292f34, 0.6, 0.34],
     Grille: [0x101419, 0.22, 0.47],
     Windows: [0x15202a, 0.06, 0.13, 0.65],
-    HeadLens: [0x495965, 0.04, 0.1, 0.22],
+    FrontCover: [0x374859, 0, 0.12, 0.105],
+    HeadLens: [0x495965, 0.04, 0.1, 0.13],
     Roof: [0x10151a, 0.44, 0.19],
     Alloy: [0x444b52, 0.82, 0.31],
     BlackTrim: [0x171b20, 0.15, 0.41],
     Tire: [0x959595, 0, 0.87],
     BrakeRotor: [0x747677, 0.76, 0.39],
   };
-  let contacts = [],
+  let heatCore,
+    contacts = [],
     shell = [],
     xrayOn = false,
     exterior = true;
@@ -213,6 +215,7 @@ export function createStudio(
   function xray(enabled) {
     wake();
     xrayOn = enabled;
+    if (heatCore) heatCore.visible = enabled;
     contacts.forEach((o) => (o.visible = enabled));
     for (const [m, transparent, opacity, depthWrite] of shell) {
       m.transparent = enabled || transparent;
@@ -224,6 +227,7 @@ export function createStudio(
   function finish(root) {
     contacts = [];
     shell = [];
+    heatCore = root.getObjectByName("Heat_Exchanger_Core");
     ctx.clearRect(0, 0, 512, 512);
     for (const z of [-1, 0, 1]) shade(0, z, 1.22, 1.52, 0.94);
     const seen = new Set();
@@ -242,7 +246,7 @@ export function createStudio(
         const id = m.name.replace(/^Mat_/, "");
         if (!finishes[id]) {
           if (
-            /^(Cabin|Diffuser|Interior_|WindowTrim|TailTrim|TailHousing|TailLens|LampHousing|Leather|Graphite_Mats)/.test(
+            /^(RadiatorCore|Cabin|Diffuser|Interior_|WindowTrim|TailTrim|TailHousing|TailLens|LampHousing|Leather|Graphite_Mats)/.test(
               id,
             )
           )
@@ -266,6 +270,7 @@ export function createStudio(
             "Roof",
             "Windows",
             "HeadLens",
+            "FrontCover",
             "Grille",
             "GrilleChrome",
             "BlackTrim",
