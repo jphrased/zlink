@@ -75,7 +75,7 @@ export function Dashboard({ goGarage, openCockpit, askCoach, openCoach, openTrip
   const [badgeBy, setBadgeBy] = useState({ showroom: false, telemetry: true });
   const [telemetryChat, setTelemetryChat] = useState(false);
   const hero = heroLayout(W - 28);
-  const { control, state: vs, send } = useViewerControl('bare', hero.fit);
+  const { control, state: vs, send } = useViewerControl('bare');
   const noRpm = engine.connectKind === 'phone';
   const currentTelemetry = (key: string) => {
     const meta = engine.channelInfo(key);
@@ -122,7 +122,6 @@ export function Dashboard({ goGarage, openCockpit, askCoach, openCoach, openTrip
     else { send('camera', 'exterior'); if (k === 'live' && vs.demo) send('demo', 'off'); }
   };
   const xray = vs.xray || vs.cam === 'drivetrain';
-  const exterior = vs.cam === 'exterior' && !vs.xray;
   const badgesOn = badges && vs.cam === 'exterior' && !vs.xray;
   const cw = (W - 28 - 10) / 2;
 
@@ -157,8 +156,8 @@ export function Dashboard({ goGarage, openCockpit, askCoach, openCoach, openTrip
       <ChannelSheet channel={sheet} onClose={() => setSheet(null)} />
       {lvView === 'showroom' && (
         <>
-      {/* Showroom stage: the 3D twin (live at ~30 Hz, drag to orbit) with the host-drawn turntable lighting around it. */}
-      <Showroom width={W - 28} height={hero.height} viewerTop={exterior ? hero.viewerTop : 0} fit={hero.fit} mode={stageModeFor(vs, twinAvailable)} style={{ marginTop: 8 }}
+      {/* Showroom stage: the 3D twin (live at ~30 Hz, drag to orbit) in its own studio. */}
+      <Showroom width={W - 28} height={hero.height} mode={stageModeFor(vs, twinAvailable)} style={{ marginTop: 8 }}
         viewer={twinAvailable ? <DigitalTwin control={control} /> : null}>
         {badgesOn && (
           <>
@@ -170,14 +169,14 @@ export function Dashboard({ goGarage, openCockpit, askCoach, openCoach, openTrip
             </View>
           </>
         )}
-        {/* state plaque on the pedestal's front face */}
+        {/* X-Ray puts the viewer's system picker along the bottom, so the plaque and button move to the top there */}
         {(vs.demo || !live) && (
-          <View pointerEvents="none" style={[d.plaque, vs.demo && { borderColor: C.warn }]}>
+          <View pointerEvents="none" style={[d.plaque, xray && d.atTop, vs.demo && { borderColor: C.warn }]}>
             <Text style={[d.stageChipT, vs.demo && { color: C.warn }]}>{vs.demo ? 'DEMO PULL · SIMULATED' : 'OFFLINE · READINGS --'}</Text>
           </View>
         )}
         {twinAvailable && (
-          <Pressable onPress={() => send('camera', xray ? 'exterior' : 'drivetrain')} style={[d.xray, xray && d.xrayOn]} hitSlop={6} accessibilityLabel={`Drivetrain X-Ray ${xray ? 'on' : 'off'}`}>
+          <Pressable onPress={() => send('camera', xray ? 'exterior' : 'drivetrain')} style={[d.xray, xray && d.xrayOn, xray && d.atTop]} hitSlop={6} accessibilityLabel={`Drivetrain X-Ray ${xray ? 'on' : 'off'}`}>
             <Text style={[d.xrayT, xray && { color: C.text }]}>X-RAY</Text>
           </Pressable>
         )}
@@ -463,6 +462,7 @@ const useS = themed(() => StyleSheet.create({
   stageChip: { position: 'absolute', borderWidth: 1, borderColor: C.line, borderRadius: 999, paddingHorizontal: 9, paddingVertical: 4, backgroundColor: 'rgba(11,17,30,0.8)' },
   stageChipT: { color: C.dim, fontFamily: F.label, fontSize: 9.5, letterSpacing: 1.1 },
   xray: { position: 'absolute', right: 8, bottom: 8, minWidth: 50, height: 26, borderRadius: 15, borderWidth: 1, borderColor: C.line, backgroundColor: 'rgba(11,17,30,0.8)', alignItems: 'center', justifyContent: 'center', paddingHorizontal: 10 },
+  atTop: { bottom: undefined, top: 8 },
   xrayOn: { borderColor: C.accent, backgroundColor: 'rgba(56,189,248,0.22)' },
   xrayT: { color: C.dim, fontFamily: F.label, fontSize: 10, letterSpacing: 1.2 },
   pill: { flexDirection: 'row', alignItems: 'center', borderWidth: 1, borderRadius: 999, paddingHorizontal: 9, paddingVertical: 4, gap: 5, flexShrink: 1, backgroundColor: C.panel },

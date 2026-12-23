@@ -20,7 +20,7 @@ Select Engine to focus on the intake and engine bay. The Air boxes, Turbos and C
 
 These sources lack assembled 3D mounting coordinates. Turbo centers remain at the original rig anchors. Heights, depths, pipe bends, controls and component envelopes are approximations. Pins mark modeled components. Do not use this for fitment, service or diagnosis. The turbo speed needle is intentionally blank without a sensor channel. Boost and voltage use available display data or Demo Pull.
 
-The production viewer, mobile host and original GLB remain untouched. Rebuilding check.mjs alone resets the disposable GLB. Run geometry.mjs again before inspecting V5.
+The production viewer and original GLB remain untouched. Rebuilding check.mjs alone resets the disposable GLB. Run geometry.mjs again before inspecting V5.
 ## Standalone review build
 
 With esbuild available to Node, run `node shared/showroom/offline.cjs` after the geometry build. The offline HTML opens in X-Ray without external downloads. This separate review file does not change the installed mobile app. It includes the local Three.js and repository license notices.
@@ -51,7 +51,17 @@ Stationary exterior rendering falls back to 2 fps after 800 ms without input.
 Controls, incoming packets and camera changes wake it. The simulation loop
 continues. This does not establish a hardware frame rate or thermal budget.
 
-## Before integration
+## In the Android app
+
+The phone app ships this studio since 2026-12-23. `release.mjs` combines shared/viewer, the studio modules and the
+committed `model.glb` into the ignored `app/` directory, and Gradle (plugins/withViewer.js) copies that into the APK as
+its only viewer bundle. It needs plain Node, not Blender. ZLink Studio (desktop) still uses shared/viewer directly.
+
+After changing refine.py, run geometry.mjs and inspect.mjs, then copy `dist/zlink_nissan_z.glb` to `model.glb`.
+To go back to the old viewer, sync `../shared/viewer` in plugins/withViewer.js again and restore the previous
+src/ui/Showroom.tsx and stageGeometry.ts, which framed and lit the old scene.
+
+## Device review checklist
 
 Review panel edges, grille, wheel wells, lights and tire detail at close range.
 Verify the same framing at phone portrait, landscape and desktop widths.

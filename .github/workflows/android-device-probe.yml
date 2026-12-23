@@ -11,6 +11,7 @@ on:
       - 'App.tsx'
       - 'modules/zlink-viewer/**'
       - 'shared/viewer/**'
+      - 'shared/showroom/**'
       - 'plugins/**'
       - 'app.json'
       - 'package.json'
@@ -33,10 +34,10 @@ jobs:
         with: { distribution: temurin, java-version: 17 }
       - run: npm ci
       - run: npx expo prebuild --platform android --no-install
-      - name: Viewer assets are in the build (synced from shared/viewer by plugins/withViewer.js)
+      - name: Viewer assets are in the build (shared/showroom/release.mjs, run by plugins/withViewer.js)
         run: |
           cd android && bash ../scripts/gradle-retry.sh :app:syncZLinkViewer --no-daemon -q
-          test -f app/src/main/assets/viewer/zlink-viewer.html && test -f app/src/main/assets/viewer/zlink_nissan_z.glb
+          test -f app/src/main/assets/viewer/zlink-viewer.html && test -f app/src/main/assets/viewer/zlink_nissan_z.glb && test -f app/src/main/assets/viewer/studio.js
           grep -q 'android:hardwareAccelerated="true"' app/src/main/AndroidManifest.xml
       - name: Assemble release APK for the emulator (x86_64)
         run: cd android && bash ../scripts/gradle-retry.sh assembleRelease --no-daemon -PreactNativeArchitectures=x86_64
