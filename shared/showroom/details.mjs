@@ -310,13 +310,20 @@ export function detail(root) {
       s = id.endsWith("L") ? 1 : -1;
     const g = group(pivot, "Hub_" + id),
       w = batch(g);
-    for (let i = 0; i < 5; i++) {
-      const a = (i / 5) * pi * 2 + pi,
-        y = 0.0638 * Math.cos(a),
-        z = 0.0638 * Math.sin(a);
-      w.drum([s * 0.085, y, z], [s * 0.101, y, z], 0.015, black);
-      w.drum([s * 0.1, y, z], [s * 0.111, y, z], 0.011, upper, 0.011, 6);
+    // Follow the original cast geometry, including its existing fasteners.
+    const alloy = find(id + "_Alloy");
+    const position = alloy.geometry.attributes.position;
+    const colors = new Float32Array(position.count * 3);
+    for (let j = 0; j < position.count; j++) {
+      const r = Math.hypot(position.getY(j), position.getZ(j));
+      const x = position.getX(j) * s;
+      const tint =
+        r < 0.077 && r > 0.04 && x > 0.095 ? 2.5 : x > 0.112 ? 1.28 : 0.92;
+      colors.fill(tint, j * 3, j * 3 + 3);
     }
+    alloy.geometry.setAttribute("color", new T.BufferAttribute(colors, 3));
+    alloy.material.vertexColors = true;
+    alloy.material.needsUpdate = true;
     w.hoop([s * 0.093, 0, 0], 0.038, 0.002, upper, [0, pi / 2, 0]);
     w.hoop([s * 0.124, 0, 0], 0.273, 0.0016, upper, [0, pi / 2, 0]);
     w.flush();
