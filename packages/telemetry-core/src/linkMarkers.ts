@@ -4,10 +4,11 @@
  * Each marker keeps the event's own timestamp; idx is the nearest sample at or after it.
  */
 import type { Sample } from './types';
+import { RECORDING_GAP_MS } from './domain/trips/replay';
 
 export type LinkEvent = { t: number; kind: string; ms: number | null };
 export type LinkMarker = { idx: number; toIdx?: number; color: string; label: string; t: number; kind: 'obdDrop' | 'obdBack' | 'obdLost' | 'obdConnect' | 'gap'; gapMs?: number };
-export const GAP_MS = 2000;
+export const GAP_MS = RECORDING_GAP_MS;
 
 export function linkMarkers(samples: Pick<Sample, 't'>[], events: LinkEvent[]): LinkMarker[] {
   if (!samples.length) return [];

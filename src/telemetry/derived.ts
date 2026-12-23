@@ -46,9 +46,10 @@ export const SLOTS: { key: string; name: string; unit: string; fallback: string 
 /** Wheel-speed slots: polled at 10 Hz in Drag mode only, never in the other modes. */
 export const isWheelSlot = (key: string) => key.startsWith('ws_');
 
-const ratios = (s: Settings) => (s.transmission === 'MT' ? { r: MT_RATIOS, fd: MT_FINAL } : { r: AT_RATIOS, fd: AT_FINAL });
+type GearMathSetup = Pick<Settings, 'transmission' | 'tireCircM'>;
+const ratios = (s: GearMathSetup) => (s.transmission === 'MT' ? { r: MT_RATIOS, fd: MT_FINAL } : { r: AT_RATIOS, fd: AT_FINAL });
 /** Engine rpm the car would turn in `gear` at `speedKmh`. */
-export function rpmInGear(gear: number, speedKmh: number, s: Settings) {
+export function rpmInGear(gear: number, speedKmh: number, s: GearMathSetup) {
   const { r, fd } = ratios(s);
   return (speedKmh / 3.6 / s.tireCircM) * 60 * r[gear - 1] * fd;
 }
@@ -103,7 +104,7 @@ export class ShiftTracker {
   events: ShiftEvent[] = [];
   hud: ShiftHud = { upshift: false, revMatch: null, smode: null, last: null };
 
-  feed(s: Sample, set: Settings, mode: string): ShiftEvent | null {
+  feed(s: Sample, set: GearMathSetup & Pick<Settings, 'smodeOverride' | 'blipMinKmh'>, mode: string): ShiftEvent | null {
     const dt = this.prevT ? s.t - this.prevT : 0;
     this.prevT = s.t;
     let out: ShiftEvent | null = null;

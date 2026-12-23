@@ -1,108 +1,19 @@
-import { mergeDebrief, UnifiedDebrief, WatchEvent } from '../ai/debriefMerger';
+import { mergeDebrief, WatchEvent } from '../ai/debriefMerger';
 import * as SQLite from 'expo-sqlite';
 import type { FreezeFrame } from '../obd/elm327';
 import { Sample } from '../telemetry/types';
-import { pushScore } from '../../packages/telemetry-core/src/summary';
-import { bestRuns, findRuns, RunResult } from '../telemetry/runs';
-import { Corner, findCorners } from '../telemetry/corners';
-import { ShiftTracker } from '../telemetry/derived';
 import { settings } from '../telemetry/settings';
+import { captureVehicleSetup, type VehicleSetupSnapshot } from '../../packages/telemetry-core/src/domain/vehicle/setup';
 import type { HabitCell } from '../telemetry/shiftCoach';
-import { labeledToPull, pullMetrics, PullAB } from '../telemetry/abtest';
-import { tripBaseline, TripBaseline } from '../telemetry/baseline';
-import { boostRetention, BoostRetention, densityAltitudeFt, findPulls, Pull, spoolRamp, SpoolRamp } from '../telemetry/virtualDyno';
+import { labeledToPull, pullMetrics } from '../telemetry/abtest';
+import { tripBaseline } from '../telemetry/baseline';
+import { findPulls } from '../telemetry/virtualDyno';
+import { analyzeTrip, buildMoments as analyzeMoments, bookmarkMoments, gripContext } from '../telemetry/tripAnalyzer';
+import type { TripSummary, Moment, EngineerInsight, Weather } from '../telemetry/tripModels';
+export { gripContext, crankMinimum } from '../telemetry/tripAnalyzer';
 
-export type ShiftLog = { idx: number; from: number; to: number; quality: 'smooth' | 'ok' | 'rough'; mismatchPct: number; slip: boolean; ms?: number; assist?: 'smode' | 'manual' | 'unknown' };
-export type Health = { knockEvents: number; maxKnock: number; minIcEff: number | null; heatSoakSec: number; maxWgdc: number | null; maxSlip: number | null };
-
-export type TripEvent = { kind: 'topSpeed' | 'peakBoost' | 'hardBrake' | 'peakLateral' | 'hardPull'; label: string; idx: number; t: number; value: number };
-
-export type TripSummary = {
-  id: number;
-  startedAt: number;
-  endedAt: number | null;
-  mode: string;
-  distanceKm: number;
-  maxSpeed: number;
-  avgSpeed: number;
-  maxRpm: number;
-  maxBoost: number; // kPa
-  maxG: number;
-  maxLatG: number;
-  maxBrakeG: number;
-  maxAccelG: number;
-  elevGainM: number;
-  elevLossM: number;
-  pctBoost: number; // % of time in positive boost
-  pctWot: number; // % of time above 75% throttle
-  maxOil: number | null;
-  maxCoolant: number | null;
-  maxCat: number | null; // charge-air / intake temp
-  hardScore: number; // 0..100
-  shape?: [number, number][]; // ~48 lat/lon points for the list silhouette
-  short: boolean; // errand: < 0.5 mi or < 2 min
-  samples: number;
-  events: TripEvent[];
-  runs: RunResult[];
-  // added in v0.3 (older trips don't have them)
-  shifts?: ShiftLog[];
-  corners?: Corner[];
-  health?: Health;
-  // added in v0.5
-  pulls?: Pull[]; // clean 3rd/4th-gear WOT pulls with WHP/torque curves
-  boostRetention?: BoostRetention[]; // 2→3 and 3→4 upshifts
-  spool?: SpoolRamp | null; // 1,800–2,800 rpm boost ramp (wastegate drift baseline)
-  crankMinV?: number | null; // lowest battery voltage while cranking
-  ambientC?: number | null;
-  densityAltFt?: number | null;
-  hrMax?: number | null; hrAvg?: number | null; // from the watch
-  merged?: UnifiedDebrief; // TripDebriefMerger: OBD + phone + watch + bookmarks in one payload
-  // added in v0.6
-  moments?: Moment[]; // verifiable, time-stamped moments the race engineer can cite
-  weather?: Weather | null; // Open-Meteo at trip start
-  grip?: GripContext;
-  // added in v0.7
-  source?: 'obd' | 'phone' | 'sim' | 'watch'; // what recorded it (sim = demo drive)
-  pullAB?: PullAB[]; // per-pull metrics for Setup A/B tests
-  baseline?: TripBaseline; // per-trip inputs for My Z Baseline
-  // added in v0.8
-  startReason?: string | null; // manual_rec, engine_start, speed_threshold, car_bt_connect, watch_solo
-  endReason?: string | null; // manual_stop, engine_off, park_timeout, bt_disconnect, disconnect, crash_recovery
-  restingV?: number | null; // key-on, engine-off port voltage (parked check)
-  chargeV?: number | null; // median engine-running voltage
-};
-
-export type FocusChannel = 'rpm' | 'boost' | 'speed' | 'throttle' | 'gLat' | 'cat' | 'oil';
-/** A time window in the trip worth looking at. Insights cite moments by id; times come from here, never from the model. */
-export type Moment = {
-  id: string; // 'shift-3', 'br-1', 'corner-5', 'knock-1', 'soak-1', 'pull-2', 'ev-hardBrake'
-  category: 'shift' | 'corner' | 'thermal' | 'boost' | 'knock' | 'bookmark';
-  label: string; // factual, metric
-  startTimeMs: number; endTimeMs: number; // epoch ms
-  startIdx: number; endIdx: number;
-  distKm: number; // distance into the trip
-  focusChannels: FocusChannel[];
-  value?: number;
-};
-/** Race-engineer insight (v0.6 schema). Rendered as a card with a "Show me this moment" pill. */
-export interface EngineerInsight {
-  id: string;
-  category: 'shift' | 'corner' | 'thermal' | 'boost' | 'knock' | 'bookmark';
-  summary: string;
-  startTimeMs: number;
-  endTimeMs: number;
-  focusChannels: FocusChannel[];
-  momentId?: string;
-}
-export type Weather = {
-  fetchedAt: number; source: 'open-meteo';
-  tempC: number; humidityPct: number; pressureHpa: number; // surface pressure
-  windKmh: number; windDirDeg: number;
-  precipMm: number; precip3hMm: number; weatherCode: number;
-  surface: 'dry' | 'damp' | 'wet';
-  dewC: number; densityAltFt: number;
-};
-export type GripContext = { lowGrip: boolean; reason: string | null };
+// Compatibility surface for existing screens and callers; domain records no longer live in persistence.
+export type { ShiftLog, Health, TripEvent, TripSummary, FocusChannel, Moment, EngineerInsight, Weather, GripContext } from '../telemetry/tripModels';
 
 /** Mod / fuel / setup change log. Stamped onto trend charts and used by the drift analyzer. */
 export type ModEntry = {
@@ -252,6 +163,8 @@ const MIGRATIONS: string[] = [
   `
   ALTER TABLE trips ADD COLUMN diagnostics TEXT;
   `,
+  // v10: preserve the configured analysis inputs of each newly recorded trip.
+  `ALTER TABLE trips ADD COLUMN vehicle_setup_json TEXT;`,
 ];
 
 export type TripStartReason = 'manual_rec' | 'engine_start' | 'speed_threshold' | 'car_bt_connect' | 'watch_solo';
@@ -276,25 +189,6 @@ export async function getBookmarks(tripId: number): Promise<number[]> {
   return rows.map((r) => r.t);
 }
 
-/** Bookmarks become trip moments ("Show me this moment" and the AI debrief can cite them). */
-function bookmarkMoments(s: Sample[], times: number[]): Moment[] {
-  if (!s.length) return [];
-  let km = 0; const cum: number[] = [0];
-  for (let i = 1; i < s.length; i++) { const dt = (s[i].t - s[i - 1].t) / 1000; km += dt > 0 && dt < 5 ? (((s[i].speed + s[i - 1].speed) / 2) * dt) / 3600 : 0; cum.push(km); }
-  return times.map((t, n) => {
-    let i = 0; while (i < s.length - 1 && s[i].t < t) i++;
-    let a = i; while (a > 0 && t - s[a].t < 8000) a--;
-    let b = i; while (b < s.length - 1 && s[b].t - t < 4000) b++;
-    const x = s[i];
-    return {
-      id: `bm-${n + 1}`, category: 'bookmark' as const,
-      label: `Driver bookmark: ${Math.round(x.speed)} km/h, ${Math.round(x.rpm)} rpm, gear ${x.gear ?? 'N'}, ${x.gTot.toFixed(2)} g`,
-      startIdx: a, endIdx: b, startTimeMs: s[a].t, endTimeMs: s[b].t, distKm: Math.round(cum[i] * 100) / 100,
-      focusChannels: ['speed', 'rpm', 'gLat', 'throttle'],
-    };
-  });
-}
-
 async function migrate(d: SQLite.SQLiteDatabase) {
   const row = await d.getFirstAsync<{ user_version: number }>('PRAGMA user_version');
   let v = row?.user_version ?? 0;
@@ -308,8 +202,20 @@ async function migrate(d: SQLite.SQLiteDatabase) {
 }
 
 export async function createTrip(startedAt: number, mode: string): Promise<number> {
-  const r = await (await db()).runAsync('INSERT INTO trips (started_at, mode) VALUES (?, ?)', startedAt, mode);
+  // A watch-only import is historical; the phone's current setup is not proof of its setup at recording.
+  const setup = mode === 'watch' ? null : JSON.stringify(captureVehicleSetup(settings()));
+  const r = await (await db()).runAsync('INSERT INTO trips (started_at, mode, vehicle_setup_json) VALUES (?, ?, ?)', startedAt, mode, setup);
   return Number(r.lastInsertRowId);
+}
+
+export async function getVehicleSetupSnapshot(tripId: number): Promise<VehicleSetupSnapshot | null> {
+  const row = await (await db()).getFirstAsync<{ vehicle_setup_json: string | null }>('SELECT vehicle_setup_json FROM trips WHERE id = ?', tripId);
+  if (!row?.vehicle_setup_json) return null;
+  try {
+    const s = JSON.parse(row.vehicle_setup_json) as VehicleSetupSnapshot;
+    if ((s.transmission !== 'MT' && s.transmission !== 'AT') || ![s.tireCircM, s.curbKg, s.driverKg, s.cdA, s.catHotC, s.blipMinKmh].every(Number.isFinite)) return null;
+    return captureVehicleSetup(s);
+  } catch { return null; }
 }
 
 export async function appendSamples(tripId: number, samples: Sample[]) {
@@ -345,30 +251,18 @@ export async function getSamples(tripId: number): Promise<Sample[]> {
   });
 }
 
-/**
- * Crank minimum: lowest battery voltage from the samples before the engine first runs (rpm > 500)
- * until 3 s after. Blank when the trip's first sample already shows the engine running (the adapter
- * connected after start, so the crank was never seen) or the engine never started.
- */
-export function crankMinimum(s: Sample[]): number | null {
-  if (!s.length || s[0].rpm > 500) return null;
-  const run = s.findIndex((x) => x.rpm > 500);
-  if (run < 0) return null;
-  let m: number | null = null;
-  for (const x of s) {
-    if (x.t > s[run].t + 3000) break;
-    const v = x.v.voltage ?? x.v.battery;
-    if (v != null) m = Math.min(m ?? 99, v);
-  }
-  return m;
-}
-
 export async function finishTrip(tripId: number, endedAt: number, mode: string, source?: 'obd' | 'phone' | 'sim' | 'watch', extra: { restingV?: number | null } = {}) {
+  const d = await db();
+  const existing = await d.getFirstAsync<{ summary: string | null }>('SELECT summary FROM trips WHERE id = ?', tripId);
+  if (!existing) return null;
+  // A retry must not duplicate dyno rows or discard labels earned after the first commit.
+  if (existing.summary != null) return JSON.parse(existing.summary) as TripSummary;
   const samples = await getSamples(tripId);
   if (samples.length < 10) { await deleteTrip(tripId); return null; }
-  const summary = summarize(tripId, samples, mode);
+  const snapshot = await getVehicleSetupSnapshot(tripId);
+  const analysisSettings = { ...settings(), ...snapshot };
+  const summary = analyzeTrip(tripId, samples, mode, analysisSettings, endedAt);
   summary.source = source ?? (mode === 'watch' ? 'watch' : samples.some((x) => x.rpm > 0) ? 'obd' : 'phone');
-  const d = await db();
   const w = await d.getFirstAsync<{ weather_json: string | null; start_reason: string | null; end_reason: string | null }>('SELECT weather_json, start_reason, end_reason FROM trips WHERE id = ?', tripId);
   summary.startReason = w?.start_reason ?? (mode === 'watch' ? 'watch_solo' : null);
   summary.endReason = w?.end_reason ?? (mode === 'watch' ? 'watch_solo' : 'crash_recovery');
@@ -380,8 +274,8 @@ export async function finishTrip(tripId: number, endedAt: number, mode: string, 
     const wx = summary.weather;
     const baros = samples.map((x) => x.v.baro).filter((x): x is number => x != null).sort((p, q) => p - q);
     const baro = baros.length ? baros[baros.length >> 1] : wx.pressureHpa / 10;
-    summary.pulls = findPulls(samples, settings(), baro, summary.ambientC ?? wx.tempC, wx.dewC);
-    summary.moments = buildMoments(samples, summary);
+    summary.pulls = findPulls(samples, analysisSettings, baro, summary.ambientC ?? wx.tempC, wx.dewC);
+    summary.moments = buildMoments(samples, summary, analysisSettings.catHotC);
   }
   const bms = await d.getAllAsync<{ t: number }>('SELECT t FROM bookmarks WHERE trip_id = ? ORDER BY t', tripId).catch(() => []);
   if (bms.length) summary.moments = [...(summary.moments ?? []), ...bookmarkMoments(samples, bms.map((b) => b.t))];
@@ -405,24 +299,23 @@ export async function finishTrip(tripId: number, endedAt: number, mode: string, 
   summary.baseline = tripBaseline(samples, summary);
   const bio = await d.getAllAsync<{ hr: number }>('SELECT hr FROM biometrics WHERE trip_id = ?', tripId);
   if (bio.length) { summary.hrMax = Math.max(...bio.map((b) => b.hr)); summary.hrAvg = Math.round(bio.reduce((a, b) => a + b.hr, 0) / bio.length); }
-  // mode too: the summary, the trip list and the Drive file name must all say the same mode
-  await d.runAsync('UPDATE trips SET ended_at = ?, short = ?, summary = ?, density_altitude = ?, mode = ? WHERE id = ?', endedAt, summary.short ? 1 : 0, JSON.stringify(summary), summary.densityAltFt ?? null, mode, tripId);
-  for (const p of summary.pulls ?? []) {
-    await d.runAsync(
-      'INSERT INTO dyno_runs (trip_id, at, gear, peak_whp, peak_whp_rpm, peak_tq, peak_tq_rpm, density_altitude, corrected, curve) VALUES (?,?,?,?,?,?,?,?,?,?)',
-      tripId, p.t, p.gear, p.peakWhp, p.peakWhpRpm, p.peakTq, p.peakTqRpm, summary.densityAltFt ?? null, p.corrected ? 1 : 0, JSON.stringify(p.curve),
-    );
-  }
-  return summary;
-}
-
-/** Wet, damp or cold pavement: lower G is the road, not timid driving. */
-export function gripContext(w: Weather | null | undefined, ambientC: number | null): GripContext {
-  const t = w?.tempC ?? ambientC;
-  if (w?.surface === 'wet') return { lowGrip: true, reason: 'wet road' };
-  if (w?.surface === 'damp') return { lowGrip: true, reason: 'damp road' };
-  if (t != null && t < 10) return { lowGrip: true, reason: `cold pavement (${Math.round(t)}°C)` };
-  return { lowGrip: false, reason: null };
+  // Commit finalization and its dependent dyno rows together; a failed insert must not leave a closed trip behind.
+  let result: TripSummary | null = summary;
+  await d.withTransactionAsync(async () => {
+    const updated = await d.runAsync('UPDATE trips SET ended_at = ?, short = ?, summary = ?, density_altitude = ?, mode = ? WHERE id = ? AND summary IS NULL', endedAt, summary.short ? 1 : 0, JSON.stringify(summary), summary.densityAltFt ?? null, mode, tripId);
+    if (!updated.changes) {
+      const current = await d.getFirstAsync<{ summary: string | null }>('SELECT summary FROM trips WHERE id = ?', tripId);
+      result = current?.summary ? JSON.parse(current.summary) as TripSummary : null;
+      return;
+    }
+    for (const p of summary.pulls ?? []) {
+      await d.runAsync(
+        'INSERT INTO dyno_runs (trip_id, at, gear, peak_whp, peak_whp_rpm, peak_tq, peak_tq_rpm, density_altitude, corrected, curve) VALUES (?,?,?,?,?,?,?,?,?,?)',
+        tripId, p.t, p.gear, p.peakWhp, p.peakWhpRpm, p.peakTq, p.peakTqRpm, summary.densityAltFt ?? null, p.corrected ? 1 : 0, JSON.stringify(p.curve),
+      );
+    }
+  });
+  return result;
 }
 
 // ---- v0.6 ----
@@ -524,158 +417,12 @@ export async function recoverOpenTrips() {
   for (const r of rows) await finishTrip(r.id, Date.now(), r.mode ?? 'daily');
 }
 
-export function summarize(id: number, s: Sample[], mode = 'daily'): TripSummary {
-  let dist = 0, boostT = 0, wotT = 0, totalT = 0, gain = 0, loss = 0;
-  let altRef: number | null = null;
-  let maxOil: number | null = null, maxCool: number | null = null, maxCat: number | null = null;
-  const best = { speed: -1, boost: -1e9, brake: -1, lat: -1, pull: -1 };
-  const at = { speed: 0, boost: 0, brake: 0, lat: 0, pull: 0 };
-  let maxRpm = 0, maxG = 0;
-  for (let i = 0; i < s.length; i++) {
-    const x = s[i];
-    if (i > 0) {
-      const dt = (x.t - s[i - 1].t) / 1000;
-      if (dt > 0 && dt < 5) {
-        dist += (((x.speed + s[i - 1].speed) / 2) * dt) / 3600;
-        totalT += dt;
-        if (x.boost > 3) boostT += dt;
-        if (x.throttle > 75) wotT += dt;
-      }
-    }
-    if (x.alt != null) {
-      // 3 m hysteresis so GPS altitude noise doesn't count as climbing
-      if (altRef == null) altRef = x.alt;
-      else if (x.alt - altRef > 3) { gain += x.alt - altRef; altRef = x.alt; }
-      else if (altRef - x.alt > 3) { loss += altRef - x.alt; altRef = x.alt; }
-    }
-    if (x.v.oil != null) maxOil = Math.max(maxOil ?? -99, x.v.oil);
-    if (x.v.coolant != null) maxCool = Math.max(maxCool ?? -99, x.v.coolant);
-    // charge air if the car has it, else intake air (the RZ34 answers PID 68, not 0F)
-    const it = x.v.cact ?? x.v.iat ?? x.v.iatSensor;
-    if (it != null) maxCat = Math.max(maxCat ?? -99, it);
-    maxRpm = Math.max(maxRpm, x.rpm);
-    maxG = Math.max(maxG, x.gTot);
-    if (x.speed > best.speed) { best.speed = x.speed; at.speed = i; }
-    if (x.boost > best.boost) { best.boost = x.boost; at.boost = i; }
-    if (-x.gLon > best.brake) { best.brake = -x.gLon; at.brake = i; }
-    if (Math.abs(x.gLat) > best.lat) { best.lat = Math.abs(x.gLat); at.lat = i; }
-    if (x.gLon > best.pull) { best.pull = x.gLon; at.pull = i; }
-  }
-  const start = s[0]?.t ?? Date.now(), end = s[s.length - 1]?.t ?? start;
-  const hours = Math.max(1e-6, (end - start) / 3600000);
-  // v0.5 extras
-  const med = (k: string) => { const a = s.map((x) => x.v[k]).filter((x): x is number => x != null).sort((p, q) => p - q); return a.length ? a[a.length >> 1] : null; };
-  const ambientC = med('ambient'), baro = med('baro');
-  const crankMinV = crankMinimum(s);
-  const ev = (kind: TripEvent['kind'], label: string, idx: number, value: number): TripEvent => ({ kind, label, idx, t: s[idx]?.t ?? start, value });
-  const events = s.length ? [
-    ev('topSpeed', 'Top speed', at.speed, best.speed),
-    ev('peakBoost', 'Peak boost', at.boost, best.boost),
-    ev('hardBrake', 'Hardest braking', at.brake, best.brake),
-    ev('peakLateral', 'Peak cornering', at.lat, best.lat),
-    ev('hardPull', 'Hardest pull', at.pull, best.pull),
-  ].sort((a, b) => a.idx - b.idx) : [];
-  const out: TripSummary = {
-    id, startedAt: start, endedAt: end, mode, distanceKm: dist, maxSpeed: Math.max(0, best.speed), avgSpeed: dist / hours, maxRpm,
-    maxBoost: Math.max(0, best.boost), maxG, maxLatG: Math.max(0, best.lat), maxBrakeG: Math.max(0, best.brake), maxAccelG: Math.max(0, best.pull),
-    elevGainM: gain, elevLossM: loss, pctBoost: totalT ? (boostT / totalT) * 100 : 0, pctWot: totalT ? (wotT / totalT) * 100 : 0,
-    maxOil, maxCoolant: maxCool, maxCat,
-    hardScore: pushScore(s),
-    shape: routeShape(s),
-    shifts: shiftLog(s, mode), corners: findCorners(s), health: health(s),
-    pulls: findPulls(s, settings(), baro, ambientC), boostRetention: boostRetention(s), spool: spoolRamp(s), crankMinV, ambientC,
-    densityAltFt: baro != null && ambientC != null ? Math.round(densityAltitudeFt(baro, ambientC)) : null,
-    grip: gripContext(null, ambientC),
-    short: dist < 0.8047 || end - start < 120000, samples: s.length, events, runs: bestRuns(findRuns(s)),
-  };
-  out.moments = buildMoments(s, out);
-  return out;
+// Legacy facade: only here may defaults read current preferences or wall time.
+export function summarize(id: number, s: Sample[], mode = 'daily', set: VehicleSetupSnapshot = settings()): TripSummary {
+  return analyzeTrip(id, s, mode, set, Date.now());
 }
-
-/** Time-stamped moments from the trip's own analysis (shifts, boost recovery, corners, knock, heat soak, pulls, peaks). */
-export function buildMoments(s: Sample[], t: TripSummary): Moment[] {
-  if (!s.length) return [];
-  const cum: number[] = [0];
-  for (let i = 1; i < s.length; i++) {
-    const dt = (s[i].t - s[i - 1].t) / 1000;
-    cum.push(cum[i - 1] + (dt > 0 && dt < 5 ? (((s[i].speed + s[i - 1].speed) / 2) * dt) / 3600 : 0));
-  }
-  const clamp = (i: number) => Math.max(0, Math.min(s.length - 1, i));
-  const byTime = (i: number, ms: number) => { let j = i; const t0 = s[i].t; if (ms >= 0) { while (j < s.length - 1 && s[j].t - t0 < ms) j++; } else { while (j > 0 && t0 - s[j].t < -ms) j--; } return j; };
-  const mk = (id: string, category: Moment['category'], label: string, a: number, b: number, focusChannels: FocusChannel[], value?: number): Moment => {
-    a = clamp(a); b = clamp(Math.max(a, b));
-    return { id, category, label, startIdx: a, endIdx: b, startTimeMs: s[a].t, endTimeMs: s[b].t, distKm: Math.round(cum[a] * 100) / 100, focusChannels, value };
-  };
-  const m: Moment[] = [];
-  (t.shifts ?? []).forEach((x, k) => {
-    if (x.quality === 'smooth') return;
-    m.push(mk(`shift-${k}`, 'shift', `${x.from}→${x.to} ${x.quality}${x.slip ? ' (clutch slip)' : ''}, ${x.mismatchPct}% off rev-match`, byTime(x.idx, -1500), byTime(x.idx, 800), ['rpm', 'throttle', 'speed'], x.mismatchPct));
-  });
-  (t.boostRetention ?? []).forEach((x, k) => m.push(mk(`br-${k}`, 'boost', `${x.from}→${x.to} upshift: ${x.ms} ms to recover 90% boost, dipped ${Math.round(x.dipKpa)} kPa`, byTime(x.idx, -500), byTime(x.idx, x.ms + 500), ['boost', 'rpm', 'throttle'], x.ms)));
-  (t.corners ?? []).forEach((c) => m.push(mk(`corner-${c.n}`, 'corner', `Bend ${c.n} (${c.dir}): entry ${Math.round(c.entryKmh)}, apex ${Math.round(c.apexKmh)}, exit ${Math.round(c.exitKmh)} km/h, ${c.apexG.toFixed(2)} g`, c.startIdx, c.endIdx, ['gLat', 'speed', 'throttle'], c.apexG)));
-  // knock segments
-  let k0 = -1, kn = 0, kmax = 0;
-  for (let i = 0; i <= s.length; i++) {
-    const on = i < s.length && (s[i].v.knockRet ?? 0) >= 2;
-    if (on) { if (k0 < 0) { k0 = i; kmax = 0; } kmax = Math.max(kmax, s[i].v.knockRet); }
-    else if (k0 >= 0) { m.push(mk(`knock-${kn++}`, 'knock', `Timing pulled ${kmax.toFixed(1)}° at ${Math.round(s[k0].rpm)} rpm, ${Math.round(s[k0].boost)} kPa boost`, byTime(k0, -2000), byTime(i - 1, 1500), ['rpm', 'boost', 'cat'], kmax)); k0 = -1; }
-  }
-  // longest heat-soak excursion
-  const ex = longestRun(s, (x) => (x.v.cact ?? x.v.iat ?? -99) > settings().catHotC);
-  if (ex && ex.ms > 5000) m.push(mk('soak-1', 'thermal', `Charge air above ${settings().catHotC}°C for ${Math.round(ex.ms / 1000)} s (peak ${Math.round(Math.max(...s.slice(ex.a, ex.b + 1).map((x) => x.v.cact ?? x.v.iat ?? 0)))}°C)`, ex.a, ex.b, ['cat', 'boost', 'throttle'], ex.ms));
-  (t.pulls ?? []).forEach((p, k) => m.push(mk(`pull-${k}`, 'boost', `${p.gear === 3 ? '3rd' : '4th'}-gear pull ${p.rpmFrom}–${p.rpmTo} rpm: ~${p.peakWhp} whp`, p.startIdx, p.endIdx, ['rpm', 'boost', 'throttle'], p.peakWhp)));
-  t.events.filter((e) => e.kind === 'hardBrake' || e.kind === 'peakLateral').forEach((e) => m.push(mk(`ev-${e.kind}`, 'corner', `${e.label}: ${e.value.toFixed(2)} g`, byTime(e.idx, -2000), byTime(e.idx, 1500), e.kind === 'hardBrake' ? ['speed', 'throttle', 'rpm'] : ['gLat', 'speed', 'throttle'], e.value)));
-  return m.slice(0, 60);
-}
-
-/** Longest gap-safe run where pred holds (intervals over 500 ms break the run). */
-function longestRun(s: Sample[], pred: (x: Sample) => boolean): { a: number; b: number; ms: number } | null {
-  let best: { a: number; b: number; ms: number } | null = null, a = -1, ms = 0;
-  for (let i = 0; i < s.length; i++) {
-    const dt = i ? s[i].t - s[i - 1].t : 0;
-    if (pred(s[i]) && a >= 0 && dt <= 500) { ms += dt; }
-    else if (pred(s[i])) { a = i; ms = 0; }
-    else a = -1;
-    if (a >= 0 && (!best || ms > best.ms)) best = { a, b: i, ms };
-  }
-  return best;
-}
-
-/** Push score 0..100: blends average intensity with the 90th percentile so short bursts still count. */
-function routeShape(s: Sample[], n = 48): [number, number][] {
-  const pts = s.filter((x) => x.lat != null && x.lon != null && (x.lat !== 0 || x.lon !== 0));
-  if (pts.length < 2) return [];
-  const out: [number, number][] = [];
-  for (let i = 0; i < n; i++) { const x = pts[Math.floor((i / (n - 1)) * (pts.length - 1))]; out.push([+(x.lat ?? 0).toFixed(5), +(x.lon ?? 0).toFixed(5)]); }
-  return out;
-}
-
-function shiftLog(s: Sample[], mode: string): ShiftLog[] {
-  // replay never uses the live manual S-Mode override: only the car's own code labels a shift
-  const tr = new ShiftTracker(), set = { ...settings(), smodeOverride: 'auto' as const }, out: ShiftLog[] = [];
-  s.forEach((x, idx) => {
-    const e = tr.feed(x, set, mode);
-    if (e) out.push({ idx, from: e.from, to: e.to, quality: e.quality, mismatchPct: Math.round(e.mismatchPct * 10) / 10, slip: e.slip, ms: e.durationMs, assist: e.assist });
-  });
-  return out;
-}
-
-function health(s: Sample[]): Health {
-  let knockEvents = 0, maxKnock = 0, minIc: number | null = null, soak = 0, maxW: number | null = null, maxSlip: number | null = null, inKnock = false;
-  const hot = settings().catHotC;
-  for (let i = 0; i < s.length; i++) {
-    const v = s[i].v, dt = i ? (s[i].t - s[i - 1].t) / 1000 : 0;
-    const k = v.knockRet ?? 0;
-    if (k >= 2 && !inKnock) knockEvents++;
-    inKnock = k >= 2;
-    maxKnock = Math.max(maxKnock, k);
-    if (v.icEff != null && s[i].boost > 40) minIc = Math.min(minIc ?? 100, v.icEff);
-    const cat = v.cact ?? v.iat;
-    if (cat != null && cat > hot && dt < 5) soak += dt;
-    if (v.wgdc != null) maxW = Math.max(maxW ?? 0, v.wgdc);
-    if (v.slip != null && s[i].speed < 60) maxSlip = Math.max(maxSlip ?? 0, v.slip);
-  }
-  return { knockEvents, maxKnock, minIcEff: minIc, heatSoakSec: Math.round(soak), maxWgdc: maxW, maxSlip };
+export function buildMoments(s: Sample[], t: TripSummary, catHotC = settings().catHotC): Moment[] {
+  return analyzeMoments(s, t, catHotC);
 }
 
 /** Driver / link events for one trip (wrist shifts, launches, adapter drop / reconnect markers). */

@@ -4,6 +4,7 @@
  * or invents a value, and it says when a reading is derived, stale or missing.
  */
 import type { Sample } from '../types';
+import { RECORDING_GAP_MS } from '../domain/trips/replay';
 import { FS6R31A, rpmAt } from '../gearRatio';
 
 /** The segmented strip is linear from 0 to this. Jay's mockup scale; the published max engine speed is 6,800. */
@@ -100,7 +101,7 @@ export function boostRecovery(samples: Sample[], w: ShiftWindow, windowMs = 5000
   if (!(pre >= 20)) return { state: 'noBoost' };
   const threshold = pre * 0.9;
   for (let i = w.idx; i < samples.length && samples[i].t - w.tLock <= windowMs; i++) {
-    if (i > w.idx && samples[i].t - samples[i - 1].t > 2000) return { state: 'gap' };
+    if (i > w.idx && samples[i].t - samples[i - 1].t > RECORDING_GAP_MS) return { state: 'gap' };
     if (samples[i].boost >= threshold) return { state: 'ok', ms: samples[i].t - w.tLock, threshold, tEnd: samples[i].t };
   }
   return { state: 'notReached', threshold };
@@ -149,7 +150,7 @@ export function replayTileState(samples: Sample[], i: number, key: string, o: { 
 }
 
 /** Recording gaps (> gapMs between samples) as [tFrom, tTo] in ms epoch. */
-export function recordingGaps(samples: Sample[], gapMs = 2000): [number, number][] {
+export function recordingGaps(samples: Sample[], gapMs = RECORDING_GAP_MS): [number, number][] {
   const out: [number, number][] = [];
   for (let i = 1; i < samples.length; i++) if (samples[i].t - samples[i - 1].t > gapMs) out.push([samples[i - 1].t, samples[i].t]);
   return out;

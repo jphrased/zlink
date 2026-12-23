@@ -17,7 +17,7 @@ import { requireOptionalNativeModule } from 'expo';
 import { Directory, File, Paths } from 'expo-file-system';
 import { buildTripBundle, BundleEvent, BUNDLE_EXT, canonicalJson, TripBundle, uuidV4 } from '../../packages/telemetry-core/src/bundle';
 import { sha256 } from '../../packages/telemetry-core/src/sha256';
-import { getDebrief, getInsights, getSamples, getTripDiagnosticsJson, getTripEvents, listHexCaptures, listMods, listTrips, rawDb, TripSummary } from '../db/trips';
+import { getDebrief, getInsights, getSamples, getTripDiagnosticsJson, getTripEvents, getVehicleSetupSnapshot, listHexCaptures, listMods, listTrips, rawDb, TripSummary } from '../db/trips';
 import { listService } from '../db/garage';
 import { buildProfile } from '../telemetry/baseline';
 import { customChannels } from '../telemetry/custom';
@@ -87,7 +87,8 @@ export async function exportTripBundle(tripId: number, revision: number, include
   if (!row?.summary) return null;
   const summary = JSON.parse(row.summary) as TripSummary;
   const samples = await getSamples(tripId);
-  const set = settings();
+  const snapshot = await getVehicleSetupSnapshot(tripId);
+  const set = snapshot ?? settings();
   const mods = (await listMods()).filter((m) => m.at <= row.started_at);
   const setupTags = mods.filter((m) => m.kind === 'mod' || m.kind === 'setup').slice(0, 12).map((m) => m.title);
   const events: BundleEvent[] = [];
@@ -108,7 +109,7 @@ export async function exportTripBundle(tripId: number, revision: number, include
   const mode22 = include.mode22Raw ? (await listHexCaptures(0)).filter((c) => c.frames.length && c.frames[0].t >= row.started_at - 6 * 3600_000 && c.frames[0].t <= (row.ended_at ?? row.started_at) + 600_000) : [];
   return buildTripBundle({
     tripUuid: await tripUuid(tripId), revision, exportedAt, app: { version: appVersion, platform: 'android' },
-    car: { model: '2025 Nissan Z (RZ34)', transmission: set.transmission, tireCircM: set.tireCircM, curbKg: set.curbKg, driverKg: set.driverKg, cdA: set.cdA },
+    car: { model: '2025 Nissan Z (RZ34)', transmission: set.transmission, tireCircM: set.tireCircM, curbKg: set.curbKg, driverKg: set.driverKg, cdA: set.cdA, setupStatus: snapshot ? 'recorded' : 'unknown' },
     trip: { startedAt: row.started_at, endedAt: row.ended_at, mode: row.mode ?? summary.mode, source: summary.source ?? null, title: null, setupTags, notes: null },
     samples, summary: summary as unknown as Record<string, unknown>, events,
     ai: deb || ins ? { debrief: deb?.text ?? null, insights: ins?.insights ?? [], model: deb?.model ?? ins?.model ?? null } : null,

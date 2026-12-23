@@ -38,7 +38,7 @@ export type TripBundle = {
   revision: number;
   exportedAt: number;
   app: { name: 'ZLink'; version: string; platform: string };
-  car: { model: string; transmission: 'MT' | 'AT'; tireCircM: number; curbKg: number; driverKg: number; cdA: number };
+  car: { model: string; transmission: 'MT' | 'AT'; tireCircM: number; curbKg: number; driverKg: number; cdA: number; /** absent on older bundles; unknown means numbers are assumptions, not historical measurements */ setupStatus?: 'recorded' | 'unknown' };
   trip: { startedAt: number; endedAt: number | null; mode: string; source: string | null; title: string | null; setupTags: string[]; notes: string | null };
   privacy: { gps: boolean; heartRate: boolean; mode22Raw: boolean };
   channels: ChannelInfo[];

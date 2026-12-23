@@ -1,3 +1,4 @@
+import { sampleIndexAt, inRecordingGap, RECORDING_GAP_MS } from '@core/domain/trips/replay';
 /**
  * Replay clock: ONE monotonic elapsed-time source for the map marker, chart cursor, readouts, scrubber and
  * report links. Pure (time source injected) so test/studio-playback.test.ts can drive it.
@@ -57,20 +58,13 @@ export class PlaybackClock {
 
 /** Sample index at or before trip time `ms` (from t0). No interpolation. */
 export function indexAt(t: ArrayLike<number>, t0: number, ms: number): number {
-  const x = t0 + ms;
-  let lo = 0, hi = t.length - 1;
-  if (hi < 0 || x <= t[0]) return 0;
-  if (x >= t[hi]) return hi;
-  while (hi - lo > 1) { const m = (lo + hi) >> 1; if (t[m] <= x) lo = m; else hi = m; }
-  return lo;
+  return sampleIndexAt(t.length, i => t[i], t0 + ms);
 }
 
 /** Is trip time `ms` inside a recording gap (no sample for > gapMs on either side)? */
-export function inGap(t: ArrayLike<number>, t0: number, ms: number, gapMs = 1000): boolean {
+export function inGap(t: ArrayLike<number>, t0: number, ms: number, gapMs = RECORDING_GAP_MS): boolean {
   const i = indexAt(t, t0, ms);
-  const x = t0 + ms;
-  // past the normal sample spacing (~0.2 s) inside a > gapMs hole = no data, not the last value held
-  return i < t.length - 1 && t[i + 1] - t[i] > gapMs && x - t[i] > Math.min(250, gapMs / 2);
+  return i < t.length - 1 && inRecordingGap(t[i], t[i + 1], t0 + ms, gapMs);
 }
 
 /**

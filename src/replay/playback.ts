@@ -1,3 +1,4 @@
+import { sampleIndexAt, inRecordingGap, RECORDING_GAP_MS } from '../../packages/telemetry-core/src/domain/trips/replay';
 /**
  * Trip Replay playback clock (pure, unit-tested in test/replay.test.ts).
  *
@@ -17,14 +18,7 @@ export type ReplaySample = { t: number };
 
 /** Index of the last sample at or before trip time `ms` (ms from the first sample). */
 export function cursorAt(samples: ReplaySample[], ms: number): number {
-  const n = samples.length;
-  if (!n) return 0;
-  const t = samples[0].t + ms;
-  if (t <= samples[0].t) return 0;
-  if (t >= samples[n - 1].t) return n - 1;
-  let lo = 0, hi = n - 1;
-  while (lo < hi) { const m = (lo + hi + 1) >> 1; if (samples[m].t <= t) lo = m; else hi = m - 1; }
-  return lo;
+  return sampleIndexAt(samples.length, i => samples[i].t, (samples[0]?.t ?? 0) + ms);
 }
 
 /** Trip time (ms from the first sample) of sample i. */
@@ -35,7 +29,7 @@ export type Rate = (typeof RATES)[number];
 /** A frame longer than this (app backgrounded, JS thread blocked) is clamped so playback never leaps ahead. */
 export const MAX_FRAME_MS = 250;
 /** Gap between samples treated as a recording gap (matches the 2 s rule of linkMarkers). */
-export const GAP_MS = 2000;
+export const GAP_MS = RECORDING_GAP_MS;
 
 export type ClockSnap = { ms: number; idx: number; playing: boolean; ended: boolean; rate: number; loop: boolean; inGap: boolean };
 
@@ -83,7 +77,7 @@ export class PlaybackClock {
     const idx = cursorAt(this.samples, this.ms);
     const s = this.samples;
     const next = s[idx + 1];
-    const inGap = next != null && next.t - s[idx].t > GAP_MS && s[0].t + this.ms > s[idx].t;
+    const inGap = next != null && inRecordingGap(s[idx].t, next.t, s[0].t + this.ms);
     return { ms: this.ms, idx, playing: this.playing, ended: this.ended, rate: this.rate, loop: this.loop, inGap };
   }
 }
