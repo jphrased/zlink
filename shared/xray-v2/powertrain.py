@@ -737,7 +737,7 @@ def driveline():
         cyl(G, "Rubber", "differential bushing", (side * 0.105, 0.455, -1.235), (side * 0.105, 0.487, -1.235), 0.024, 18)
         # Half-shaft: inner CV, boot, bar, boot, outer CV, stub into the hub at wheel height.
         S = "HalfShaft_" + ("L" if side > 0 else "R")
-        a, b = c + X * 0.145, Vector((side * 0.665, 0.357, -1.3))
+        a, b = c + X * 0.145, Vector((side * 0.665, 0.339, -1.3))
         d = (b - a).normalized()
         n = (b - a).length
         lathe(S, "Machined", "inner CV joint", a, b, [(0, 0.03), (0.006, 0.046), (0.05, 0.048), (0.054, 0.045), (0.056, 0.04)], 28)

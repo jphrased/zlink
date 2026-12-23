@@ -21,6 +21,11 @@ const CLOSE = {
   "y-pipe": [[0.75, -0.55, 0.75], [0, 0.22, 0.15]],
   driveshaft: [[0.6, 0.62, -1.25], [0, 0.32, -0.62]],
   rear: [[0.95, 0.8, -2.95], [0, 0.3, -1.55]],
+  "front-suspension": [[0.15, 1.15, 2.75], [0.6, 0.38, 1.25], "Wheels"],
+  "front-brake": [[1.9, 0.62, 1.75], [0.68, 0.36, 1.25], "Wheels"],
+  "rear-suspension": [[0.75, 1.0, -2.75], [0.45, 0.36, -1.3], "Wheels"],
+  "rear-brake": [[1.85, 0.7, -0.75], [0.62, 0.36, -1.3], "Wheels"],
+  "front-axle-below": [[0.55, -0.85, 2.0], [0.3, 0.3, 1.25], "Wheels"],
 };
 mkdirSync(out, { recursive: true });
 const server = await serve();

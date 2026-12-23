@@ -128,7 +128,7 @@ function dress(material) {
  * Ice-blue glass. Each part is drawn as a faint layer that shows through everything, then as a clear front surface
  * with thin crease lines. Screen blending cannot clip to white, and needs no sorting.
  */
-const GAIN = { Badge: 3.2, Composite: 1, Rubber: 0.8, Cast: 0.85, Machined: 0.95, Core: 0.8, Shield: 0.95, Stainless: 1, Carbon: 0.9, Steel: 0.85 };
+const GAIN = { Badge: 3.2, Composite: 1, Rubber: 0.8, Cast: 0.85, Machined: 0.95, Core: 0.8, Shield: 0.95, Stainless: 1, Carbon: 0.9, Steel: 0.85, Alloy: 0.8, Tyre: 0.3 };
 const glass = new THREE.ShaderMaterial({
   uniforms: { ao: { value: null }, strength: { value: 1 }, gain: { value: 1 }, focusTint: { value: new THREE.Color(0) }, focusOn: { value: 0 } },
   vertexShader: `attribute vec2 uv1; varying vec2 vAo; varying vec3 vN, vP; varying float vUp;

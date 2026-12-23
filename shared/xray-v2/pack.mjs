@@ -45,6 +45,8 @@ const SPEC = {
   Stainless: { c: "B59A7A", m: 0.92, r: 0.36, n: "brush_n", ns: 0.6, rt: "brush_r" },
   Carbon: { c: "FFFFFF", m: 0.15, r: 0.24, n: "weave_n", ns: 0.35, ct: "weave_c", tint: "343A42", coat: 0.6 },
   Steel: { c: "70757B", m: 0.9, r: 0.42, n: "brush_n", ns: 0.4, rt: "brush_r" },
+  Alloy: { c: "9AA1A8", m: 0.88, r: 0.4, n: "cast_n", ns: 0.25 },
+  Tyre: { c: "15171A", m: 0, r: 0.88, n: "grain_n", ns: 0.25 },
   Badge: { c: "D5DADF", m: 0.9, r: 0.3, n: "brush_n", ns: 0.2 },
 };
 const linear = (hex) => [0, 2, 4].map((i) => ((parseInt(hex.slice(i, i + 2), 16) / 255 + 0.055) / 1.055) ** 2.4);

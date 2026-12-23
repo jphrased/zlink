@@ -12,12 +12,14 @@ import bpy
 OUT = HERE / "build"
 OUT.mkdir(exist_ok=True)
 bpy.ops.wm.read_factory_settings(use_empty=True)
+import chassis
 import kit
 import powertrain
 from audit import audit, strip_sealed
 
 t0 = time.time()
 powertrain.build()
+chassis.build()
 audited, problems, touch = audit()
 tris = {}
 for (group, mat), shells in kit.parts.items():
@@ -29,7 +31,8 @@ print(f"modelled in {time.time() - t0:.1f}s")
 JOINTS = {tuple(sorted(p)) for p in [
     ("Engine", "Accessories"), ("Engine", "Turbo_L"), ("Engine", "Turbo_R"), ("Engine", "Cooler_L"), ("Engine", "Cooler_R"), ("Engine", "Gearbox"),
     ("Turbo_L", "Cooler_L"), ("Turbo_R", "Cooler_R"), ("Turbo_L", "AirBox_L"), ("Turbo_R", "AirBox_R"), ("Turbo_L", "Exhaust"), ("Turbo_R", "Exhaust"),
-    ("HeatExchanger", "Cooler_L"), ("HeatExchanger", "Cooler_R"), ("Gearbox", "Driveshaft"), ("Driveshaft", "Differential"), ("Differential", "HalfShaft_L"), ("Differential", "HalfShaft_R")]}
+    ("HeatExchanger", "Cooler_L"), ("HeatExchanger", "Cooler_R"), ("Gearbox", "Driveshaft"), ("Driveshaft", "Differential"), ("Differential", "HalfShaft_L"), ("Differential", "HalfShaft_R"),
+    ("Suspension", "Engine"), ("Suspension", "Differential"), ("Suspension", "HalfShaft_L"), ("Suspension", "HalfShaft_R"), ("Suspension", "StrutBar"), ("Suspension", "Brakes"), ("Suspension", "Wheels"), ("Brakes", "Wheels")]}
 for pair, names in sorted(touch.items()):
     if pair[0] != pair[1]:
         tag = "joint" if pair in JOINTS else "CLIP "

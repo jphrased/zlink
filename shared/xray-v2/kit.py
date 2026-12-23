@@ -11,6 +11,7 @@ from mathutils import Matrix, Vector
 TILE = dict(
     Cast=0.06, Machined=0.05, Core=0.021, Composite=0.035, Rubber=0.03,
     Shield=0.055, Stainless=0.08, Carbon=0.024, Steel=0.05, Badge=0.05,
+    Alloy=0.05, Tyre=0.03,
 )
 # Left and right share draw calls: the app highlights air boxes, turbos and coolers as pairs.
 DRAW = {f"{g}_{s}": n for g, n in (("AirBox", "AirBoxes"), ("Turbo", "Turbos"), ("Cooler", "ChargeCoolers"), ("HalfShaft", "Driveline")) for s in "LR"}
