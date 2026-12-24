@@ -2,12 +2,11 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Animated, Pressable, StyleSheet, Text } from 'react-native';
 import { useEventListener } from 'expo';
 import { useVideoPlayer, VideoView } from 'expo-video';
-import { markIntroSeen } from '../ui/introFlag';
 
 const SOURCE = require('../../assets/intro.mp4');
 const LOAD_TIMEOUT_MS = 4000; // never hold the app behind a video that won't load
 
-// First-launch intro: full screen over the app, any tap skips it, fades out at the end.
+// Intro on every fresh start: full screen over the app, any tap skips it, fades out at the end.
 export function IntroVideo({ onDone }: { onDone: () => void }) {
   const player = useVideoPlayer(SOURCE, (p) => { p.loop = false; p.play(); });
   const fade = useRef(new Animated.Value(1)).current;
@@ -18,7 +17,6 @@ export function IntroVideo({ onDone }: { onDone: () => void }) {
     if (done.current) return;
     done.current = true;
     setLeaving(true);
-    markIntroSeen();
     try { player.pause(); } catch {}
     Animated.timing(fade, { toValue: 0, duration: 380, useNativeDriver: true }).start(() => onDone());
   };
