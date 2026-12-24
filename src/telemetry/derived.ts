@@ -2,6 +2,7 @@ import { Sample } from './types';
 import { Settings } from './settings';
 import { AT_FINAL, AT_RATIOS, MT_FINAL, MT_RATIOS, REDLINE } from './simModel';
 import { matchGear } from './gearRatio';
+import { HEALTH_SLOTS } from '../../packages/telemetry-core/src/domain/health/schema';
 
 /**
  * Values ZLink works out from the raw channels: shift quality and rev-match
@@ -42,6 +43,9 @@ export const SLOTS: { key: string; name: string; unit: string; fallback: string 
   { key: 'steer', name: 'Steering angle (0 = centered)', unit: '°', fallback: 'Unknown: Drag pre-flight shows it as unchecked' },
   { key: 'launchCtl', name: 'Factory launch control active (1)', unit: '', fallback: 'Unknown: ZLink never guesses it' },
 ];
+
+/** More Nissan channels, wanted only by the Engine Health log (telemetry-core domain/health). None of them is estimated. */
+export const LOG_SLOTS = HEALTH_SLOTS.filter((h) => !SLOTS.some((s) => s.key === h.key));
 
 /** Wheel-speed slots: polled at 10 Hz in Drag mode only, never in the other modes. */
 export const isWheelSlot = (key: string) => key.startsWith('ws_');

@@ -99,6 +99,8 @@ export type Weather = {
   precipMm: number; precip3hMm: number; weatherCode: number;
   surface: 'dry' | 'damp' | 'wet';
   dewC: number; densityAltFt: number;
+  /** ground height at the start (Open-Meteo); left out of Drive uploads unless the GPS route is shared */
+  elevationM?: number;
 };
 export type GripContext = { lowGrip: boolean; reason: string | null };
 

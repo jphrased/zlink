@@ -15,7 +15,7 @@ import { concreteMode, setSettings, settings } from './settings';
 import { RunResult, RunTracker } from './runs';
 import { customChannels, evalFormula } from './custom';
 import { BoostWatch, HeatSoakPredictor, icEfficiency, isWheelSlot, KnockGuard, PedalScale, ShiftEvent, ShiftHud, ShiftTracker, turboCooldownSec, warmupEta, wheelSlip, wheelSpeedSlip } from './derived';
-import { getSamples, recordDtcScan } from '../db/trips';
+import { getSamples, listDtcCases, recordDtcScan } from '../db/trips';
 import { notifyCaution } from './phoneNative';
 import { ParkedCheck, parkedVerdict } from './parked';
 import { raceShiftTarget } from './shiftCoach';
@@ -28,7 +28,7 @@ import { listDynoRuns, listTrips, loadHabits, recoverOpenTrips, saveHabits, setT
 import { CoachOut, curveFromDyno, ShiftCoach } from './shiftCoach';
 import { fetchWeather } from './weather';
 import { filterDtcs, OpcEvent, OpcWatchdog } from './virtualDyno';
-import { CueEdges } from './cues';
+import { cue, CueEdges } from './cues';
 import { cooldownPrompt, currentHr, shiftLightCue, getWatchShiftMode, initWatch, initWatchHub, onWatchBookmark, onWatchMessage, sendFrame, setHrTrip, setWatchSession, startHeartRate, watchBuzz } from '../wear/watchBridge';
 import { toCoachFrame, WatchAlerts, WatchShiftCues, watchTempLimits } from '../wear/watchCoach';
 import { catchUpDrive, onTripFinished } from '../sync/driveSync';
@@ -37,6 +37,9 @@ import { AutoEff, AutoMode, ShiftTargetHold } from '../../packages/telemetry-cor
 import { AutoConnector, AutoConnectState } from './autoConnect';
 import { coachLag } from './lagProbe';
 import { GearTracker } from './gearRatio';
+import { CRITICAL_LABEL, type CriticalEvent, type CriticalKind, CriticalMonitor } from '../../packages/telemetry-core/src/domain/health/critical';
+import { healthText } from '../../packages/telemetry-core/src/domain/health/schema';
+import { backfill, processTrip, setHealthBusy, stampHealth } from './healthLog';
 import { learnTireCirc, nextTireCirc } from '../../packages/telemetry-core/src/gearRatio';
 import { selectGear } from './gearSelect';
 import { BaroGrade, StandaloneShiftDetector } from './standalone';
@@ -249,6 +252,10 @@ class TelemetryEngine {
     onFinalized: (id, summary, meta) => this.afterTrip(id, summary, meta.source),
   });
   private lastFlush = 0;
+  /** Engine Health, live part: the critical limits, and when to ask the car for trouble codes next */
+  private critical = new CriticalMonitor();
+  private codeScan = { at: Infinity, fails: 0 };
+  private weatherTry = { at: 0, n: 0 };
   private speedAcceleration = new SpeedAcceleration();
   private gLonObd = 0;
   private zeroRpmSince: number | null = null;
@@ -496,6 +503,7 @@ class TelemetryEngine {
           const v = b ? evalFormula(ch.formula, b) : null;
           if (v != null) { this.values[ch.key] = v; this.mark({ [ch.key]: v }); }
         }
+        await this.scanCodesQuietly();
         failures = 0;
       } catch (e) {
         // key-off: the adapter sleeps and closes Bluetooth a few seconds after the ECU goes quiet. That ends the
@@ -675,7 +683,7 @@ class TelemetryEngine {
     const hr = currentHr(t);
     if (hr != null) s.v.hr = hr;
     if (s.v.ambient == null && this.state.weather) s.v.ambient = this.state.weather.tempC; // car didn't report PID 46
-    if (this.weatherFor != null && this.fix && fresh(this.fixAt, Date.now(), GPS_STALE_MS) && !this.sim) this.loadWeather(this.weatherFor, this.fix.lat, this.fix.lon);
+    if (this.weatherFor != null && t >= this.weatherTry.at && this.fix && fresh(this.fixAt, Date.now(), GPS_STALE_MS) && !this.sim) this.loadWeather(this.weatherFor, this.fix.lat, this.fix.lon);
     const ic = icEfficiency(v, boost, set.iatLocation);
     if (ic) s.v.icEff = ic.eff;
     const knock = this.knockG.feed(s);
@@ -698,6 +706,10 @@ class TelemetryEngine {
     // wrist wheelspin buzz only from real wheel speeds: PID 0D vs GPS reads 15-20% "slip" on any brisk pull because
     // GPS speed lags ~1 s (Dec 18 drive: every watch "knock" buzz was one of these; real knock was 0)
     this.feedWatch(s, v, coach.target, knock, wheelSpeedSlip(v) ? slip : null, set);
+    for (const e of this.critical.feed({
+      t, rpm, voltage: v.voltage ?? null, coolantF: v.coolant != null ? v.coolant * 1.8 + 32 : null, oilTempF: v.oil != null ? v.oil * 1.8 + 32 : null,
+      oilPsi: v.oilPress != null && set.verifiedSensors.includes('oilPress') ? v.oilPress * 0.1450377 : null, coolantLimitF: set.coolantHotC * 1.8 + 32,
+    })) this.criticalAlert(e, set);
     // pedal strip: same tracker as Trip Replay. The shift point goes into the recording so replay can show the same target.
     const shiftTgt = this.pendingPatch?.shiftLight?.target ?? null;
     if (shiftTgt != null) s.v.shiftTgt = shiftTgt;
@@ -748,10 +760,57 @@ class TelemetryEngine {
   private loadWeather(tripId: number, lat: number, lon: number) {
     this.weatherFor = null;
     fetchWeather(lat, lon).then(async (w) => {
-      if (!w) return;
+      if (!w) { // no signal in the garage is common: two more tries, a minute apart
+        if (++this.weatherTry.n < 3 && this.state.tripId === tripId) { this.weatherTry.at = Date.now() + 60_000; this.weatherFor = tripId; }
+        return;
+      }
       await setTripWeather(tripId, w).catch(() => undefined);
       if (this.state.tripId === tripId) this.set({ weather: w });
     }).catch(() => undefined);
+  }
+
+  /** The only Engine Health alerts allowed mid-drive. Everything statistical waits for the debrief in Garage. */
+  private criticalAlert(e: CriticalEvent, set: ReturnType<typeof settings>) {
+    const unit = ({ overheat: '°F', oilPressure: 'psi', voltage: 'V' } as const)[e.kind];
+    const now = healthText(e.value, unit, set.units === 'imperial');
+    cue(({ overheat: 'overheat', oilPressure: 'oilPressure', voltage: 'lowVoltage' } as const satisfies Record<CriticalKind, string>)[e.kind], e.t);
+    if (!set.voiceCues) this.callout(`${CRITICAL_LABEL[e.kind]}. ${now}.`); // voice cues already say it
+    if (this.kind === 'sim') return;
+    notifyCaution(4102, CRITICAL_LABEL[e.kind], `${now} (limit ${healthText(e.limit, unit, set.units === 'imperial')}). Ease off and stop when it's safe.`);
+    blackBox.event('note', `Critical alert: ${CRITICAL_LABEL[e.kind]} ${now}`, e.t);
+  }
+
+  /**
+   * Trouble codes in the background: 15 s into the drive, then every 10 minutes, at a moment with little throttle and
+   * never in Drag mode. It costs two short requests between poll cycles. No answer is stored as "not scanned", never as "no codes".
+   */
+  private async scanCodesQuietly() {
+    const s = this.state.sample, id = this.state.tripId, startedAt = this.state.tripStartedAt;
+    if (this.kind === 'sim' || !this.elm || id == null || startedAt == null || !s || Date.now() < this.codeScan.at) return;
+    if (s.rpm < 400 || s.throttle > 30 || settings().driveMode === 'drag') return;
+    const elm = this.elm;
+    const ask = async (mode: '03' | '07') => { try { return await elm.scanCodes(mode, 1500); } catch { return null; } };
+    const a = await ask('03'), p = a ? await ask('07') : null;
+    if (!a) { this.codeScan = this.codeScan.fails >= 2 ? { at: Infinity, fails: 0 } : { at: Date.now() + 60_000, fails: this.codeScan.fails + 1 }; return; }
+    this.codeScan = { at: Date.now() + 600_000, fails: 0 };
+    const active = filterDtcs(a, settings()), pending = filterDtcs(p ?? [], settings()).filter((c) => !active.includes(c));
+    const known = new Set((await listDtcCases().catch(() => [])).filter((c) => c.status !== 'cleared').map((c) => c.code));
+    const fresh = [...active, ...pending].some((c) => !known.has(c));
+    const freeze = fresh ? await elm.readFreezeFrame().catch(() => null) : null;
+    void stampHealth(id, startedAt, { dtc: { active, pending } }).catch(() => undefined);
+    await recordDtcScan([...active.map((code) => ({ code, status: 'stored' as const })), ...pending.map((code) => ({ code, status: 'pending' as const }))], freeze, id, p ? ['stored', 'pending'] : ['stored']).catch(() => undefined);
+  }
+
+  /** Marks the trip as recorded with Engine Health and reads the phone's barometer once (the car's rounds to 1 kPa). */
+  private async stampStart(id: number, t: number) {
+    await stampHealth(id, t, {}).catch(() => undefined);
+    if (!(await Barometer.isAvailableAsync().catch(() => false))) return;
+    const hpa = await new Promise<number | null>((done) => {
+      const end = (x: number | null) => { clearTimeout(timer); sub.remove(); done(x); };
+      const timer = setTimeout(() => end(null), 5000);
+      const sub = Barometer.addListener((b) => end(b.pressure));
+    });
+    if (hpa != null && hpa > 500 && hpa < 1100) await stampHealth(id, t, { phone_baro_hpa: Math.round(hpa * 10) / 10 }).catch(() => undefined);
   }
 
   private async record(s: Sample) {
@@ -803,7 +862,11 @@ class TelemetryEngine {
     this.set({ recording: true, tripStartedAt: t, tripId: id });
     setHrTrip(id);
     this.set({ weather: null });
+    this.weatherTry = { at: 0, n: 0 };
     if (settings().weather) this.weatherFor = id;
+    this.critical = new CriticalMonitor();
+    this.codeScan = { at: t + 15_000, fails: 0 };
+    if (this.tripKind === 'obd') void this.stampStart(id, t);
     this.lastFlush = t;
     this.zeroRpmSince = null;
     this.tripModeMs = new Map(); this.tripModeAt = 0;
@@ -823,6 +886,7 @@ class TelemetryEngine {
     const run = (async () => {
       await recoverOpenTrips(() => this.rec.ownedTrips()).catch(() => undefined);
       await catchUpDrive().catch(() => undefined);
+      setTimeout(() => void backfill(), 5000); // Engine Health learns from earlier drives, out of the way of app start
     })();
     this.recovery = run;
     void run.finally(() => { if (this.recovery === run) this.recovery = null; });
@@ -860,8 +924,9 @@ class TelemetryEngine {
         const lt = this.state.lastTrip;
         if (d && lt?.id === id) this.set({ lastTrip: { ...lt, debrief: d.text, model: d.model } });
       }).catch(() => undefined);
-      void onTripFinished(id); // Google Drive inbox: queue the .zlink-trip upload (no-op unless Drive sync is on)
       if (settings().voiceCues) Speech.speak(spokenRecap(buildDebriefInput(summary)), { rate: 1.05 });
+      if (source === 'obd') await processTrip(id); // before the upload, so the trip goes up once with its health record
+      void onTripFinished(id); // Google Drive inbox: queue the .zlink-trip upload (no-op unless Drive sync is on)
     }
   }
 
@@ -1225,20 +1290,22 @@ class TelemetryEngine {
     if (!this.elm) return;
     // stored (03), pending (07), permanent (0A) + freeze frame (02), then into the case history
     const r = await this.pause(async (e) => ({
-      stored: await e.readCodes('03').catch(() => [] as string[]),
-      pending: await e.readCodes('07').catch(() => [] as string[]),
-      permanent: await e.readCodes('0A').catch(() => [] as string[]),
+      stored: await e.scanCodes('03').catch(() => null),
+      pending: await e.scanCodes('07').catch(() => null),
+      permanent: await e.scanCodes('0A').catch(() => null),
       freeze: await e.readFreezeFrame().catch(() => null),
     })).catch(() => null);
     if (!r) return;
-    const f = (c: string[]) => filterDtcs(c, settings());
+    const f = (c: string[] | null) => filterDtcs(c ?? [], settings());
     const stored = f(r.stored), pending = f(r.pending).filter((c) => !stored.includes(c)), permanent = f(r.permanent).filter((c) => !stored.includes(c) && !pending.includes(c));
     this.set({ dtcs: stored, dtcPending: pending, dtcPermanent: permanent });
     await recordDtcScan([
       ...stored.map((code) => ({ code, status: 'stored' as const })),
       ...pending.map((code) => ({ code, status: 'pending' as const })),
       ...permanent.map((code) => ({ code, status: 'permanent' as const })),
-    ], r.freeze, this.state.tripId).catch(() => undefined);
+    ], r.freeze, this.state.tripId, (['stored', 'pending', 'permanent'] as const).filter((k) => r[k] != null)).catch(() => undefined);
+    const { tripId, tripStartedAt } = this.state;
+    if (r.stored && tripId != null && tripStartedAt != null && this.tripKind === 'obd') void stampHealth(tripId, tripStartedAt, { dtc: { active: stored, pending } }).catch(() => undefined);
   }
 }
 
@@ -1252,6 +1319,7 @@ function phoneShiftBuzz(stage: ShiftCue['stage'], enabled: boolean) {
 }
 
 export const engine = new TelemetryEngine();
+setHealthBusy(() => engine.state.recording || engine.state.status === 'live' || engine.state.status === 'connecting');
 
 // Watch hub: always listening; opening the watch app turns the watch link on by itself.
 initWatchHub();

@@ -10,11 +10,11 @@ import * as Speech from 'expo-speech';
 import { settings } from './settings';
 import { watchCue } from '../wear/watchBridge';
 
-export type CueKind = 'shift' | 'shiftDaily' | 'shiftSport' | 'shiftRace' | 'revMatch' | 'revMatchHit' | 'heatSoak' | 'knock' | 'oilPressure' | 'reconnect';
+export type CueKind = 'shift' | 'shiftDaily' | 'shiftSport' | 'shiftRace' | 'revMatch' | 'revMatchHit' | 'heatSoak' | 'knock' | 'oilPressure' | 'overheat' | 'lowVoltage' | 'reconnect';
 
-const PRIORITY: Record<CueKind, number> = { oilPressure: 5, knock: 5, heatSoak: 3, reconnect: 2, shift: 2, shiftDaily: 2, shiftSport: 2, shiftRace: 4, revMatch: 1, revMatchHit: 1 };
-const COOLDOWN_MS: Record<CueKind, number> = { oilPressure: 5000, knock: 4000, heatSoak: 60000, reconnect: 10000, shift: 1500, shiftDaily: 1500, shiftSport: 1200, shiftRace: 800, revMatch: 2500, revMatchHit: 2500 };
-const WORDS: Partial<Record<CueKind, string>> = { shift: 'Shift', shiftSport: 'Shift', shiftRace: 'Shift', knock: 'Knock', oilPressure: 'Oil pressure', heatSoak: 'Heat soak' };
+const PRIORITY: Record<CueKind, number> = { oilPressure: 5, overheat: 5, lowVoltage: 5, knock: 5, heatSoak: 3, reconnect: 2, shift: 2, shiftDaily: 2, shiftSport: 2, shiftRace: 4, revMatch: 1, revMatchHit: 1 };
+const COOLDOWN_MS: Record<CueKind, number> = { oilPressure: 5000, overheat: 60000, lowVoltage: 60000, knock: 4000, heatSoak: 60000, reconnect: 10000, shift: 1500, shiftDaily: 1500, shiftSport: 1200, shiftRace: 800, revMatch: 2500, revMatchHit: 2500 };
+const WORDS: Partial<Record<CueKind, string>> = { shift: 'Shift', shiftSport: 'Shift', shiftRace: 'Shift', knock: 'Knock', oilPressure: 'Oil pressure', overheat: 'Engine overheating', lowVoltage: 'Low battery voltage', heatSoak: 'Heat soak' };
 
 const last = new Map<CueKind, number>();
 let busyUntil = 0, busyPriority = 0;

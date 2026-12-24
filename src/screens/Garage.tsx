@@ -12,6 +12,7 @@ import { FoundDevice, requestBlePermissions, scan } from '../obd/ble';
 import { bondedDevices, ClassicDevice, classicPermissions } from '../obd/classic';
 import { useEngineSel } from './useEngine';
 import { AiSection, BaselineSection, CarSection, DataSection, DriveSyncCard, ModsSection, PhoneCueSection, ShiftConfigSection, VehicleSensorSection, WatchConnectionSection, WeatherSection } from './GarageAdvanced';
+import { EngineHealthCard } from './EngineHealth';
 import { UpdatesSection } from './Updates';
 import { ObdCautionCard, ReliabilitySection, ServicePlanner, TireSection } from './GarageReady';
 import { syncStatus, SyncBadge } from '../sync/driveSync';
@@ -75,6 +76,7 @@ export function Garage({ onConnected, initialPage = 'home' }: { onConnected: () 
       {page !== 'home' && <Pressable accessibilityRole="button" onPress={() => go('home')} style={{ paddingVertical: 12 }}><Text style={{ color: C.accent, fontFamily: F.head }}>‹ GARAGE</Text></Pressable>}
       {page === 'home' && <>
         <VehicleCard />
+        <EngineHealthCard />
         <GarageMenu st={st} go={go} />
       </>}
       {page === 'connections' && <>

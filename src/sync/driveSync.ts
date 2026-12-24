@@ -24,6 +24,7 @@ import { customChannels } from '../telemetry/custom';
 import { DRIVE_DEFAULTS, DriveSyncSettings, setSettings, settings } from '../telemetry/settings';
 import { csvText } from '../db/export';
 import { blackBox, tripDiagnostics } from '../telemetry/blackBox';
+import { healthForBundle } from '../telemetry/healthLog';
 import { tripReportMarkdown } from '../../packages/telemetry-core/src/diagnostics';
 
 export type DriveNativeStatus = {
@@ -103,6 +104,12 @@ export async function exportTripBundle(tripId: number, revision: number, include
   for (const b of summary.boostRetention ?? []) events.push({ t: b.t, kind: 'boostRecovery', label: `${b.from}→${b.to} boost back in ${b.ms} ms`, value: b.ms, to: b.to });
   events.sort((a, b) => a.t - b.t);
   const [deb, ins] = await Promise.all([getDebrief(tripId), getInsights(tripId)]);
+  // height above sea level narrows down where the drive began, so it goes with the GPS opt-in
+  const weather = row.weather_json ? JSON.parse(row.weather_json) : null;
+  if (!include.gps) for (const w of [weather, summary.weather]) if (w) delete w.elevationM;
+  // Engine Health: only for drives recorded (or edited) with it, so older uploads keep their checksum
+  const health = await healthForBundle(tripId, include.gps);
+  if (health) (summary as TripSummary & { engineHealth?: unknown }).engineHealth = health;
   // drive black box: only on trips that recorded one (older trips keep their checksum; Studio derives gaps itself)
   const diagnostics = (await getTripDiagnosticsJson(tripId)) ? await tripDiagnostics(tripId, samples) : null;
   const appVersion = diagnostics?.app ?? APP_VERSION;
@@ -113,7 +120,7 @@ export async function exportTripBundle(tripId: number, revision: number, include
     trip: { startedAt: row.started_at, endedAt: row.ended_at, mode: row.mode ?? summary.mode, source: summary.source ?? null, title: null, setupTags, notes: null },
     samples, summary: summary as unknown as Record<string, unknown>, events,
     ai: deb || ins ? { debrief: deb?.text ?? null, insights: ins?.insights ?? [], model: deb?.model ?? ins?.model ?? null } : null,
-    weather: row.weather_json ? JSON.parse(row.weather_json) : null, mode22, include, diagnostics,
+    weather, mode22, include, diagnostics,
   });
 }
 

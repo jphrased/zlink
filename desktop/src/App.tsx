@@ -25,8 +25,9 @@ import { Mode22Lab, type CaptureRef } from './components/Mode22Lab';
 import { RouteMap } from './components/RouteMap';
 import { Workbench, type RpmRange, type View } from './components/Workbench';
 import { Updates } from './components/Updates';
+import { EngineHealth } from './components/EngineHealth';
 
-type Tab = 'live' | 'replay' | 'report' | 'workbench' | 'ab' | 'lab';
+type Tab = 'live' | 'replay' | 'report' | 'workbench' | 'health' | 'ab' | 'lab';
 const PLAYBACK_TABS: Tab[] = ['replay', 'report', 'workbench'];
 
 /** The one replay clock; publish at 15 Hz so heavyweight panes leave time for input. */
@@ -74,7 +75,7 @@ function usePref<T>(key: string, init: T): [T, (v: T) => void] {
   return [v, setV];
 }
 
-const TABS: [Tab, string, (p: { size?: number }) => ReactNode][] = [['replay', 'Replay', Icon.replay], ['report', 'Engineer Report', Icon.report], ['workbench', 'Workbench', Icon.workbench]];
+const TABS: [Tab, string, (p: { size?: number }) => ReactNode][] = [['replay', 'Replay', Icon.replay], ['report', 'Engineer Report', Icon.report], ['workbench', 'Workbench', Icon.workbench], ['health', 'Engine Health', Icon.health]];
 
 export function App() {
   const lib = useLibrary();
@@ -261,7 +262,7 @@ export function App() {
   const syncText = !isTauri() ? 'Browser preview' : lib.syncing ? 'Syncing…' : lib.lastSync ? `${lib.lastSync.text} · ${ago(lib.lastSync.at)}` : 'Not synced yet';
   const syncTone = lib.syncing ? 'busy' : lib.lastSync?.tone ?? 'none';
   const pickTrip = (id: string) => { setA(id); if (id === bId) setB(null); };
-  const coachVisible = !!A && (layout.coach === 'docked' || (layout.coach === 'drawer' && coachDrawer));
+  const coachVisible = !!A && tab !== 'health' && (layout.coach === 'docked' || (layout.coach === 'drawer' && coachDrawer));
   const openCoach = () => { if (!coachOpen) setCoachOpen(true); if (layoutFor(width, sideOpen, true).coach === 'drawer') setCoachDrawer(!coachDrawer); };
   const openTrips = () => { if (layoutFor(width, true, coachOpen).sidebar === 'open') setSideOpen(true); else setSideOverlay(!sideOverlay); };
 
@@ -304,7 +305,7 @@ export function App() {
         {isTauri() && <button className="navbtn" disabled={lib.syncing} onClick={() => syncNow()} title="Check Drive folder and Google Drive">{lib.syncing ? 'Syncing…' : '⟳ Sync Now'}</button>}
         {tab === 'replay' && A && <button className={`navbtn ${timelineOpen ? 'on' : ''}`} onClick={() => setTimelineOpen(!timelineOpen)} title={`Telemetry timeline (${MOD}+Shift+T)`} aria-pressed={timelineOpen}>Timeline <kbd>{MOD}⇧T</kbd></button>}
         <button className={`navbtn ${topCollapsed && !timelineOpen ? 'on' : ''}`} onClick={toggleFull} title={`Full view: hide the Trip & Sync bar and the timeline (F or ${MOD}+Shift+F)`} aria-pressed={topCollapsed && !timelineOpen}><Icon.expand />Full view <kbd>F</kbd></button>
-        {A && <button className={`navbtn ${coachVisible ? 'on' : ''}`} onClick={() => (layout.coach === 'docked' ? setCoachOpen(false) : openCoach())} title={layout.coach === 'docked' ? 'Hide inspector' : 'Show inspector (Moments, Measurements, Channels, Ask Coach)'} aria-pressed={coachVisible}><Icon.coach />Inspector</button>}
+        {A && tab !== 'health' && <button className={`navbtn ${coachVisible ? 'on' : ''}`} onClick={() => (layout.coach === 'docked' ? setCoachOpen(false) : openCoach())} title={layout.coach === 'docked' ? 'Hide inspector' : 'Show inspector (Moments, Measurements, Channels, Ask Coach)'} aria-pressed={coachVisible}><Icon.coach />Inspector</button>}
         <div className="helpwrap">
           <button className={`navbtn ${help ? 'on' : ''}`} onClick={() => setHelp(!help)} title="Keyboard shortcuts (?)" aria-expanded={help}><Icon.keyboard /><span className="sr">Shortcuts</span></button>
           {help && (
@@ -324,7 +325,7 @@ export function App() {
             {sideOverlay && <><div className="scrim" onClick={() => setSideOverlay(false)} /><Sidebar overlay a={aId} b={bId} pickA={(id) => { pickTrip(id); setSideOverlay(false); }} pickB={setB} onImported={(id) => { if (id) { setA(id); setTab('replay'); setSideOverlay(false); } }} onCollapse={() => setSideOverlay(false)} /></>}
           </>}
         <section className="center">
-          {tab === 'live' ? <LiveTwin /> : !A ? <NoTrip libraryOpen={layout.sidebar === 'open' || sideOverlay} onOpenTrips={openTrips} /> : tab === 'replay' ? (
+          {tab === 'live' ? <LiveTwin /> : tab === 'health' ? <EngineHealth entries={lib.entries} units={units} openTrip={(id) => { pickTrip(id); setTab('replay'); }} /> : !A ? <NoTrip libraryOpen={layout.sidebar === 'open' || sideOverlay} onOpenTrips={openTrips} /> : tab === 'replay' ? (
             <Replay tr={A} units={units} idx={cursor ?? 0} elapsedMs={elapsed} playing={cs.playing} seekIdx={seekIdx} shifts={shifts} pinnedK={pinnedK} onPickShift={pickShift}
               view={stageView} setView={setStageView} timelineOpen={timelineOpen} tl={tl} setTl={setTl} accent={accent} setAccent={setAccent} demoPull={demoPull} setDemoPull={setDemoPull} />
           ) : tab === 'report' ? (

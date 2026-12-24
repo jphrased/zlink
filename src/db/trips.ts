@@ -172,6 +172,12 @@ const MIGRATIONS: string[] = [
   CREATE UNIQUE INDEX IF NOT EXISTS trips_import_key ON trips(import_key) WHERE import_key IS NOT NULL;
   ALTER TABLE trips ADD COLUMN drive_pending INTEGER;
   `,
+  // v12: Engine Health log. stamp = what was captured during the drive (barometer, codes, tag); record = the analysed trip.
+  // The learned baseline is one JSON row in app_meta ('engine_health'), rebuilt from the records when marked dirty.
+  `
+  CREATE TABLE IF NOT EXISTS engine_health_trips (trip_id INTEGER PRIMARY KEY, at INTEGER NOT NULL, stamp TEXT, record TEXT);
+  CREATE INDEX IF NOT EXISTS engine_health_at ON engine_health_trips(at);
+  `,
 ];
 
 export type TripStartReason = 'manual_rec' | 'engine_start' | 'speed_threshold' | 'car_bt_connect' | 'watch_solo';
@@ -411,12 +417,15 @@ export async function setPastedDebrief(tripId: number, text: string | null, at =
 }
 export async function addMod(m: Omit<ModEntry, 'id'>) {
   const r = await (await db()).runAsync('INSERT INTO mods_log (at, kind, title, octane, notes, aki, ethanol_pct) VALUES (?,?,?,?,?,?,?)', m.at, m.kind, m.title, m.octane ?? null, m.notes ?? null, m.aki ?? null, m.ethanol_pct ?? null);
+  if (m.kind === 'mod') await healthDirty(); // may change which setup past trips belong to
   return Number(r.lastInsertRowId);
 }
 export async function listMods(): Promise<ModEntry[]> {
   return (await db()).getAllAsync<ModEntry>('SELECT * FROM mods_log ORDER BY at DESC');
 }
-export async function deleteMod(id: number) { await (await db()).runAsync('DELETE FROM mods_log WHERE id = ?', id); }
+export async function deleteMod(id: number) { await (await db()).runAsync('DELETE FROM mods_log WHERE id = ?', id); await healthDirty(); }
+/** The learned Engine Health baseline no longer matches the trips or mods: rebuild it the next time it is used. */
+export async function healthDirty() { await (await db()).runAsync("INSERT OR REPLACE INTO app_meta (key, value) VALUES ('engine_health_dirty', '1')"); }
 export async function appendBiometrics(tripId: number | null, rows: { t: number; hr: number }[], source = 'wear') {
   if (!rows.length) return;
   const d = await db();
@@ -454,6 +463,8 @@ export async function deleteTrip(tripId: number) {
   await d.runAsync('DELETE FROM frame_batches WHERE trip_id = ?', tripId);
   await d.runAsync('DELETE FROM telemetry_frames WHERE trip_id = ?', tripId);
   await d.runAsync('DELETE FROM trips WHERE id = ?', tripId);
+  const h = await d.runAsync('DELETE FROM engine_health_trips WHERE trip_id = ?', tripId);
+  if (h.changes) await healthDirty();
 }
 
 /** Close any trip left open by a crash or the app being killed. */
@@ -480,8 +491,11 @@ export type DtcCase = {
   tripIds: number[]; freeze: FreezeFrame | null; note: string | null; clearedAt: number | null;
 };
 
-/** Every scan: upsert each code (first/last seen, trips it showed up in, freeze frame); codes no longer reported become "cleared". */
-export async function recordDtcScan(found: { code: string; status: 'stored' | 'pending' | 'permanent' }[], freeze: FreezeFrame | null, tripId: number | null) {
+/**
+ * Every scan: upsert each code (first/last seen, trips it showed up in, freeze frame); codes no longer reported become
+ * "cleared", but only in the lists the car really answered this time (`answered`).
+ */
+export async function recordDtcScan(found: { code: string; status: 'stored' | 'pending' | 'permanent' }[], freeze: FreezeFrame | null, tripId: number | null, answered: string[] = ['stored', 'pending', 'permanent']) {
   const d = await db();
   const now = Date.now();
   const existing = await d.getAllAsync<{ code: string; trip_ids: string | null; status: string; seen_count: number }>('SELECT code, trip_ids, status, seen_count FROM dtc_cases');
@@ -500,7 +514,7 @@ export async function recordDtcScan(found: { code: string; status: 'stored' | 'p
     }
   }
   const codes = new Set(found.map((f) => f.code));
-  for (const e of existing) if (!codes.has(e.code) && e.status !== 'cleared') await d.runAsync("UPDATE dtc_cases SET status = 'cleared', cleared_at = ? WHERE code = ?", now, e.code);
+  for (const e of existing) if (!codes.has(e.code) && answered.includes(e.status)) await d.runAsync("UPDATE dtc_cases SET status = 'cleared', cleared_at = ? WHERE code = ?", now, e.code);
 }
 
 export async function listDtcCases(): Promise<DtcCase[]> {
