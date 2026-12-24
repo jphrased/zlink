@@ -92,6 +92,26 @@ assert.equal(find("FL_Tire").visible, false);
 kit.set(false, "all", "cockpit");
 assert.equal(find("ConsoleV5").visible, true);
 assert.equal(find("ControlPanel").visible, true);
+const near = ["Dash", "Console", "CabinDetail_Dash", "CabinDetail_Console"];
+for (const name of near) assert.equal(find(name).visible, true, name);
+assert.equal(find("Cabin_Far").visible, false);
+for (const name of ["ConsoleV5", "Screens", ...near])
+  assert.equal(find(name).parent.name, "Chassis_Body_Pivot"); // moves with the body
+// Parts nobody can see from the seats are skipped, but only while the camera is inside.
+const drawn = (name) => find(name).layers.isEnabled(0);
+kit.cull(new T.Vector3(0.307, 0.973, -0.448));
+assert.equal(drawn("Grille"), false);
+assert.equal(drawn("FL_Alloy"), false);
+assert.equal(drawn("GunMetallic"), true);
+assert.equal(drawn("MirrorShell"), true);
+kit.cull(new T.Vector3(0.307, 0.973, -1.4));
+assert.equal(drawn("Grille"), true);
+kit.cull(new T.Vector3(0.307, 0.973, -0.448));
+kit.set(true, "all", "drivetrain");
+kit.cull(new T.Vector3(0.307, 0.973, -0.448));
+assert.equal(drawn("Grille"), true);
+assert.equal(drawn("FL_Alloy"), true);
+kit.set(false, "all", "cockpit");
 kit.update({ boostPsi: 9, voltage: 13.7 });
 const needles = find("ConsoleV5")
   .children.filter((o) => o.children.length)
@@ -105,6 +125,8 @@ assert.ok(needles.every((o) => !o.visible));
 kit.set(false, "all", "exterior");
 assert.equal(find("ControlPanel").visible, false);
 assert.equal(find("ConsoleV5").visible, false);
+for (const name of near) assert.equal(find(name).visible, false, name);
+assert.equal(find("Cabin_Far").visible, true);
 assert.equal(find("FL_Tire").visible, true);
 kit.dispose();
 console.log(
