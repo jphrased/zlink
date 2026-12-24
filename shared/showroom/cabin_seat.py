@@ -1,9 +1,6 @@
 """Front seat, built once on the driver's side. cabin.py adds the passenger seat as a mirrored node of the same mesh."""
 from cabin_kit import *
 
-LEATHER, INSERT, RED = "Mat_Leather", "Mat_Interior_Black_Suede", "Mat_Interior_Red_Leather"
-STITCH, PLASTIC, SATIN, TRIM = "Mat_Interior_Red_Stitch", "Mat_ControlSoftBlack", "Mat_ControlSatin", "Mat_Interior_Satin_Gunmetal"
-CARPET = "Mat_Graphite_Mats"
 
 SEAT_X = 0.350  # centre of the seat; kept near the old seat, 6 mm outboard to line up with the wheel
 BACK_BASE, BACK_LEAN = (0.418, -0.405), 20.5  # hinge line (y, z) and degrees of recline
@@ -61,7 +58,7 @@ def seat(part, fine):
             e = b[-1]
             q0 = c - t
             side.append([place(v, s * a, q) for a, q in (e, (wo - 0.0005, e[1] - 0.004), (wo - 0.003, (e[1] + q0) / 2), (wo - 0.012, q0 * 0.86 + e[1] * 0.14), (wo - 0.034, q0 + 0.002), (wo * 0.72, q0 - 0.003), (wo * 0.36, q0 - 0.006), (0, q0 - 0.007))])
-        for name, mat, rows, n in (("insert", INSERT, ins, 6), ("bolster", RED, bol, 11), ("side", LEATHER, side, 9)):
+        for name, mat, rows, n in (("insert", PERFORATED, ins, 6), ("bolster", RED, bol, 11), ("side", LEATHER, side, 9)):
             P = A([catmull(r, n) for r in rows])
             if name == "insert":
                 part.grid(LEATHER, P[cut:], out, crease=60)
@@ -115,9 +112,10 @@ def seat(part, fine):
             e = row[-1]
             low = max(floor_y, min(e[1] - 0.012, floor_y + 0.0))
             side.append([e, e * [1, 0, 1] + [-s * 0.004, max(e[1] - 0.010, low), 0], e * [1, 0, 1] + [-s * 0.012, (e[1] + low) / 2, 0], e * [1, 0, 1] + [-s * 0.016, low, 0]])
-        for name, mat, rows, n, hint in (("cushion", INSERT, ins, 7, (0, 1, 0.3)), ("thigh", RED, bol, 11, (s * 0.3, 1, 0.3)), ("skirt", PLASTIC, side, 4, (s, 0, 0))):
+        for name, mat, rows, n, hint in (("cushion", PERFORATED, ins, 7, (0, 1, 0.3)), ("thigh", RED, bol, 11, (s * 0.3, 1, 0.3)), ("skirt", PLASTIC, side, 4, (s, 0, 0))):
             P = A([catmull(r, n) for r in rows])
-            part.grid(mat, P, hint, crease=60)
+            if name != "cushion":
+                part.grid(mat, P, hint, crease=60)
             sheets[name, s] = Sheet(P, hint)
         q, n = sheets["thigh", s].at(np.linspace(0.08, 0.84, 36), 0.80, 0.0003)
         fine.dashes(STITCH, q, n, 0.0062, 0.0105, 0.0012, 0.0006)
@@ -127,16 +125,26 @@ def seat(part, fine):
     k = RUN - 1
     lip = [put(k, a * dims[k, 1], 0.001) for a in np.linspace(-1.12, 1.12, 9)]
     part.grid(PLASTIC, [lip, [p * [1, 0, 1] + [0, floor_y, -0.012] for p in lip]], (0, 0, 1))
-    # The leather tongue at the front and the arched seam behind it, both on the insert
+    # The insert is two padded panels that meet in an S-curved seam, with a leather tongue at the front (photos jal_08, yank_27)
     whole = Sheet(np.concatenate([sheets["cushion", 1].P[:, ::-1], sheets["cushion", -1].P[:, 1:]], 1), (0, 1, 0.2))
+    j = np.linspace(0, 12, 17)
+    off = np.abs(j - 6) / 6
+    bend = np.clip((off - 0.18) / 0.78, 0, 1)
+    top = int(np.argmax(path[:, 0]))
+    along = lambda z: np.interp(z, path[: top + 1, 0], np.arange(top + 1))  # row of the sheet at a distance from the hinge line
+    meet = along(-0.085 - 0.165 * bend * bend * (3 - 2 * bend))
+    flat = 1 - off**6
+    swell = lambda end, steps: [whole(meet + (end - meet) * q, j, (h * flat)[:, None])[0] for q, h in steps]
+    part.grid(PERFORATED, swell(0, ((0, -0.0012), (0.035, 0.0036), (0.09, 0.0066), (0.20, 0.0085), (0.40, 0.0080), (0.60, 0.0060), (0.80, 0.0030), (1, 0))), (0, 1, 0.3), crease=60)
+    part.grid(PERFORATED, swell(RUN - 1, ((0, -0.0012), (0.05, 0.0024), (0.13, 0.0042), (0.28, 0.0045), (0.42, 0.0036), (0.55, 0.0025), (0.68, 0.0015), (0.80, 0.0008), (0.90, 0.0003), (1, 0))), (0, 1, 0.3), crease=60)
     t = np.linspace(0, pi, 15)
-    edge = np.stack([(RUN - 1) * (0.80 - 0.25 * np.sin(t) ** 0.72), 6 + 3.5 * np.cos(t)], 1)
-    tip = A([0.80 * (RUN - 1), 6])
-    fill = [(edge, 0.0)] + [((edge - tip) * f + tip, lift) for f, lift in ((0.95, 0.0022), (0.66, 0.0030), (0.33, 0.0030), (0.02, 0.0030))]
+    front, point = along(0.098), along(-0.030)
+    edge = np.stack([front - (front - point) * np.sin(t) ** 0.80, 6 + 3.1 * np.cos(t)], 1)
+    tip = A([front, 6])
+    fill = [(edge, 0.0)] + [((edge - tip) * f + tip, lift) for f, lift in ((0.93, 0.0058), (0.66, 0.0076), (0.33, 0.0080), (0.02, 0.0070))]
     part.grid(LEATHER, [whole(np.clip(e[:, 0], 0, RUN - 1), e[:, 1], up_)[0] for e, up_ in fill], (0, 1, 0.3), crease=60)
-    arch = np.stack([(RUN - 1) * (0.53 - 0.23 * (1 - np.sin(t) ** 0.55)), 6 + 5.0 * np.cos(t)], 1)
-    q, n = whole(arch[:, 0], arch[:, 1], 0.0002)
-    fine.seamline(PLASTIC, q, n, 0.0034, 0.0006)
+    q, n = whole(meet, j, -0.0008)
+    fine.seamline(PLASTIC, q, n, 0.0022, 0.0006)
 
     # ------------------------------------------------ headrest
     hl = HEAD_LEAN * pi / 180
@@ -172,7 +180,7 @@ def seat(part, fine):
     for s in (-1, 1):
         a = place(0.575, s * 0.058, -0.045)
         b = foot + hu * 0.03 + A([s * 0.058, 0, 0])
-        fine.tube(SATIN, [a, (a + b) / 2, b], circle(0.0062, 10), (0, 0, 1))
+        fine.tube(GUNMETAL, [a, (a + b) / 2, b], circle(0.0062, 10), (0, 0, 1))
         fine.rings(PLASTIC, Frame(place(0.602, s * 0.058, -0.044), up, (0, 0, 1)), [(circle(0.0150, 14), -0.010), (circle(0.0145, 14), 0.0045), (circle(0.0115, 14), 0.0065)], True, 45)
 
     # ------------------------------------------------ base, side shields, controls
@@ -185,7 +193,7 @@ def seat(part, fine):
     for s in (-1, 1):
         rail = Frame(centre(A([s * 0.175, 0.268, -0.185])), (0, 1, 0), (0, 0, 1))
         part.slab(PLASTIC, rail, rect(0.052, 0.62, 0.006, 2), 0.014, 0.002)
-        fine.slab(SATIN, rail, rect(0.026, 0.60, 0.004, 2), 0.030, 0.002)
+        fine.slab(GUNMETAL, rail, rect(0.026, 0.60, 0.004, 2), 0.030, 0.002)
     # Shield: outer side is deep and carries the height wheels, inner side is a plain strip
     for s, top in ((1, 1.0), (-1, 0.55)):
         rows = []

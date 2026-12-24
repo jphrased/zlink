@@ -1,9 +1,6 @@
 """Doors, footwells, pedals, rear and roof lining. Measured from photographs unless a comment says estimate."""
 from cabin_kit import *
 
-BLACK, SUEDE, RED = "Mat_Interior_Matte_Black", "Mat_Interior_Black_Suede", "Mat_Interior_Red_Leather"
-SATIN, GUNMETAL, ALUMINIUM = "Mat_Interior_Vent_Satin", "Mat_Interior_Satin_Gunmetal", "Mat_Interior_Sport_Aluminum"
-STITCH, PLASTIC, CARPET = "Mat_Interior_Red_Stitch", "Mat_ControlSoftBlack", "Mat_Graphite_Mats"
 
 rows_at = lambda table, x: A([np.interp(x, *A(sorted((r[0], r[k]) for r in table)).T) for k in range(1, len(table[0]))])
 
@@ -17,6 +14,35 @@ FRONT = [(0.28, 0.400), (0.42, 0.392), (0.60, 0.365), (0.70, 0.320), (0.75, 0.26
 REAR = [(0.28, -0.290), (0.42, -0.345), (0.60, -0.490), (0.80, -0.562), (0.92, -0.602), (0.94, -0.606)]
 POD_AT, POD_R = (0.881, 0.053), (0.124, 0.046)  # handle and vent pod: centre (y, z), half length and height
 VENT_AT, BOWL_AT = 0.072, -0.066  # from the pod centre, along the door
+
+
+SWITCH_AT = (0.6120, 0.676, 0.018)
+
+
+def door_switches(part, marks, s):
+    """Keys on the armrest panel; s = 1 driver, -1 passenger. The passenger has one window key and a lock key (photos jal_04, jal_08)."""
+    f = Frame(SWITCH_AT * A([s, 1, 1]), unit(A([-s * 0.90, 0.44, 0])))
+    ang = s * np.arctan(0.52)
+    turn = A([[cos(ang), sin(ang)], [-sin(ang), cos(ang)]])
+    spot = lambda a, b: A([s * (a - b * 0.45), 0.010 + a * 0.52 + b])  # a = forwards along the panel, b = across it
+    two = s > 0
+    wide = 0.0310 if two else 0.0170
+    well = rect(0.0400, wide, 0.0025, 2) @ turn + spot(-0.022, 0)
+    part.rings(PIANO, f, [(well, 0.0055), (well, 0.0072), (inset(well, 0.0008), 0.0075), (inset(well, 0.0018), 0.0063)], True, 45)
+    for b in (-0.0072, 0.0072) if two else (0,):
+        at = spot(-0.0305, b)
+        key = rect(0.0190, 0.0132, 0.0018, 2) @ turn + at
+        part.slab(SOFT, f, key, 0.0048, 0.0012, 0.0060)
+        label(marks, "Window", Frame(f(*at), f.c), 0.0111, turn=ang)
+    for b, mark in ((-0.0070, "Lock"), (0.0078, "Lock")) if two else ((0, "Lock"),):
+        at = spot(0.0130, b)
+        key = rect(0.0165, 0.0115, 0.0018, 2) @ turn + at
+        part.slab(PLASTIC, f, key, 0.0034, 0.0010, 0.0060)
+        label(marks, mark, Frame(f(*at), f.c), 0.0097, turn=ang)
+    if two:  # mirror joystick
+        g = Frame(f(*spot(0.0480, 0.002)), f.c)
+        part.rings(PLASTIC, g, [(circle(0.0095, 18), 0.0055), (circle(0.0095, 18), 0.0072), (circle(0.0066, 18), 0.0074), (circle(0.0060, 18), 0.0110), (circle(0.0070, 18), 0.0125), (circle(0.0070, 18), 0.0165), (circle(0.0060, 18), 0.0178)], True, 45)
+        label(marks, "Mirror", g, 0.0181)
 
 
 def door(part):
@@ -51,26 +77,26 @@ def door(part):
     i0, i1 = int(np.searchsorted(-ys, -(POD_AT[0] + POD_R[1] + 0.001)) - 1), int(np.searchsorted(-ys, -(POD_AT[0] - POD_R[1] - 0.001)))
     i1 = min(i1, len(ys) - 2)
     IN = (-1, 0, 0)
-    part.grid(BLACK, upper, IN, crease=60, skip=lambda i, j: i0 <= i < i1 and j0 <= j < j1)
-    for mat, P in ((RED, band), (SUEDE, inset_), (RED, rest), (BLACK, lower), (BLACK, pocket)):
+    part.grid(SOFT, upper, IN, crease=60, skip=lambda i, j: i0 <= i < i1 and j0 <= j < j1)
+    for mat, P in ((RED, band), (SUEDE, inset_), (RED, rest), (SOFT, lower), (SOFT, pocket)):
         part.grid(mat, P, IN, crease=60)
     for P in (upper, band, inset_, rest, lower, pocket):  # returns at both ends, so the card has thickness
         for j, dz in ((0, 0.006), (-1, -0.006)):
-            part.grid(BLACK, [P[:, j], P[:, j] + [0.030, 0, dz]], (0, 0, dz), crease=60)
+            part.grid(SOFT, [P[:, j], P[:, j] + [0.030, 0, dz]], (0, 0, dz), crease=60)
 
     # Pod: a shallow oval dish with the round vent at the front and the handle bowl behind it
     pod = Frame((0.6215, *POD_AT), unit(A([-1, 0.10, 0])))
     oval = circle(POD_R[0], 32, POD_R[1])
-    part.port(BLACK, upper, (i0, i1), (j0, j1), pod, oval)
+    part.port(SOFT, upper, (i0, i1), (j0, j1), pod, oval)
     floor_ = -0.017
-    part.rings(BLACK, pod, [(oval, 0.0), (inset(oval, 0.0015), -0.0012), (inset(oval, 0.0060), floor_ + 0.004), (inset(oval, 0.0110), floor_)], True, 60, PLASTIC)
+    part.rings(SOFT, pod, [(oval, 0.0), (inset(oval, 0.0015), -0.0012), (inset(oval, 0.0060), floor_ + 0.004), (inset(oval, 0.0110), floor_)], True, 60, PLASTIC)
     r = 0.0335
     ring = lambda q: circle(q, 24) + [VENT_AT, 0]
     part.rings(GUNMETAL, pod, [(ring(r), floor_), (ring(r), 0.0005), (ring(r - 0.0010), 0.0018), (ring(r - 0.0030), 0.0018), (ring(r - 0.0042), 0.0002)], False, 45)
     part.rings(PLASTIC, pod, [(ring(r - 0.0042), 0.0002), (ring(r - 0.0050), -0.0100)], True, 45)
     for b in (-0.0185, -0.0093, 0.0, 0.0093, 0.0185):
         w = ((r - 0.0052) ** 2 - b * b) ** 0.5
-        part.slab(BLACK, pod, rect(2 * w, 0.0030, 0.0010, 1) + [VENT_AT, b], 0.0085, 0.0008, -0.0100)
+        part.slab(SOFT, pod, rect(2 * w, 0.0030, 0.0010, 1) + [VENT_AT, b], 0.0085, 0.0008, -0.0100)
     bowl = lambda x, y: circle(x, 26, y) + [BOWL_AT, 0]
     part.rings(SATIN, pod, [(bowl(0.0480, 0.0385), floor_), (bowl(0.0480, 0.0385), -0.0010), (bowl(0.0468, 0.0373), 0.0008), (bowl(0.0425, 0.0330), 0.0002), (bowl(0.0370, 0.0275), -0.0090), (bowl(0.0330, 0.0235), -0.0150)], True, 50, PLASTIC)
     t = np.linspace(-1, 1, 7)
@@ -80,7 +106,7 @@ def door(part):
     part.slab(GUNMETAL, pod, rect(0.0110, 0.0060, 0.0020, 2) + [BOWL_AT - 0.012, 0.002], 0.0022, 0.0008, -0.0052)
 
     # Switch panel let into the armrest, and the finger pocket behind it
-    sw = Frame((0.6120, 0.676, 0.018), unit(A([-0.90, 0.44, 0])))
+    sw = Frame(SWITCH_AT, unit(A([-0.90, 0.44, 0])))
     lens = lambda pts: catmull(A(pts + pts[:3]), (len(pts) + 2) * 3 + 1)[3:-6]
     slope = lambda z: 0.010 + (z - 0.018) * 0.52
     outline = [(z - 0.018, slope(z) + h) for z, h in ((0.118, -0.004), (0.060, -0.028), (-0.030, -0.031), (-0.082, -0.022), (-0.094, 0.004), (-0.066, 0.025), (0.010, 0.026), (0.080, 0.016))][::-1]
@@ -88,21 +114,14 @@ def door(part):
     area = np.cross(np.append(o[8] - o[0], 0), np.append(o[16] - o[8], 0))[2]
     o = o if area > 0 else o[::-1]
     part.rings(PLASTIC, sw, [(inset(o, -0.004), -0.016), (inset(o, -0.001), 0.0030), (inset(o, 0.0008), 0.0052), (inset(o, 0.0030), 0.0060)], True, 50)
-    ang = np.arctan(0.52)
-    turn = A([[cos(ang), sin(ang)], [-sin(ang), cos(ang)]])
-    for k, (a, w, h) in enumerate(((0.045, 0.012, 0.014), (0.026, 0.012, 0.014), (-0.004, 0.017, 0.022), (-0.026, 0.017, 0.022), (-0.052, 0.013, 0.018))):
-        key = rect(w, h, 0.0022, 2) @ turn + [a, 0.010 + a * 0.52]
-        part.slab(BLACK, sw, key, 0.0042 if k in (2, 3) else 0.0026, 0.0014, 0.0060)
     dent = rounded([(-0.075, -0.013), (0.078, -0.015), (0.078, 0.014), (-0.075, 0.003)], [0.005, 0.010, 0.010, 0.005], 3)
     pull = Frame((0.6105, 0.655, -0.160), unit(A([-0.90, 0.44, 0])))
     part.rings(PLASTIC, pull, [(inset(dent, -0.002), -0.010), (inset(dent, -0.001), 0.0018), (dent, 0.0024), (inset(dent, 0.0016), 0.0008), (inset(dent, 0.0042), -0.0100)], True, 50)
 
-    # Speaker grille in the lower front corner (its size is an estimate: photographs show it in shadow)
-    spk = Frame((0.6130, 0.405, 0.225), IN)
-    ring = lambda q: circle(q, 22, q * 0.94)
-    part.rings(PLASTIC, spk, [(ring(0.074), -0.012), (ring(0.074), 0.0030), (ring(0.0725), 0.0044), (ring(0.0690), 0.0044), (ring(0.0675), 0.0020)], True, 50)
-    for q in (0.020, 0.037, 0.054):
-        part.rings(BLACK, spk, [(ring(q + 0.0020), 0.0020), (ring(q), 0.0044), (ring(q - 0.0020), 0.0020)], False, 30)
+    # Speaker grille: a tall three-cornered panel ahead of the armrest (shape from photo jal_04, size an estimate)
+    spk = Frame((0.6120, 0.430, 0.245), unit(A([-1, -0.02, 0])))
+    tri = rounded([(-0.070, -0.095), (0.100, -0.095), (0.078, 0.110), (0.050, 0.110)], [0.016, 0.016, 0.010, 0.010], 4)
+    part.rings(PLASTIC, spk, [(tri, -0.012), (tri, 0.0030), (inset(tri, 0.0014), 0.0044), (inset(tri, 0.0040), 0.0044), (inset(tri, 0.0052), 0.0024)], True, 50, PERFORATED)
     lamp = Frame((0.6120, 0.532, -0.415), unit(A([-1, 0.05, 0])))
     part.slab(RED, lamp, rect(0.056, 0.022, 0.006, 3), 0.0060, 0.0020)
     # Stitch lines under the band and along the armrest
@@ -131,15 +150,16 @@ def footwell(part):
         for z, y in path:
             t = np.clip((y - 0.30) / 0.28, 0, 1)
             inner = 0.150 - 0.035 * np.clip((0.25 - z) / 0.35, 0, 1)
+            out = 0.034 * np.clip((z - 0.40) / 0.10, 0, 1)  # the footwell widens ahead of the door
             wall = lambda h: max(y, min(y + h, 0.60))
-            rows.append([(s * x, h, z) for x, h in ((inner - 0.006, wall(0.150)), (inner, wall(0.075)), (inner + 0.012, wall(0.022)), (inner + 0.034, wall(0.004)), (0.24, y), (0.35, y - 0.001), (0.46, y), (0.555, wall(0.003)), (0.583, wall(0.016)), (0.597, wall(0.052)), (0.602, wall(0.110)))])
+            rows.append([(s * x, h, z) for x, h in ((inner - 0.006, wall(0.150)), (inner, wall(0.075)), (inner + 0.012, wall(0.022)), (inner + 0.034, wall(0.004)), (0.24, y), (0.35, y - 0.001), (0.46, y), (0.555 + out, wall(0.003)), (0.583 + out, wall(0.016)), (0.597 + out, wall(0.052)), (0.602 + out, wall(0.110)))])
         part.grid(CARPET, catmull(A(rows).transpose(1, 0, 2), 12).transpose(1, 0, 2), (0, 1, -0.2), crease=60)
         # Sill trim between the carpet and the door opening
         sill = [[(s * x, floor_y(z) + h, z) for x, h in ((0.590, 0.030), (0.592, 0.066), (0.600, 0.080), (0.622, 0.084), (0.640, 0.070))] for z in np.linspace(0.52, -0.47, 9)]
         part.grid(PLASTIC, catmull(A(sill), 13), (-s, 1, 0), crease=60)
 
         # Kick panel ahead of the door and the jamb behind it close the footwell to the body
-        part.grid(PLASTIC, [[(s * x, y, z) for y in (0.27, 0.45, 0.62, 0.70)] for x, z in ((0.607, 0.755), (0.607, 0.55), (0.608, 0.42), (0.668, 0.372), (0.672, 0.300))], (-s, 0, 0))
+        part.grid(PLASTIC, [[(s * x, y, z) for y in (0.27, 0.45, 0.62, 0.70)] for x, z in ((0.641, 0.755), (0.641, 0.50), (0.644, 0.42), (0.668, 0.372), (0.672, 0.300))], (-s, 0, 0))
         # Backing strip behind the joint of dash and door
         part.grid(PLASTIC, [[(s * x, y, z) for x in (0.585, 0.640, 0.704)] for y, z in ((0.560, 0.420), (0.690, 0.340), (0.780, 0.300), (0.850, 0.345), (0.905, 0.385), (0.937, 0.420))], (0, 0, -1))
         part.grid(PLASTIC, [[(s * 0.624, y, z) for y in (0.27, 0.45, 0.64)] for z in (-0.24, -0.45, -0.60)], (-s, 0, 0))
@@ -164,13 +184,13 @@ def footwell(part):
         f = Frame((s * 0.225, floor_y(0.180) + 0.0082, 0.180), up, (0, 0, 1))
         badge(part, f, 0.036)
 
-    # Dead pedal, far left
-    rest = Frame((0.574, 0.352, 0.592), unit(A([-0.10, 0.44, -0.90])))
-    plate = rounded([(-0.030, -0.095), (0.024, -0.095), (0.030, 0.095), (-0.018, 0.095)], 0.008, 3)
+    # Dead pedal, hard against the outer wall (photos jal_08, yank_27)
+    rest = Frame((0.602, 0.352, 0.578), unit(A([-0.12, 0.44, -0.90])))
+    plate = rounded([(-0.032, -0.112), (0.024, -0.112), (0.028, 0.112), (-0.020, 0.112)], 0.008, 3)
     part.slab(PLASTIC, rest, inset(plate, -0.007), 0.014, 0.004, -0.030)
     part.slab(ALUMINIUM, rest, plate, 0.0045, 0.0015, -0.016)
-    for a in (-0.012, 0.006):
-        part.slab(PLASTIC, rest, rect(0.0075, 0.150, 0.0035, 2) + [a, 0], 0.0030, 0.0010, -0.0125)
+    for a in (-0.014, 0.001, 0.016):
+        part.slab(PLASTIC, rest, rect(0.0065, 0.184, 0.0030, 2) + [a, 0], 0.0030, 0.0010, -0.0125)
 
 
 # ---------------------------------------------------------------- pedals, in world space; cabin.py moves them under their pivots
@@ -226,7 +246,7 @@ def rear(part):
         for x, k in ((0.420, 0.90), (0.430, 1.00), (0.475, 1.06), (0.530, 1.10), (0.575, 1.10)):
             o = rounded([(-0.075, -0.130), (0.078, -0.130), (0.070, 0.036), (-0.060, 0.046)], [0.02, 0.02, 0.036, 0.036], 4) * [k, 1] + [0, (k - 1) * 0.05]
             rows.append([(s * x, 0.836 + b, -0.930 + a) for a, b in o])
-        loft(part, BLACK, rows, (True, False), 60)
+        loft(part, SOFT, rows, (True, False), 60)
     # Seat belts: strap from the pillar down the outer side of the seat, with the tongue on it
     for s in (-1, 1):
         strap = catmull(A([(s * 0.592, 1.010, -0.735), (s * 0.588, 0.90, -0.660), (s * 0.588, 0.70, -0.585), (s * 0.590, 0.48, -0.520), (s * 0.592, 0.335, -0.470)]), 9)
@@ -251,12 +271,12 @@ def roof(part, glass):
     for s in (-1, 1):  # sun visors
         v = Frame((s * 0.300, 1.2105, -0.062), unit(A([0, -1, -0.27])), (0, 0, 1))
         o = rounded([(-0.165, -0.074), (0.165, -0.074), (0.165, 0.074), (-0.165, 0.074)], 0.018, 4)
-        part.rings(BLACK, v, [(inset(o, 0.004), -0.006), (o, 0.002), (inset(o, 0.0012), 0.0060), (inset(o, 0.0050), 0.0085)], True, 60)
+        part.rings(SOFT, v, [(inset(o, 0.004), -0.006), (o, 0.002), (inset(o, 0.0012), 0.0060), (inset(o, 0.0050), 0.0085)], True, 60)
         part.slab(PLASTIC, v, rect(0.150, 0.062, 0.006, 3) + [0, 0.004], 0.0014, 0.0006, 0.0085)
         part.tube(PLASTIC, [v(a, 0.066, 0.004) for a in (-0.178, 0.178)], circle(0.0055, 8), (0, 0, 1), caps=True)
     c = Frame((0, 1.2080, -0.040), unit(A([0, -1, -0.27])), (0, 0, 1))
     o = rounded([(-0.092, -0.066), (0.092, -0.066), (0.078, 0.066), (-0.078, 0.066)], 0.016, 4)
-    part.rings(BLACK, c, [(inset(o, -0.004), -0.012), (o, 0.006), (inset(o, 0.0015), 0.0095), (inset(o, 0.0050), 0.0110)], True, 60)
+    part.rings(SOFT, c, [(inset(o, -0.004), -0.012), (o, 0.006), (inset(o, 0.0015), 0.0095), (inset(o, 0.0050), 0.0110)], True, 60)
     for s in (-1, 1):
         lens = rounded([(-0.026, -0.022), (0.026, -0.022), (0.022, 0.022), (-0.022, 0.022)], 0.006, 3) + [s * 0.052, 0.010]
         part.rings(PLASTIC, c, [(inset(lens, -0.0022), 0.0110), (inset(lens, -0.0014), 0.0124), (lens, 0.0124), (inset(lens, 0.0012), 0.0108)], True, 50, SATIN)
@@ -266,6 +286,6 @@ def roof(part, glass):
     o = rounded([(-0.118, -0.029), (0.118, -0.029), (0.121, 0.031), (-0.121, 0.031)], 0.014, 5)
     part.rings(PLASTIC, MIRROR, [(o * 0.45, -0.034), (o * 0.86, -0.026), (o, -0.010), (o, -0.0015), (inset(o, 0.0008), 0.0), (inset(o, 0.0024), 0.0002), (inset(o, 0.0030), -0.0010)], False, 50)
     part.chart(PLASTIC, (p := MIRROR(*(o * 0.45).T, -0.034)), o * 0.45, [(0, k + 1, k) for k in range(1, len(o) - 1)], (0, 0, 1))
-    glass.rings("Mat_RearView_Glass", MIRROR, [(inset(o, 0.0030), -0.0010)], True, 40)
+    glass.rings(GLASS, MIRROR, [(inset(o, 0.0030), -0.0010)], True, 40)
     part.tube(PLASTIC, [(0.002, 1.176, 0.140), (0.0, 1.188, 0.170), (0.0, 1.199, 0.212)], circle(0.0085, 10), (1, 0, 0), caps=True)
     part.slab(PLASTIC, Frame((0, 1.1975, 0.214), (0, -0.86, -0.50), (0, 0, 1)), rect(0.040, 0.052, 0.012, 3), 0.010, 0.004, -0.004)

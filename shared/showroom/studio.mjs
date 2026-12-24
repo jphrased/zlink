@@ -1,3 +1,4 @@
+import { cabinCamera, pace } from "./cabin-view.mjs";
 import { detail } from "./details.mjs";
 import { anchors as v2Anchors, xrayModel } from "./xray.mjs";
 
@@ -214,13 +215,17 @@ export function createStudio(
       now - lastFrame < 500
     )
       return false;
+    if (cabin) resolution.frame(now);
     kit?.cull(camera.position);
     projectParts();
     v2?.move();
     lastFrame = now;
     return true;
   }
-  let cameraMode = "exterior";
+  let cameraMode = "exterior",
+    cabin = false;
+  const limits = cabinCamera(camera, controls);
+  const resolution = pace(renderer);
   const v2 = XRAY_V2 ? xrayModel(scene, wake) : null;
   let kit,
     filter = "all";
@@ -408,7 +413,7 @@ export function createStudio(
       }
     });
     kit?.dispose();
-    kit = detail(root);
+    kit = detail(root, renderer);
     anchors =
       kit && root.getObjectByName("VR_AirCleaner_L")
         ? {
@@ -494,6 +499,9 @@ export function createStudio(
       if (name === "drivetrain") select("all");
       cameraMode = name;
       exterior = name === "exterior";
+      cabin = name === "cockpit" || name === "console";
+      limits(cabin);
+      resolution.enter(cabin);
     },
   };
 }

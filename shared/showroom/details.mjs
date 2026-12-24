@@ -264,7 +264,7 @@ function textureNoise() {
   t.needsUpdate = true;
   return t;
 }
-export function detail(root) {
+export function detail(root, renderer) {
   const find = (n) => root.getObjectByName(n);
   if (!find("ProjectorBezels")) return null;
   const stock = [];
@@ -325,38 +325,6 @@ export function detail(root) {
     label.position.x = s * 0.132;
     g.add(label);
   }
-  // The cap follows the existing gear pivot, including reverse.
-  const pivot = find("Shifter_Pivot");
-  const knob = group(pivot, "ShiftCap");
-  knob.position.copy(pivot.worldToLocal(new T.Vector3(0, 0.68, 0.018)));
-  knob.rotation.x = -2.11;
-  knob.rotateZ(pi);
-  const face = document.createElement("canvas");
-  face.width = face.height = 256;
-  const brush = face.getContext("2d");
-  brush.fillStyle = "#12161c";
-  brush.fillRect(0, 0, 256, 256);
-  brush.fillStyle = "#edf4ff";
-  brush.font = "bold 43px sans-serif";
-  brush.textAlign = "center";
-  for (let col = 0; col < 4; col++) {
-    const x = 46 + col * 54;
-    if (col < 3) brush.fillText(String(2 * col + 1), x, 75);
-    brush.fillStyle = col === 3 ? "#ff594e" : "#edf4ff";
-    brush.fillText(col === 3 ? "R" : String(col * 2 + 2), x, 201);
-    brush.fillRect(x - 3, col === 3 ? 125 : 88, 6, col === 3 ? 31 : 68);
-  }
-  brush.fillStyle = "#edf4ff";
-  brush.fillRect(44, 122, 165, 6);
-  const cap = new T.CanvasTexture(face);
-  cap.colorSpace = T.SRGBColorSpace;
-  knob.add(
-    new T.Mesh(
-      new T.CircleGeometry(0.0175, 36),
-      new T.MeshBasicMaterial({ map: cap, side: T.DoubleSide }),
-    ),
-  );
-  knob.add(new T.Mesh(new T.TorusGeometry(0.0177, 0.001, 6, 36), upper));
   // Vents, stitching and trim are modelled in the GLB (cabin.py). This group only holds the cabin light.
   const cabin = group(root, "CabinDetail");
   const light = new T.PointLight(0xe6f3ff, 0.19, 1.4);
@@ -370,7 +338,7 @@ export function detail(root) {
   }
   lens.flush();
   const parts = systems(root);
-  const controls = cockpit(root);
+  const controls = cockpit(root, renderer);
   // Exterior parts that cover no pixel from any point of INSIDE (checked by rendering all six directions from 60 seats
   // inside it). Layers are used so X-Ray's own visibility flags are never touched.
   const outside = [];
@@ -401,7 +369,6 @@ export function detail(root) {
     for (const id of ["FL", "FR", "RL", "RR"])
       find("Hub_" + id).visible = !isolate && !(enabled && v2);
     cabin.visible = !enabled;
-    knob.visible = !enabled;
     lamps.visible = !enabled;
     for (const [o, was] of stock) {
       const n = o.name;
@@ -441,7 +408,6 @@ export function detail(root) {
     dispose() {
       controls.dispose();
       grain.dispose();
-      cap.dispose();
       labels.forEach((m) => m.map.dispose());
     },
   };

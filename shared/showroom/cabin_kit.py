@@ -9,6 +9,8 @@ from pathlib import Path
 
 import numpy as np
 
+from cabin_surfaces import *
+
 HERE = Path(__file__).resolve().parent
 BASE = "e04d107:shared/showroom/model.glb"
 BASE_SHA = "470468e9"
@@ -31,15 +33,90 @@ def read(index):
     return np.frombuffer(binary, KIND[a["componentType"]], a["count"] * WIDTH[a["type"]], v["byteOffset"] + a.get("byteOffset", 0)).reshape(a["count"], -1)
 
 
-fresh = []  # (bytes, target) of new buffer views
+fresh = []  # contents of new buffer views
 
 
-def append(values, indices=False):
+def view(data, **more):
+    doc["bufferViews"].append(dict(buffer=0, fresh=len(fresh), byteLength=len(data), **more))
+    fresh.append(data)
+    return len(doc["bufferViews"]) - 1
+
+
+# ---------------------------------------------------------------- new materials
+LIGHT_SIZE = 1536  # pixels of the baked light sheet (cabin_light.py): red = open sky, green = screen glow, blue = map lamps
+
+
+def texture(name):
+    kind = "webp" if name == "light" else "jpeg"
+    data = (HERE / "textures" / (name + "." + kind.replace("jpeg", "jpg"))).read_bytes()
+    doc["images"].append(dict(name="Cabin_" + name, mimeType="image/" + kind, bufferView=view(data)))
+    source = dict(source=len(doc["images"]) - 1)
+    doc["textures"].append(dict(sampler=0, **(source if kind == "jpeg" else dict(extensions=dict(EXT_texture_webp=source)))))
+    return len(doc["textures"]) - 1
+
+
+def add_materials():
+    made = {}
+
+    def use(n):
+        if n not in made:
+            made[n] = texture(n)
+        return made[n]
+
+    for name, (color, metal, rough, base, normal, strength, repeat, _) in SURFACES.items():
+        scale = dict(extensions=dict(KHR_texture_transform=dict(scale=[repeat, repeat])))
+        m = dict(name=name, pbrMetallicRoughness=dict(baseColorFactor=[*color, 1], metallicFactor=metal, roughnessFactor=rough))
+        if base:
+            m["pbrMetallicRoughness"]["baseColorTexture"] = dict(index=use(base + "_color"), **scale)
+        if normal:
+            m["normalTexture"] = dict(index=use(normal + "_normal"), scale=strength, **scale)
+        m["occlusionTexture"] = dict(index=use("light"), texCoord=1)
+        materials[name] = len(doc["materials"])
+        doc["materials"].append(m)
+    # Dark tinted glass that reflects the scene's existing environment map
+    materials[GLASS] = len(doc["materials"])
+    doc["materials"].append(dict(name=GLASS, pbrMetallicRoughness=dict(baseColorFactor=[0.035, 0.040, 0.046, 1], metallicFactor=1, roughnessFactor=0.10)))
+    # labels.mjs swaps in the painted sheet
+    materials[LABELS] = len(doc["materials"])
+    doc["materials"].append(dict(name=LABELS, alphaMode="BLEND", pbrMetallicRoughness=dict(baseColorFactor=[1, 1, 1, 0], metallicFactor=0, roughnessFactor=1)))
+    assert doc["samplers"][0].get("wrapS", 10497) == 10497
+    doc["extensionsUsed"] = sorted({*doc.get("extensionsUsed", []), "KHR_texture_transform", "EXT_texture_webp"})
+
+
+add_materials()
+
+
+BOX = place()
+
+
+def label(part, name, frame, c=0.0, bend=0.0, turn=0.0):
+    """A printed mark: a flat piece just above the surface, or wrapped around the frame's a axis with radius bend."""
+    x, y, w, h = BOX[name]
+    W, H = (v / 1000 for v in CELLS[name][:2])
+    n = 6 if bend else 1
+    t = np.linspace(0.5, -0.5, n + 1)
+    P, U = [], []
+    for v in t:
+        for a in (-0.5, 0.5):
+            p, q = a * W, v * H
+            p, q = p * cos(turn) - q * sin(turn), p * sin(turn) + q * cos(turn)
+            P.append(frame(p, bend * sin(q / bend), c - bend * (1 - cos(q / bend))) if bend else frame(p, q, c))
+            U.append(((x + (a + 0.5) * w) / SHEET[0], (y + (0.5 - v) * h) / SHEET[1]))
+    part.chart(LABELS, P, U, [k for i in range(n) for k in ((2 * i, 2 * i + 2, 2 * i + 1), (2 * i + 1, 2 * i + 2, 2 * i + 3))], frame.c, 80, True)
+
+
+def append(values, indices=False, unorm=False):
+    """New accessor. unorm stores 0..1 as 16-bit fractions."""
     wide = indices and np.max(values) > 65535
+    if unorm:
+        assert np.min(values) >= 0 and np.max(values) <= 1
+        data = np.round(np.asarray(values) * 65535).astype("<u2")
+        view(data.tobytes(), target=34962)
+        doc["accessors"].append(dict(bufferView=len(doc["bufferViews"]) - 1, componentType=5123, normalized=True, count=len(data), type="VEC%d" % data.shape[1]))
+        return len(doc["accessors"]) - 1
     data = np.array(values, dtype=("<u4" if wide else "<u2") if indices else "<f4")
     assert np.isfinite(data).all()
-    doc["bufferViews"].append(dict(buffer=0, fresh=len(fresh), byteLength=data.nbytes, target=34963 if indices else 34962))
-    fresh.append(data.tobytes())
+    view(data.tobytes(), target=34963 if indices else 34962)
     data = data.reshape(len(data), -1)
     doc["accessors"].append(dict(bufferView=len(doc["bufferViews"]) - 1, componentType=(5125 if wide else 5123) if indices else 5126, count=len(data),
                                  type="SCALAR" if indices else "VEC%d" % data.shape[1], min=data.min(0).tolist(), max=data.max(0).tolist()))
@@ -153,7 +230,7 @@ class Part:
     """One node: charts are packed side by side so UVs never overlap and keep a real-world scale."""
 
     def __init__(self, name):
-        self.name, self.charts = name, []
+        self.name, self.charts, self.packed = name, [], False
 
     def chart(self, mat, pos, uv, tris, hint=None, crease=38, unit_uv=False):
         pos, uv, tris = np.asarray(pos, float), np.asarray(uv, float), np.asarray(tris, int)
@@ -266,8 +343,9 @@ class Part:
         flat, c = np.stack([loop @ frame.a, loop @ frame.b], 1), loop @ frame.c
         m = hole.mean(0)
         at = lambda q: np.arctan2(*(q - m).T[::-1])
-        ang = np.unique(np.concatenate([at(flat), at(hole)]))
-        ang = ang[np.concatenate([[True], np.diff(ang) > 1e-5])]
+        # Corners of the block always count; outline points right beside one would only make slivers.
+        edge = at(flat)
+        ang = np.sort(np.concatenate([edge, [q for q in at(hole) if np.abs(np.angle(np.exp(1j * (edge - q)))).min() > 0.04]]))
         order = np.argsort(at(flat))
         outer = polar(flat, ang, m)
         depth = np.interp(ang, at(flat)[order], c[order], period=tau)
@@ -279,7 +357,8 @@ class Part:
                 if -1e-6 <= t <= 1 + 1e-6 and np.linalg.norm(a + d * t - q) < 1e-6:
                     depth[k] = ca + (cb - ca) * t
         inner = polar(hole, ang, m)
-        self.grid(mat, [frame(*outer.T, depth), frame(*inner.T, 0.0)], frame.c, closed=True)
+        halfway = outer * 0.45 + inner * 0.55
+        self.grid(mat, [frame(*outer.T, depth), frame(*halfway.T, depth * 0.35), frame(*inner.T, 0.0)], frame.c, closed=True, crease=80)
 
     def mirrored(self, name):
         """The same shapes on the other side of the car (used for the coarse stand-in)."""
@@ -290,8 +369,9 @@ class Part:
     def build(self, parent="Chassis_Body_Pivot", origin=(0, PIVOT_Y, 0)):
         self.pack()
         groups, smooth = {}, {}
-        for mat, pos, uv, tris, crease, *_ in self.charts:
-            smooth.setdefault((mat, crease), []).append((pos, uv, tris))
+        for mat, pos, uv, tris, crease, _, _, *rest in self.charts:
+            light = rest[0] if rest else np.zeros((len(uv), 2))
+            smooth.setdefault((mat, crease), []).append((pos, np.concatenate([uv, light], 1), tris))
         for (mat, crease), parts in smooth.items():  # charts that touch share normals, so UV seams do not show
             at = np.cumsum([0] + [len(p[0]) for p in parts])
             groups.setdefault(mat, []).append(shade(np.concatenate([p[0] for p in parts]), np.concatenate([p[1] for p in parts]), np.concatenate([p[2] + o for p, o in zip(parts, at)]), crease))
@@ -302,13 +382,20 @@ class Part:
                 P.append(p), N.append(n), U.append(u), I.append(i + base)
                 base += len(p)
             P = np.concatenate(P) - A(origin)
-            prims.append(dict(attributes=dict(POSITION=append(P), NORMAL=append(np.concatenate(N)), TEXCOORD_0=append(np.concatenate(U))), indices=append(np.concatenate(I).ravel(), True), material=materials[mat]))
+            U = np.concatenate(U)
+            attributes = dict(POSITION=append(P), NORMAL=append(np.concatenate(N)), TEXCOORD_0=append(U[:, :2]))
+            if mat in SURFACES:
+                attributes["TEXCOORD_1"] = append(U[:, 2:], unorm=True)
+            prims.append(dict(attributes=attributes, indices=append(np.concatenate(I).ravel(), True), material=materials[mat]))
         doc["meshes"].append(dict(name=self.name, primitives=prims))
         add_node(dict(name=self.name, mesh=len(doc["meshes"]) - 1), parent)
         print("%-26s %6d triangles, %d materials" % (self.name, sum(len(c[3]) for c in self.charts), len(prims)))
 
     def pack(self):
         """Shelf packing in metres, then one constant scale."""
+        if self.packed:
+            return
+        self.packed = True
         gap = 0.004
         items = [c for c in self.charts if not c[5]]
         for c in items:
@@ -323,6 +410,38 @@ class Part:
                 x, y, tall = 0, y + tall, 0
             c[2] = (c[2] + [x, y]) * UV_SCALE
             x, tall = x + w, max(tall, h)
+
+
+def light_sheet(parts):
+    """Give every piece its own place in one square sheet for the baked light. parts lists (part, density)."""
+    items = []
+    for part, density in parts:
+        part.pack()
+        for c in part.charts:
+            if c[0] in SURFACES:
+                at = (c[2] - c[2].min(0)) / (1 if c[5] else UV_SCALE)
+                items.append((c, at, at.max(0) * density))
+    items.sort(key=lambda i: (-round(i[2][1], 6), -round(i[2][0], 6)))
+    edge = 2  # clear pixels around each piece; the bake grows its colours into them
+
+    def lay(scale, put=False):
+        x = y = tall = 0
+        for c, at, size in items:
+            w, h = [min(max(2.0, v * scale), LIGHT_SIZE - 2 * edge - 1) for v in size]
+            if x + w + 2 * edge > LIGHT_SIZE:
+                x, y, tall = 0, y + tall, 0
+            if put:
+                span = np.maximum(at.max(0), 1e-9)
+                c.append((at / span * [w, h] + [x + edge, y + edge]) / LIGHT_SIZE)
+            x, tall = x + int(np.ceil(w)) + 2 * edge, max(tall, int(np.ceil(h)) + 2 * edge)
+        return y + tall
+
+    low, high = 50.0, 2000.0
+    for _ in range(40):
+        mid = (low + high) / 2
+        low, high = (mid, high) if lay(mid) <= LIGHT_SIZE else (low, mid)
+    lay(low, True)
+    print("Light sheet: %d pieces, %.1f mm per pixel" % (len(items), 1000 / low))
 
 
 class Sheet:
@@ -393,10 +512,11 @@ def coarse(name, parts, cell, small=0.0):
     key = key.reshape(-1)
     mean = np.stack([np.bincount(key, pos[:, k]) for k in range(3)], 1) / np.bincount(key)[:, None]
     out, seen = Part(name), set()
-    for mat in dict.fromkeys(c[0] for c in charts):
+    plain = [FAR.get(c[0], c[0]) for c in charts]  # the outside view keeps the materials it always had
+    for mat in dict.fromkeys(plain):
         tris = []
-        for c, o in zip(charts, at):
-            if c[0] == mat:
+        for c, o, name_ in zip(charts, at, plain):
+            if name_ == mat:
                 for t in key[c[3] + o]:
                     k = tuple(sorted(t))
                     if len(set(k)) == 3 and k not in seen:
@@ -436,7 +556,8 @@ def write(path):
 
     tex = [s for m in doc["materials"] for s in slots(m)]
     keep("textures", [s["index"] for s in tex], lambda t: [s.update(index=t[s["index"]]) for s in tex])
-    keep("images", [t["source"] for t in doc["textures"]], lambda t: [x.update(source=t[x["source"]]) for x in doc["textures"]])
+    pictures = [t if "source" in t else t["extensions"]["EXT_texture_webp"] for t in doc["textures"]]
+    keep("images", [t["source"] for t in pictures], lambda t: [x.update(source=t[x["source"]]) for x in pictures])
     refs = [(p["attributes"], k) for p in prims for k in p["attributes"]] + [(p, "indices") for p in prims]
     keep("accessors", [o[k] for o, k in refs], lambda t: [o.update({k: t[o[k]]}) for o, k in refs])
     views = doc["accessors"] + doc["images"]

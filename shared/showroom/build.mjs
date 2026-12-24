@@ -49,11 +49,11 @@ patch(
 );
 patch(
   "camera.position.set(0.319, 0.952, -0.386);",
-  "camera.position.set(.307,.973,-.448);",
+  "camera.position.set(.232,1.015,-.462);",
 );
 patch(
   "controls.target.set(0.083, 0.778, 0.27);",
-  "controls.target.set(.103,.772,.27);",
+  "controls.target.set(.206,.760,.27);",
 );
 patch(
   "if(value?.isTexture&&!value.isCanvasTexture)",
@@ -84,7 +84,7 @@ patch(
 );
 mkdirSync(out, { recursive: true });
 cpSync(source, out, { recursive: true });
-cpSync(join(here, "cockpit.mjs"), join(out, "cockpit.mjs"));
+for (const file of ["cabin-view.mjs", "cockpit.mjs", "labels.mjs"]) cpSync(join(here, file), join(out, file));
 cpSync(join(here, "details.mjs"), join(out, "details.mjs"));
 cpSync(join(here, "studio.mjs"), join(out, "studio.mjs"));
 cpSync(join(here, "xray.mjs"), join(out, "xray.mjs"));

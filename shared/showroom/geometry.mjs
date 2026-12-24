@@ -85,7 +85,7 @@ function open(bytes) {
   };
   const texture = (i) => {
     const { source, sampler, ...rest } = doc.textures[i];
-    const { bufferView, ...image } = doc.images[source];
+    const { bufferView, ...image } = doc.images[source ?? rest.extensions.EXT_texture_webp.source];
     return { ...rest, sampler: doc.samplers?.[sampler], image: { ...image, data: hash(view(bufferView)) } };
   };
   const material = (value) =>
@@ -135,6 +135,9 @@ const REMOVED = [
   "Center_Vent_Bezel",
   "Boot_Red_Seam",
   "ControlBezels",
+  // Picture labels, now cells of one sheet
+  "Audio_Controls",
+  "Cruise_Controls",
   // Steering wheel parts, now one node: Steering_Wheel
   "Airbag",
   "Grip_1",
@@ -184,7 +187,12 @@ const ADDED = [
   "Pedal_Clutch",
   "Pedal_Brake",
   "Pedal_Throttle",
-  ...["Boost", "TurboSpeed", "Volt", "Fan", "Temp", "Mode", "Hazard", "Volume", "Tune", "Start", "Sport"].map((n) => "Face_" + n),
+  "CabinLabels",
+  "WheelLabels",
+  "ShiftLabel",
+  "Face_Boost",
+  "Face_TurboSpeed",
+  "Face_Volt",
 ];
 // Same mesh, name and parent; only the listed placement values may differ.
 const MOVED = {
@@ -195,9 +203,38 @@ const MOVED = {
   Pedal_Throttle_Pivot: ["translation"],
 };
 const TRIMMED = ["Cabin", "MirrorGlass"]; // may only lose triangles, see below
-const ADDED_MATERIALS = ["Mat_RearView_Glass"];
+const ADDED_MATERIALS = [
+  "Mat_RearView_Glass",
+  "Mat_Interior_Labels",
+  "Mat_Interior_Soft_Touch",
+  "Mat_Interior_Nappa_Black",
+  "Mat_Interior_Nappa_Red",
+  "Mat_Interior_Micro_Suede",
+  "Mat_Interior_Perforated_Suede",
+  "Mat_Interior_Carpet",
+  "Mat_Interior_Fine_Plastic",
+  "Mat_Interior_Piano_Black",
+  "Mat_Interior_Stitch",
+  "Mat_Interior_Brushed_Gunmetal",
+  "Mat_Interior_Brushed_Satin",
+  "Mat_Interior_Brushed_Aluminium",
+];
 // Materials only the removed parts used.
-const RETIRED = ["Mat_Needle", "Mat_Satin", "Mat_RZ34_Boost", "Mat_RZ34_TurboSpeed", "Mat_RZ34_Volt", "Mat_RZ34_Start", "Mat_Shift_Bezel"];
+const RETIRED = [
+  "Mat_Needle",
+  "Mat_Satin",
+  "Mat_RZ34_Boost",
+  "Mat_RZ34_TurboSpeed",
+  "Mat_RZ34_Volt",
+  "Mat_RZ34_Start",
+  "Mat_Shift_Bezel",
+  "Mat_Interior_Red_Stitch",
+  "Mat_Interior_Vent_Satin",
+  "Mat_Wheel_Nappa",
+  "Mat_Wheel_Switches",
+  "Mat_Wheel_Bright_Aluminium",
+  "Mat_ControlSatin",
+];
 const original = execFileSync("git", ["show", "e04d107:./model.glb"], { cwd: fileURLToPath(new URL(".", import.meta.url)), maxBuffer: 1 << 26 });
 const rebuilt = readFileSync(new URL("dist/zlink_nissan_z.glb", import.meta.url));
 const before = open(original);
@@ -215,7 +252,7 @@ for (const [name, node] of before.nodes) {
   assert.deepEqual(now, was, name);
 }
 assert.deepEqual([...before.materials.keys()].filter((n) => !after.materials.has(n)).sort(), [...RETIRED].sort());
-assert.deepEqual([...after.materials.keys()].filter((n) => !before.materials.has(n)).sort(), ADDED_MATERIALS);
+assert.deepEqual([...after.materials.keys()].filter((n) => !before.materials.has(n)).sort(), [...ADDED_MATERIALS].sort());
 for (const [name, m] of after.materials) if (!ADDED_MATERIALS.includes(name)) assert.deepEqual(m, before.materials.get(name), name);
 // The trimmed meshes may only lose triangles: every one left must exist, corner for corner, in the original.
 function corners({ doc }, bytes, name) {
