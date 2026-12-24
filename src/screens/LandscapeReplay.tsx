@@ -26,6 +26,8 @@ import { AccentPicker, Chip, RpmStrip, Seg, SpeedGear, Tile, x as P } from './co
 import { RZ34Stage } from './cockpit/RZ34Stage';
 import { replayPacket, TwinView, twinAvailable, useViewerControl } from './DigitalTwin';
 import { Showroom, stageModeFor } from '../ui/Showroom';
+import { PEDAL_COMPACT_H, ReplayPedalStrip } from './PedalStrip';
+import type { PedalFrame } from '../../packages/telemetry-core/src/pedals';
 import { ReplayMap } from './ReplayMap';
 
 type Range = [number, number]; // ms epoch
@@ -48,13 +50,13 @@ export function useLandscapeLock(on: boolean) {
 }
 
 /** Full-screen landscape replay. `samples` null = still loading; fewer than 2 = nothing to replay (in-modal notice). */
-export function LandscapeReplay({ trip, samples, cursor, failed, onRetry, onClose, onPickTrip }: { trip: TripSummary; samples: Sample[] | null; cursor: ReplayCursor | null; failed?: string | null; onRetry?: () => void; onClose: () => void; onPickTrip?: (t: TripSummary) => void }) {
+export function LandscapeReplay({ trip, samples, cursor, failed, onRetry, onClose, onPickTrip, pedals }: { pedals: PedalFrame[]; trip: TripSummary; samples: Sample[] | null; cursor: ReplayCursor | null; failed?: string | null; onRetry?: () => void; onClose: () => void; onPickTrip?: (t: TripSummary) => void }) {
   const accent = useAccent();
   return (
     <Modal visible animationType="none" supportedOrientations={['landscape', 'landscape-left', 'landscape-right']} onRequestClose={onClose} statusBarTranslucent>
       <StatusBar hidden />
       {cursor && samples && samples.length > 1 ? (
-        <ReplayBody trip={trip} samples={samples} cursor={cursor} onClose={onClose} onPickTrip={onPickTrip} />
+        <ReplayBody pedals={pedals} trip={trip} samples={samples} cursor={cursor} onClose={onClose} onPickTrip={onPickTrip} />
       ) : (
         <View style={[s.root, { alignItems: 'center', justifyContent: 'center', gap: 10 }]}>
           <Text style={[P.lab, { color: K.text, fontSize: 11 }]}>{failed ? 'TRIP READ FAILED' : samples ? 'THIS TRIP HAS NO SAMPLES TO REPLAY' : 'LOADING TRIP…'}</Text>
@@ -69,7 +71,7 @@ export function LandscapeReplay({ trip, samples, cursor, failed, onRetry, onClos
   );
 }
 
-function ReplayBody({ trip, samples, cursor, onClose, onPickTrip }: { trip: TripSummary; samples: Sample[]; cursor: ReplayCursor; onClose: () => void; onPickTrip?: (t: TripSummary) => void }) {
+function ReplayBody({ trip, samples, cursor, onClose, onPickTrip, pedals }: { pedals: PedalFrame[]; trip: TripSummary; samples: Sample[]; cursor: ReplayCursor; onClose: () => void; onPickTrip?: (t: TripSummary) => void }) {
   // The portrait TripDetail owns the same cursor and app-state lifecycle.
   const set = useSettings();
   useEffect(() => { cursor.setLoop(set.replayLoop); }, [cursor, set.replayLoop]);
@@ -87,7 +89,9 @@ function ReplayBody({ trip, samples, cursor, onClose, onPickTrip }: { trip: Trip
   const rightW = Math.max(200, Math.round(width * 0.25));
   const centerW = width - leftW - (docked && inspector ? rightW : 0);
   const bodyH = height - RAIL_H - BAR_H;
-  const both = canShowBoth(centerW - 16, bodyH * 0.48);
+  // the pedal strip takes its row from the stage; the chart keeps its height
+  const stageH = Math.round((bodyH - PEDAL_COMPACT_H - 6) * 0.4);
+  const both = canShowBoth(centerW - 16, stageH);
   const stage = set.replayStage === 'both' && !both ? 'wireframe' : set.replayStage;
   const hasGps = useMemo(() => samples.some((s) => s.lat != null && s.lon != null), [samples]);
   const view: Range = range ?? [t0, t1];
@@ -111,10 +115,10 @@ function ReplayBody({ trip, samples, cursor, onClose, onPickTrip }: { trip: Trip
         <View style={{ flex: 1, flexDirection: 'row' }}>
           <View style={[s.left, { width: leftW }]}><Readouts cursor={cursor} samples={samples} windows={windows} gearKnown={gearKnown} accent={accent} demo={trip.source === 'sim'} /></View>
           <View style={{ width: centerW, padding: 6, gap: 6 }}>
-            <View style={{ height: Math.round(bodyH * 0.48), flexDirection: 'row', gap: 6 }}>
+            <View style={{ height: stageH, flexDirection: 'row', gap: 6 }}>
               {(stage === 'wireframe' || stage === 'both') && (
                 <View style={s.pane}>
-                  <WireStage cursor={cursor} samples={samples} windows={windows} accent={accent} w={stage === 'both' ? (centerW - 18) / 2 : centerW - 12} h={Math.round(bodyH * 0.48)} />
+                  <WireStage cursor={cursor} samples={samples} windows={windows} accent={accent} w={stage === 'both' ? (centerW - 18) / 2 : centerW - 12} h={stageH} />
                 </View>
               )}
               {(stage === 'map' || stage === 'both') && (
@@ -136,8 +140,9 @@ function ReplayBody({ trip, samples, cursor, onClose, onPickTrip }: { trip: Trip
                 </View>
               )}
             </View>
+            <ReplayPedalStrip cursor={cursor} track={pedals} compact />
             <View style={[s.pane, { flex: 1 }]}>
-              <ReplayChartLanes cursor={cursor} samples={samples} windows={windows} gaps={gaps} range={view} accent={accent} width={centerW - 14} height={bodyH - Math.round(bodyH * 0.48) - 20}
+              <ReplayChartLanes cursor={cursor} samples={samples} windows={windows} gaps={gaps} range={view} accent={accent} width={centerW - 14} height={bodyH - stageH - PEDAL_COMPACT_H - 26}
                 gearKnown={gearKnown} pinned={pinnedW} onShift={focus} onSeek={seekT} />
             </View>
           </View>

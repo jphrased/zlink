@@ -9,6 +9,7 @@ const stamp = (t: number) => new Date(t).toISOString().replace(/[:.]/g, '-').sli
 /** CSV text with every channel, one row per frame (works in Excel, RaceRender, etc.). */
 export function csvText(s: Sample[]): string {
   const extraKeys = PIDS.map((p) => p.key).filter((k) => s.some((x) => x.v[k] != null) && !['speed', 'rpm', 'throttle'].includes(k));
+  if (s.some((x) => x.v.clutchSw != null)) extraKeys.push('clutchSw');
   const head = ['time_iso', 'elapsed_s', 'lat', 'lon', 'alt_m', 'heading_deg', 'speed_kmh', 'rpm', 'throttle_pct', 'boost_kpa', 'gear', 'g_lat', 'g_lon', 'push', ...extraKeys];
   const t0 = s[0]?.t ?? 0;
   const rows = s.map((x) => [
