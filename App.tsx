@@ -27,7 +27,6 @@ import { UpdateBanner } from './src/screens/Updates';
 import { startUpdater } from './src/update/updater';
 import { Probe, PROBE_SCHEME } from './src/screens/Probe';
 import { IntroVideo } from './src/screens/IntroVideo';
-import { shouldShowIntro } from './src/ui/introFlag';
 
 type Tab = 'live' | 'coach' | 'data' | 'trips' | 'garage';
 const TABS: { key: Tab; label: string; icon: string }[] = [
@@ -44,7 +43,8 @@ export default function App() {
   const [fontsLoaded, fontError] = useFonts({ ChakraPetch_600SemiBold, ChakraPetch_700Bold, ChakraPetch_700Bold_Italic, JetBrainsMono_500Medium, JetBrainsMono_700Bold });
   // CI device probe: only an explicit adb intent carrying a zlinkprobe:// URL opens it (no intent filter, no UI entry)
   const [probe, setProbe] = useState<string | null>(null);
-  const [intro, setIntro] = useState(shouldShowIntro); // first launch only; a tap skips it
+  // Plays every time the app starts fresh (not when it comes back from the background); a tap skips it.
+  const [intro, setIntro] = useState(true);
   useEffect(() => { Linking.getInitialURL().then((u) => { if (u?.startsWith(PROBE_SCHEME)) setProbe(u); }).catch(() => undefined); }, []);
   useEffect(() => { void engine.recover(); }, []);
   applyTheme(theme);
