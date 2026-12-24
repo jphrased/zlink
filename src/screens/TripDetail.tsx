@@ -244,7 +244,7 @@ export function TripDetail({ trip, back, landscape, setLandscape, openTrip, ask,
             <ReplayScrubber cursor={cursor} n={samples.length} width={W} events={chartEvents} range={focus?.range} />
             <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
               <ReplayClock cursor={cursor} />
-              {focus && <Text onPress={() => setFocus(null)} style={{ color: C.accent, fontFamily: F.label, fontSize: 11, letterSpacing: 1 }}>FOCUSED: {focus.channels.join(' · ').toUpperCase()}  ✕</Text>}
+              {focus && <Text onPress={() => setFocus(null)} style={{ color: C.accent, fontFamily: F.label, fontSize: 11, letterSpacing: 1 }}>FOCUSED: {focus.channels.map((k) => (k === 'cat' && airSource !== 'charge' ? 'intake' : k)).join(' · ').toUpperCase()}  ✕</Text>}
             </View>
             <ReplayControls cursor={cursor} onJump={jump} loop={set.replayLoop} setLoop={(on) => setSettings({ replayLoop: on })} />
             <ReplayEndNote cursor={cursor} />
@@ -327,7 +327,7 @@ export function TripDetail({ trip, back, landscape, setLandscape, openTrip, ask,
               <View style={x.grid}>
                 <Tile style={x.cell} icon="boost" label="Knock events" value={String(trip.health.knockEvents)} color={trip.health.knockEvents ? C.violet : C.good} sub={trip.health.maxKnock >= 2 ? `WORST -${trip.health.maxKnock.toFixed(1)}°` : 'NO RETARD'} />
                 <Tile style={x.cell} icon="temp" label="Intercooler min" value={trip.health.minIcEff != null ? trip.health.minIcEff.toFixed(0) : '--'} unit="%" />
-                <Tile style={x.cell} icon="temp" label="Heat soak" value={String(trip.health.heatSoakSec)} unit="s" color={trip.health.heatSoakSec > 0 ? C.accent : undefined} />
+                <Tile style={x.cell} icon="temp" label="Heat soak" value={airSource === 'charge' || trip.health.heatSoakSec > 0 ? String(trip.health.heatSoakSec) : '--'} unit="s" color={trip.health.heatSoakSec > 0 ? C.accent : undefined} />
                 <Tile style={x.cell} icon="peak" label="Max WGDC" value={trip.health.maxWgdc != null ? trip.health.maxWgdc.toFixed(0) : '--'} unit="%" />
                 <Tile style={x.cell} icon="g" label="Launch slip" value={trip.health.maxSlip != null ? trip.health.maxSlip.toFixed(0) : '--'} unit="%" />
               </View>
