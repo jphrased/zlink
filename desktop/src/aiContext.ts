@@ -7,6 +7,8 @@
  */
 import { askSystem, clock, contextBlock, stripGps } from '@core/askZ';
 import { compareSetups, guessKind } from '@core/abtest';
+import { canCoachRevMatch, scrubDebrief, ungradedLabel, withoutShiftGrades } from '@core/domain/driver/revMatch';
+import { analyzeDriveDna } from '@core/domain/driver/shifts';
 import { correlateHex } from '@core/mode22';
 import { computeTrends, type TrendTrip } from '@core/trends';
 import type { TripBundle } from '@core/bundle';
@@ -53,8 +55,10 @@ export function studioSections({ A, B, library }: AskInputs): Record<string, unk
   const b = A.b;
   const at = (t: number) => clock((t - A.t0) / 1000);
   const ev = b.events;
+  const by = analyzeDriveDna(A.s).revMatchBy, canGrade = canCoachRevMatch(by);
+  const label = (e: { kind: string; label?: string }) => (e.kind === 'shift' && !canGrade ? ungradedLabel(e.label ?? '') : e.label ?? '');
   const moments = ev.slice(0, 80)
-    .map((e) => `[${at(e.t)}] ${e.kind}${e.label ? ': ' + e.label : ''}${e.value != null && e.kind !== 'shift' ? ` (${e.value})` : ''}`);
+    .map((e) => `[${at(e.t)}] ${e.kind}${e.label ? ': ' + label(e) : ''}${e.value != null && e.kind !== 'shift' ? ` (${e.value})` : ''}`);
   const graded = ev.filter((e) => e.kind === 'shiftLight');
   const shiftEv = (graded.length ? graded : ev.filter((e) => e.kind === 'shift')).slice(0, 16);
   const recov = ev.filter((e) => e.kind === 'boostRecovery').slice(0, 8);
@@ -85,15 +89,17 @@ export function studioSections({ A, B, library }: AskInputs): Record<string, unk
     candidates: correlateHex(c).filter((x) => x.changing).slice(0, 4).map((x) => ({ bytes: x.bytes, formula: x.formula, tracks: x.matches, r: r(x.r, 3) })),
   }));
   const others = library.filter((x) => x.tripUuid !== b.tripUuid);
-  const trends = computeTrends(trendTrip(b), others.map(trendTrip));
-  const { shifts, ...rest } = (b.summary ?? {}) as Record<string, unknown>;
+  const trends = computeTrends({ ...trendTrip(b), revMatchBy: by }, others.map(trendTrip));
+  const summary = (b.summary ?? {}) as Parameters<typeof withoutShiftGrades>[0];
+  const { shifts, ...rest } = (canGrade ? summary : withoutShiftGrades(summary)) as Record<string, unknown>;
+  const debrief = b.ai?.debrief ?? null;
 
   return {
     'This drive (metric JSON)': { title: b.trip.title, mode: b.trip.mode, source: b.trip.source, setupTags: b.trip.setupTags, notes: b.trip.notes, durationSec: Math.round(A.sec[A.sec.length - 1] ?? 0), recordingGaps: A.gaps.length, ...(tidy(stripGps(rest), A.t0) as object) },
     'Shifts in order': tidy(shifts, A.t0),
-    'Post-drive debrief': b.ai?.debrief ?? null,
+    'Post-drive debrief': canGrade ? debrief : scrubDebrief(debrief),
     'Moments (time from trip start)': moments.join('\n'),
-    'Sample windows around shifts (2 s either side)': shiftEv.map((e) => `[${at(e.t)}] ${e.label ?? e.kind}${e.kind === 'shiftLight' && e.value != null ? ` cue→lock ${e.value} ms` : ''}: ${window(A, e.t)}`).join('\n'),
+    'Sample windows around shifts (2 s either side)': shiftEv.map((e) => `[${at(e.t)}] ${e.label ? label(e) : e.kind}${e.kind === 'shiftLight' && e.value != null ? ` cue→lock ${e.value} ms` : ''}: ${window(A, e.t)}`).join('\n'),
     'Boost recovery after shifts': [
       ...A.boost.slice(0, 12).map((x) => `[${at(x.t)}] ${x.from}→${x.to}: ${x.ms} ms back to 90 % (dip ${r(x.dipKpa)} kPa from ${r(x.preBoost)} kPa)`),
       ...recov.map((e) => `[${at(e.t)}] ${e.label ?? ''}: ${window(A, e.t, -1, 2)}`),
@@ -109,7 +115,7 @@ export function studioSections({ A, B, library }: AskInputs): Record<string, unk
 
 export function studioPrompt(inp: AskInputs, units: StudioUnits) {
   const context = contextBlock(studioSections(inp));
-  return { system: askSystem(STUDIO_UNITS[units], 'studio') + '\n\n' + context, context };
+  return { system: askSystem(STUDIO_UNITS[units], 'studio', analyzeDriveDna(inp.A.s).revMatchBy) + '\n\n' + context, context };
 }
 
 /**

@@ -58,6 +58,8 @@ export type Settings = {
   watch: boolean; // Wear OS companion (needs the watch app)
   /** Live tab follows motion: enters Drive once fresh motion is confirmed, back to Showroom when the trip ends (src/ui/liveView.ts) */
   liveFollowMotion: boolean;
+  /** Driver DNA card in Live > Showroom, and reading earlier drives for it */
+  driverDna: boolean;
   shiftLeadMs: number; // circuit/drag shift cue fires this early (reaction time)
   weather: boolean; // fetch Open-Meteo conditions at trip start (sends the rounded start location to open-meteo.com)
   ai: 'cloud' | 'rules' | 'off'; // race-engineer engine: cloud = your own Gemini or Claude key (falls back to rules), rules = on-device only
@@ -146,6 +148,7 @@ const DEFAULTS: Settings = {
   replayBasemap: 'street', replayView: 'overview', replayLoop: false,
   shiftHaptics: 'watch', coachBright: 'auto', coachBoost: true, watchHaptic: 'strong', gateProfile: null,
   accent: 'ice', cockpitStage: 'wireframe', replayStage: 'both', design: 2,
+  driverDna: true,
 };
 
 /** Slate-glass redesign (design 2): the old default Z-Yellow accent moves to Ice Cyan once; a later pick sticks. */

@@ -25,6 +25,8 @@ const REQUIRED_JEST = [
   'test/engine-health.test.ts', // regimes, Welford + weather matching, no false alarms over 120 normal drives, guardrails, 2σ×3 / 3σ rules
   'test/engine-health-phone.test.ts', // silent trip log, re-learning, code scans, elevation only with the GPS opt-in
   'test/engine-health-studio.test.ts',
+  'test/driver-dna.test.ts', // gear from rpm/speed, clean shifts, Coach-rate thinning, Learning/Early/Solid, who matched the revs
+  'test/driver-dna-phone.test.ts', // demo drives never count, trips untouched, no rev-match critique in AI texts when the car did it
   'test/firstdrive.test.ts', // first real RZ34 drive: pedal scaling, PID 68, knock guess, engine-off NO DATA
   'test/studio-sync.test.ts', // Studio: one trip per UUID across sync/import, companions, bad files don't block
   'test/studio-playback.test.ts', // Studio replay clock: pause/seek/rate/end/loop, no interpolation through gaps

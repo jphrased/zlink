@@ -7,10 +7,12 @@ import type { ModEntry, TripSummary } from '../db/trips';
 import { buildDebriefInput } from './raceEngineer';
 import type { Settings } from '../telemetry/settings';
 import { sizeLabel } from '../telemetry/tires';
+import { canCoachRevMatch, revMatchRule, scrubRevMatch, withoutShiftGrades } from '../../packages/telemetry-core/src/domain/driver/revMatch';
 import { clock } from '../../packages/telemetry-core/src/askZ';
 
 export function buildSharePrompt(t: TripSummary, s: Settings, opts: { recent?: TripSummary[]; mods?: ModEntry[]; debrief?: string | null } = {}): string {
   const i = buildDebriefInput(t, opts.recent ?? []);
+  const graded = canCoachRevMatch(t.revMatchBy);
   const imp = s.units === 'imperial';
   const T = (c: number | null | undefined) => (c == null ? 'n/a' : imp ? `${Math.round(c * 9 / 5 + 32)} °F` : `${Math.round(c)} °C`);
   const dT = (c: number) => (imp ? `${Math.round(c * 9 / 5)} °F` : `${Math.round(c)} °C`);
@@ -25,11 +27,13 @@ export function buildSharePrompt(t: TripSummary, s: Settings, opts: { recent?: T
 
   const sh = i.shiftScores;
   L.push('');
-  L.push('SHIFT QUALITY');
+  L.push(sh.grades ? 'SHIFT QUALITY' : 'SHIFTS');
   if (sh.total) {
-    L.push(`${sh.total} shifts: ${sh.smooth} smooth, ${sh.ok} ok, ${sh.rough} rough (${Math.round((sh.smooth / sh.total) * 100)}% smooth). Clutch slip on ${sh.clutchSlips}.`);
-    if (sh.worst.length) L.push(`Worst rev-match: ${sh.worst.map((w) => `${w.from}→${w.to} ${Math.round(w.mismatchPct)}% off target`).join(', ')}.`);
-    if (i.vsRecent) L.push(`Recent average: ${i.vsRecent.avgRoughShifts} rough shifts per drive.`);
+    const g = sh.grades;
+    L.push(`${sh.total} shifts${g ? `: ${g.smooth} smooth, ${g.ok} ok, ${g.rough} rough (${Math.round((g.smooth / sh.total) * 100)}% smooth)` : ''}. Clutch slip on ${sh.clutchSlips}.`);
+    if (!g) L.push(revMatchRule(t.revMatchBy));
+    if (g?.worst.length) L.push(`Worst rev-match: ${g.worst.map((w) => `${w.from}→${w.to} ${Math.round(w.mismatchPct)}% off target`).join(', ')}.`);
+    if (i.vsRecent?.avgRoughShifts != null) L.push(`Recent average: ${i.vsRecent.avgRoughShifts} rough shifts per drive.`);
   } else L.push('No shifts logged.');
 
   L.push('');
@@ -43,7 +47,7 @@ export function buildSharePrompt(t: TripSummary, s: Settings, opts: { recent?: T
     for (const c of i.trends.changes) L.push(`- ${c}`);
   }
 
-  const ms = (t.moments ?? []).slice(0, 12);
+  const ms = ((graded ? t : withoutShiftGrades(t)).moments ?? []).slice(0, 12);
   if (ms.length) {
     L.push('');
     L.push('KEY MOMENTS (minutes:seconds from the start)');
@@ -75,9 +79,10 @@ export function buildSharePrompt(t: TripSummary, s: Settings, opts: { recent?: T
   const mods = (opts.mods ?? []).filter((m) => m.kind !== 'fuel' && m.at <= (t.endedAt ?? t.startedAt)).slice(0, 8);
   if (mods.length) L.push(`Mod / setup log: ${mods.map((m) => `${m.title} (${m.kind}, ${new Date(m.at).toISOString().slice(0, 10)})`).join('; ')}.`);
 
-  if (opts.debrief) {
+  const own = opts.debrief && !graded ? scrubRevMatch(opts.debrief) : opts.debrief;
+  if (own) {
     L.push('');
-    L.push(`ZLink's own short debrief: ${opts.debrief}`);
+    L.push(`ZLink's own short debrief: ${own}`);
   }
   L.push('');
   L.push(`Units: ${imp ? 'mph, °F, psi' : 'km/h, °C, kPa'}. No GPS or location is included on purpose.`);

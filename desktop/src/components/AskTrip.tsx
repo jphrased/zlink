@@ -19,7 +19,7 @@ const secret = {
   get: (p: Provider) => { try { return localStorage.getItem(SECRET + p); } catch { return null; } },
   set: (p: Provider, v: string | null) => { try { v ? localStorage.setItem(SECRET + p, v) : localStorage.removeItem(SECRET + p); } catch { /* blocked */ } },
 };
-const SUGGEST = ['What should I fix first?', 'Was my boost recovery better than usual?', 'Where did the intake air heat soak?', 'Which shift was my worst and why?'];
+const SUGGEST = ['What should I fix first?', 'Was my boost recovery better than usual?', 'Where did the intake air heat soak?', 'Which upshift cost me the most boost?'];
 
 async function copyText(text: string) {
   try { await navigator.clipboard.writeText(text); return; } catch { /* fall back */ }

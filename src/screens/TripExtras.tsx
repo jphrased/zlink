@@ -9,6 +9,7 @@ import { parseCitations } from '../../packages/telemetry-core/src/askZ';
 import type { ChatTurn } from '../../packages/telemetry-core/src/llm';
 import { modelBadge, PROVIDER_LABEL } from '../ai/llm';
 import { buildSharePrompt } from '../ai/sharePrompt';
+import { withRevMatch } from '../telemetry/driverDna';
 import { settings, useSettings } from '../telemetry/settings';
 import { SectionTitle } from '../ui/components';
 import { C, F, RADIUS, themed } from '../ui/theme';
@@ -57,7 +58,7 @@ export function DebriefCard({ trip, onShowMoment, max = 3, ask, onAskLayout }: {
   );
 }
 
-const SUGGEST = ['Why was my roughest shift rough?', 'Am I getting better than my recent drives?', 'Is heat soak costing me power?'];
+const SUGGEST = ['Which upshift cost me the most boost?', 'Am I getting better than my recent drives?', 'Is heat soak costing me power?'];
 
 /**
  * Ask Your Z: follow-up questions about this drive with the chosen provider (free Gemini key by default).
@@ -153,8 +154,9 @@ function AiAppCard({ trip, debrief }: { trip: TripSummary; debrief: string | nul
 
   const send = async () => {
     try {
-      const [recent, mods] = await Promise.all([listTrips(false), listMods()]);
-      const prompt = buildSharePrompt(trip, settings(), { recent, mods, debrief });
+      const [all, mods] = await Promise.all([listTrips(false), listMods()]);
+      const [fair, recent] = await withRevMatch(trip, all);
+      const prompt = buildSharePrompt(fair, settings(), { recent, mods, debrief });
       await Clipboard.setStringAsync(prompt);
       setNote('Prompt copied. Pick ChatGPT, Gemini or Claude in the share sheet (or paste it there).');
       await Share.share({ message: prompt, title: 'ZLink drive debrief' }, { dialogTitle: 'Send to AI app' });
@@ -184,7 +186,7 @@ function AiAppCard({ trip, debrief }: { trip: TripSummary; debrief: string | nul
         <Pressable onPress={send} style={[x.pill, { marginTop: 0 }]} hitSlop={6}><Text style={x.pillT}>Send to AI App ↗</Text></Pressable>
         <Pressable onPress={paste} style={[x.pill, { marginTop: 0, backgroundColor: 'transparent', borderColor: C.line }]} hitSlop={6}><Text style={[x.pillT, { color: C.text }]}>Paste Debrief</Text></Pressable>
       </View>
-      <Text style={x.hint}>Opens ChatGPT, Gemini or Claude with this drive's shift quality, boost recovery, IAT rise, trends vs your recent drives, key moments, Push Score and car setup. No GPS.</Text>
+      <Text style={x.hint}>Opens ChatGPT, Gemini or Claude with this drive's shifts, boost recovery, IAT rise, trends vs your recent drives, key moments, Push Score and car setup. No GPS.</Text>
       {note ? <Text style={x.hint}>{note}</Text> : null}
       {edit != null && (
         <>
