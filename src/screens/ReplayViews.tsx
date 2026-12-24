@@ -2,8 +2,9 @@
  * Trip Replay pieces that follow the shared playback cursor (src/replay/playback.ts). Each one subscribes
  * on its own, so a playing replay re-renders only these, not the whole trip screen.
  */
-import React, { useEffect, useMemo, useRef, useSyncExternalStore } from 'react';
+import React, { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { PanResponder, Pressable, StyleSheet, Text, View } from 'react-native';
+import { ScrubClicks, sound } from '../audio/sounds';
 import { ReplayCursor, RATES } from '../replay/playback';
 import { Sample } from '../telemetry/types';
 import { BarMeter, GCircle, GearBadge, Icon } from '../ui/components';
@@ -131,13 +132,14 @@ export function ReplayScrubber({ cursor, n, width, events, range }: {
   const { idx } = useCursor(cursor);
   const x = useS();
   const w = useRef(width); w.current = width;
+  const [clicks] = useState(() => new ScrubClicks());
   const pan = useMemo(() => PanResponder.create({
     onStartShouldSetPanResponder: () => true,
     onMoveShouldSetPanResponder: () => true,
     onPanResponderTerminationRequest: () => false,
-    onPanResponderGrant: (e) => cursor.seekIdx(scrubIdx(e.nativeEvent.locationX, w.current, n)),
-    onPanResponderMove: (e) => cursor.seekIdx(scrubIdx(e.nativeEvent.locationX, w.current, n)),
-  }), [cursor, n]);
+    onPanResponderGrant: (e) => { clicks.start(e.nativeEvent.locationX / w.current); cursor.seekIdx(scrubIdx(e.nativeEvent.locationX, w.current, n)); },
+    onPanResponderMove: (e) => { if (clicks.move(e.nativeEvent.locationX / w.current)) sound('detent'); cursor.seekIdx(scrubIdx(e.nativeEvent.locationX, w.current, n)); },
+  }), [cursor, n, clicks]);
   const f = scrubFrac(idx, n);
   return (
     <View style={[x.scrub, { width }]} {...pan.panHandlers} accessibilityRole="adjustable" accessibilityLabel="Replay position">

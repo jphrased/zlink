@@ -2,6 +2,7 @@ import React from 'react';
 import { gearLabel } from '../telemetry/gearSelect';
 import { Pressable, StyleSheet, Text, View, ViewStyle } from 'react-native';
 import Svg, { Circle, Defs, G, Line, LinearGradient, Path, Polyline, RadialGradient, Stop, Text as SvgText } from 'react-native-svg';
+import { sound } from '../audio/sounds';
 import { C, F, heat, pushColor, pushLabel, RADIUS, themed } from './theme';
 
 const polar = (cx: number, cy: number, r: number, deg: number) => {
@@ -214,7 +215,7 @@ export function Button({ title, onPress, kind = 'primary', style, small }: { tit
   const bg = kind === 'primary' ? C.accent : kind === 'danger' ? C.hot : 'transparent';
   const fg = kind === 'ghost' ? C.text : kind === 'danger' ? '#fff' : C.bg;
   return (
-    <Pressable onPress={onPress} style={({ pressed }) => [s.btn, small && s.btnSmall, { backgroundColor: bg, opacity: pressed ? 0.7 : 1 }, kind !== 'ghost' && { shadowColor: bg, shadowOpacity: 0.7, shadowRadius: 10, elevation: 6 }, kind === 'ghost' && { borderWidth: 1, borderColor: C.line }, style]}>
+    <Pressable onPress={() => { sound('precision'); onPress(); }} style={({ pressed }) => [s.btn, small && s.btnSmall, { backgroundColor: bg, opacity: pressed ? 0.7 : 1 }, kind !== 'ghost' && { shadowColor: bg, shadowOpacity: 0.7, shadowRadius: 10, elevation: 6 }, kind === 'ghost' && { borderWidth: 1, borderColor: C.line }, style]}>
       <Text style={[s.btnText, small && { fontSize: 13 }, { color: fg }]}>{title}</Text>
     </Pressable>
   );

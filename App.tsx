@@ -27,6 +27,7 @@ import { UpdateBanner } from './src/screens/Updates';
 import { startUpdater } from './src/update/updater';
 import { Probe, PROBE_SCHEME } from './src/screens/Probe';
 import { IntroVideo } from './src/screens/IntroVideo';
+import { prepareSounds, sound } from './src/audio/sounds';
 
 type Tab = 'live' | 'coach' | 'data' | 'trips' | 'garage';
 const TABS: { key: Tab; label: string; icon: string }[] = [
@@ -46,7 +47,7 @@ export default function App() {
   // Plays every time the app starts fresh (not when it comes back from the background); a tap skips it.
   const [intro, setIntro] = useState(true);
   useEffect(() => { Linking.getInitialURL().then((u) => { if (u?.startsWith(PROBE_SCHEME)) setProbe(u); }).catch(() => undefined); }, []);
-  useEffect(() => { void engine.recover(); }, []);
+  useEffect(() => { void engine.recover(); prepareSounds(); }, []);
   applyTheme(theme);
   if (!fontsLoaded && !fontError) return <View style={{ flex: 1, backgroundColor: '#0B111E' }} />;
   if (probe) return <Probe url={probe} />;
@@ -102,7 +103,7 @@ function Shell({ theme }: { theme: 'night' | 'day' }) {
           {TABS.map((t) => {
             const on = tab === t.key && !trip;
             return (
-              <Pressable key={t.key} style={st.tab} onPress={() => { setTrip(null); setAsk(null); setMoment(null); if (t.key === 'garage') setGarageEntry('home'); setTab(t.key); }} accessibilityRole="tab" accessibilityState={{ selected: on }}>
+              <Pressable key={t.key} style={st.tab} onPress={() => { sound('precision'); setTrip(null); setAsk(null); setMoment(null); if (t.key === 'garage') setGarageEntry('home'); setTab(t.key); }} accessibilityRole="tab" accessibilityState={{ selected: on }}>
                 {on && <View style={st.glow} />}
                 <Svg width={24} height={24} viewBox="0 0 24 24">
                   <Path d={t.icon} stroke={on ? C.accent : C.faint} strokeWidth={1.8} fill="none" strokeLinecap="round" strokeLinejoin="round" />

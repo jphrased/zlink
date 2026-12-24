@@ -24,6 +24,7 @@ import { listMods, ModEntry } from '../db/trips';
 import { LastDriveShortcut, LiveViewSwitch, ParkedActions, ReadinessCard } from './LiveViews';
 import { DriveView } from './DriveView';
 import { DriveCluster, type ClusterReadings } from './DriveCluster';
+import { sound } from '../audio/sounds';
 import { LiveView, liveViewState, pickLiveView, setLiveViewState, stepLiveView } from '../ui/liveView';
 
 const MODES: { key: ModeChoice; label: string }[] = [
@@ -96,7 +97,7 @@ export function Dashboard({ goGarage, openCockpit, askCoach, openCoach, openTrip
     const iv = setInterval(step, 500);
     return () => clearInterval(iv);
   }, [set.liveFollowMotion]);
-  const pickView = (k: LiveView) => { const n = pickLiveView(liveViewState(), k); setLiveViewState(n); setLv(n); };
+  const pickView = (k: LiveView) => { if (k !== lv.view) sound(k === 'showroom' ? 'reveal' : 'selector'); const n = pickLiveView(liveViewState(), k); setLiveViewState(n); setLv(n); };
   const lvView = lv.view;
   const badges = lvView === 'showroom' ? badgeBy.showroom : badgeBy.telemetry;
   const setBadges = (on: boolean) => setBadgeBy((b) => (lvView === 'showroom' ? { ...b, showroom: on } : { ...b, telemetry: on }));
@@ -112,10 +113,11 @@ export function Dashboard({ goGarage, openCockpit, askCoach, openCoach, openTrip
   // one banner: the most serious alert (red > violet > amber > cyan); tap to see the next
   const ranked = alerts; // already sorted most serious first
   const top = ranked.length ? ranked[0] : null;
-  const mode = (m: ModeChoice) => { setSettings({ driveMode: m }); engine.setSimDrag(m === 'drag'); };
+  const mode = (m: ModeChoice) => { if (m !== set.driveMode) sound('selector'); setSettings({ driveMode: m }); engine.setSimDrag(m === 'drag'); };
 
   const live = st.status === 'live' && !st.reconnecting;
   const view = (k: ViewKey) => {
+    if (k !== 'demo' || !live) sound('selector');
     if (k === 'demo') { if (!live) send('demo', vs.demo ? 'off' : 'on'); return; }
     setBadges(k === 'live');
     if (k === 'cockpit') send('camera', 'cockpit');
@@ -176,7 +178,7 @@ export function Dashboard({ goGarage, openCockpit, askCoach, openCoach, openTrip
           </View>
         )}
         {twinAvailable && (
-          <Pressable onPress={() => send('camera', xray ? 'exterior' : 'drivetrain')} style={[d.xray, xray && d.xrayOn, xray && d.atTop]} hitSlop={6} accessibilityLabel={`Drivetrain X-Ray ${xray ? 'on' : 'off'}`}>
+          <Pressable onPress={() => { sound(xray ? 'selector' : 'reveal'); send('camera', xray ? 'exterior' : 'drivetrain'); }} style={[d.xray, xray && d.xrayOn, xray && d.atTop]} hitSlop={6} accessibilityLabel={`Drivetrain X-Ray ${xray ? 'on' : 'off'}`}>
             <Text style={[d.xrayT, xray && { color: C.text }]}>X-RAY</Text>
           </Pressable>
         )}
