@@ -11,7 +11,7 @@ export function cockpit(root) {
   const materials = new Map();
   const panel = root.getObjectByName("ControlPanel");
   const inside = body.children.filter((o) =>
-    /^(CabinDetail_.*|Dash|Console)$/.test(o.name),
+    /^(Cabin(Detail|Seat|Door)_.*|CabinShell|Dash|Console)$/.test(o.name),
   );
   const far = body.getObjectByName("Cabin_Far"); // coarse dash for the outside views
   const light = root

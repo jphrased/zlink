@@ -11,6 +11,9 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.dont_write_bytecode = True
 from cabin_kit import *
+from cabin_body import PEDAL_PIVOT, PEDALS, door, footwell, pedal, rear, roof, rows_at
+from cabin_seat import seat
+from cabin_wheel import column, wheel
 
 OUT = Path(sys.argv[sys.argv.index("--") + 1]) if "--" in sys.argv else HERE / "dist/zlink_nissan_z.glb"
 
@@ -24,7 +27,8 @@ GLASS_TOP, GLASS_LOW = 0.310, 0.320  # width of the glossy face
 KNOB_X, KNOB_Y, KNOB_R = 0.1305, -0.030, 0.0160  # VOL / TUNE, from the display centre
 KNOB_DEPTH = 0.011  # estimate
 KEYS, KEYS_W = 8, 0.233
-CLUSTER_AT = (0.333, 0.880, 0.335)  # x and depth follow the wheel, which stays
+CLUSTER_AT = (0.368, 0.880, 0.335)
+WHEEL_AT = (0.376, 0.838, 0.045)  # centre of the rim; the column keeps its 12 degree rake
 VENT_TOP, VENT_LOW, VENT_IN = 0.909, 0.866, 0.0168
 VENT_OUT_TOP, VENT_OUT_LOW = 0.1425, 0.1680
 VENT_Z = 0.266
@@ -82,16 +86,53 @@ REMOVE = [
     ("Mat_RZ34_Volt", 10, None, "printed gauge face"),
     ("Mat_RZ34_Start", 4, None, "start button print"),
     ("Mat_Shift_Bezel", 94, None, "shift boot"),
+    ("Mat_Cabin", 146, None, "headrests"),
+    ("Mat_Cabin", 136, None, "seat backs"),
+    ("Mat_Cabin", 40, None, "seat hinges and floor mats"),
+    ("Mat_Cabin", 33, None, "seat side shields"),
+    ("Mat_Cabin", 12, ((-0.53, 0.53), (0.32, 0.35), (-0.48, -0.37)), "seat frames"),
+    (SUEDE, 100, None, "seat cushions"),
+    (SUEDE, 78, None, "seat back inserts"),
+    (RED, 298, None, "seat back bolsters"),
+    (RED, 60, None, "seat cushion bolsters"),
+    ("Mat_Cabin", 98, None, "overhead console"),
+    ("Mat_Cabin", 81, None, "mirror housing"),
+    ("Mat_Cabin", 16, ((-0.02, 0.02), (1.16, 1.21), (0.11, 0.23)), "mirror stem"),
+    ("Mat_Cabin", 79, None, "column shroud"),
+    ("Mat_Cabin", 30, None, "stalks"),
+    ("Mat_Cabin", 70, None, "door handles"),
+    ("Mat_Cabin", 12, ((0.57, 0.64), (0.80, 0.88), (0.16, 0.21)), "door vent, left"),
+    ("Mat_Cabin", 12, ((-0.64, -0.57), (0.80, 0.88), (0.16, 0.21)), "door vent, right"),
+    ("Mat_Interior_Vent_Satin", 24, None, "door vent rings"),
+    ("Mat_Cabin", 64, None, "sun visors"),
+    ("Mat_Cabin", 50, None, "second rear bar"),
+    ("Mat_Cabin", 48, None, "rear bar plate"),
+    ("Mat_Cabin", 22, None, "rear bar brackets"),
+    ("Mat_Cabin", 20, None, "rear bar"),
+    ("Mat_Cabin", 6, ((0.20, 0.58), (0.31, 0.55), (0.49, 0.62)), "pedal back plates"),
+    ("Mat_Cabin", 2, ((0.32, 0.45), (0.47, 0.59), (0.53, 0.59)), "pedal back plates"),
+    ("Mat_Graphite_Mats", 18, None, "floor mat discs"),
+    (STITCH, 52, None, "large Z outlines"),
+    (STITCH, 6, None, "floor stripes"),
 ]
 # Pieces that also hold door, floor or pillar surfaces: only triangles whose centre passes the test go.
+EVERY = lambda x, y, z: z < 9
+behind = lambda y: np.interp(y, [0.28, 0.42, 0.60, 0.80, 0.94], [-0.30, -0.36, -0.505, -0.58, -0.615])  # rear edge of the door by height
 REMOVE_PART = [
-    (RED, 134, lambda x, y, z: (abs(x) < 0.555) & (z > 0.1), "dash band"),
-    (RED, 95, lambda x, y, z: (abs(x) < 0.555) & (z > 0.1), "dash band"),
-    (BLACK, 428, lambda x, y, z: ((abs(x) < 0.562) & (z > 0.24)) | ((abs(x) < 0.62) & (z > 0.30) & (y > 0.9) & (y < 0.934)), "dash top"),
+    (RED, 134, EVERY, "dash band and door trim"),
+    (RED, 95, EVERY, "dash band and door trim"),
+    (BLACK, 428, EVERY, "dash top and door tops"),
     ("Mat_Cabin", 3267, lambda x, y, z: ((abs(x) < 0.565) & (z > 0.2) & (z < 0.6) & (y > 0.555)) | ((abs(x) < 0.62) & (z > 0.30) & (y > 0.905) & (y < 0.95) & ((abs(x) < 0.565) | (y < 0.934))) | ((abs(x) < 0.2) & (z > 0.15) & (z < 0.25) & (y > 0.6)), "dash centre, glovebox and column trims"),
+    ("Mat_Cabin", 3267, lambda x, y, z: (abs(x) > 0.54) & (y < 0.934) & (z > behind(y)) & (z < 0.42), "door cards"),
+    ("Mat_Cabin", 3267, lambda x, y, z: (y < 0.60) & (z > -0.565), "footwells"),
+    ("Mat_Cabin", 3267, lambda x, y, z: (abs(x) < 0.13) & (y < 0.67) & (z > -0.875) & (z < -0.55), "tunnel behind the console"),
 ]
 # Whole nodes: hidden runtime duplicates go, the rest get new meshes below under the same name.
-DROP = ["Dial_Boost", "Dial_TurboSpeed", "Dial_Volt", "Center_Vent_Bezel", "Boot_Red_Seam", "ControlPanel", "ControlBezels"]
+WHEEL_KEEP = ["Audio_Controls", "Cruise_Controls", "Shift_Light_Bar"]  # textured switches and the live shift light
+under = lambda n: [doc["nodes"][c]["name"] for c in doc["nodes"][names[n]].get("children", [])]
+DROP = [n for n in under("Steering_Wheel_Pivot") if n not in WHEEL_KEEP] + ["Firewall_Rail"]
+DROP += [n for p in PEDALS for n in under("Pedal_%s_Pivot" % p)]
+DROP += ["Dial_Boost", "Dial_TurboSpeed", "Dial_Volt", "Center_Vent_Bezel", "Boot_Red_Seam", "ControlPanel", "ControlBezels"]
 
 
 def strip():
@@ -111,8 +152,8 @@ def strip():
             for k, (m, n, test, _) in enumerate(REMOVE_PART):
                 if m == mat and n == len(ids):
                     hit = test(*mid.T)
+                    left[len(REMOVE) + k] += int((hit & ~gone[ids]).sum())
                     gone[ids[hit]] = True
-                    left[len(REMOVE) + k] += int(hit.sum())
         if not gone.any():
             continue
         rest = tris[~gone]
@@ -128,8 +169,19 @@ def strip():
 strip()
 drop_nodes(DROP)
 
+# The door mirrors share a mesh with the old cabin mirror; only the cabin mirror goes.
+prim = doc["meshes"][doc["nodes"][names["MirrorGlass"]]["mesh"]]["primitives"][0]
+tris = read(prim["indices"]).reshape(-1, 3)
+rest = tris[np.abs(read(prim["attributes"]["POSITION"])[tris, 0]).max(1) > 0.2]
+used, index = np.unique(rest, return_inverse=True)
+prim["attributes"] = {k: append(read(a)[used]) for k, a in prim["attributes"].items()}
+prim["indices"] = append(index.reshape(-1), True)
+# Dark tinted glass that reflects the scene's existing environment map.
+materials["Mat_RearView_Glass"] = len(doc["materials"])
+doc["materials"].append(dict(name="Mat_RearView_Glass", pbrMetallicRoughness=dict(baseColorFactor=[0.035, 0.040, 0.046, 1], metallicFactor=1, roughnessFactor=0.10)))
+
 # ---------------------------------------------------------------- dash
-dash, trim, console, fine, panel = (Part(n) for n in ("Dash", "CabinDetail_Dash", "Console", "CabinDetail_Console", "ControlPanel"))
+dash, trim, console, fine, panel = (Part(n) for n in ("Dash", "CabinDetail_Trim", "Console", "", "ControlPanel"))
 BACK = (0, 0, -1)
 
 
@@ -140,7 +192,7 @@ def lerp(table, x):
 
 
 # Red band: upper edge U and lower edge L as paired points. It runs along the passenger dash, down the side of the screen and under it.
-BAND = [((0.610, 0.784, 0.250), (0.610, 0.727, 0.244)), ((0.545, 0.783, 0.256), (0.545, 0.728, 0.246)), ((0.420, 0.781, 0.268), (0.430, 0.730, 0.250)),
+BAND = [((0.614, 0.806, 0.250), (0.614, 0.754, 0.244)), ((0.545, 0.794, 0.256), (0.545, 0.739, 0.246)), ((0.420, 0.784, 0.268), (0.430, 0.731, 0.250)),
         ((0.300, 0.787, 0.269), (0.345, 0.731, 0.249)), ((0.215, 0.797, 0.262), (0.290, 0.726, 0.245)), ((0.178, 0.792, 0.250), (0.245, 0.717, 0.236)),
         ((0.1650, 0.765, 0.2235), (0.212, 0.705, 0.222)), ((0.1635, 0.7300, 0.2020), (0.184, 0.693, 0.203)), ((0.1365, 0.7060, 0.1875), (0.148, 0.680, 0.180)),
         ((0.070, 0.7045, 0.1865), (0.072, 0.677, 0.173)), ((0.0, 0.7045, 0.1865), (0.0, 0.677, 0.173))]
@@ -157,13 +209,16 @@ for i, (u, l) in enumerate(track):
     out = unit(np.cross(d, along))
     out = out if out @ A([0, -0.3, -1]) > 0 else -out
     prof = [(0.0, -0.012), (0.0, -0.001), (0.05, 0.45), (0.16, 0.8), (0.38, 1), (0.64, 1), (0.84, 0.8), (0.95, 0.45), (1.0, -0.001), (0.96, -0.016)]
-    rows.append([u + d * t + out * (h if h < 0 else h * PADDING) for t, h in prof])
-    for t in seam:
+    plain = u[0] > 0.285  # behind the wheel the dash is plain black, as in the photos
+    rows.append([u + d * t + out * (h if h < 0 else h * PADDING * (0.35 if plain else 1)) for t, h in prof])
+    for t in seam if not plain else ():
         seam[t].append(u + d * t + out * (np.interp(t, [p[0] for p in prof[1:9]], [max(p[1], 0) for p in prof[1:9]]) * PADDING + 0.0002))
     faces.append(out)
-dash.grid(RED, rows, BACK, crease=60)
+red = sum(u[0] <= 0.285 for u, _ in track)
+dash.grid(RED, rows[:red], BACK, crease=60)
+dash.grid(BLACK, rows[red - 1 :], BACK, crease=60)
 for t in seam:
-    trim.dashes(STITCH, seam[t], faces, pitch=0.0095, length=0.006)
+    trim.dashes(STITCH, seam[t], faces[:red], pitch=0.0095, length=0.006)
 
 # Dash skin: control points from the band (or vent trim) up over the leading edge to the windscreen base.
 GLASS_LINE = [(0, 0.647), (0.156, 0.638), (0.252, 0.624), (0.347, 0.610), (0.450, 0.577), (0.502, 0.561), (0.554, 0.536), (0.593, 0.508), (0.61, 0.495)]
@@ -183,13 +238,13 @@ def face(x, u, lean=0.0):
     return station(x, [(x, *p) for p in pts])
 
 
-outer = [face(-0.668, (0.784, 0.252), 0.014), face(-0.588, (0.784, 0.252), 0.018), face(-0.54, (0.782, 0.257), 0.006), face(-0.46, (0.779, 0.265)), face(-0.38, (0.783, 0.268)), face(-0.30, (0.787, 0.268)), face(-0.245, (0.793, 0.264), 0.004)]
+outer = [face(-0.668, (0.808, 0.252), 0.014), face(-0.600, (0.803, 0.252), 0.018), face(-0.54, (0.793, 0.257), 0.006), face(-0.46, (0.779, 0.265)), face(-0.38, (0.783, 0.268)), face(-0.30, (0.787, 0.268)), face(-0.245, (0.793, 0.264), 0.004)]
 edge = station(-0.150, [(-0.190, 0.782, 0.262), (-0.1885, 0.832, 0.2660), (-0.1865, 0.860, 0.2665), (-0.168, 0.888, 0.2675), (-0.1505, 0.9180, 0.2670)])
 middle = [station(x, [(x, 0.9285 - k * 0.002, 0.2658 + (k > 0) * 0.002) for k in (4, 3, 2, 1, 0)]) for x in (-0.137, -0.09, -0.045, 0.0, 0.045, 0.09, 0.137)]
 middle += [station(x, [(x, y - k * 0.002, z + (k > 0) * 0.002) for k in (4, 3, 2, 1, 0)]) for x, y, z in ((0.1505, 0.9180, 0.2670), (0.170, 0.9248, 0.2668), (0.190, 0.9315, 0.2665))]
-hidden = [station(x, [(x, 0.915, 0.33 + k * 0.006) for k in range(4)] + [(x, 0.920, 0.36)]) for x in (0.215, 0.28, 0.35, 0.42, 0.475)]
-left = [face(x, (0.783, 0.256), d) for x, d in ((0.515, 0.0), (0.54, 0.006), (0.588, 0.018), (0.668, 0.014))]
-K, M = 4, 2  # samples per control interval, along and across
+hidden = [station(x, [(x, 0.915, 0.33 + k * 0.006) for k in range(4)] + [(x, 0.920, 0.36)]) for x in (0.215, 0.28, 0.35, 0.42, 0.495)]
+left = [face(x, (y, 0.256), d) for x, y, d in ((0.535, 0.791, 0.0), (0.560, 0.796, 0.006), (0.600, 0.803, 0.018), (0.668, 0.808, 0.014))]
+K, M = 3, 2  # samples per control interval, along and across
 net = A([catmull(s, 8 * K + 1) for s in outer + [edge] + middle + hidden + left])
 net = catmull(net, (len(net) - 1) * M + 1)
 skin = catmull(A([catmull(s, 8 * K + 1) for s in outer + [edge]]), len(outer) * M + 1)[:, : 4 * K + 1]
@@ -239,13 +294,17 @@ for s, inner in ((-1, 0.10), (1, 0.10)):
 groove = [(-0.225, 0.676), (-0.225, 0.602), (-0.585, 0.602), (-0.585, 0.676)]
 gz = lambda y: 0.300 + (0.672 - y) * 0.361
 trim.tube(PLASTIC, [(x, y, gz(y) - 0.0004) for x, y in groove], circle(0.0011, 4), (0, 0, 1), closed=False)
+esc = Frame((0.545, 0.690, 0.3105), (0, 0.30, -0.95))  # stability control button, driver's side
+oval = circle(0.0150, 24, 0.0185)
+trim.rings(PLASTIC, esc, [(inset(oval, -0.0050), -0.004), (inset(oval, -0.0044), 0.0014), (inset(oval, -0.0015), 0.0022), (oval, 0.0006)], False, 45)
+trim.rings(BLACK, esc, [(inset(oval, 0.0006), 0.0), (inset(oval, 0.0008), 0.0030), (inset(oval, 0.0028), 0.0042)], True, 50)
 latch = Frame((-0.45, 0.648, gz(0.648)), (0, 0.34, -0.94))
 trim.slab(PLASTIC, latch, rect(0.088, 0.028, 0.006, 3), 0.004, 0.0012)
 trim.slab(GUNMETAL, latch, rect(0.070, 0.008, 0.003, 3), 0.0055, 0.001)
 
 # Corner vents on the dash ends.
 for s in (-1, 1):
-    f = Frame((s * 0.545, 0.8975, 0.3090), (s * -0.10, 0.62, -0.78))
+    f = Frame((s * 0.588, 0.8965, 0.2960), (s * -0.12, 0.62, -0.78))
     ring = circle(0.026, 24, 0.0195)
     trim.rings(GUNMETAL, f, [(ring, -0.012), (ring, 0.0035), (inset(ring, 0.0012), 0.0045), (inset(ring, 0.0034), 0.0045), (inset(ring, 0.0045), 0.0015)], True, 40, PLASTIC)
     for b in (-0.009, 0.0, 0.009):
@@ -292,7 +351,9 @@ trim.slab(GUNMETAL, vent, rect(HAZARD[0] + 0.0022, HAZARD[1] + 0.0022, 0.0028, 3
 trim.slab(PLASTIC, vent, rect(*HAZARD, 0.0022, 3), 0.0028, 0.0010, 0.0040)
 
 # Closed back behind the vents and the screen, so no gap shows daylight.
-dash.grid(PLASTIC, [[(x * w, y, z) for x in (-1, -0.6, 0.6, 1)] for w, y, z in ((0.165, 0.892, 0.302), (0.200, 0.850, 0.294), (0.200, 0.800, 0.284), (0.200, 0.725, 0.258), (0.150, 0.690, 0.232))], BACK)
+dash.grid(PLASTIC, [[(x * w, y, z) for x in (-1, -0.6, 0.6, 1)] for w, y, z in ((0.182, 0.905, 0.302), (0.210, 0.850, 0.294), (0.214, 0.790, 0.284), (0.205, 0.725, 0.262), (0.150, 0.690, 0.232))], BACK)
+
+dash.grid(PLASTIC, [[(x, y, 0.312) for x in (0.500, 0.640)] for y in (0.850, 0.755)], BACK)  # the same at the driver's end
 
 # ---------------------------------------------------------------- screen
 tilt = STACK_TILT * pi / 180
@@ -309,7 +370,7 @@ screen_uv = lambda w, h, inset_u=(0, 1), inset_v=(0, 1): lambda p: np.stack([ins
 dash.rings("Mat_RZ34_Display", scr, [(hole, -0.0006)], capuv=screen_uv(W, H))
 for k in range(KEYS):
     w = KEYS_W / KEYS
-    key = rect(w - 0.0014, 0.0085, 0.0015, 2) + [(k - (KEYS - 1) / 2) * w, -0.0685]
+    key = rect(w - 0.0014, 0.0085, 0.0015, 1) + [(k - (KEYS - 1) / 2) * w, -0.0685]
     trim.slab(PLASTIC, scr, key, 0.0018, 0.0006, -0.0002)
 
 
@@ -335,9 +396,12 @@ clu = Frame((CLUSTER_AT[0] + 0.006, CLUSTER_AT[1], CLUSTER_AT[2] + 0.012), (0, 0
 W, H = CLUSTER
 dash.rings("Mat_RZ34_Cluster", clu, [(rect(W, H, 0.004, 2), 0.0)], capuv=screen_uv(W, H, (0.0495, 0.9009), (0.0431, 0.7692)))
 dash.rings(PIANO, clu, [(rect(W + 0.022, H + 0.022, 0.006, 2), -0.0015)])
-RIM = [(0.505, 0.855, 0.292), (0.508, 0.905, 0.300), (0.480, 0.955, 0.302), (0.420, 0.984, 0.302), (0.345, 0.993, 0.302), (0.285, 0.985, 0.297), (0.235, 0.962, 0.282), (0.191, 0.932, 0.2665),
+RIM = [(0.505, 0.855, 0.292), (0.508, 0.905, 0.300), (0.480, 0.944, 0.302), (0.420, 0.977, 0.302), (0.345, 0.993, 0.302), (0.285, 0.985, 0.297), (0.235, 0.962, 0.282), (0.191, 0.932, 0.2665),
        (0.1885, 0.860, 0.2660), (0.1905, 0.815, 0.2660), (0.230, 0.806, 0.272), (0.333, 0.804, 0.280), (0.440, 0.806, 0.282), (0.492, 0.818, 0.284)]
 loop = A(RIM + RIM[:3])
+# The opening and hood follow the cluster outwards; their inner end stays at the centre vents.
+outwards = lambda p: (p[0] + 0.035 * float(np.clip((p[0] - 0.19) / 0.14, 0, 1)), *p[1:])
+loop = A([outwards(p) for p in loop])
 rim = catmull(loop, (len(loop) - 1) * 3 + 1)[3:-6]  # smooth closed outline, viewed from the seat it runs clockwise from the left
 rim = rim[: len(RIM) * 3]
 aim = [((A([p[0], p[1]]) - [clu.o[0], clu.o[1]]) * [-1, 1]) for p in rim]
@@ -351,27 +415,31 @@ P = A([rim, rim * 0.72 + well[0] * 0.28, rim * 0.3 + well[0] * 0.7, well[0]])
 dash.grid(SUEDE, P, BACK, closed=True, crease=50)
 dash.grid(PIANO, A(well), BACK, closed=True, crease=30)
 # Hood over the cluster: a visor that tapers to a rounded tail behind the centre vents.
-HOOD = [[(0.191, 0.932, 0.2665), (0.185, 0.937, 0.2660), (0.180, 0.943, 0.285), (0.179, 0.945, 0.330), (0.196, 0.932, 0.400)],
-        [(0.235, 0.962, 0.282), (0.232, 0.970, 0.280), (0.229, 0.977, 0.302), (0.230, 0.971, 0.370), (0.247, 0.930, 0.455)],
-        [(0.285, 0.985, 0.297), (0.283, 0.994, 0.295), (0.282, 1.001, 0.320), (0.284, 0.991, 0.395), (0.292, 0.930, 0.500)],
-        [(0.345, 0.993, 0.302), (0.345, 1.002, 0.300), (0.345, 1.008, 0.326), (0.345, 0.997, 0.405), (0.345, 0.930, 0.515)],
-        [(0.420, 0.984, 0.302), (0.422, 0.993, 0.300), (0.423, 0.999, 0.326), (0.421, 0.988, 0.395), (0.412, 0.930, 0.500)],
-        [(0.480, 0.955, 0.302), (0.486, 0.963, 0.300), (0.489, 0.968, 0.325), (0.486, 0.962, 0.380), (0.470, 0.930, 0.460)],
+HOOD = [[(0.128, 0.9180, 0.2690), (0.126, 0.9195, 0.2700), (0.124, 0.9185, 0.2850), (0.126, 0.9140, 0.3000), (0.135, 0.9060, 0.3200)],
+        [(0.160, 0.9225, 0.2668), (0.156, 0.9265, 0.2668), (0.152, 0.9295, 0.2860), (0.154, 0.9280, 0.3200), (0.172, 0.9200, 0.3700)],
+        [(0.191, 0.932, 0.2665), (0.185, 0.937, 0.2660), (0.180, 0.943, 0.285), (0.179, 0.945, 0.330), (0.196, 0.932, 0.400)],
+        [(0.235, 0.962, 0.282), (0.232, 0.970, 0.280), (0.229, 0.977, 0.302), (0.230, 0.971, 0.370), (0.245, 0.930, 0.490)],
+        [(0.285, 0.985, 0.297), (0.283, 0.994, 0.295), (0.282, 1.001, 0.320), (0.284, 0.991, 0.395), (0.290, 0.934, 0.560)],
+        [(0.345, 0.993, 0.302), (0.345, 1.002, 0.300), (0.345, 1.008, 0.326), (0.345, 0.997, 0.405), (0.345, 0.935, 0.575)],
+        [(0.420, 0.977, 0.302), (0.422, 0.985, 0.300), (0.423, 0.990, 0.326), (0.421, 0.981, 0.395), (0.412, 0.934, 0.550)],
+        [(0.480, 0.944, 0.302), (0.486, 0.951, 0.300), (0.489, 0.956, 0.325), (0.486, 0.952, 0.380), (0.470, 0.930, 0.490)],
         [(0.508, 0.905, 0.300), (0.516, 0.908, 0.298), (0.521, 0.912, 0.320), (0.522, 0.916, 0.355), (0.515, 0.915, 0.400)],
         [(0.505, 0.855, 0.292), (0.513, 0.855, 0.290), (0.519, 0.858, 0.300), (0.522, 0.862, 0.312), (0.522, 0.862, 0.330)],
         [(0.492, 0.818, 0.284), (0.501, 0.812, 0.279), (0.510, 0.810, 0.284), (0.517, 0.810, 0.292), (0.520, 0.810, 0.300)]]
+HOOD = [[outwards(p) for p in row] for row in HOOD]
 hood = A([catmull([A(s[0]) * 0.98 + A([0.0068, 0.0177, 0.0105]), *s[1:]], 9) for s in HOOD])  # lip starts just inside the opening
-hood = catmull(hood, 8 * 2 + 1)
+hood = catmull(hood, 10 * 2 + 1)
 dash.grid(BLACK, hood.transpose(1, 0, 2), (0, 1, -0.3), crease=60)
 # Panel between the cluster opening and the band, behind the column.
 low = [(0.1905, 0.815, 0.2660), (0.230, 0.806, 0.272), (0.333, 0.804, 0.280), (0.440, 0.806, 0.282), (0.492, 0.818, 0.284), (0.540, 0.822, 0.292)]
+low = [outwards(p) for p in low]
 dash.patch(BLACK, [[(p[0], p[1] + 0.006, p[2] + 0.008), (p[0], p[1] - 0.001, p[2] - 0.0005), (p[0], 0.796, p[2] - 0.004), (p[0], 0.770, p[2] + 0.002)] for p in low], 11, 5, BACK, 60)
 
 # ---------------------------------------------------------------- triple gauges
 yaw, up_ = POD_YAW * pi / 180, POD_TILT * pi / 180
 for title, at in PODS.items():
     f = Frame(at, (sin(yaw) * cos(up_), sin(up_), -cos(yaw) * cos(up_)))
-    n = 28
+    n = 24
     t = np.arange(n) / n * tau
     brow = np.clip(np.sin(t - 0.25), 0, 1) ** 0.7 * POD_HOOD  # leans to the driver's side
     c0 = np.stack([np.cos(t), np.sin(t)], 1)
@@ -396,7 +464,7 @@ for title, x in (("Fan", DIAL_X), ("Temp", 0.0), ("Mode", -DIAL_X)):
     f = Frame(cli(-x, 0, -DIAL_DEPTH), cli.c)
     r = DIAL_R
     panel.rings(GUNMETAL, f, [(circle(r + 0.0035, 32), 0.0), (circle(r + 0.0030, 32), 0.0022), (circle(r + 0.0004, 32), 0.0024)], False, 40)
-    n = 72
+    n = 48
     grip = circle(r, n) * np.where(np.arange(n) % 2, 1, 1 - 0.0008 / r)[:, None]
     panel.rings(KNURL, f, [(grip, 0.0), (grip * 0.985, DIAL_DEPTH - 0.002)], False, 25)
     panel.rings(GUNMETAL, f, [(grip * 0.985, DIAL_DEPTH - 0.002), (circle(r * 0.95, n), DIAL_DEPTH)], False, 50)
@@ -424,7 +492,7 @@ def plate(part, mat, frame, outer_, inner_, c=0.0, wall=None):
 ring = local(SHIFT_RING)
 loop = np.concatenate([ring, ring[:3]])
 ring = catmull(loop, (len(loop) - 1) * 3 + 1)[3:-6]
-front = local([(0.118, 0.215), (0.116, 0.143), (0.108, 0.048), (0.101, -0.044), (0.099, -0.120), (-0.099, -0.120), (-0.101, -0.060), (-0.108, 0.035), (-0.117, 0.143), (-0.118, 0.215)])
+front = local([(0.116, 0.143), (0.108, 0.048), (0.101, -0.044), (0.099, -0.120), (-0.099, -0.120), (-0.101, -0.060), (-0.108, 0.035), (-0.117, 0.143)])
 plate(console, BLACK, top_, front, inset(ring, 0.004), 0.0, -0.02)
 # Padded ring around the boot
 console.rings(BLACK, top_, [(inset(ring, d), c) for d, c in ((0.0, -0.001), (0.0004, 0.0028), (0.0035, 0.0058), (0.0085, 0.0066), (0.0140, 0.0045), (0.0185, -0.0015), (0.0205, -0.012), (0.0205, -0.030))], False, 60)
@@ -438,15 +506,16 @@ rows_ = []
 centre = A([0.0, 0.027])
 for k, (t, h) in enumerate(((0.0, -0.030), (0.16, -0.020), (0.36, -0.010), (0.54, 0.002), (0.68, 0.013), (0.80, 0.0235), (0.91, 0.033), (1.0, 0.040))):
     circ = centre + 0.0150 * np.stack([np.cos(phase), np.sin(phase)], 1)
-    fold = 0.0052 * sin(pi * min(1, t * 1.05)) * np.cos(phase * 7 + k * 1.15)
+    # Four large creases, as in the photographs, that twist a little towards the lever
+    fold = 0.0290 * sin(pi * min(1, t * 1.02)) ** 0.8 * (0.60 - np.abs(np.sin(phase * 2 + 0.5 + k * 0.10)))
     ring_ = base_ * (1 - t) + circ * t
     away = unit(ring_ - centre)
-    rows_.append((ring_ + away * fold[:, None], h + fold * 0.35))
-console.rings("Mat_Leather", top_, rows_, False, 70)
+    rows_.append((ring_ + away * fold[:, None], h + fold * 0.45))
+console.rings("Mat_Leather", top_, rows_, False, 32)
 for da in (-0.0032, 0.0032):
     for s in (-1, 1):
         pick = [np.argmin(np.abs(np.angle(np.exp(1j * (phase - s * pi / 2)))))] * len(rows_)
-        path = [top_(q[i, 0] + da * (1 - 0.3 * k / 7), q[i, 1], h[i] + 0.0008) for k, ((q, h), i) in enumerate(zip(rows_, pick))]
+        path = [top_(q[i, 0] + da * (1 - 0.3 * k / 7), q[i, 1], h[i] + 0.0022) for k, ((q, h), i) in enumerate(zip(rows_, pick))]
         fine.dashes(STITCH, catmull(path[1:], 24), (0, 0.75, 0.66 * s), 0.0042, 0.0072, 0.0010, 0.0006)
 
 # Buttons beside the lever: start on the driver's side, S-mode on the passenger's.
@@ -458,12 +527,14 @@ for title, s in (("Start", 1), ("Sport", -1)):
     fine.rings(PIANO, f, [(m * (r - 0.0006), 0.0005), (m * (r - 0.0008), 0.0036), (m * (r - 0.0020), 0.0042)], True, 50)
     anchor("Face_" + title, f, 0.0045)
 fine.slab(PLASTIC, top_, rect(0.015, 0.012, 0.002, 2) + [0, 0.1145], 0.0016, 0.0006)
-# Ribbed storage mat under the climate panel, with the USB plinth on the passenger's side.
-fine.slab(PLASTIC, top_, rounded(local([(0.108, 0.140), (0.108, 0.203), (-0.010, 0.203), (-0.006, 0.140)]), 0.006, 3), 0.0015, 0.0006)
-for k in range(9):
-    z = 0.147 + k * 0.0062
-    fine.slab(PLASTIC, top_, rect(0.105, 0.0022, 0.0008, 1) + [-0.052, z], 0.0012, 0.0005, 0.0014)
-usb = Frame((-0.0655, 0.552, 0.200), (0, 0.50, -0.87))
+# Ribbed tray under the climate panel, with the USB block standing at its back on the passenger's side.
+TRAY = 0.020  # depth, estimate
+bay = local([(0.116, 0.143), (0.118, 0.215), (-0.118, 0.215), (-0.117, 0.143)])
+bay = rounded(bay if np.cross(np.append(bay[1] - bay[0], 0), np.append(bay[2] - bay[1], 0))[2] > 0 else bay[::-1], 0.002, 2)
+console.rings(BLACK, top_, [(bay, 0.0), (inset(bay, 0.0060), 0.0), (inset(bay, 0.0075), -0.0015), (inset(bay, 0.0090), -TRAY)], True, 45, PLASTIC)
+for k in range(8):
+    fine.slab(PLASTIC, top_, rect(0.205, 0.0026, 0.0008, 1) + [0, 0.156 + k * 0.0066], 0.0016, 0.0006, -TRAY)
+usb = Frame((-0.0655, 0.549, 0.200), (0, 0.50, -0.87))
 fine.slab(PLASTIC, usb, rect(0.100, 0.040, 0.006, 3), 0.012, 0.0016, -0.012)
 fine.slab(BLACK, usb, rect(0.081, 0.027, 0.004, 3), 0.0010, 0.0004)
 for a, w, h in ((-0.0185, 0.0105, 0.0042), (0.0130, 0.0150, 0.0068)):
@@ -480,18 +551,27 @@ pad = local(PAD)
 pad = pad if np.cross(np.append(pad[1] - pad[0], 0), np.append(pad[2] - pad[1], 0))[2] > 0 else pad[::-1]
 fine.slab(PLASTIC, top_, rounded(pad, 0.005, 3), 0.0022, 0.0008)
 mid_ = pad.mean(0)
-for k in (-1, 0, 1):
-    key = rounded((pad - mid_) * [0.29, 0.74] + mid_ + [k * 0.0296, k * (pad[np.argmax(pad[:, 0]), 1] - pad[np.argmin(pad[:, 0]), 1]) * 0.1], 0.002, 2)
-    fine.slab(BLACK, top_, key, 0.0022, 0.0009, 0.0018)
+tilt_ = (PAD[0][1] - PAD[1][1]) / (PAD[0][0] - PAD[1][0])  # the pad runs slightly askew
+for col in (-1, 1):  # seat heaters: two columns of three keys
+    for row in (-1, 0, 1):
+        a = col * 0.0215
+        key = rect(0.0375, 0.0085, 0.0018, 2) + mid_ + [a, -a * tilt_ + row * 0.0112]
+        fine.slab(PLASTIC, top_, inset(key, -0.0009), 0.0003, 0.0002, 0.0022)
+        fine.slab(BLACK, top_, key, 0.0032, 0.0011, 0.0020)
 # Handbrake trough and lever, driver's side
 slot = [(0.046, -0.120), (0.099, -0.120), (0.102, -0.300), (0.102, -0.440), (0.060, -0.440), (0.046, -0.300)]
 trough = local(slot)
 trough = trough if np.cross(np.append(trough[1] - trough[0], 0), np.append(trough[2] - trough[1], 0))[2] > 0 else trough[::-1]
 console.rings(BLACK, top_, [(trough, 0.0), (inset(trough, 0.004), 0.0), (inset(trough, 0.006), -0.003), (inset(trough, 0.007), -0.040)], True, 45)
-grip = catmull([(0.0775, 0.522, -0.415), (0.0775, 0.555, -0.350), (0.0780, 0.571, -0.260), (0.0790, 0.583, -0.160), (0.0795, 0.588, -0.112)], 9)
-radius = lambda t: 0.0100 + 0.0032 * np.clip((t - 0.15) / 0.3, 0, 1) - 0.0010 * np.clip((t - 0.9) / 0.1, 0, 1)
-console.tube("Mat_Leather", grip, lambda t: circle(radius(t), 14, radius(t) * 1.12), (0, 1, 0), caps=True)
-fine.dashes(STITCH, grip[3:] + [0, -0.0002, 0] + [-0.0128, 0, 0], (-1, 0, 0), 0.005, 0.0085)
+# Lever shown released, as in the press photos: a flat-sided body that deepens towards its hinge, then a slim grip.
+BRAKE = [  # z, centre height, half width, half height
+    (-0.440, 0.548, 0.0135, 0.034), (-0.385, 0.561, 0.0140, 0.032), (-0.330, 0.576, 0.0140, 0.025), (-0.285, 0.586, 0.0138, 0.0185), (-0.220, 0.596, 0.0135, 0.0160), (-0.150, 0.605, 0.0130, 0.0152), (-0.112, 0.609, 0.0115, 0.0135)]
+grip = A([(0.0785, y, z) for z, y, *_ in BRAKE])
+sections = []
+for (z, y, w, h), p in zip(BRAKE, grip):
+    sections.append([p + [a, b, -b * 0.16] for a, b in rounded([(-w, -h), (w, -h), (w * 0.86, h), (-w * 0.86, h)], min(w, h) * 0.62, 3)])
+loft(console, "Mat_Leather", catmull(A(sections), 11), (True, True), 60)
+fine.dashes(STITCH, [p + [-0.0136, -0.003, 0] for p in grip[3:]], (-1, 0, 0), 0.005, 0.0085)
 tip = Frame(grip[-1], unit(grip[-1] - grip[-2]))
 fine.rings(GUNMETAL, tip, [(circle(0.0112, 14, 0.0126), -0.001), (circle(0.0114, 14, 0.0128), 0.003), (circle(0.0080, 14), 0.0065), (circle(0.0062, 14), 0.0065), (circle(0.0062, 14), 0.0125), (circle(0.0045, 14), 0.0145)], True, 45)
 
@@ -504,31 +584,35 @@ fine.slab(PLASTIC, Frame((-0.0215, 0.586, -0.3025), (0, 0.15, 1), (0, 1, 0)), re
 
 # Console body: from the console edge down to the floor tunnel. The rear shelf closes it behind the armrest.
 SIDE = [  # z, half width at the top, top height, half width low
-    (0.760, 0.150, 0.600, 0.150),     (0.400, 0.150, 0.560, 0.150), (0.215, 0.150, 0.540, 0.150), (0.140, 0.142, 0.530, 0.138), (0.050, 0.120, 0.525, 0.114), (-0.120, 0.106, 0.560, 0.108), (-0.240, 0.110, 0.5765, 0.108),
+    (0.760, 0.150, 0.600, 0.150),     (0.400, 0.150, 0.560, 0.150), (0.215, 0.150, 0.540, 0.150), (0.140, 0.126, 0.538, 0.130), (0.050, 0.114, 0.5535, 0.116), (-0.040, 0.109, 0.5605, 0.110), (-0.120, 0.107, 0.5665, 0.108), (-0.240, 0.110, 0.5765, 0.108),
     (-0.330, 0.108, 0.5765, 0.104), (-0.450, 0.104, 0.572, 0.100), (-0.600, 0.100, 0.572, 0.096), (-0.735, 0.092, 0.572, 0.090)]
 for s in (-1, 1):
     st = [[(s * (w - 0.010), y, z), (s * (w - 0.002), y - 0.002, z), (s * w, y - 0.010, z), (s * (w + b) / 2, 0.46, z), (s * b, 0.33, z)] for z, w, y, b in SIDE]
     console.grid(BLACK, catmull(st, 21), (s, 0, 0), crease=50)
-console.grid(BLACK, catmull([[(-w, y, z), (w, y, z)] for z, w, y in ((0.760, 0.142, 0.600), (0.400, 0.142, 0.560), (0.200, 0.142, 0.538))], 7), (0, 1, 0))
+console.grid(BLACK, catmull([[(-w, y, z), (w, y, z)] for z, w, y in ((0.760, 0.142, 0.600), (0.400, 0.142, 0.560), (0.222, 0.142, 0.538))], 7), (0, 1, 0))
 deck = [(z, w - 0.010, y) for z, w, y, _ in SIDE if z <= -0.24]
-console.grid(BLACK, [[(-w, y, z), (w, y, z)] for z, w, y in [(-0.300, 0.099, 0.5765)] + deck[1:]], (0, 1, 0))
+deck = [(-0.285, 0.099, 0.5790)] + deck[1:]
+at_z = lambda z: rows_at(deck, z)
+rear_ = [z for z, *_ in deck if z < -0.437]
+for zs, right in (([z for z, *_ in deck if z > -0.437] + [-0.437], 0.0465), ([-0.437] + rear_, None)):  # the handbrake slot stays open
+    console.grid(BLACK, [[(-at_z(z)[0], at_z(z)[1], z), (right or at_z(z)[0], at_z(z)[1], z)] for z in zs], (0, 1, 0))
 z, w, y, b = SIDE[-1]
 console.grid(BLACK, [[(-w, y, z), (w, y, z)], [(-b, 0.33, z), (b, 0.33, z)]], (0, 0, -1))
 
 # Padded red knee bolsters beside the console
-KNEE = [  # z, top height, bottom height, inner x, outer x
-    (0.390, 0.672, 0.462, 0.114, 0.160), (0.340, 0.676, 0.468, 0.112, 0.170), (0.268, 0.658, 0.482, 0.112, 0.171), (0.213, 0.647, 0.493, 0.113, 0.168), (0.155, 0.631, 0.504, 0.112, 0.162),
-    (0.085, 0.609, 0.511, 0.106, 0.153), (0.020, 0.590, 0.518, 0.099, 0.143), (-0.040, 0.578, 0.527, 0.094, 0.134), (-0.100, 0.574, 0.537, 0.092, 0.126), (-0.150, 0.573, 0.546, 0.093, 0.119), (-0.185, 0.570, 0.553, 0.096, 0.114)]
+KNEE = [  # z, top height, bottom height, inner x, outer x; the front end narrows to a rounded point beside the shifter
+    (0.390, 0.704, 0.436, 0.114, 0.150), (0.330, 0.702, 0.443, 0.112, 0.153), (0.268, 0.690, 0.453, 0.112, 0.154), (0.213, 0.664, 0.463, 0.112, 0.153), (0.155, 0.635, 0.474, 0.111, 0.149),
+    (0.100, 0.609, 0.485, 0.108, 0.143), (0.050, 0.586, 0.496, 0.106, 0.136), (0.005, 0.568, 0.507, 0.104, 0.129), (-0.028, 0.556, 0.516, 0.103, 0.122), (-0.047, 0.546, 0.523, 0.103, 0.116), (-0.054, 0.539, 0.529, 0.104, 0.111)]
 for s in (-1, 1):
     st = []
     for z, yt, yb, xi, xo in KNEE:
         r = min(0.016, (yt - yb) * 0.42, (xo - xi) * 0.42)
         m = (yt + yb) / 2
         st.append([(s * x, y, z) for x, y in ((xi, yb), (xi, m), (xi + r * 0.05, yt - r), (xi + r * 0.35, yt - r * 0.3), (xi + r, yt), (xo - r * 1.3, yt - r * 0.12), (xo - r * 0.4, yt - r * 0.6), (xo - r * 0.05, yt - r * 1.5), (xo, m * 0.5 + yb * 0.5), (xo - 0.002, yb + 0.006), (xo - 0.010, yb))])
-    P = catmull(st, 21)
+    P = catmull(st, 17)
     loft(console, RED, P, (True, True), 60)
-    for up1 in (0.014, 0.020):
-        line = [p[9] * (1 - up1 / 0.05) + p[8] * up1 / 0.05 + [s * 0.0006, 0, 0] for p in P[4:-1]]
+    for up1 in (0.016, 0.022):
+        line = [p[9] * (1 - up1 / 0.05) + p[8] * up1 / 0.05 + [s * 0.0006, 0, 0] for p in P[4:-3]]
         fine.dashes(STITCH, line, (s, 0, 0), pitch=0.0095, length=0.006)
 
 # ---------------------------------------------------------------- lever: same node and pivot, new shape
@@ -545,14 +629,59 @@ R = SHIFT_KNOB_R
 prof = [sec(R * sin(t), -R * cos(t)) for t in np.linspace(0.42, pi / 2, 7)] + [sec(R * sin(t), R * cos(t) * 0.92) for t in np.linspace(pi / 2 - 0.2, 0.74, 5)]
 lever.rings("Mat_Wheel_Nappa", globe, prof, True, 60)
 
+# ---------------------------------------------------------------- seats: one mesh, mirrored for the passenger
+chair = Part("CabinSeat_Driver")
+seat(chair, chair)
+
+# ---------------------------------------------------------------- doors, footwells, rear, roof
+card = Part("CabinDoor_Driver")
+door(card)
+shell = Part("CabinShell")
+footwell(shell)
+rear(shell)
+roof(shell, shell)
+
+# ---------------------------------------------------------------- steering wheel and column
+axis_ = unit(A([0, 0.207, -0.978]))
+seat_of = A(WHEEL_AT) - axis_ * 0.065  # origin of the column node, 65 mm behind the rim
+column(dash, seat_of, axis_)
+doc["nodes"][names["Steering_Column"]]["translation"] = (seat_of - [0, PIVOT_Y, 0]).tolist()
+doc["nodes"][names["Shift_Light_Bar"]].update(translation=[0, 0.0015, 0], scale=[1.018, 1, 1.018])
+rim_ = Part("Steering_Wheel")
+wheel(rim_)
+
+
 # The live screens stay in every view. Dash and Console are for the cabin views; Cabin_Far stands in for them from outside.
 screens = Part("Screens")
 screens.charts = [c for c in dash.charts if c[5]]
 dash.charts = [c for c in dash.charts if not c[5]]
-FAR_CELL = 0.026
-far = coarse("Cabin_Far", (dash, console), FAR_CELL)
-for part in (screens, dash, trim, panel, console, fine, far):
+FAR_CELL = 0.068
+far = coarse("Cabin_Far", (dash, console, chair, chair.mirrored(""), card, card.mirrored(""), shell), FAR_CELL, 0.12)
+trim.charts += fine.charts
+for part in (screens, dash, trim, panel, console, far, chair, card, shell):
     part.build()
+
+
+def mirror_node(name, source):
+    """The same mesh again on the other side of the car."""
+    add_node(dict(name=name, mesh=doc["nodes"][names[source]]["mesh"], scale=[-1, 1, 1]), "Chassis_Body_Pivot")
+
+
+mirror_node("CabinSeat_Passenger", "CabinSeat_Driver")
+mirror_node("CabinDoor_Passenger", "CabinDoor_Driver")
+rim_.build("Steering_Wheel_Pivot", (0, 0, 0))
+# Pedals hang from their pivots; the bracket node is turned half round, so x and z change sign.
+hub = A([PEDALS["Brake"], *PEDAL_PIVOT["Brake"]])
+turned = lambda p: (p * [-1, 1, -1])
+doc["nodes"][names["Pedal_Bracket"]]["translation"] = (hub - [0, PIVOT_Y, 0]).tolist()
+for title in PEDALS:
+    at = A([PEDALS[title], *PEDAL_PIVOT[title]])
+    if title != "Brake":
+        doc["nodes"][names["Pedal_%s_Pivot" % title]]["translation"] = turned(at - hub).tolist()
+    p = pedal(title)
+    for c in p.charts:
+        c[1] = turned(c[1] - at)
+    p.build("Pedal_%s_Pivot" % title, (0, 0, 0))
 lever.build("Shifter_Pivot", piv)
 old, new = doc["nodes"][names["SixSpeed_Lever"]], doc["nodes"].pop()
 doc["nodes"][names["Shifter_Pivot"]]["children"].pop()

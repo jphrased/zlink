@@ -240,7 +240,7 @@ class Part:
                 self.chart(mat, q, np.stack([(q - row.mean(0)) @ e1, (q - row.mean(0)) @ e2], 1), [(i, (i + 1) % k, k) for i in range(k)], d)
 
     def dashes(self, mat, path, normal, length=0.0052, pitch=0.0082, width=0.0011, height=0.0007):
-        """Stitches: small tents lying on a surface."""
+        """Stitches: short flat strips just above a surface. At phone size a rounded thread looks the same and costs far more."""
         path = np.asarray(path, float)
         s = np.concatenate([[0], np.cumsum(np.linalg.norm(np.diff(path, axis=0), axis=1))])
         normal = np.broadcast_to(A(normal, float), path.shape)
@@ -248,9 +248,44 @@ class Part:
         for x in np.arange(pitch, s[-1] - pitch, pitch):
             a, b, n = at(x - length / 2, path), at(x + length / 2, path), unit(at(x, normal))
             side = unit(np.cross(b - a, n)) * width / 2
-            r = (b - a) * 0.18
-            v = [a - side, a + side, b + side, b - side, a + r + n * height, b - r + n * height]
-            self.chart(mat, v, [(0, 0), (0, width), (length, width), (length, 0), (0, width / 2), (length, width / 2)], [(0, 3, 5), (0, 5, 4), (1, 4, 5), (1, 5, 2), (0, 4, 1), (3, 2, 5)], n, 80)
+            v = [a - side, a + side, b + side, b - side]
+            self.chart(mat, A(v) + n * height * 0.6, [(0, 0), (0, width), (length, width), (length, 0)], [(0, 1, 2), (0, 2, 3)], n, 80)
+
+    def seamline(self, mat, path, normal, width=0.0022, height=0.0006):
+        """A thin raised line lying on a surface: piping, or the shadow line of a seam."""
+        path = np.asarray(path, float)
+        n = unit(np.broadcast_to(A(normal, float), path.shape))
+        side = unit(np.cross(np.gradient(path, axis=0), n)) * width / 2
+        self.grid(mat, [path - side, path + n * height, path + side], n.sum(0), crease=80)
+
+    def port(self, mat, P, rows, cols, frame, hole):
+        """Close the gap between a block of cells left out of grid P and an outline in frame."""
+        (i0, i1), (j0, j1) = rows, cols
+        loop = [P[i0, j] for j in range(j0, j1)] + [P[i, j1] for i in range(i0, i1)] + [P[i1, j] for j in range(j1, j0, -1)] + [P[i, j0] for i in range(i1, i0, -1)]
+        loop = A(loop) - frame.o
+        flat, c = np.stack([loop @ frame.a, loop @ frame.b], 1), loop @ frame.c
+        m = hole.mean(0)
+        at = lambda q: np.arctan2(*(q - m).T[::-1])
+        ang = np.unique(np.concatenate([at(flat), at(hole)]))
+        ang = ang[np.concatenate([[True], np.diff(ang) > 1e-5])]
+        order = np.argsort(at(flat))
+        outer = polar(flat, ang, m)
+        depth = np.interp(ang, at(flat)[order], c[order], period=tau)
+        # Along an edge the depth is linear in position, not in angle, so take it from the edge itself.
+        for k, q in enumerate(outer):
+            for a, b, ca, cb in zip(flat, np.roll(flat, -1, 0), c, np.roll(c, -1)):
+                d = b - a
+                t = (q - a) @ d / (d @ d)
+                if -1e-6 <= t <= 1 + 1e-6 and np.linalg.norm(a + d * t - q) < 1e-6:
+                    depth[k] = ca + (cb - ca) * t
+        inner = polar(hole, ang, m)
+        self.grid(mat, [frame(*outer.T, depth), frame(*inner.T, 0.0)], frame.c, closed=True)
+
+    def mirrored(self, name):
+        """The same shapes on the other side of the car (used for the coarse stand-in)."""
+        other = Part(name)
+        other.charts = [[c[0], c[1] * [-1, 1, 1], c[2], c[3][:, ::-1], *c[4:]] for c in self.charts]
+        return other
 
     def build(self, parent="Chassis_Body_Pivot", origin=(0, PIVOT_Y, 0)):
         self.pack()
@@ -290,6 +325,30 @@ class Part:
             x, tall = x + w, max(tall, h)
 
 
+class Sheet:
+    """A grid of points that can be asked for a position and a normal anywhere, in row and column units."""
+
+    def __init__(self, P, out):
+        self.P = np.asarray(P, float)
+        n = np.cross(np.gradient(self.P, axis=1), np.gradient(self.P, axis=0))
+        n = unit(n + 1e-12)
+        self.N = n if (n @ A(out, float)).sum() > 0 else -n
+
+    def __call__(self, i, j, lift=0.0):
+        i, j = np.broadcast_arrays(np.asarray(i, float), np.asarray(j, float))
+        r, c = self.P.shape[:2]
+        i, j = np.clip(i, 0, r - 1 - 1e-9), np.clip(j, 0, c - 1 - 1e-9)
+        a, b = i.astype(int), j.astype(int)
+        s, t = (i - a)[..., None], (j - b)[..., None]
+        mix = lambda M: (M[a, b] * (1 - t) + M[a, b + 1] * t) * (1 - s) + (M[a + 1, b] * (1 - t) + M[a + 1, b + 1] * t) * s
+        n = unit(mix(self.N))
+        return mix(self.P) + n * lift, n
+
+    def at(self, u, v, lift=0.0):
+        """The same with row and column given as fractions of the sheet."""
+        return self(np.asarray(u, float) * (self.P.shape[0] - 1), np.asarray(v, float) * (self.P.shape[1] - 1), lift)
+
+
 def shade(pos, uv, tris, crease):
     """Area-weighted normals, split where faces meet at more than the crease angle."""
     key = np.unique(np.round(pos / 2e-5).astype(np.int64), axis=0, return_inverse=True)[1].reshape(-1)
@@ -324,9 +383,10 @@ def anchor(name, frame, c=0.0):
     add_node(dict(name=name, translation=(frame(0, 0, c) - [0, PIVOT_Y, 0]).tolist(), rotation=[float(v) for v in frame.quaternion()]), "Chassis_Body_Pivot")
 
 
-def coarse(name, parts, cell):
-    """Stand-in with corners merged on a grid; every cell has one shared corner, so no cracks open between materials."""
-    charts = [c for p in parts for c in p.charts]
+def coarse(name, parts, cell, small=0.0):
+    """Stand-in with corners merged on a grid; every cell has one shared corner, so no cracks open between materials.
+    Pieces shorter than small are left out."""
+    charts = [c for p in parts for c in p.charts if np.ptp(c[1], axis=0).max() > small]
     pos = np.concatenate([c[1] for c in charts])
     at = np.cumsum([0] + [len(c[1]) for c in charts])
     cells, key = np.unique(np.round(pos / cell).astype(int), axis=0, return_inverse=True)
