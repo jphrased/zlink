@@ -13,9 +13,10 @@ import { SensorCards } from './SensorCards';
 import { C, F, themed } from '../ui/theme';
 import { display, useUnits } from '../ui/units';
 import { engine } from '../telemetry/engine';
-import { customChannels, CustomChannel, evalFormula, saveCustomChannels } from '../telemetry/custom';
+import { channelSource, customChannels, CustomChannel, evalFormula, saveCustomChannels } from '../telemetry/custom';
 import { parseChannelExport } from '../../packages/telemetry-core/src/mode22';
 import { saveHexCapture } from '../db/trips';
+import { CanDiffFinder } from './CanDiffFinder';
 import { LOG_SLOTS, SLOTS } from '../telemetry/derived';
 import { useEngineSel } from './useEngine';
 import { groupReadings, healthSummary, readingAge } from '../telemetry/dataGroups';
@@ -81,14 +82,14 @@ export function AllData({ initialPage = 'overview' }: { initialPage?: DataPage }
         {matches('Calculated gear') && <Row name="Calculated gear" value={engine.connectKind === 'phone' ? '-- (needs rpm)' : sample?.gear != null ? String(sample.gear) : sample && st.neutral ? 'N' : '--'} unit="" />}
         {matches('GPS') && <Row name="GPS" value={sample?.lat != null && sample.lon != null ? `${sample.lat.toFixed(5)}, ${sample.lon.toFixed(5)}` : 'no fix'} unit="" />}
         {matches('Altitude') && <Row name="Altitude" value={sample?.alt != null ? sample.alt.toFixed(0) : '--'} unit="m" />}
-          {channels.some((c) => matches(c.name, c.key, c.did.toString(16))) && <SectionTitle>CUSTOM CHANNELS (MODE 22)</SectionTitle>}
+          {channels.some((c) => matches(c.name, c.key, c.did.toString(16))) && <SectionTitle>CUSTOM CHANNELS</SectionTitle>}
           {channels.filter((c) => matches(c.name, c.key, c.did.toString(16))).map((c) => {
             const lg = live ? engine.lastGood(c.key) : null;
             const stale = lg != null && lg.ageMs > 3000;
             const onTile = set.liveTiles.includes(c.key);
             return (
               <Pressable key={c.key} onLongPress={() => remove(c.key)}>
-                <Row name={`${c.name}  ·  ${c.header}:${c.did.toString(16).toUpperCase()}`} value={v[c.key] != null && !stale ? v[c.key].toFixed(1) : '--'} unit={c.unit}
+                <Row name={`${c.name}  ·  ${channelSource(c)}`} value={v[c.key] != null && !stale ? v[c.key].toFixed(1) : '--'} unit={c.unit}
                   spark={live ? st.history.map((h) => h.v[c.key] ?? NaN).filter((x) => !isNaN(x)) : undefined} />
                 <View style={a.chRow}>
                   <Text style={[a.small, { marginTop: 0, flex: 1, color: stale ? C.accent : C.faint }]}>{stale ? `No reply · last good ${lg!.v.toFixed(1)} ${c.unit}, ${fmtAge(lg!.ageMs)}` : lg ? 'Live' : live ? 'Waiting for the first reply' : 'Offline'}{set.verifiedSensors.includes(c.key) ? ' · verified' : ''}</Text>
@@ -126,7 +127,7 @@ export function AllData({ initialPage = 'overview' }: { initialPage?: DataPage }
           {live && engine.connectKind !== 'phone' && <>
             <SectionTitle>VERIFY SENSORS</SectionTitle>
             <VerifySensors />
-            <Scanner onAdd={(c) => { const next = [...channels.filter((x) => x.key !== c.key), c]; saveCustomChannels(next); setChannels(next); }} />
+            <Scanner onAdd={(c) => { const next = [...channels.filter((x) => x.key !== c.key), c]; saveCustomChannels(next); setChannels(next); }} clutch={channels.find((c) => c.key === 'clutchSw')} onRemove={() => remove('clutchSw')} />
           </>}
           <SectionTitle>FROM ZLINK STUDIO</SectionTitle>
           <StudioImport onAdd={(cs) => { const keys = new Set(cs.map((c) => c.key)); const next = [...channels.filter((x) => !keys.has(x.key)), ...cs]; saveCustomChannels(next); setChannels(next); }} />
@@ -148,8 +149,9 @@ type Hit = { did: number; bytes: number[] };
  * answer. Use it parked, engine running, to hunt for oil pressure, knock, wastegate
  * duty, transmission temp, etc.: rev the engine or let it warm and watch which values move.
  */
-function Scanner({ onAdd }: { onAdd: (c: CustomChannel) => void }) {
+function Scanner({ onAdd, clutch, onRemove }: { onAdd: (c: CustomChannel) => void; clutch: CustomChannel | undefined; onRemove: () => void }) {
   const a = useS();
+  const [mode, setMode] = useState<'mode22' | 'can'>('mode22');
   const [mod, setMod] = useState<string>('7E0');
   const [start, setStart] = useState('1100');
   const [end, setEnd] = useState('11FF');
@@ -204,7 +206,9 @@ function Scanner({ onAdd }: { onAdd: (c: CustomChannel) => void }) {
 
   return (
     <>
-      <SectionTitle>ENHANCED PID SCANNER (MODE 22)</SectionTitle>
+      <SectionTitle>ENHANCED PID SCANNER</SectionTitle>
+      <Chips value={mode} options={[{ key: 'mode22', label: 'Mode 22 scan' }, { key: 'can', label: 'CAN Diff Finder (clutch)' }]} onChange={(m) => !busy && setMode(m)} />
+      {mode === 'can' ? <CanDiffFinder bound={clutch} onBind={onAdd} onRemove={onRemove} /> : <>
       <View style={a.card}>
         <Text style={a.p}>Nissan keeps turbo-health data (oil pressure, knock retard, wastegate duty, transmission temp) behind its own codes that aren't published for the RZ34. Scan while parked with the engine running, then re-read a hit while revving or warming up to see what it tracks. Live polling pauses during a scan.</Text>
         <Text style={[a.small, { marginBottom: 8 }]}>Waiting on codes: {SLOTS.filter((x) => !customChannels().some((c) => c.key === x.key)).map((x) => x.key).join(', ') || 'none'}. Until then ZLink estimates knock, intercooler and slip, and shows "needs code" for the rest.</Text>
@@ -286,6 +290,7 @@ function Scanner({ onAdd }: { onAdd: (c: CustomChannel) => void }) {
           </View>
         </View>
       )}
+      </>}
     </>
   );
 }

@@ -24,6 +24,8 @@ export type SimState = {
 
 type P = { x: number; y: number; s: number; k: number };
 
+export type PedalPos = 'up' | 'half' | 'floor';
+
 export class SimModel {
   private path: P[] = [];
   private len = 0;
@@ -53,6 +55,10 @@ export class SimModel {
   private footGas = 0; private footRamp = 0;
   /** Demo Drive: tap the CLUTCH pill in Coach to hold the simulated pedal down, tap again to let go */
   clutchHeld = false;
+  /** CAN Diff Finder demo: where the simulated pedal is held (null = the demo drives) */
+  pedalPos: PedalPos | null = null;
+  /** tests: read the clutch through the simulated CAN frame like on the car, instead of the direct value */
+  realCan = false;
   private tireT = [24, 24, 24, 24];
   st: SimState;
   constructor(private lat0 = 34.0522, private lon0 = -118.2437) {
@@ -193,13 +199,31 @@ export class SimModel {
     return Math.round((120 + st.rpm * 0.045 + built * 160) * visc);
   }
 
+  /** simulated pedal: how far down it is */
+  pedal(): PedalPos { return this.pedalPos ?? (this.clutch > 0 || this.clutchHeld ? 'floor' : 'up'); }
+  /**
+   * Made-up broadcast frames for Demo Drive, shaped like a real bus: two clutch switches (the lower one where a 370Z has
+   * it), a counter + checksum, rpm, gear position and a slow counter. Not RZ34 data.
+   */
+  canFrames(): [number, number[]][] {
+    const n = ++this.canN, p = this.pedal(), r = Math.round(this.st.rpm * 8), hold = this.pedalPos != null;
+    return [
+      [0x180, [r >> 8 & 255, r & 255, 0, 0, 0, Math.round(this.st.throttle * 2.55), n & 255, (n * 7) & 255]],
+      [0x216, [p === 'floor' ? 0x6c : 0x64, 0, 0x12, n & 15]],
+      [0x2a4, [0x40, 0x11, p === 'up' ? 0x90 : 0x80, 0]],
+      [0x421, [hold ? 24 : 120 + this.gear * 8, 0, 0]],
+      [0x551, [80, (n >> 7) & 255, 0, 0x84, 0, 0, 0, 0]],
+    ];
+  }
+  private canN = 0;
+
   extras(): Record<string, number> {
     const st = this.st, v = st.speed;
     const launch = this.dragDemo && this.dragPhase === 'run' && this.v < 14 ? Math.max(0, 0.14 - this.v * 0.01) : 0;
     const cold = 230; // kPa cold (33 psi)
     const out: Record<string, number> = {
       smode: 0,
-      clutchSw: this.clutch > 0 || this.clutchHeld ? 1 : 0,
+      ...(this.realCan ? {} : { clutchSw: this.pedal() === 'up' ? 0 : 1 }),
       oilPress: this.oilPress(),
       wgdc: Math.max(0, Math.min(100, (st.map - 100) * 0.55 + (st.rpm > 5500 ? 8 : 0))),
       ws_fl: v, ws_fr: v, ws_rl: v * (1 + launch), ws_rr: v * (1 + launch * 1.05),

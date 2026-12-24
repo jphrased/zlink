@@ -37,8 +37,41 @@ export function simTransport(model: SimModel): Transport {
     if (base === 0x20) b[3] |= 1;
     return b;
   };
+  // passive listening (ATMA / STM) with the filters and self-repeating requests the app uses
+  let mon: ReturnType<typeof setInterval> | null = null;
+  let cra: number | null = null, cf = 0, cm = 0, pass: number[] = [], rep: { ms: number; data: string; at: number }[] = [];
+  const line = (id: number, b: number[]) => id.toString(16).toUpperCase().padStart(3, '0') + b.map(hex2).join('') + '\r';
+  const listen = (stm: boolean) => {
+    mon = setInterval(() => {
+      const now = Date.now();
+      let out = '';
+      for (const [id, b] of model.canFrames()) {
+        if (stm ? !pass.length || pass.includes(id) : (cra == null || id === cra) && (id & cm) === (cf & cm)) out += line(id, b);
+      }
+      if (stm) for (const p of rep) if (now - p.at >= p.ms) {
+        p.at = now;
+        const r = reply(p.data.slice(2, 2 + parseInt(p.data.slice(0, 2), 16) * 2)), n = r.length / 2;
+        if (/^41/.test(r) && pass.includes(0x7e8)) out += line(0x7e8, [n, ...r.match(/../g)!.map((h) => parseInt(h, 16)), ...Array(7 - n).fill(0)]);
+      }
+      if (out) cb(out);
+    }, 20);
+  };
+  const stopListening = () => { clearInterval(mon!); mon = null; };
+  const setup = (cmd: string): string | null => {
+    let m: RegExpMatchArray | null;
+    if (cmd === 'ATCRA') { cra = null; cf = cm = 0; return 'OK'; }
+    if ((m = cmd.match(/^ATCRA([0-9A-F]{3})$/))) { cra = parseInt(m[1], 16); return 'OK'; }
+    if ((m = cmd.match(/^ATC([FM])([0-9A-F]{3})$/))) { if (m[1] === 'F') cf = parseInt(m[2], 16); else cm = parseInt(m[2], 16); return 'OK'; }
+    if (cmd === 'STFAC' || cmd === 'STFA') { pass = []; return 'OK'; }
+    if ((m = cmd.match(/^STFPA ([0-9A-F]{3}),7FF$/))) { pass.push(parseInt(m[1], 16)); return 'OK'; }
+    if ((m = cmd.match(/^STPPMA (\d+),7E0,([0-9A-F]{16})$/))) { rep.push({ ms: +m[1], data: m[2], at: 0 }); return String(rep.length); }
+    if (cmd === 'STPPMC') { rep = []; return 'OK'; }
+    return null;
+  };
   const reply = (cmd: string): string => {
     cmd = cmd.trim().toUpperCase();
+    const st = setup(cmd);
+    if (st != null) return st;
     if (cmd === 'ATZ') return 'ELM327 v1.5 (ZLink simulator)';
     if (cmd === 'STI') return 'STN2120 r5.10.3 (simulated)';
     if (cmd.startsWith('ST')) return 'OK';
@@ -55,7 +88,7 @@ export function simTransport(model: SimModel): Transport {
     if (cmd.startsWith('AT')) return 'OK';
     if (cmd === '03') return '43 00';
     if (cmd === '07') return '47 00';
-    const m = cmd.match(/^01((?:[0-9A-F]{2}){1,6})$/);
+    const m = cmd.match(/^01((?:[0-9A-F]{2}){1,6})1?$/); // trailing 1 = "return after one reply"
     if (!m) return '?';
     const pids = m[1].match(/../g)!.map((h) => parseInt(h, 16));
     const parts: string[] = [];
@@ -70,10 +103,13 @@ export function simTransport(model: SimModel): Transport {
   return {
     name: 'Simulator',
     async write(text) {
+      if (mon) { stopListening(); setTimeout(() => cb('STOPPED\r\r>'), SIM_REPLY_MS.min); return; }
+      const c = text.trim().toUpperCase();
+      if (c === 'ATMA' || c === 'STM') { listen(c === 'STM'); return; }
       const out = reply(text.replace(/\r/g, ''));
       setTimeout(() => cb(out + '\r\r>'), SIM_REPLY_MS.min + Math.random() * SIM_REPLY_MS.spread);
     },
     onData(c) { cb = c; },
-    async close() {},
+    async close() { if (mon) stopListening(); },
   };
 }
