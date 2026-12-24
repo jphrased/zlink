@@ -44,6 +44,9 @@ export function cue(kind: CueKind, now = Date.now()) {
   if (set.watch) watchCue(kind);
 }
 
+/** A critical or heat alert was just given (signature sounds stay out of its way). */
+export const alertCueBusy = (now = Date.now()) => now < busyUntil && busyPriority >= 3;
+
 /** Edge detector: call every frame with the current state of each condition. */
 export class CueEdges {
   private prev: Partial<Record<CueKind, boolean>> = {};

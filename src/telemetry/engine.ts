@@ -58,6 +58,7 @@ import { importSoloTrips } from '../wear/soloImport';
 import { onCarBt, onGateProfile, onSoloTrip, onWatchEvent, onWatchLog, sendToWatch, sendWake, setPhoneTopology, watchLastHeard } from '../wear/watchBridge';
 import * as Haptics from 'expo-haptics';
 import { Vibration } from 'react-native';
+import { MOVING_KMH, setCarForSounds, sound } from '../audio/sounds';
 import { CueGate, rpmFresh, ShiftCue } from '../../packages/telemetry-core/src/coach';
 import { WristGearCheck } from '../../packages/telemetry-core/src/wristGear';
 import { buildDebriefInput, debriefTrip, spokenRecap } from '../ai/raceEngineer';
@@ -368,6 +369,7 @@ class TelemetryEngine {
         status: 'live', source: transport.name, supported, message: `Protocol ${this.elm.protocol}`,
         adapter: adapterLabel(this.elm),
       });
+      this.helloAt = Date.now();
       activateKeepAwakeAsync('zlink').catch(() => undefined);
       this.imu.onLon = (g, t) => this.onImu(g, t);
       this.soakP = new HeatSoakPredictor(settings().upgradedHx);
@@ -391,6 +393,26 @@ class TelemetryEngine {
       return false;
     }
     return this.state.status === 'live';
+  }
+
+  /** "Connected" sound: once per drive, on the first speed reading, and only if that says parked. */
+  private helloAt: number | null = null;
+  private helloDone = false;
+  private endedParked = false;
+  private hello(speed: number | null) {
+    const sim = this.kind === 'sim';
+    if (speed == null && !sim) { if (Date.now() - this.helloAt! > 10_000) this.helloAt = null; return; }
+    this.helloAt = null;
+    if (!sim && (this.helloDone || speed! >= MOVING_KMH)) return;
+    if (!sim) this.helloDone = true;
+    sound('handshake');
+  }
+  /** what the signature sounds need to know about the car */
+  carNow() {
+    const real = this.state.status === 'live' && this.kind !== 'sim' && this.kind !== 'phone';
+    const s = this.state.sample, now = Date.now();
+    if (this.kind === 'phone' && this.state.status === 'live') return { link: 'real' as const, speed: this.fix?.speed ?? null, speedAgeMs: this.fixAt != null ? now - this.fixAt : null, recording: this.state.recording };
+    return { link: real ? 'real' as const : this.kind === 'sim' ? 'sim' as const : 'none' as const, speed: s?.speed ?? null, speedAgeMs: this.seenAt.speed != null ? now - this.seenAt.speed : null, recording: this.state.recording };
   }
 
   setAutoConnect(a: AutoConnectState) { this.set({ autoConnect: a }); }
@@ -818,6 +840,8 @@ class TelemetryEngine {
     const soak = this.soakP.feed(s, set);
     const opc = this.opcW.feed(s, set);
     if (shift) this.coach.onShift(shift, dm);
+    if (shift?.kind === 'up' && !set.stealth) sound('shift'); // the higher gear locked in (Motorsport sounds only)
+    if (this.helloAt != null) this.hello(v.speed ?? null);
     const coach = this.coach.feed(s, set, this.state.auto?.eff === 'spirited' ? 'backroad' : dm);
     const hud = { ...this.shiftT.hud, upshift: coach.active };
     this.cues.update({
@@ -1025,6 +1049,9 @@ class TelemetryEngine {
     if (id == null) {
       return;
     }
+    // the drive-finished sound is for a parked car: not when the link dropped or REC was stopped on the move
+    this.endedParked = reason === 'engine_off' || reason === 'park_timeout' || this.tripKind === 'sim' || (this.state.sample?.speed ?? 0) < MOVING_KMH;
+    this.helloDone = false;
     this.set({ recording: false, tripId: null, tripStartedAt: null });
     setHrTrip(null);
     this.weatherFor = null;
@@ -1048,7 +1075,8 @@ class TelemetryEngine {
         const lt = this.state.lastTrip;
         if (d && lt?.id === id) this.set({ lastTrip: { ...lt, debrief: d.text, model: d.model } });
       }).catch(() => undefined);
-      if (settings().voiceCues) Speech.speak(spokenRecap(buildDebriefInput(summary)), { rate: 1.05 });
+      const chimed = this.endedParked && sound('resolution');
+      if (settings().voiceCues) setTimeout(() => Speech.speak(spokenRecap(buildDebriefInput(summary)), { rate: 1.05 }), chimed ? 1900 : 0); // recap after the sound, not over it
       if (source === 'obd') await processTrip(id); // before the upload, so the trip goes up once with its health record
       void onTripFinished(id); // Google Drive inbox: queue the .zlink-trip upload (no-op unless Drive sync is on)
       if (source === 'obd' && settings().driverDna) void processDna(id);
@@ -1365,6 +1393,7 @@ class TelemetryEngine {
     this.linkEvent(Date.now(), 'obdConnect');
     this.tripKind = 'obd';
     this.set({ status: 'live', source: transport.name, supported, phone: null, message: `Protocol ${elm.protocol}`, adapter: adapterLabel(elm) });
+    this.helloAt = Date.now();
     this.loop();
     return true;
   }
@@ -1444,6 +1473,7 @@ function phoneShiftBuzz(stage: ShiftCue['stage'], enabled: boolean) {
 }
 
 export const engine = new TelemetryEngine();
+setCarForSounds(() => engine.carNow());
 setHealthBusy(() => engine.state.recording || engine.state.status === 'live' || engine.state.status === 'connecting');
 
 setDnaBusy(() => engine.state.recording || engine.state.status === 'live' || engine.state.status === 'connecting');
