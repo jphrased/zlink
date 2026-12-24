@@ -14,6 +14,7 @@ import { useEngineSel } from './useEngine';
 import { AiSection, BaselineSection, CarSection, DataSection, DriveSyncCard, ModsSection, PhoneCueSection, ShiftConfigSection, VehicleSensorSection, WatchConnectionSection, WeatherSection } from './GarageAdvanced';
 import { EngineHealthCard } from './EngineHealth';
 import { UpdatesSection } from './Updates';
+import { SoundSection } from './GarageSounds';
 import { ObdCautionCard, ReliabilitySection, ServicePlanner, TireSection } from './GarageReady';
 import { syncStatus, SyncBadge } from '../sync/driveSync';
 import { useWatchLink } from './LiveViews';
@@ -24,7 +25,7 @@ export type GaragePage = 'home' | 'connections' | 'vehicle' | 'driving' | 'advan
 const SECTIONS: { key: Exclude<GaragePage, 'home'>; title: string; subtitle: string }[] = [
   { key: 'connections', title: 'Connections', subtitle: 'OBD adapter · Watch · Drive · car Bluetooth' },
   { key: 'vehicle', title: 'My Vehicle', subtitle: 'Maintenance · Tires · Mods · Baseline' },
-  { key: 'driving', title: 'Driving & Coach', subtitle: 'Shift targets · Warnings · Haptics · Display' },
+  { key: 'driving', title: 'Driving & Coach', subtitle: 'Shift targets · Warnings · Haptics · Sounds · Display' },
   { key: 'advanced', title: 'Advanced & Privacy', subtitle: 'Permissions · AI · Maps · Backups · Updates' },
 ];
 export function Garage({ onConnected, initialPage = 'home' }: { onConnected: () => void; initialPage?: GaragePage }) {
@@ -171,6 +172,7 @@ export function Garage({ onConnected, initialPage = 'home' }: { onConnected: () 
       <Text style={g.small}>These are starting points, not Nissan figures. Adjust once you've seen your car's normal temperatures.</Text>
       <ShiftConfigSection />
       <PhoneCueSection />
+      <SoundSection />
       <WatchHapticsCard />
       </>}
       {page === 'advanced' && <>

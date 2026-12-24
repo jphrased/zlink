@@ -1,5 +1,6 @@
 import React, { useMemo, useRef } from 'react';
 import { PanResponder, Text, View } from 'react-native';
+import { ScrubClicks, sound } from '../audio/sounds';
 import Svg, { Defs, Line, LinearGradient, Path, Polyline, Rect, Stop } from 'react-native-svg';
 import { Sample } from '../telemetry/types';
 import { laneSegments } from './laneSegments';
@@ -40,12 +41,13 @@ export function MultiChart({ samples, channels, from, to, idx, width, laneH = 54
 
   const ref = useRef({ from, span, width, onSeek });
   ref.current = { from, span, width, onSeek };
+  const clicks = useRef(new ScrubClicks());
   const pan = useRef(PanResponder.create({
     onStartShouldSetPanResponder: () => true,
     onMoveShouldSetPanResponder: () => true,
     onPanResponderTerminationRequest: () => false,
-    onPanResponderGrant: (e) => seek(e.nativeEvent.locationX),
-    onPanResponderMove: (e) => seek(e.nativeEvent.locationX),
+    onPanResponderGrant: (e) => { clicks.current.start(e.nativeEvent.locationX / ref.current.width); seek(e.nativeEvent.locationX); },
+    onPanResponderMove: (e) => { if (clicks.current.move(e.nativeEvent.locationX / ref.current.width)) sound('detent'); seek(e.nativeEvent.locationX); },
   })).current;
   function seek(x: number) {
     const r = ref.current;

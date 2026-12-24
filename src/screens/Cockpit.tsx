@@ -15,6 +15,7 @@
  * don't re-render with every sample; shift cue state is read at full rate.
  */
 import React, { useEffect, useState } from 'react';
+import { sound } from '../audio/sounds';
 import { DigitalTwin, twinAvailable, useViewerControl } from './DigitalTwin';
 import { Showroom, stageModeFor } from '../ui/Showroom';
 import { Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
@@ -95,7 +96,7 @@ function TopRail({ accent, exit, openCoach }: { accent: string; exit: () => void
   const pill = connectionPill(r, kindOf());
   const w = useWatchLink();
   const pc = pill.tone === 'good' ? SEM.ok : pill.tone === 'warn' ? SEM.warn : K.faint;
-  const nextMode = () => { const i = MODES.findIndex((m) => m.key === set.driveMode); const m = MODES[(i + 1) % MODES.length].key; setSettings({ driveMode: m }); engine.setSimDrag(m === 'drag'); };
+  const nextMode = () => { const i = MODES.findIndex((m) => m.key === set.driveMode); const m = MODES[(i + 1) % MODES.length].key; setSettings({ driveMode: m }); engine.setSimDrag(m === 'drag'); sound('selector'); };
   return (
     <View style={s.rail}>
       <Text style={s.word}><Text style={{ color: accent }}>Z</Text>Link</Text>
