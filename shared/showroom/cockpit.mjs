@@ -1,226 +1,160 @@
 import * as T from "three";
-// 2025 Z owner's manual, WAA0399X, WAA0406X and SAA2277.
-// The original GLB faces +Z. From the seat, driver's left is positive X.
-export function cockpit(root) {
+import { DIALS, dialAngle, labels } from "./labels.mjs";
+// Cabin materials, live gauge needles, and which cabin parts are drawn. Shapes, colours and textures come from cabin.py.
+
+// textures/light.webp, baked by cabin_light.py: red = open sky, green = light from the two screens, blue = light from the map lamps (both as square roots).
+const GLOW = new T.Color(0x9cc4ff).multiplyScalar(0.55),
+  LAMPS = new T.Color(0xffe9d2).multiplyScalar(0.8);
+const AUTHORED = /^Mat_Interior_(Soft_Touch|Nappa_|Micro_Suede|Perforated|Carpet|Fine_Plastic|Piano_Black|Stitch|Brushed_)/;
+
+/** Baked light for an authored cabin material: costs one texture read and no light source. */
+function bake(material, renderer) {
+  for (const key of ["map", "normalMap", "aoMap"]) if (material[key]) material[key].anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
+  // Neighbours in the light sheet are unrelated surfaces, so smaller copies of it would only mix them.
+  Object.assign(material.aoMap, { generateMipmaps: false, minFilter: T.LinearFilter });
+  material.aoMapIntensity = 0.72;
+  const shine = material.name.endsWith("Piano_Black") ? 0.3 : 1; // bright reflections would wash out the printing on black gloss
+  material.onBeforeCompile = (shader) => {
+    shader.uniforms.cabinGlow = { value: GLOW };
+    shader.uniforms.cabinLamps = { value: LAMPS };
+    shader.uniforms.cabinShine = { value: shine };
+    shader.fragmentShader = shader.fragmentShader
+      .replace("#include <common>", "#include <common>\nuniform vec3 cabinGlow;\nuniform vec3 cabinLamps;\nuniform float cabinShine;")
+      .replace(
+        "#include <aomap_fragment>",
+        `#include <aomap_fragment>
+        #ifdef USE_AOMAP
+        {
+          vec3 baked = texture2D( aoMap, vAoMapUv ).rgb;
+          baked.gb *= baked.gb;
+          float open = mix( 0.32, 1.0, baked.r ); // some light always finds its way under the dash
+          vec3 light = cabinGlow * baked.g + cabinLamps * baked.b + 0.11;
+          light += 0.35 * max( 0.0, - inverseTransformDirection( normal, viewMatrix ).y ); // returned by the seats and floor
+          reflectedLight.directDiffuse *= open;
+          reflectedLight.directSpecular *= open * cabinShine;
+          reflectedLight.indirectSpecular *= sqrt( cabinShine );
+          reflectedLight.indirectDiffuse += material.diffuseContribution * light;
+          reflectedLight.indirectSpecular += material.specularColorBlended * light * ( 0.1 + 0.25 * metalnessFactor );
+        }
+        #endif`,
+      );
+  };
+  material.customProgramCacheKey = () => "cabin";
+}
+
+/** The readouts keep a soft reflection of the room but no spot of light on the glass. */
+function glass(material) {
+  Object.assign(material, { roughness: 0.2, envMapIntensity: 0.3 });
+  material.onBeforeCompile = (shader) => {
+    shader.fragmentShader = shader.fragmentShader.replace("#include <aomap_fragment>", "reflectedLight.directSpecular *= 0.0;");
+  };
+  material.customProgramCacheKey = () => "readout";
+  material.needsUpdate = true;
+}
+
+/** Orange pointer with its dark hub, one mesh. */
+function pointer() {
+  const at = [], color = [];
+  const add = (points, hex) => {
+    const c = new T.Color(hex);
+    for (const [x, y, z] of points) at.push(x, y, z), color.push(c.r, c.g, c.b);
+  };
+  const quad = (a, b, c, d) => [a, b, c, a, c, d];
+  add(quad([-0.0011, -0.005, 0.0016], [0.0011, -0.005, 0.0016], [0.0005, 0.0235, 0.0016], [-0.0005, 0.0235, 0.0016]), 0xff4a1c);
+  for (let k = 0; k < 20; k++) {
+    const [a, b] = [k, k + 1].map((i) => (i / 20) * Math.PI * 2);
+    add([[0, 0, 0.0024], [Math.cos(a) * 0.0042, Math.sin(a) * 0.0042, 0.0022], [Math.cos(b) * 0.0042, Math.sin(b) * 0.0042, 0.0022]], 0x17191c);
+  }
+  const g = new T.BufferGeometry();
+  g.setAttribute("position", new T.Float32BufferAttribute(at, 3));
+  g.setAttribute("color", new T.Float32BufferAttribute(color, 3));
+  return g;
+}
+
+export function cockpit(root, renderer) {
   const group = new T.Group();
   group.name = "ConsoleV5";
-  root.add(group);
-  const maps = [],
-    needles = [];
-  const materials = new Map();
-  const panel = root.getObjectByName("ControlPanel");
-  const rims = root.getObjectByName("ControlBezels");
-  const light = root
-    .getObjectByName("CabinDetail")
-    ?.children.find((o) => o.isLight);
+  const body = root.getObjectByName("Chassis_Body_Pivot");
+  body.add(group);
+  const marks = labels(root, renderer);
+  const inside = [
+    root.getObjectByName("ControlPanel"),
+    ...body.children.filter((o) => /^(Cabin(Detail|Seat|Door)_.*|CabinShell|Dash|Console)$/.test(o.name)),
+    ...marks.nodes,
+  ];
+  const far = body.getObjectByName("Cabin_Far"); // coarse dash for the outside views
+  const light = root.getObjectByName("CabinDetail")?.children.find((o) => o.isLight);
   const oldLight = light?.intensity;
-  function face(x, y, z, r, draw, tilt = 0, yaw = 0) {
-    const canvas = document.createElement("canvas");
-    canvas.width = canvas.height = 256;
-    const c = canvas.getContext("2d");
-    c.translate(128, 128);
-    c.fillStyle = "#101317";
-    c.fillRect(-128, -128, 256, 256);
-    c.textAlign = "center";
-    c.textBaseline = "middle";
-    function text(t, x, y, size, color = "#ecf2f5") {
-      c.fillStyle = color;
-      c.font = "600 " + size + "px Arial";
-      c.fillText(t, x, y);
+  const authored = new Set();
+  root.traverse((o) => {
+    if (o.isMesh && AUTHORED.test(o.material.name)) authored.add(o.material);
+  });
+  for (const m of authored) bake(m, renderer);
+
+  const shape = pointer(),
+    paint = new T.MeshBasicMaterial({ vertexColors: true, toneMapped: false });
+  const needles = Object.keys(DIALS).map((name) => {
+    const anchor = body.getObjectByName("Face_" + name),
+      pivot = new T.Group();
+    pivot.position.copy(anchor.position);
+    pivot.quaternion.copy(anchor.quaternion);
+    const turn = new T.Group();
+    turn.add(new T.Mesh(shape, paint));
+    pivot.add(turn);
+    group.add(pivot);
+    return { name, turn };
+  });
+
+  const kept = new Map();
+  /** What is left of the first cabin mesh (door frames, pillars, rear trim) was drawn for daylight; only it is toned down inside. */
+  function tone(value) {
+    if (!value) {
+      for (const [m, old] of kept) Object.assign(m, old);
+      kept.clear();
+      return;
     }
-    function line(points, width = 4, color = "#d1d8df") {
-      c.beginPath();
-      for (const [u, v] of points) c.lineTo(u, v);
-      c.strokeStyle = color;
-      c.lineWidth = width;
-      c.stroke();
-    }
-    draw(c, text, line);
-    const map = new T.CanvasTexture(canvas);
-    map.colorSpace = T.SRGBColorSpace;
-    maps.push(map);
-    const mesh = new T.Mesh(
-      new T.CircleGeometry(r, 64),
-      new T.MeshBasicMaterial({ map, toneMapped: false }),
-    );
-    mesh.position.set(x, y, z);
-    mesh.rotation.order = "YXZ";
-    mesh.rotation.set(tilt, Math.PI + yaw, 0);
-    group.add(mesh);
-    return mesh;
-  }
-  for (const [idx, x] of [0.066, 0.001, -0.064].entries()) {
-    face(x, 0.64, 0.152, 0.0256, (c, text, line) => {
-      for (let j = 0; j <= 36; j++) {
-        const t = ((j / 36) * 1.5 + 0.75) * Math.PI;
-        const mark = idx === 1 ? (j < 18 ? "#589fda" : "#e76657") : "#bfc8ce";
-        const rad = j % 6 === 0 ? 88 : 97;
-        line(
-          [
-            [Math.cos(t) * rad, Math.sin(t) * rad],
-            [Math.cos(t) * 107, Math.sin(t) * 107],
-          ],
-          j % 6 === 0 ? 6 : 3,
-          mark,
-        );
-      }
-      if (idx === 0) {
-        text("FAN", 0, -56, 23);
-        text("PUSH", 0, -15, 15);
-        text("A/C", 0, 15, 31);
-        text("AUTO", 0, 57, 17);
-        text("−", -67, 40, 26);
-        text("+", 67, 40, 26);
-      }
-      if (idx === 1) {
-        text("75", 0, -66, 19);
-        text("TEMP", 0, -32, 22);
-        text("PUSH", 0, -5, 15);
-        text("60", -63, 48, 19);
-        text("90", 63, 48, 19);
-        text("↻", 0, 37, 42);
-      }
-      if (idx === 2) {
-        text("MODE", 0, -58, 19);
-        text("PUSH", 0, -23, 15);
-        line(
-          [
-            [-35, 2],
-            [35, 2],
-            [35, 40],
-            [-35, 40],
-            [-35, 2],
-          ],
-          3,
-        );
-        for (const u of [-17, 0, 17])
-          line(
-            [
-              [u, 34],
-              [u - 2, 22],
-              [u + 3, 10],
-            ],
-            3,
-          );
-        text("AUTO", 0, 67, 16);
-      }
+    root.getObjectByName("Cabin").traverse((o) => {
+      const m = o.material;
+      if (!m?.isMeshStandardMaterial || kept.has(m)) return;
+      kept.set(m, { roughness: m.roughness, metalness: m.metalness, envMapIntensity: m.envMapIntensity, emissiveIntensity: m.emissiveIntensity });
+      Object.assign(m, { roughness: 0.8, metalness: 0, envMapIntensity: 0.28 });
+      if (m.name === "Mat_Cabin") m.emissiveIntensity = 1.7;
+    });
+    // Screens are bound after this object is made, so their live materials are looked up here.
+    root.getObjectByName("Screens").traverse((o) => {
+      const m = o.material;
+      if (!m || kept.has(m)) return;
+      kept.set(m, { roughness: m.roughness, envMapIntensity: m.envMapIntensity });
+      glass(m);
     });
   }
-  face(0.003, 0.893, 0.222, 0.014, (_, t, line) => {
-    line(
-      [
-        [0, -72],
-        [73, 58],
-        [-73, 58],
-        [0, -72],
-      ],
-      14,
-      "#fa443b",
-    );
-  });
-  for (const [x, label] of [
-    [0.121, "VOL"],
-    [-0.119, "TUNE"],
-  ])
-    face(x, 0.724, 0.18, 0.009, (c, t) => t(label, 0, 0, 43));
-  // Keep the middle gauge unpowered without an actual turbo speed channel.
-  for (const [i, [x, y, z, title]] of [
-    [0.081, 0.935, 0.461, "BOOST"],
-    [0.0015, 0.938, 0.421, "TURBO"],
-    [-0.077, 0.941, 0.383, "VOLT"],
-  ].entries()) {
-    const disk = face(
-      x + 0.003,
-      y + 0.005,
-      z - 0.009,
-      0.0305,
-      (c, t, l) => {
-        for (let j = 0; j <= 24; j++) {
-          const a = (0.84 + (j * 1.32) / 24) * Math.PI;
-          const r = j % 4 === 0 ? 79 : 91;
-          l(
-            [
-              [r * Math.cos(a), r * Math.sin(a)],
-              [103 * Math.cos(a), 103 * Math.sin(a)],
-            ],
-            5,
-            j > 20 ? "#ec563e" : "#f6f7ef",
-          );
-        }
-        t(title, 0, -38, 22);
-        t(["PSI", "RPM", "V"][i], 0, 54, 19);
-      },
-      0.1,
-      -0.37,
-    );
-    const pivot = new T.Group();
-    disk.add(pivot);
-    const needle = new T.Mesh(
-      new T.BoxGeometry(0.0013, 0.022, 0.0007),
-      new T.MeshBasicMaterial({ color: 0xff6d38 }),
-    );
-    needle.position.set(0, 0.009, 0.001);
-    pivot.add(needle);
-    needles.push(pivot);
-  }
-  const original = ["Dial_Boost", "Dial_TurboSpeed", "Dial_Volt"].map((s) =>
-    root.getObjectByName(s),
-  );
   let on;
   function enable(value) {
     if (value === on) return;
     on = value;
     group.visible = value;
-    for (const o of [panel, rims]) if (o) o.visible = value;
-    for (const o of original) if (o) o.visible = !value;
-    if (light) light.intensity = value ? 0.082 : oldLight;
-    if (!value) {
-      for (const [m, old] of materials) Object.assign(m, old);
-      materials.clear();
-      return;
-    }
-    root.traverse((o) => {
-      const m = o.material;
-      if (
-        !m?.isMeshStandardMaterial ||
-        materials.has(m) ||
-        !/^Mat_(Cabin|Wheel_|Interior_|Leather|BlackTrim|Graphite|Shift_Bezel)/.test(
-          m.name,
-        )
-      )
-        return;
-      materials.set(m, {
-        roughness: m.roughness,
-        metalness: m.metalness,
-        envMapIntensity: m.envMapIntensity,
-        emissiveIntensity: m.emissiveIntensity,
-      });
-      m.roughness = /Suede|Mats/.test(m.name)
-        ? 0.94
-        : /Satin|Aluminium|Bright|Bezel/.test(m.name)
-          ? 0.46
-          : 0.8;
-      m.metalness = m.roughness > 0.5 ? 0 : 0.46;
-      m.envMapIntensity = 0.28;
-      if (m.name === "Mat_Cabin") m.emissiveIntensity = 1.7;
-    });
+    for (const o of inside) o.visible = value;
+    far.visible = !value;
+    if (light) light.intensity = value ? 0 : oldLight;
+    tone(value);
   }
   enable(false);
   return {
     enable,
     update(s) {
       if (!on) return;
-      for (const [i, v] of [s.boostPsi, null, s.voltage].entries()) {
-        needles[i].visible = Number.isFinite(v);
-        if (needles[i].visible)
-          needles[i].rotation.z =
-            (0.5 - T.MathUtils.clamp(i === 0 ? v / 20 : (v - 8) / 8, 0, 1)) *
-            Math.PI *
-            1.32;
+      // There is no turbo speed channel, so that gauge stays without a pointer.
+      const values = { Boost: s.boostPsi, Volt: s.voltage };
+      for (const { name, turn } of needles) {
+        const v = values[name];
+        turn.visible = Number.isFinite(v);
+        if (turn.visible) turn.rotation.z = dialAngle(name, v) - Math.PI / 2;
       }
     },
     dispose() {
-      maps.forEach((m) => m.dispose());
+      marks.dispose();
+      shape.dispose();
+      paint.dispose();
     },
   };
 }

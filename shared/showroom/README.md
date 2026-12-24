@@ -1,6 +1,6 @@
 # Showroom V5 reference preview
 
-Use Node 24 and Blender 4.3.2. From the repository root run
+Use Node 24 and Blender 5.3. From the repository root run
 
 ```sh
 node shared/showroom/geometry.mjs
@@ -25,11 +25,11 @@ The production viewer and original GLB remain untouched. Rebuilding check.mjs al
 
 With esbuild available to Node, run `node shared/showroom/offline.cjs` after the geometry build. The offline HTML opens in X-Ray without external downloads. This separate review file does not change the installed mobile app. It includes the local Three.js and repository license notices.
 
-The V5 GLB has 134,266 indexed triangles including hidden cabin and engine parts. The X-Ray layer adds 19,952 runtime triangles. The node test checks the engine filters, console visibility, simulated missing gauge data and restore path. It is not a GPU benchmark.
+The V5 GLB has 151,100 indexed triangles including hidden cabin and engine parts. The X-Ray layer adds 19,952 runtime triangles. The node test checks the engine filters, console visibility, simulated missing gauge data and restore path. It is not a GPU benchmark.
 
 ## Underlying V3 geometry
 
-With Blender 4.3.2 on PATH, run `node shared/showroom/geometry.mjs` from the project root. It builds and checks the original preview, refines only the disposable GLB and validates the rig. Serve the resulting dist directory with the command below. Running check.mjs alone resets dist to V2 geometry.
+With Blender 5.3 on PATH, run `node shared/showroom/geometry.mjs` from the project root. It builds and checks the original preview, refines only the disposable GLB and validates the rig. Serve the resulting dist directory with the command below. Running check.mjs alone resets dist to V2 geometry.
 
 The V3 pass uses a pinned GLB digest and a single subdivision pass on the paint mesh. Midpoint offsets are limited to 2.5 mm with fixed open edges and a fold check. Body triangles increase from 3,962 to 15,848. The complete vehicle increases from 78,708 to 108,974 triangles. Added details include rounded red calipers, rotor edges, sidewall ribs, projector bezels and radiator fins. These are visual approximations fitted to the existing geometry, not OEM CAD. Brake mounts stay outside spin pivots. Front cover triangles are separated from the dark rear lens material while retaining the same UVs. The thermal core is shown in X-Ray only.
 
@@ -62,7 +62,24 @@ can't load, the first cutaway from `details.mjs` is shown. **To bring the first 
 To rebuild `xray.glb`, run `build.py` and then `npm run pack:app` in `shared/xray-v2`. V2 uses the published track width, so its wheels stand
 6 to 7 cm further out than the exterior car's; X-Ray hides the exterior car's wheels.
 
-After changing refine.py, run geometry.mjs and inspect.mjs, then copy `dist/zlink_nissan_z.glb` to `model.glb`.
+`cabin.py` builds the cabin: dash and console itself, seats in `cabin_seat.py`, doors, floor, pedals, rear and roof in `cabin_body.py`, the
+steering wheel in `cabin_wheel.py`, mesh helpers in `cabin_kit.py`. Named dimensions stand at the top of each file. It starts from the `model.glb`
+in commit e04d107 (digest pinned), removes the old parts it lists, adds the new ones and drops data nothing uses. geometry.mjs runs it after
+refine.py and fails if anything outside its named list of cabin parts differs from that commit. The dimensions were measured from
+photographs, scaled by the published 9.0 in and 12.3 in screens. They are not factory data; those marked "estimate" were fitted by eye.
+
+- `Dash`, `Console`, `ControlPanel`, `CabinShell`, `CabinSeat_*`, `CabinDoor_*` and `CabinDetail_*` are drawn in Cockpit and Console only. `Cabin_Far` is the light stand-in for other views.
+- Seats and doors are one mesh each, mirrored for the other side. The cabin stays under 65,000 triangles.
+- `Face_*` nodes mark where cockpit.mjs puts the three gauge needles.
+- `cabin_surfaces.py` lists the cabin materials (`Mat_Interior_*`) and the size of every printed label. `cabin_textures.py` draws the tiling grain, suede, pile and brushed-metal textures from random numbers; no photograph is used.
+- `labels.mjs` paints all lettering and symbols once into one 2048 x 1024 sheet. `CabinLabels`, `WheelLabels` and `ShiftLabel` show cells of it.
+- `textures/light.webp` holds baked light on a second UV set: red is open sky, green the light from the screens, blue the light from the map lamps. After changing cabin shapes run `cabin.py`, `cabin_light.py` (about ten minutes), then `cabin.py` again. cockpit.mjs reads it in the shader; there are no real-time shadows.
+- `cabin-view.mjs` keeps the Cockpit and Console camera inside boxes of free space, so check them when shapes change. It also draws the cabin at up to pixel ratio 2 and returns to the normal ratio for the rest of the session if frames take more than 22 ms.
+- [CABIN_SOURCES.md](CABIN_SOURCES.md) lists where each dimension and material came from.
+- In Cockpit, details.mjs skips exterior parts that cannot be seen from the seats, and only while the camera is inside the cabin.
+
+After changing cabin.py, run geometry.mjs and inspect.mjs, then copy `dist/zlink_nissan_z.glb` to `model.glb`. A change to refine.py does
+not reach `model.glb` by itself, because cabin.py starts from the pinned commit; move that pin first.
 To go back to the old viewer, use `../shared/viewer` in plugins/withViewer.js and desktop/vite.config.ts again and restore the previous
 src/ui/Showroom.tsx and stageGeometry.ts, which framed and lit the old scene.
 
