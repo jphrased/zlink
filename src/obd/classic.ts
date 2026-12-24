@@ -26,12 +26,13 @@ export async function bondedDevices(): Promise<ClassicDevice[]> {
 
 export async function connectClassic(address: string): Promise<Transport> {
   const dev: BluetoothDevice = await RNBluetoothClassic.connectToDevice(address, {
-    delimiter: '>',
+    // raw chunks as they arrive: split on the '>' prompt, a passive listen (no prompt until it is stopped) would deliver
+    // nothing at all while it runs. Elm327 finds the prompt itself, as it does over BLE.
+    delimiter: '',
     charset: 'ascii',
   } as any);
   const listeners: ((s: string) => void)[] = [];
-  // The library splits on the delimiter and drops it, so add the '>' prompt back.
-  const sub = dev.onDataReceived((e) => listeners.forEach((l) => l(String(e.data) + '>')));
+  const sub = dev.onDataReceived((e) => listeners.forEach((l) => l(String(e.data))));
   return {
     name: dev.name || 'OBD adapter',
     async write(text) {

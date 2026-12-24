@@ -5,7 +5,7 @@ import { connectBle } from '../obd/ble';
 import { connectClassic } from '../obd/classic';
 import { simTransport } from '../obd/sim';
 import { Transport } from '../obd/transport';
-import { SimModel } from './simModel';
+import { PedalPos, SimModel } from './simModel';
 import { MAX_PLAUSIBLE_G, PhoneGps, PhoneImu } from './sensors';
 import { SpeedAcceleration, safeFallbackG } from './gForce';
 import { DownCue, DownshiftAdvisor } from '../../packages/telemetry-core/src/downshift';
@@ -13,7 +13,10 @@ import { bookmarkBelongs, failureAfterPause, failureIsKeyOff, fresh, GPS_RESTART
 import { Sample, intensityOf } from './types';
 import { concreteMode, setSettings, settings } from './settings';
 import { RunResult, RunTracker } from './runs';
-import { customChannels, evalFormula } from './custom';
+import { CustomChannel, customChannels, evalFormula } from './custom';
+import { RecordThin } from './recordThin';
+import { periodics, PriorityPlan, tiers } from '../obd/priority';
+import type { CanFrame } from '../../packages/telemetry-core/src/canDiff';
 import { BoostWatch, HeatSoakPredictor, icEfficiency, isWheelSlot, KnockGuard, PedalScale, ShiftEvent, ShiftHud, ShiftTracker, turboCooldownSec, warmupEta, wheelSlip, wheelSpeedSlip } from './derived';
 import { getSamples, listDtcCases, recordDtcScan } from '../db/trips';
 import { notifyCaution } from './phoneNative';
@@ -165,6 +168,9 @@ export function connectionPill(st: Pick<EngineState, 'status' | 'source' | 'hz' 
   return { label: `${name} ${hz}`, tone: st.hz >= 5 || kind === 'sim' ? 'good' : 'warn' };
 }
 
+/** how long the adapter streams before a break of about a second for the slow requests (longer while you're on it) */
+const STREAM_BREAK_MS = 30000;
+
 class TelemetryEngine {
   state: EngineState = initial;
   private listeners = new Set<() => void>();
@@ -301,6 +307,8 @@ class TelemetryEngine {
 
   /** Demo Drive only: hold / release the simulated clutch pedal */
   toggleSimClutch() { if (this.sim) this.sim.clutchHeld = !this.sim.clutchHeld; }
+  /** CAN Diff Finder in Demo Drive: put the simulated pedal somewhere (null = back to the demo's own feet) */
+  simPedal(pos: PedalPos | null) { if (this.sim) this.sim.pedalPos = pos; }
   setSimDrag(on: boolean) { if (this.sim) this.sim.dragDemo = on; }
 
   /** one connection attempt at a time (auto-connect, car Bluetooth and Garage all come through here) */
@@ -426,13 +434,30 @@ class TelemetryEngine {
     if (reset) this.set({ ...initial, rec: this.rec.status, autoConnect: this.state.autoConnect });
   }
 
-  /** Let the scanner use the adapter exclusively. */
-  async pause<T>(fn: (elm: Elm327) => Promise<T>): Promise<T> {
-    if (!this.elm) throw new Error('Not connected');
+  /**
+   * Let the scanner use the adapter exclusively, one caller at a time. Waits until the poll loop has really stopped: a
+   * passive listen changes the adapter's reply format, so a normal request must not slip in between.
+   */
+  pause<T>(fn: (elm: Elm327) => Promise<T>): Promise<T> {
+    this.pausers++;
     this.paused = true;
-    await new Promise((r) => setTimeout(r, 300));
-    try { return await fn(this.elm); } finally { await this.elm?.engineHeader().catch(() => undefined); this.paused = false; }
+    const run = async () => {
+      try {
+        if (!this.elm) throw new Error('Not connected');
+        for (const t0 = Date.now(); !this.parked && this.running && Date.now() - t0 < 3000;) await new Promise((r) => setTimeout(r, 25));
+        return await fn(this.elm);
+      } finally {
+        await this.elm?.engineHeader().catch(() => undefined);
+        if (--this.pausers === 0) this.paused = false;
+      }
+    };
+    const p = this.pauseQ.then(run, run);
+    this.pauseQ = p.catch(() => undefined);
+    return p;
   }
+  private pausers = 0;
+  private parked = false;
+  private pauseQ: Promise<unknown> = Promise.resolve();
 
   private async loop() {
     // Fast: RPM, speed, throttle, MAP, load... every cycle. Slow: one temp/etc per cycle.
@@ -444,8 +469,10 @@ class TelemetryEngine {
     const medium = this.state.supported.filter((p) => p.rate === 'medium');
     let clutchMiss = 0, slowIdx = 0, mediumIdx = 0, customIdx = 0, wheelIdx = 0, failures = 0, lastCustom = 0, lastWheel = 0, cycleN = 0;
     let cycles = 0, cycleT0 = Date.now(), lastCycleEnd: number | null = null;
+    this.plan = null; this.canStream = !!this.elm?.isStn;
     while (this.running && this.elm) {
-      if (this.paused) { await new Promise((r) => setTimeout(r, 100)); lastCycleEnd = null; continue; }
+      if (this.paused) { this.parked = true; await new Promise((r) => setTimeout(r, 50)); lastCycleEnd = null; continue; }
+      this.parked = false;
       const cStart = Date.now();
       let emitted = false;
       // Black box: the loop itself stalled between cycles (JS thread busy, app paused by Android)
@@ -453,7 +480,14 @@ class TelemetryEngine {
         blackBox.event('note', `Poll loop paused ${((cStart - lastCycleEnd) / 1000).toFixed(1)} s between cycles (app busy or paused by Android, not the adapter)`, lastCycleEnd);
       }
       try {
-        const fr = await this.elm.readMany(fast);
+        // Coach on screen: priority polling. A clutch frame found by the CAN Diff Finder also streams on the other
+        // tabs when the adapter can do it, so shifts are timed (and recorded) wherever you are in the app.
+        const clutchCh = customChannels().find((c) => c.key === 'clutchSw');
+        if (clutchCh?.can && this.canStream && this.ecuSilentSince == null && (!this.sim || this.sim.realCan)) {
+          if (await this.streamLoop(clutchCh)) { failures = 0; lastCycleEnd = null; cycles = 0; cycleT0 = Date.now(); continue; }
+        }
+        const prio = this.coachOpen ? (this.plan ??= new PriorityPlan(tiers(this.state.supported), this.elm.batch)) : null;
+        const fr = prio ? await this.readHigh(prio) : await this.elm.readMany(fast);
         if (fr.rpm != null) this.rpmArriveAt = Date.now();
         Object.assign(this.values, fr); this.mark(fr);
         // the ECU stops answering a few seconds after the engine is switched off
@@ -463,11 +497,15 @@ class TelemetryEngine {
         // publish right after the fast batch (rpm, speed, pedal, boost): the slower requests below would otherwise hold
         // fresh rpm back by one or two adapter round trips (~60 ms each on the MX+). Their values join the next sample.
         this.emit(Date.now()); emitted = true;
-        if (medium.length && cycleN++ % 3 === 0) {
+        if (prio) {
+          const g = prio.next(Date.now());
+          if (g) { const r = await this.elm.readFast(g); Object.assign(this.values, r); this.mark(r); }
+        }
+        if (!prio && medium.length && cycleN++ % 3 === 0) {
           const r = await this.elm.readAll(medium[mediumIdx++ % medium.length]);
           Object.assign(this.values, r); this.mark(r);
         }
-        if (slow.length) {
+        if (!prio && slow.length) {
           const r = await this.elm.readAll(slow[slowIdx++ % slow.length]);
           Object.assign(this.values, r); this.mark(r);
         }
@@ -475,15 +513,17 @@ class TelemetryEngine {
         // modes keep the whole bus for RPM / boost / throttle. Other Mode 22 channels share ~1 query/s.
         const all = customChannels();
         const drag = settings().driveMode === 'drag';
-        const wheels = drag ? all.filter((c) => isWheelSlot(c.key)) : [];
-        const cc = all.filter((c) => !isWheelSlot(c.key) && c.key !== 'clutchSw');
+        const wheels = drag ? all.filter((c) => isWheelSlot(c.key) && !c.can) : [];
+        const cc = all.filter((c) => !isWheelSlot(c.key) && c.key !== 'clutchSw' && !c.can);
         // the clutch switch (once found on the car) is read every cycle: a shift lasts ~0.3-0.6 s, so the shared
         // 1 query/s would miss most presses
-        const clutch = all.find((c) => c.key === 'clutchSw');
-        if (clutch) {
-          const b = await this.elm.query22(clutch.did, clutch.header);
+        if (clutchCh?.can) {
+          // a broadcast frame can't be asked for: only streaming (above) reads it. Otherwise N/A, never a frozen pedal
+          if (!this.sim || this.sim.realCan) delete this.values.clutchSw;
+        } else if (clutchCh) {
+          const b = await this.elm.query22(clutchCh.did, clutchCh.header);
           await this.elm.engineHeader();
-          const v = b ? evalFormula(clutch.formula, b) : null;
+          const v = b ? evalFormula(clutchCh.formula, b) : null;
           if (v != null) { clutchMiss = 0; this.values.clutchSw = v; this.mark({ clutchSw: v }); }
           else if (++clutchMiss >= 3) delete this.values.clutchSw; // stopped answering: N/A, not a frozen pedal
         } else if (!this.sim) delete this.values.clutchSw;
@@ -546,6 +586,86 @@ class TelemetryEngine {
       if (!emitted) this.emit(now); // the fast batch failed: keep the screens ticking (stale rpm shows as stale)
       if (this.sim) await new Promise((r) => setTimeout(r, 15));
     }
+  }
+
+  // ---------------------------------------------------------------- Coach priority polling + broadcast clutch frame
+  private plan: PriorityPlan | null = null;
+  /** the adapter can stream (STN); cleared for the session when it turns out it can't */
+  canStream = false;
+  private flip: { t: number; resMs: number } | null = null;
+  private lastFrameAt: number | null = null;
+
+  private async readHigh(p: PriorityPlan) {
+    const out: Record<string, number> = {};
+    for (const g of p.high) Object.assign(out, await this.elm!.readFast(g));
+    return out;
+  }
+
+  /** One broadcast clutch frame. Returns true when the pedal switch changed. */
+  private clutchFrame(ch: CustomChannel, f: CanFrame): boolean {
+    const v = evalFormula(ch.formula, f.bytes);
+    if (v == null) return false;
+    const changed = this.values.clutchSw != null && this.values.clutchSw !== v;
+    // the switch moved between the previous frame and this one
+    if (changed && this.lastFrameAt != null) { const gap = Math.max(1, f.t - this.lastFrameAt); this.flip = { t: f.t - gap / 2, resMs: gap }; }
+    this.lastFrameAt = f.t;
+    this.values.clutchSw = v; this.mark({ clutchSw: v }, f.t);
+    return changed;
+  }
+
+  /**
+   * The adapter streams rpm, gas and the clutch frame by itself (Elm327.stream) instead of being asked for each. Ends
+   * for the scanner, at disconnect, when replies stop, and for a short break every STREAM_BREAK_MS to read what doesn't
+   * fit a stream (long replies, Mode 22 channels). false = this adapter can't do it: the caller polls instead.
+   */
+  private async streamLoop(ch: CustomChannel): Promise<boolean> {
+    const elm = this.elm!, id = parseInt(ch.header, 16);
+    const { list, rest } = periodics(tiers(this.state.supported));
+    let t0 = 0, lastRpm = 0, lastClutch = 0, n = 0, rateAt = 0, stalled = false;
+    this.lastFrameAt = null;
+    const quiet = () => (this.values.clutchSw ?? 0) < 0.5 && (this.state.sample?.throttle ?? 0) < 40 && (this.values.rpm ?? 0) < 4000;
+    const done = () => {
+      const now = Date.now();
+      if (!t0) t0 = rateAt = now; // first asked once the adapter is set up and listening
+      stalled = now - Math.max(lastRpm, t0) > 1500; // replies come every ~40 ms
+      if (lastClutch && now - lastClutch > 1000) delete this.values.clutchSw; // frame gone: N/A, not a frozen pedal
+      const cur = customChannels().find((c) => c.key === 'clutchSw');
+      return stalled || !this.running || this.paused || cur !== ch || (now - t0 > STREAM_BREAK_MS && quiet()) || now - t0 > 2 * STREAM_BREAK_MS;
+    };
+    const ok = await elm.stream(id, list, done, (v) => {
+      Object.assign(this.values, v); this.mark(v);
+      if (v.rpm == null) return;
+      lastRpm = this.rpmArriveAt = Date.now(); n++;
+      if (lastRpm - rateAt > 2000) { const hz = (n * 1000) / (lastRpm - rateAt); blackBox.pollHz = Math.round(hz * 10) / 10; this.set({ hz }, false); n = 0; rateAt = lastRpm; }
+      this.emit(lastRpm);
+    }, (f) => {
+      lastClutch = f.t;
+      if (this.clutchFrame(ch, f)) this.emit(f.t); // a press or release shows at once, not with the next rpm
+    });
+    if (!ok || (stalled && !lastRpm)) {
+      this.canStream = false;
+      blackBox.event('note', `Clutch: the adapter ${ok ? 'gave no replies while streaming' : 'refused streaming'}, polling instead`);
+      return false;
+    }
+    if (!lastClutch) delete this.values.clutchSw;
+    if (!this.running || this.paused) return true;
+    // the break: a lost adapter shows here too, because these are normal requests
+    const alive = await elm.readFast(tiers(this.state.supported).high.slice(0, 1));
+    if (!Object.keys(alive).length) { this.ecuSilentSince = Date.now(); return true; } // engine off: normal polling takes it from here
+    const show = (x: Record<string, number>) => { Object.assign(this.values, x); this.mark(x); if (x.rpm != null) { this.rpmArriveAt = Date.now(); this.emit(Date.now()); } };
+    show(alive);
+    const r = rest.length ? await elm.readMany(rest) : {};
+    Object.assign(this.values, r); this.mark(r);
+    for (const c of customChannels()) {
+      if (c.can || isWheelSlot(c.key)) continue;
+      const b = await elm.query22(c.did, c.header);
+      const v = b ? evalFormula(c.formula, b) : null;
+      if (v != null) { this.values[c.key] = v; this.mark({ [c.key]: v }); }
+    }
+    await elm.engineHeader();
+    await this.scanCodesQuietly();
+    show(await elm.readFast(tiers(this.state.supported).high.slice(0, 1))); // fresh rpm going into the next setup
+    return true;
   }
 
   /** Re-open the same adapter and resume without re-discovery. Retries with backoff for about a minute. */
@@ -716,8 +836,9 @@ class TelemetryEngine {
     const down = this.pendingPatch && 'downshift' in this.pendingPatch ? this.pendingPatch.downshift ?? null : this.state.downshift;
     const pedals = phoneOnly ? null : this.pedals.feed({
       t, gas: gasOf(s), clutch: clutchOf(v), rpm, gear, kph: speed, gLon, target: shiftTgt, down,
-      shift: shift ? { from: shift.from, to: shift.to, quality: shift.quality } : null, tireCircM: set.tireCircM,
+      shift: shift ? { from: shift.from, to: shift.to, quality: shift.quality } : null, flip: this.flip, tireCircM: set.tireCircM,
     });
+    this.flip = null;
     if (pedals?.edge && this.state.recording) this.rec.event(Math.round(pedals.edge.t), pedals.edge.kind, pedals.edge.ms, Math.round(pedals.edge.resMs));
     const slowTick = Math.floor(t / 1000) !== Math.floor((this.lastSlowTick ?? 0) / 1000);
     if (slowTick) { this.lastSlowTick = t; this.watchHealth(t, set.watch); }
@@ -818,7 +939,7 @@ class TelemetryEngine {
     const phoneOnly = this.kind === 'phone';
     if (!this.state.recording && set.autoRecord && !this.manualStop && s.t >= this.startRetryAt && this.rec.status.phase !== 'starting' && (phoneOnly ? s.speed > 15 : s.rpm > 400)) await this.startTrip(this.sessionOrigin === 'car_bt' ? 'car_bt_connect' : phoneOnly ? 'speed_threshold' : 'engine_start');
     if (!this.state.recording || this.state.tripId == null) return;
-    this.rec.add(s);
+    if (this.thin.keep(s)) this.rec.add(s);
     // time spent in each drive mode: a trip is filed under the mode it was mostly driven in
     if (this.tripModeAt && s.t > this.tripModeAt) this.tripModeMs.set(set.driveMode, (this.tripModeMs.get(set.driveMode) ?? 0) + Math.min(5000, s.t - this.tripModeAt));
     this.tripModeAt = s.t;
@@ -841,6 +962,7 @@ class TelemetryEngine {
   }
 
   private lastDiagFlush = 0;
+  private thin = new RecordThin();
   private startingTrip: Promise<void> | null = null;
   startTrip(reason: TripStartReason = 'manual_rec'): Promise<void> {
     if (this.startingTrip) return this.startingTrip;

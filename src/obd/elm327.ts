@@ -1,5 +1,11 @@
 import { Transport } from './transport';
 import { PIDS, PID_BY_NUM, PidDef, hex2 } from './pids';
+import { oneFrame, Periodic } from './priority';
+import { CanFrame, canIdHex, CanSnapshot, parseCanLine } from '../../packages/telemetry-core/src/canDiff';
+
+/** How a passive listen ended. silent = the adapter listened but no frame came (nothing broadcast at this port). */
+export type MonitorEnd = 'ok' | 'silent' | 'full' | 'unsupported';
+const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
 /**
  * Talks the ELM327 text protocol (also spoken by OBDLink/STN and Vgate adapters).
@@ -24,6 +30,12 @@ export class Elm327 {
   constructor(private t: Transport) {
     t.onData((chunk) => {
       this.buf += chunk;
+      if (this.onLine) {
+        // listening: hand over whole lines as they come, keep the unfinished one
+        const parts = this.buf.split(/[\r\n]+/);
+        this.buf = parts.pop() ?? '';
+        for (const l of parts) this.onLine(l.trim());
+      }
       const i = this.buf.indexOf('>');
       if (i >= 0 && this.pending) {
         const reply = this.buf.slice(0, i);
@@ -35,6 +47,8 @@ export class Elm327 {
       }
     });
   }
+
+  private onLine: ((line: string) => void) | null = null;
 
   /** Send a command and get the cleaned reply (no prompt, no echo, no whitespace noise). */
   send(cmd: string, timeoutMs = 2000): Promise<string> {
@@ -123,14 +137,153 @@ export class Elm327 {
     const out: Record<string, number> = {};
     for (let i = 0; i < defs.length; i += this.batch) {
       const group = defs.slice(i, i + this.batch);
-      const r = await this.send('01' + group.map((d) => hex2(d.pid)).join(''));
-      const m = parseMulti(r);
-      for (const d of group) {
-        const b = m.get(d.pid);
-        if (b && b.length >= d.bytes) { out[d.key] = d.decode(b); if (d.extra) Object.assign(out, d.extra(b)); }
-      }
+      Object.assign(out, decodeReply(await this.send('01' + group.map((d) => hex2(d.pid)).join('')), group));
     }
     return out;
+  }
+
+  /** null = not tried yet. Does the adapter take the "return after 1 reply" digit (ELM327 datasheet, "01 05 1")? */
+  private countOk: boolean | null = null;
+  /**
+   * One priority request. When the reply fits one CAN frame the adapter is told to expect exactly one, so it answers at
+   * once instead of waiting to see if more comes. Falls back for good if the adapter doesn't take the extra digit.
+   */
+  async readFast(group: PidDef[]): Promise<Record<string, number>> {
+    const cmd = '01' + group.map((d) => hex2(d.pid)).join('');
+    if (this.isCan && this.countOk !== false && oneFrame(group)) {
+      const r = await this.send(cmd + '1');
+      const out = decodeReply(r, group);
+      if (Object.keys(out).length) { this.countOk = true; return out; }
+      if (this.countOk) return out; // it worked before: this is a real NO DATA
+      const plain = decodeReply(await this.send(cmd), group);
+      if (Object.keys(plain).length) this.countOk = false;
+      return plain;
+    }
+    return decodeReply(await this.send(cmd), group);
+  }
+
+  // ---------------------------------------------------------------- passive listening
+
+  /** 29-bit IDs on this protocol? (7 and 9) */
+  private get ext() { return /[79]$/.test(this.protocol); }
+
+  /**
+   * Listen without sending anything to the car, until `done` says so. The adapter can't answer requests meanwhile, and
+   * anything else queued waits. `cmd`: ATMA (every ELM327) or STM (STN chips, uses their own filters).
+   */
+  private listen(cmd: 'ATMA' | 'STM', done: () => boolean, onFrame: (f: CanFrame) => void): Promise<MonitorEnd> {
+    const run = async (): Promise<MonitorEnd> => {
+      let n = 0, end: MonitorEnd | null = null, over = false;
+      this.buf = '';
+      const prompt = new Promise<void>((resolve, reject) => {
+        this.pending = { resolve: () => { over = true; resolve(); }, reject, timer: setTimeout(() => undefined, 0) };
+      });
+      this.onLine = (l) => {
+        const f = parseCanLine(l, this.ext);
+        if (f) { n++; onFrame({ ...f, t: Date.now() }); } else if (/BUFFER FULL/.test(l)) end = 'full'; else if (l === '?') end = 'unsupported';
+      };
+      try {
+        await this.t.write(cmd + '\r');
+        while (!over && !done()) await sleep(15);
+        // any character stops it. A space, not a return: if it just stopped by itself, a return would repeat the command
+        if (!over) await this.t.write(' ');
+        await Promise.race([prompt, sleep(1500)]);
+        if (!over) throw new Error(`Timeout on ${cmd}`);
+      } finally {
+        this.onLine = null; this.pending = null;
+      }
+      const res = end ?? (n ? 'ok' : 'silent');
+      try { Elm327.tap?.(cmd, `[${n} frames] ${res}`, false); } catch {}
+      return res;
+    };
+    const next = this.queue.then(run, run);
+    this.queue = next.catch(() => undefined);
+    return next;
+  }
+
+  private async rawOn() { for (const c of ['ATCAF0', 'ATH1']) await this.send(c); }
+  /** back to normal requests: formatting on, headers off, filters as they were */
+  private async rawOff() {
+    for (const c of ['ATH0', 'ATCAF1']) await this.send(c);
+    if (/\?/.test(await this.send('ATCRA'))) {
+      // old clones can't clear a filter on its own: reset everything and set up again
+      await this.send('ATD');
+      for (const c of ['ATE0', 'ATL0', 'ATS0', 'ATH0', 'ATAT1', `ATSP${this.protocol.replace(/^A/, '') || '0'}`]) await this.send(c);
+    }
+    await this.send('ATSH' + this.header);
+  }
+
+  /**
+   * One passive snapshot of the whole bus. If the adapter's buffer overflows (slow Bluetooth, busy bus) it goes over the
+   * bus again in eight ID ranges, so every frame gets its turn.
+   */
+  async captureBus(ms: number, onProgress?: (f: number) => void): Promise<{ end: MonitorEnd; snap: CanSnapshot; sliced: boolean }> {
+    const snap = new CanSnapshot();
+    if (!this.isCan) return { end: 'unsupported', snap, sliced: false };
+    let sliced = false, end: MonitorEnd = 'silent';
+    try {
+      await this.rawOn();
+      const t0 = Date.now(), left = () => t0 + ms - Date.now();
+      for (let full = 0; left() > 0;) {
+        end = await this.listen('ATMA', () => { onProgress?.(Math.min(1, 1 - left() / ms)); return left() <= 0; }, (f) => snap.add(f));
+        if (end === 'unsupported' || end === 'silent') break;
+        if (end === 'full' && ++full >= 2) { sliced = true; break; }
+      }
+      if (sliced && !this.ext) {
+        for (let k = 0; k < 8; k++) {
+          await this.send(`ATCF${k}00`); await this.send('ATCM700');
+          for (const until = Date.now() + ms / 4; Date.now() < until;) {
+            if (await this.listen('ATMA', () => Date.now() >= until, (f) => snap.add(f)) !== 'full') break;
+          }
+          onProgress?.((k + 1) / 8);
+        }
+      }
+    } finally { await this.rawOff(); }
+    return { end: snap.frames ? 'ok' : end, snap, sliced };
+  }
+
+  /** Follow one frame until `done` (live OUT / IN check). */
+  async watchFrame(id: number, done: () => boolean, onFrame: (f: CanFrame) => void): Promise<MonitorEnd> {
+    if (!this.isCan) return 'unsupported';
+    try {
+      await this.rawOn();
+      await this.send('ATCRA' + canIdHex(id));
+      let end: MonitorEnd = 'silent', got = 0;
+      while (!done()) {
+        end = await this.listen('ATMA', done, (f) => { if (f.id === id) { got++; onFrame(f); } });
+        if (end === 'unsupported') return end;
+      }
+      return got ? 'ok' : end;
+    } finally { await this.rawOff(); }
+  }
+
+  /**
+   * Streaming (STN chips: OBDLink LX / MX+ / CX). The adapter repeats the requests by itself (STPPMA) while it listens
+   * (STM) with two filters: the engine ECU's replies and one broadcast frame. So the clutch frame arrives the moment the
+   * car sends it, with rpm and gas in between. Returns false when the adapter refused any part of the setup.
+   */
+  async stream(id: number, periodic: Periodic[], done: () => boolean, onPids: (v: Record<string, number>) => void, onFrame: (f: CanFrame) => void): Promise<boolean> {
+    if (!this.isStn || !this.isCan || this.ext) return false;
+    const ok = async (c: string) => /OK/.test(await this.send(c));
+    try {
+      await this.rawOn();
+      if (!(await ok('STFAC')) || !(await ok('STFPA 7E8,7FF')) || !(await ok(`STFPA ${canIdHex(id)},7FF`)) || !(await ok('STCMM1'))) return false;
+      for (const [i, p] of periodic.entries()) {
+        const r = await this.send(`STPPMA ${p.ms},7E0,${p.data}`);
+        if (!/^[0-9A-F]+$/i.test(r)) { if (i === 0) return false; break; } // out of memory: the last ones (slow temps) go without
+      }
+      while (!done()) {
+        const end = await this.listen('STM', done, (f) => {
+          if (f.id === id) onFrame(f);
+          else if (f.id === 0x7e8 && f.bytes[1] === 0x41 && f.bytes[0] <= 7) onPids(decodeBytes(f.bytes.slice(1, 1 + f.bytes[0])));
+        });
+        if (end === 'unsupported') return false;
+      }
+      return true;
+    } finally {
+      for (const c of ['STPPMC', 'STCMM0', 'STFAC', 'STFA']) await this.send(c);
+      await this.rawOff();
+    }
   }
 
   /**
@@ -256,6 +409,17 @@ export function replyBytes(reply: string): number[] {
   return total > 0 ? out.slice(0, total) : out; // drop frame padding
 }
 
+function pick(m: Map<number, number[]>, defs: PidDef[]): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const d of defs) {
+    const b = m.get(d.pid);
+    if (b && b.length >= d.bytes) { out[d.key] = d.decode(b); if (d.extra) Object.assign(out, d.extra(b)); }
+  }
+  return out;
+}
+const decodeReply = (r: string, defs: PidDef[]) => pick(parseMulti(r), defs);
+const decodeBytes = (b: number[]) => { const m = parsePids(b); return pick(m, [...m.keys()].flatMap((p) => PID_BY_NUM.get(p) ?? [])); };
+
 /** Trouble codes in a Mode 03 / 07 / 0A reply; [] = answered with none, null = not answered. */
 export function parseDtcs(reply: string, mode: '03' | '07' | '0A'): string[] | null {
   const up = reply.toUpperCase(), resp = 0x40 + parseInt(mode, 16);
@@ -277,8 +441,8 @@ export function parseDtcs(reply: string, mode: '03' | '07' | '0A'): string[] | n
 }
 
 /** Parse a Mode 01 reply that may hold several PIDs ("41 0C 1A F8 0D 3C 11 40"). */
-export function parseMulti(reply: string): Map<number, number[]> {
-  const b = replyBytes(reply.toUpperCase());
+export function parseMulti(reply: string): Map<number, number[]> { return parsePids(replyBytes(reply.toUpperCase())); }
+function parsePids(b: number[]): Map<number, number[]> {
   const out = new Map<number, number[]>();
   let i = b.indexOf(0x41);
   if (i < 0) return out;

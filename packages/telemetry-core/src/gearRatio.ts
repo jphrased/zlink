@@ -33,8 +33,10 @@ export function matchGear(rpm: number, speedKmh: number, tireCircM: number, rati
 
 export type GearState = { gear: number | null; neutral: boolean };
 
+/** Streaming reads rpm every ~41 ms, so "the next sample" alone would let a blip through again. At 50 ms and slower: unchanged. */
+const CONFIRM_MS = 45;
 /**
- * Debounced gear: a new gear must match on two samples in a row (a heel-toe blip sweeps the rpm through
+ * Debounced gear: a new gear must match on two samples in a row at least CONFIRM_MS apart (a heel-toe blip sweeps the rpm through
  * other gears' ratios for one sample, which used to log phantom shifts); holds the last gear through brief
  * mismatches; flags neutral / clutch-in after 150 ms.
  */
@@ -42,10 +44,11 @@ export class GearTracker {
   private last: number | null = null;
   private outSince: number | null = null;
   private pending: number | null = null;
+  private pendingAt = 0;
   feed(rpm: number, speedKmh: number, tireCircM: number, t: number): GearState {
     const g = matchGear(rpm, speedKmh, tireCircM);
-    if (g != null && (g === this.last || g === this.pending)) { this.last = g; this.pending = null; this.outSince = null; return { gear: g, neutral: false }; }
-    this.pending = g; // first sighting of a different gear: confirm on the next sample
+    if (g != null && (g === this.last || (g === this.pending && t - this.pendingAt >= CONFIRM_MS))) { this.last = g; this.pending = null; this.outSince = null; return { gear: g, neutral: false }; }
+    if (g !== this.pending) { this.pending = g; this.pendingAt = t; } // first sighting of a different gear: confirm it on a later sample
     if (speedKmh < 8) { this.outSince = null; this.last = null; return { gear: null, neutral: false } } // < 5 mph: stopped / creeping
     this.outSince ??= t;
     if (t - this.outSince > 150) return { gear: null, neutral: true };

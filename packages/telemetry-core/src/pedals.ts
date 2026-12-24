@@ -75,8 +75,12 @@ export type PedalIn = {
   hint?: { dir: 'up' | 'down'; gear: number } | null;
   /** set on the sample the new gear locked */
   shift?: { from: number; to: number; quality: 'smooth' | 'ok' | 'rough' } | null;
+  /** when the switch itself changed, if known better than "between these two samples" (broadcast CAN frames) */
+  flip?: { t: number; resMs: number } | null;
   tireCircM: number;
 };
+/** readings further apart than this (under 10 a second) make a clutch time approximate: shown with ≈ */
+export const APPROX_MS = 100;
 
 export const gasOf = (s: Pick<Sample, 'throttle' | 'v'>): number | null =>
   (s.v.pedal == null && s.v.throttle == null ? null : Math.max(0, Math.min(100, s.throttle)));
@@ -125,13 +129,13 @@ export class PedalTracker {
     const was = prev?.clutch ?? null;
     if (i.clutch == null) this.inAt = null; // signal lost mid-press: not timed
     else if (was != null && i.clutch !== was) {
-      const at = t - dt / 2;
-      if (i.clutch) { this.inAt = at; this.inRes = dt; this.firstIn = t; edge = { kind: 'clutchIn', t: at, ms: null, resMs: dt }; }
+      const at = i.flip?.t ?? t - dt / 2, res = i.flip?.resMs ?? dt;
+      if (i.clutch) { this.inAt = at; this.inRes = res; this.firstIn = t; edge = { kind: 'clutchIn', t: at, ms: null, resMs: res }; }
       else {
         const ms = this.inAt != null ? Math.round(at - this.inAt) : null;
-        if (ms != null) this.last = { ms, resMs: Math.max(dt, this.inRes), endedAt: t };
+        if (ms != null) this.last = { ms, resMs: Math.max(res, this.inRes), endedAt: t };
         this.inAt = null; this.outAt = t;
-        edge = { kind: 'clutchOut', t: at, ms, resMs: dt };
+        edge = { kind: 'clutchOut', t: at, ms, resMs: res };
       }
     }
 
@@ -271,7 +275,7 @@ export function clutchInPerShift(track: PedalFrame[], shifts: { idx: number }[])
 
 /** What the clutch timer shows: running while pressed, then the finished time for a moment. ≈ = read too slowly to be sharp. */
 export function clutchReadout(f: PedalFrame, unit: 's' | 'ms', extraMs = 0): string {
-  const fmt = (ms: number, res: number) => (res > 120 ? '≈' : '') + (unit === 'ms' ? `${Math.round(ms)} ms` : `${(ms / 1000).toFixed(2)}s`);
+  const fmt = (ms: number, res: number) => (res > APPROX_MS ? '≈' : '') + (unit === 'ms' ? `${Math.round(ms)} ms` : `${(ms / 1000).toFixed(2)}s`);
   if (f.clutch == null) return '';
   if (f.heldMs != null) return f.heldMs + extraMs > 9990 ? '' : fmt(f.heldMs + extraMs, f.heldRes);
   if (f.last && f.t - f.last.endedAt < 2500 && f.last.ms < 9990) return fmt(f.last.ms, f.last.resMs);

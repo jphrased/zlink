@@ -249,7 +249,7 @@ describe('Coach lag probe and fill motion', () => {
   });
   test('engine publishes the sample right after the fast batch, with the shift light in the same update', () => {
     const e = read('src/telemetry/engine.ts');
-    const fast = e.indexOf('const fr = await this.elm.readMany(fast);');
+    const fast = e.indexOf('const fr = prio ? await this.readHigh(prio) : await this.elm.readMany(fast);');
     const emitAfterFast = e.indexOf('this.emit(Date.now()); emitted = true;');
     const slow = e.indexOf('const r = await this.elm.readAll(slow[slowIdx++ % slow.length]);');
     expect(fast).toBeGreaterThan(0);

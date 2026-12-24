@@ -14,6 +14,7 @@ import { engine } from '../telemetry/engine';
 import type { Sample } from '../telemetry/types';
 import type { TripSummary } from '../db/trips';
 import type { ReplayCursor } from '../replay/playback';
+import { useEngineSel } from './useEngine';
 import { useCursor } from './ReplayViews';
 import { F } from '../ui/theme';
 
@@ -24,10 +25,12 @@ export const PEDAL_H = 58;
 /** one-row version for the short landscape replay */
 export const PEDAL_COMPACT_H = 34;
 
-export function PedalBar({ frame, unit = 's', still = false, dim = false, onClutch, extraMs = 0, compact = false }: {
+export function PedalBar({ frame, unit = 's', still = false, dim = false, onClutch, extraMs = 0, compact = false, hz }: {
   frame: PedalFrame | null; unit?: 's' | 'ms';
   /** replay: no easing or pulsing, every value is exactly the sample at the cursor */
   still?: boolean; dim?: boolean; onClutch?: () => void; extraMs?: number; compact?: boolean;
+  /** live: gas readings a second, shown so the real rate on this adapter is never a guess */
+  hz?: number;
 }) {
   const reduced = useReducedMotion();
   const calm = still || reduced;
@@ -55,7 +58,7 @@ export function PedalBar({ frame, unit = 's', still = false, dim = false, onClut
     <View style={[s.box, compact && s.compact, dim && { opacity: 0.45 }]} accessible={!onClutch} accessibilityLabel={label}>
       {!compact && (
         <View style={s.head}>
-          <Text style={s.title}>PEDAL TELEMETRY</Text>
+          <Text style={s.title}>PEDAL TELEMETRY{hz ? ` · ${Math.round(hz)} HZ` : ''}</Text>
           <Text style={[s.note, { color: noteTone }]} numberOfLines={1}>{frame?.note ?? ''}</Text>
         </View>
       )}
@@ -85,8 +88,9 @@ export function PedalBar({ frame, unit = 's', still = false, dim = false, onClut
 export function LivePedalStrip() {
   const [frame, setFrame] = useState<PedalFrame | null>(() => engine.getSnapshot().pedals);
   useEffect(() => { const off = engine.subscribe(() => setFrame(engine.getSnapshot().pedals)); return () => { off(); }; }, []);
-  // the shift timer keeps counting between readings (~5 a second on the car)
+  // the shift timer keeps counting between readings (slower adapters: ~5 a second)
   const [now, setNow] = useState(0);
+  const hz = useEngineSel((e) => e.hz, 1000);
   const pressed = frame?.inAt != null;
   useEffect(() => {
     if (!pressed) return;
@@ -94,7 +98,7 @@ export function LivePedalStrip() {
     return () => clearInterval(id);
   }, [pressed]);
   const extra = pressed && frame ? Math.max(0, Math.min(400, now - frame.t)) : 0;
-  return <PedalBar frame={frame} extraMs={extra} onClutch={engine.connectKind === 'sim' ? () => engine.toggleSimClutch() : undefined} />;
+  return <PedalBar frame={frame} hz={hz} extraMs={extra} onClutch={engine.connectKind === 'sim' ? () => engine.toggleSimClutch() : undefined} />;
 }
 
 export const usePedalTrack = (samples: Sample[] | null, trip: TripSummary, tireCircM: number) =>
