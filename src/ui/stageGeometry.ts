@@ -1,5 +1,5 @@
 /**
- * Portrait hero layout for the 3D twin. The studio (shared/showroom/studio.mjs) draws its own turntable, halo and
+ * Portrait hero layout for the 3D twin. The studio (shared/showroom/studio.mjs) draws its own turntable and
  * backdrop and frames the car itself; the host only needs to know where the roof lands, so the speed dial and the
  * engine badge sit above it.
  */

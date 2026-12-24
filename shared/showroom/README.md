@@ -43,8 +43,8 @@ The existing GLB contains 97 meshes and 78,708 indexed triangles. The body
 already uses clear coat. Blender reported 3,962 smooth triangles for the main
 GunMetallic mesh. Wheel centers come from the four tire transforms.
 The shadow mask assumes the stock vehicle remains centered on its platform.
-Softboxes are baked into a filtered environment on startup. The overhead
-fixture is a separate visible mesh. The platform glow and underbody shadows
+Softboxes are baked into a filtered environment on startup. There is no
+visible overhead fixture. The platform glow and underbody shadows
 are approximations. Material colors are visual tuning, not measured paint data.
 
 Stationary exterior rendering falls back to 2 fps after 800 ms without input.
