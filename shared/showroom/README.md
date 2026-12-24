@@ -62,12 +62,14 @@ can't load, the first cutaway from `details.mjs` is shown. **To bring the first 
 To rebuild `xray.glb`, run `build.py` and then `npm run pack:app` in `shared/xray-v2`. V2 uses the published track width, so its wheels stand
 6 to 7 cm further out than the exterior car's; X-Ray hides the exterior car's wheels.
 
-`cabin.py` builds the dash and centre console: named dimensions at the top, helpers in `cabin_kit.py`. It starts from the `model.glb`
+`cabin.py` builds the cabin: dash and console itself, seats in `cabin_seat.py`, doors, floor, pedals, rear and roof in `cabin_body.py`, the
+steering wheel in `cabin_wheel.py`, mesh helpers in `cabin_kit.py`. Named dimensions stand at the top of each file. It starts from the `model.glb`
 in commit e04d107 (digest pinned), removes the old parts it lists, adds the new ones and drops data nothing uses. geometry.mjs runs it after
 refine.py and fails if anything outside its named list of cabin parts differs from that commit. The dimensions were measured from
 photographs, scaled by the published 9.0 in and 12.3 in screens. They are not factory data; those marked "estimate" were fitted by eye.
 
-- `Dash`, `Console`, `ControlPanel` and `CabinDetail_*` are drawn in Cockpit and Console only. `Cabin_Far` is the light stand-in for other views.
+- `Dash`, `Console`, `ControlPanel`, `CabinShell`, `CabinSeat_*`, `CabinDoor_*` and `CabinDetail_*` are drawn in Cockpit and Console only. `Cabin_Far` is the light stand-in for other views.
+- Seats and doors are one mesh each, mirrored for the other side. The cabin stays under 65,000 triangles.
 - `Face_*` nodes mark where cockpit.mjs puts the gauge, dial and button faces.
 - In Cockpit, details.mjs skips exterior parts that cannot be seen from the seats, and only while the camera is inside the cabin.
 
