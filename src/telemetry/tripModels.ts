@@ -1,3 +1,4 @@
+import type { AirSource, IatLocation } from '../../packages/telemetry-core/src/chargeAir';
 import type { UnifiedDebrief } from '../ai/debriefMerger';
 import type { RunResult } from './runs';
 import type { Corner } from './corners';
@@ -32,7 +33,9 @@ export type TripSummary = {
   pctWot: number; // % of time above 75% throttle
   maxOil: number | null;
   maxCoolant: number | null;
-  maxCat: number | null; // charge-air / intake temp
+  maxCat: number | null; // peak charge air, or peak intake air when the car has no charge-air sensor (see airSource)
+  airSource?: AirSource | null; // which one maxCat is (older trips don't have it)
+  iatLocation?: IatLocation; // where PID 0F sat when this trip was recorded
   hardScore: number; // 0..100
   shape?: [number, number][]; // ~48 lat/lon points for the list silhouette
   short: boolean; // errand: < 0.5 mi or < 2 min

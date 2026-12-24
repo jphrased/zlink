@@ -51,10 +51,10 @@ export function buildSharePrompt(t: TripSummary, s: Settings, opts: { recent?: T
   }
 
   L.push('');
-  L.push(`INTAKE AIR / HEAT (${s.iatLocation === 'postIc' ? 'IAT sensor after the intercooler = charge air' : 'IAT sensor before the turbos'})`);
+  L.push(`INTAKE AIR / HEAT (${t.airSource === 'charge' ? 'charge air, measured after the intercooler' : t.airSource === 'intake' ? 'intake air only, no charge-air sensor recorded' : 'sensor location not recorded, may not be charge air'})`);
   const amb = t.weather?.tempC ?? i.thermal.ambientC;
   const rise = amb != null && i.thermal.maxCatC != null ? i.thermal.maxCatC - amb : null;
-  L.push(`Ambient ${T(amb)}, peak intake air ${T(i.thermal.maxCatC)}${rise != null ? `, IAT rise ${dT(rise)} over ambient` : ''}. Heat soak above the line for ${Math.round(i.thermal.heatSoakSec)} s.${i.thermal.minIcEffPct != null ? ` Lowest intercooler efficiency ${i.thermal.minIcEffPct}%.` : ''}`);
+  L.push(`Ambient ${T(amb)}, peak ${t.airSource === 'charge' ? 'charge' : 'intake'} air ${T(i.thermal.maxCatC)}${rise != null ? `, IAT rise ${dT(rise)} over ambient` : ''}. Heat soak above the line for ${Math.round(i.thermal.heatSoakSec)} s.${i.thermal.minIcEffPct != null ? ` Lowest intercooler efficiency ${i.thermal.minIcEffPct}%.` : ''}`);
   L.push(`Oil max ${T(i.thermal.maxOilC)}, coolant max ${T(i.thermal.maxCoolantC)}. Knock: ${i.knockEvents} timing-pull events${i.knockEvents ? `, worst ${i.maxKnockDeg}°` : ''}.`);
   if (t.weather) L.push(`Conditions: ${t.weather.surface} pavement, ${Math.round(t.weather.humidityPct)}% humidity, density altitude ${Math.round(t.weather.densityAltFt)} ft.`);
   else if (i.densityAltFt != null) L.push(`Density altitude ${Math.round(i.densityAltFt)} ft.`);

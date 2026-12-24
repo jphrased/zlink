@@ -1,7 +1,8 @@
 import React, { useMemo, useState } from 'react';
 import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Sample } from '../telemetry/types';
-import { METRICS, MetricKey, mmss, timeInRange } from '../telemetry/histogram';
+import type { AirSource, IatLocation } from '../../packages/telemetry-core/src/chargeAir';
+import { airMetric, METRICS, MetricKey, mmss, timeInRange } from '../telemetry/histogram';
 import { Chips } from '../ui/components';
 import { C, F, RADIUS, themed } from '../ui/theme';
 import { fmt, useUnits } from '../ui/units';
@@ -10,8 +11,10 @@ type View3 = 'time' | 'pct' | 'count';
 const ORDER: MetricKey[] = ['oil', 'cat', 'coolant', 'boost', 'rpm', 'throttle'];
 
 /** AiM-style time-in-range drawer: buckets in mm:ss / % / samples, plus the longest excursion per upper bucket. */
-export function TimeInRange({ samples, metric, onClose, onJump }: {
+export function TimeInRange({ samples, metric, airSource, iatLocation, onClose, onJump }: {
   samples: Sample[]; metric: MetricKey | null; onClose: () => void;
+  /** what this trip's air sensor measured, and where PID 0F sat */
+  airSource: AirSource; iatLocation?: IatLocation;
   onJump: (startIdx: number, endIdx: number, focus: string) => void;
 }) {
   const x = useS();
@@ -19,8 +22,9 @@ export function TimeInRange({ samples, metric, onClose, onJump }: {
   const [m, setM] = useState<MetricKey>(metric ?? 'oil');
   const [view, setView] = useState<View3>('time');
   React.useEffect(() => { if (metric) setM(metric); }, [metric]);
-  const h = useMemo(() => timeInRange(samples, m), [samples, m]);
-  const def = METRICS[m];
+  const air = useMemo(() => airMetric(airSource, iatLocation), [airSource, iatLocation]);
+  const def = m === 'cat' ? air : METRICS[m];
+  const h = useMemo(() => timeInRange(samples, m, def), [samples, m, def]);
   const colors: Record<string, string> = { cold: C.cold, ok: C.good, warm: C.accent, hot: '#FF7A1A', crit: C.hot, dim: C.faint };
   const val = (v: number) => {
     if (!Number.isFinite(v)) return '';
@@ -42,7 +46,7 @@ export function TimeInRange({ samples, metric, onClose, onJump }: {
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6 }}>
           {ORDER.map((k) => (
             <Pressable key={k} onPress={() => setM(k)} style={[x.tab, m === k && x.tabOn]}>
-              <Text style={[x.tabT, m === k && { color: C.bg }]}>{METRICS[k].name.toUpperCase()}</Text>
+              <Text style={[x.tabT, m === k && { color: C.bg }]}>{(k === 'cat' ? air : METRICS[k]).name.toUpperCase()}</Text>
             </Pressable>
           ))}
         </ScrollView>

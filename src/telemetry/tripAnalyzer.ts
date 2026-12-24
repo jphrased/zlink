@@ -1,5 +1,6 @@
 /** Pure trip analysis. All settings and the empty-trip clock fallback are explicit inputs. */
 import type { Sample } from './types';
+import { airSourceOf, airTemp, chargeAirTemp, type IatLocation } from '../../packages/telemetry-core/src/chargeAir';
 import type { VehicleSetupSnapshot } from '../../packages/telemetry-core/src/domain/vehicle/setup';
 import type { ShiftLog, Health, TripEvent, TripSummary, FocusChannel, Moment, Weather, GripContext } from './tripModels';
 import { pushScore } from '../../packages/telemetry-core/src/summary';
@@ -57,6 +58,7 @@ export function bookmarkMoments(s: Sample[], times: number[]): Moment[] {
 export function analyzeTrip(id: number, s: Sample[], mode: string, set: VehicleSetupSnapshot, fallbackAt: number): TripSummary {
   let dist = 0, boostT = 0, wotT = 0, totalT = 0, gain = 0, loss = 0;
   let altRef: number | null = null;
+  const loc = set.iatLocation, airSource = airSourceOf(s, loc);
   let maxOil: number | null = null, maxCool: number | null = null, maxCat: number | null = null;
   const best = { speed: -1, boost: -1e9, brake: -1, lat: -1, pull: -1 };
   const at = { speed: 0, boost: 0, brake: 0, lat: 0, pull: 0 };
@@ -80,8 +82,8 @@ export function analyzeTrip(id: number, s: Sample[], mode: string, set: VehicleS
     }
     if (x.v.oil != null) maxOil = Math.max(maxOil ?? -99, x.v.oil);
     if (x.v.coolant != null) maxCool = Math.max(maxCool ?? -99, x.v.coolant);
-    // charge air if the car has it, else intake air (the RZ34 answers PID 68, not 0F)
-    const it = x.v.cact ?? x.v.iat ?? x.v.iatSensor;
+    // charge air if the car has it, else intake air (the RZ34 answers PID 68, not 0F); airSource says which
+    const it = airSource ? airTemp(x.v, airSource, loc) : null;
     if (it != null) maxCat = Math.max(maxCat ?? -99, it);
     maxRpm = Math.max(maxRpm, x.rpm);
     maxG = Math.max(maxG, x.gTot);
@@ -109,10 +111,10 @@ export function analyzeTrip(id: number, s: Sample[], mode: string, set: VehicleS
     id, startedAt: start, endedAt: end, mode, distanceKm: dist, maxSpeed: Math.max(0, best.speed), avgSpeed: dist / hours, maxRpm,
     maxBoost: Math.max(0, best.boost), maxG, maxLatG: Math.max(0, best.lat), maxBrakeG: Math.max(0, best.brake), maxAccelG: Math.max(0, best.pull),
     elevGainM: gain, elevLossM: loss, pctBoost: totalT ? (boostT / totalT) * 100 : 0, pctWot: totalT ? (wotT / totalT) * 100 : 0,
-    maxOil, maxCoolant: maxCool, maxCat,
+    maxOil, maxCoolant: maxCool, maxCat, airSource, ...(loc ? { iatLocation: loc } : {}),
     hardScore: pushScore(s),
     shape: routeShape(s),
-    shifts: shiftLog(s, mode, set), corners: findCorners(s), health: health(s, set.catHotC),
+    shifts: shiftLog(s, mode, set), corners: findCorners(s), health: health(s, set.catHotC, loc),
     pulls: findPulls(s, set, baro, ambientC), boostRetention: boostRetention(s), spool: spoolRamp(s), crankMinV, ambientC,
     densityAltFt: baro != null && ambientC != null ? Math.round(densityAltitudeFt(baro, ambientC)) : null,
     grip: gripContext(null, ambientC),
@@ -151,8 +153,8 @@ export function buildMoments(s: Sample[], t: TripSummary, catHotC: number): Mome
     else if (k0 >= 0) { m.push(mk(`knock-${kn++}`, 'knock', `Timing pulled ${kmax.toFixed(1)}° at ${Math.round(s[k0].rpm)} rpm, ${Math.round(s[k0].boost)} kPa boost`, byTime(k0, -2000), byTime(i - 1, 1500), ['rpm', 'boost', 'cat'], kmax)); k0 = -1; }
   }
   // longest heat-soak excursion
-  const ex = longestRun(s, (x) => (x.v.cact ?? x.v.iat ?? -99) > catHotC);
-  if (ex && ex.ms > 5000) m.push(mk('soak-1', 'thermal', `Charge air above ${catHotC}°C for ${Math.round(ex.ms / 1000)} s (peak ${Math.round(Math.max(...s.slice(ex.a, ex.b + 1).map((x) => x.v.cact ?? x.v.iat ?? 0)))}°C)`, ex.a, ex.b, ['cat', 'boost', 'throttle'], ex.ms));
+  const ex = longestRun(s, (x) => (chargeAirTemp(x.v, t.iatLocation) ?? -99) > catHotC);
+  if (ex && ex.ms > 5000) m.push(mk('soak-1', 'thermal', `Charge air above ${catHotC}°C for ${Math.round(ex.ms / 1000)} s (peak ${Math.round(Math.max(...s.slice(ex.a, ex.b + 1).map((x) => chargeAirTemp(x.v, t.iatLocation) ?? -99)))}°C)`, ex.a, ex.b, ['cat', 'boost', 'throttle'], ex.ms));
   (t.pulls ?? []).forEach((p, k) => m.push(mk(`pull-${k}`, 'boost', `${p.gear === 3 ? '3rd' : '4th'}-gear pull ${p.rpmFrom}–${p.rpmTo} rpm: ~${p.peakWhp} whp`, p.startIdx, p.endIdx, ['rpm', 'boost', 'throttle'], p.peakWhp)));
   t.events.filter((e) => e.kind === 'hardBrake' || e.kind === 'peakLateral').forEach((e) => m.push(mk(`ev-${e.kind}`, 'corner', `${e.label}: ${e.value.toFixed(2)} g`, byTime(e.idx, -2000), byTime(e.idx, 1500), e.kind === 'hardBrake' ? ['speed', 'throttle', 'rpm'] : ['gLat', 'speed', 'throttle'], e.value)));
   return m.slice(0, 60);
@@ -190,7 +192,7 @@ function shiftLog(s: Sample[], mode: string, config: VehicleSetupSnapshot): Shif
   return out;
 }
 
-function health(s: Sample[], hot: number): Health {
+function health(s: Sample[], hot: number, loc?: IatLocation): Health {
   let knockEvents = 0, maxKnock = 0, minIc: number | null = null, soak = 0, maxW: number | null = null, maxSlip: number | null = null, inKnock = false;
   for (let i = 0; i < s.length; i++) {
     const v = s[i].v, dt = i ? (s[i].t - s[i - 1].t) / 1000 : 0;
@@ -199,7 +201,7 @@ function health(s: Sample[], hot: number): Health {
     inKnock = k >= 2;
     maxKnock = Math.max(maxKnock, k);
     if (v.icEff != null && s[i].boost > 40) minIc = Math.min(minIc ?? 100, v.icEff);
-    const cat = v.cact ?? v.iat;
+    const cat = chargeAirTemp(v, loc);
     if (cat != null && cat > hot && dt < 5) soak += dt;
     if (v.wgdc != null) maxW = Math.max(maxW ?? 0, v.wgdc);
     if (v.slip != null && s[i].speed < 60) maxSlip = Math.max(maxSlip ?? 0, v.slip);

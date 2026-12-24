@@ -37,6 +37,7 @@ const REQUIRED_JEST = [
   'test/dec17.test.ts', // Dec 17 drives: key-off closes the session, no stale GPS/IMU, watch relink + clock offset, Coach calibrate, replay stage
   'test/dec20.test.ts', // Dec 18-20 drives: app-pause logging, no GPS-lag knock buzz, shift cue not swallowed, G clamp, tire circ learning, recording build
   'test/polish.test.ts', // Dec 21 polish: Coach lag path, fill motion, AUTO mode, auto-connect, guided calibration wizard, PSAS4 tires
+  'test/charge-air.test.ts', // intake air is never labelled charge air; trips keep their sensor location; missing readings are gaps
   'test/redesign.test.ts', // Dec 21 phone redesign: Live view follow-motion, truthful watch label, Last Drive moments + seek, Data groups/health
 ];
 const REQUIRED_JUNIT = [
