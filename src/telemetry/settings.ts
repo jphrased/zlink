@@ -137,7 +137,7 @@ const DEFAULTS: Settings = {
   linkMode: 'auto', lastAdapter: null, voiceCallouts: 'noWatch', cabinDb: false, carAutoStart: true, units: 'imperial', theme: 'night', transmission: 'MT', tireCircM: 2.12, autoRecord: true, flipLateral: false,
   driveMode: 'auto', oilWarmC: 79.4, oilHotC: 130, coolantHotC: 108, catHotC: 57.2, tireColdC: 25, tireHotC: 55, stealth: false,
   speedSource: 'rear', iatLocation: 'postIc', opcDelete: false, upgradedHx: false, curbKg: 1604, driverKg: 80, cdA: 0.66, opcRpm: 3500,
-  haptics: true, voiceCues: false, watch: false, liveFollowMotion: true, driverDna: true, shiftLeadMs: 250, weather: true, ai: 'cloud', aiProvider: 'gemini',
+  haptics: true, voiceCues: false, watch: false, liveFollowMotion: true, shiftLeadMs: 250, weather: true, ai: 'cloud', aiProvider: 'gemini',
   tires: DEFAULT_TIRES, shiftTarget: 'dash', dashShiftRpm: 6600, perGearShiftRpm: [6600, 6600, 6600, 6600, 6600, 6600], smodeOverride: 'auto', blipMinKmh: 24.1,
   liveTiles: ['oil', 'coolant', 'cat', 'timing', 'battery', 'push'], serviceSchedule: 'normal', lastFuel: { aki: 93, ethanolPct: 0 }, obdCautionSeen: false, parkedCheck: true, verifiedSensors: [],
   drive: DRIVE_DEFAULTS,
@@ -145,6 +145,7 @@ const DEFAULTS: Settings = {
   replayBasemap: 'street', replayView: 'overview', replayLoop: false,
   shiftHaptics: 'watch', coachBright: 'auto', coachBoost: true, watchHaptic: 'strong', gateProfile: null,
   accent: 'ice', cockpitStage: 'wireframe', replayStage: 'both', design: 2,
+  driverDna: true,
 };
 
 /** Slate-glass redesign (design 2): the old default Z-Yellow accent moves to Ice Cyan once; a later pick sticks. */

@@ -1049,9 +1049,9 @@ class TelemetryEngine {
         if (d && lt?.id === id) this.set({ lastTrip: { ...lt, debrief: d.text, model: d.model } });
       }).catch(() => undefined);
       if (settings().voiceCues) Speech.speak(spokenRecap(buildDebriefInput(summary)), { rate: 1.05 });
-      if (source === 'obd' && settings().driverDna) void processDna(id);
       if (source === 'obd') await processTrip(id); // before the upload, so the trip goes up once with its health record
       void onTripFinished(id); // Google Drive inbox: queue the .zlink-trip upload (no-op unless Drive sync is on)
+      if (source === 'obd' && settings().driverDna) void processDna(id);
     }
   }
 
@@ -1444,9 +1444,9 @@ function phoneShiftBuzz(stage: ShiftCue['stage'], enabled: boolean) {
 }
 
 export const engine = new TelemetryEngine();
-const carBusy = () => engine.state.recording || engine.state.status === 'live' || engine.state.status === 'connecting';
-setHealthBusy(carBusy);
-setDnaBusy(carBusy);
+setHealthBusy(() => engine.state.recording || engine.state.status === 'live' || engine.state.status === 'connecting');
+
+setDnaBusy(() => engine.state.recording || engine.state.status === 'live' || engine.state.status === 'connecting');
 
 // Watch hub: always listening; opening the watch app turns the watch link on by itself.
 initWatchHub();
