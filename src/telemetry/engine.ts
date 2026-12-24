@@ -436,7 +436,8 @@ class TelemetryEngine {
 
   /**
    * Let the scanner use the adapter exclusively, one caller at a time. Waits until the poll loop has really stopped: a
-   * passive listen changes the adapter's reply format, so a normal request must not slip in between.
+   * passive listen changes the adapter's reply format, so a normal request must not slip in between. A cycle that also
+   * reads trouble codes can take several seconds; the limit only matters when the loop is stuck reconnecting.
    */
   pause<T>(fn: (elm: Elm327) => Promise<T>): Promise<T> {
     this.pausers++;
@@ -444,7 +445,7 @@ class TelemetryEngine {
     const run = async () => {
       try {
         if (!this.elm) throw new Error('Not connected');
-        for (const t0 = Date.now(); !this.parked && this.running && Date.now() - t0 < 3000;) await new Promise((r) => setTimeout(r, 25));
+        for (const t0 = Date.now(); !this.parked && this.running && Date.now() - t0 < 10_000;) await new Promise((r) => setTimeout(r, 25));
         return await fn(this.elm);
       } finally {
         await this.elm?.engineHeader().catch(() => undefined);
@@ -543,7 +544,7 @@ class TelemetryEngine {
           const v = b ? evalFormula(ch.formula, b) : null;
           if (v != null) { this.values[ch.key] = v; this.mark({ [ch.key]: v }); }
         }
-        await this.scanCodesQuietly();
+        if (!this.paused) await this.scanCodesQuietly();
         failures = 0;
       } catch (e) {
         // key-off: the adapter sleeps and closes Bluetooth a few seconds after the ECU goes quiet. That ends the
@@ -663,7 +664,7 @@ class TelemetryEngine {
       if (v != null) { this.values[c.key] = v; this.mark({ [c.key]: v }); }
     }
     await elm.engineHeader();
-    await this.scanCodesQuietly();
+    if (!this.paused) await this.scanCodesQuietly();
     show(await elm.readFast(tiers(this.state.supported).high.slice(0, 1))); // fresh rpm going into the next setup
     return true;
   }
