@@ -357,33 +357,8 @@ export function detail(root) {
     ),
   );
   knob.add(new T.Mesh(new T.TorusGeometry(0.0177, 0.001, 6, 36), upper));
-  const cabin = group(root, "CabinDetail"),
-    dash = batch(cabin);
-  for (const s of [-1, 1]) {
-    for (let i = 0; i < 5; i++)
-      dash.box(
-        [0.003 + s * (0.08 - i * 0.002), 0.865 + i * 0.014, 0.246],
-        [0.129 - i * 0.004, 0.004, 0.014],
-        black,
-        [0.17, 0, 0],
-      );
-    dash.box([0.003 + s * 0.08, 0.894, 0.235], [0.031, 0.007, 0.006], upper);
-  }
-  dash.box([0.003, 0.844, 0.245], [0.33, 0.003, 0.008], upper);
-  const accent = finish("Seam", 0x952033, 0.06, 0.5);
-  for (let i = 0; i < 22; i++)
-    dash.box(
-      [-0.186 - i * 0.015, 0.835, 0.244],
-      [0.009, 0.0018, 0.003],
-      accent,
-    );
-  for (const [x, y, z] of [
-    [-0.077, 0.941, 0.383],
-    [0.0015, 0.938, 0.421],
-    [0.081, 0.935, 0.461],
-  ])
-    dash.hoop([x, y, z], 0.032, 0.0015, upper, [0.1, -0.37, 0]);
-  dash.flush();
+  // Vents, stitching and trim are modelled in the GLB (cabin.py). This group only holds the cabin light.
+  const cabin = group(root, "CabinDetail");
   const light = new T.PointLight(0xe6f3ff, 0.19, 1.4);
   light.position.set(0.19, 1.12, -0.18);
   cabin.add(light);
@@ -396,6 +371,27 @@ export function detail(root) {
   lens.flush();
   const parts = systems(root);
   const controls = cockpit(root);
+  // Exterior parts that cover no pixel from any point of INSIDE (checked by rendering all six directions from 60 seats
+  // inside it). Layers are used so X-Ray's own visibility flags are never touched.
+  const outside = [];
+  root.traverse((o) => {
+    if (
+      o.isMesh &&
+      /^(DRL|Grille|GrilleChrome|LampHousing|Projectors|ProjectorBezels|ProjectorOptics_.*|RearBadge|ReverseLight|TailTrim|RadiatorFins|[FR][LR]_Alloy|(Rotor|RotorEdge|TireRib|Caliper)_[FR][LR]|Hub_[FR][LR]_.*)$/.test(
+        o.name,
+      )
+    )
+      outside.push(o);
+  });
+  const INSIDE = new T.Box3(vec([-0.52, 0.66, -0.85]), vec([0.52, 1.15, 0.05]));
+  let interior = false,
+    culled = false;
+  function cull(eye) {
+    const value = interior && INSIDE.containsPoint(eye);
+    if (value === culled) return;
+    culled = value;
+    for (const o of outside) o.layers[value ? "disable" : "enable"](0);
+  }
   /** v2: the X-Ray V2 model replaces every drawn drivetrain and wheel part, so only the ghosted body stays. */
   function set(enabled, filter, mode, v2 = false) {
     parts.all.visible = enabled && !v2;
@@ -413,7 +409,7 @@ export function detail(root) {
         o.visible = enabled && !v2 && parts.engine.visible;
         continue;
       }
-      if (n === "ControlPanel" || n === "ControlBezels") continue;
+      if (n === "ControlPanel") continue;
       if (!enabled) {
         o.visible = was && n !== "Heat_Exchanger_Core";
         continue;
@@ -435,11 +431,13 @@ export function detail(root) {
             n,
           );
     }
-    controls.enable((mode === "cockpit" || mode === "console") && !enabled);
+    interior = (mode === "cockpit" || mode === "console") && !enabled;
+    controls.enable(interior);
   }
   return {
     update: controls.update,
     set,
+    cull,
     dispose() {
       controls.dispose();
       grain.dispose();

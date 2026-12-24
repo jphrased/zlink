@@ -214,6 +214,7 @@ export function createStudio(
       now - lastFrame < 500
     )
       return false;
+    kit?.cull(camera.position);
     projectParts();
     v2?.move();
     lastFrame = now;

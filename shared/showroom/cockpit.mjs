@@ -1,20 +1,25 @@
 import * as T from "three";
 // 2025 Z owner's manual, WAA0399X, WAA0406X and SAA2277.
-// The original GLB faces +Z. From the seat, driver's left is positive X.
+// Every live face sits on a Face_* anchor from cabin.py, whose +Z points at the viewer.
 export function cockpit(root) {
   const group = new T.Group();
   group.name = "ConsoleV5";
-  root.add(group);
+  const body = root.getObjectByName("Chassis_Body_Pivot");
+  body.add(group);
   const maps = [],
     needles = [];
   const materials = new Map();
   const panel = root.getObjectByName("ControlPanel");
-  const rims = root.getObjectByName("ControlBezels");
+  const inside = body.children.filter((o) =>
+    /^(CabinDetail_.*|Dash|Console)$/.test(o.name),
+  );
+  const far = body.getObjectByName("Cabin_Far"); // coarse dash for the outside views
   const light = root
     .getObjectByName("CabinDetail")
     ?.children.find((o) => o.isLight);
   const oldLight = light?.intensity;
-  function face(x, y, z, r, draw, tilt = 0, yaw = 0) {
+  function face(name, r, draw) {
+    const anchor = body.getObjectByName("Face_" + name);
     const canvas = document.createElement("canvas");
     canvas.width = canvas.height = 256;
     const c = canvas.getContext("2d");
@@ -43,14 +48,13 @@ export function cockpit(root) {
       new T.CircleGeometry(r, 64),
       new T.MeshBasicMaterial({ map, toneMapped: false }),
     );
-    mesh.position.set(x, y, z);
-    mesh.rotation.order = "YXZ";
-    mesh.rotation.set(tilt, Math.PI + yaw, 0);
+    mesh.position.copy(anchor.position);
+    mesh.quaternion.copy(anchor.quaternion);
     group.add(mesh);
     return mesh;
   }
-  for (const [idx, x] of [0.066, 0.001, -0.064].entries()) {
-    face(x, 0.64, 0.152, 0.0256, (c, text, line) => {
+  for (const [idx, name] of ["Fan", "Temp", "Mode"].entries()) {
+    face(name, 0.0206, (c, text, line) => {
       for (let j = 0; j <= 36; j++) {
         const t = ((j / 36) * 1.5 + 0.75) * Math.PI;
         const mark = idx === 1 ? (j < 18 ? "#589fda" : "#e76657") : "#bfc8ce";
@@ -106,7 +110,7 @@ export function cockpit(root) {
       }
     });
   }
-  face(0.003, 0.893, 0.222, 0.014, (_, t, line) => {
+  face("Hazard", 0.0086, (_, t, line) => {
     line(
       [
         [0, -72],
@@ -118,21 +122,28 @@ export function cockpit(root) {
       "#fa443b",
     );
   });
-  for (const [x, label] of [
-    [0.121, "VOL"],
-    [-0.119, "TUNE"],
+  for (const [name, label] of [
+    ["Volume", "VOL"],
+    ["Tune", "TUNE"],
   ])
-    face(x, 0.724, 0.18, 0.009, (c, t) => t(label, 0, 0, 43));
+    face(name, 0.0105, (c, t) => t(label, 0, 0, 43));
+  face("Start", 0.0137, (c, t) => {
+    t("ENGINE", 0, -46, 30);
+    t("START", 0, 2, 44);
+    t("STOP", 0, 48, 34);
+  });
+  face("Sport", 0.0137, (c, t) => {
+    t("S", 0, -18, 82);
+    t("MODE", 0, 50, 38);
+  });
   // Keep the middle gauge unpowered without an actual turbo speed channel.
-  for (const [i, [x, y, z, title]] of [
-    [0.081, 0.935, 0.461, "BOOST"],
-    [0.0015, 0.938, 0.421, "TURBO"],
-    [-0.077, 0.941, 0.383, "VOLT"],
+  for (const [i, [name, title]] of [
+    ["Boost", "BOOST"],
+    ["TurboSpeed", "TURBO"],
+    ["Volt", "VOLT"],
   ].entries()) {
     const disk = face(
-      x + 0.003,
-      y + 0.005,
-      z - 0.009,
+      name,
       0.0305,
       (c, t, l) => {
         for (let j = 0; j <= 24; j++) {
@@ -150,8 +161,6 @@ export function cockpit(root) {
         t(title, 0, -38, 22);
         t(["PSI", "RPM", "V"][i], 0, 54, 19);
       },
-      0.1,
-      -0.37,
     );
     const pivot = new T.Group();
     disk.add(pivot);
@@ -163,16 +172,13 @@ export function cockpit(root) {
     pivot.add(needle);
     needles.push(pivot);
   }
-  const original = ["Dial_Boost", "Dial_TurboSpeed", "Dial_Volt"].map((s) =>
-    root.getObjectByName(s),
-  );
   let on;
   function enable(value) {
     if (value === on) return;
     on = value;
     group.visible = value;
-    for (const o of [panel, rims]) if (o) o.visible = value;
-    for (const o of original) if (o) o.visible = !value;
+    for (const o of [panel, ...inside]) o.visible = value;
+    far.visible = !value;
     if (light) light.intensity = value ? 0.082 : oldLight;
     if (!value) {
       for (const [m, old] of materials) Object.assign(m, old);
