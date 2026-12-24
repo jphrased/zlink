@@ -92,7 +92,7 @@ assert.equal(find("FL_Tire").visible, false);
 kit.set(false, "all", "cockpit");
 assert.equal(find("ConsoleV5").visible, true);
 assert.equal(find("ControlPanel").visible, true);
-const near = ["Dash", "Console", "CabinDetail_Dash", "CabinDetail_Console"];
+const near = ["Dash", "Console", "CabinDetail_Trim", "CabinShell", "CabinSeat_Driver", "CabinSeat_Passenger", "CabinDoor_Driver", "CabinDoor_Passenger"];
 for (const name of near) assert.equal(find(name).visible, true, name);
 assert.equal(find("Cabin_Far").visible, false);
 for (const name of ["ConsoleV5", "Screens", ...near])
