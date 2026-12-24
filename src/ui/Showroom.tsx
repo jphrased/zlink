@@ -1,5 +1,5 @@
 /**
- * Stage frame around the 3D twin. The studio scene (shared/showroom) draws its own turntable, halo and backdrop, so
+ * Stage frame around the 3D twin. The studio scene (shared/showroom) draws its own turntable and backdrop, so
  * the host adds only the rounded slate frame. Nothing is painted over the car.
  */
 import React from 'react';

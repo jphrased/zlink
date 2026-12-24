@@ -109,26 +109,6 @@ export function createStudio(
     [0.51, "#101923"],
     [1, "#080e15"],
   ]);
-  const ceiling = horizontal(new T.CircleGeometry(1.12, 128), light, 2.38);
-  ceiling.rotation.x = Math.PI / 2;
-  light.side = T.DoubleSide;
-  horizontal(new T.RingGeometry(1.29, 1.315, 128), light, 2.38);
-  horizontal(
-    new T.PlaneGeometry(4.8, 4.8),
-    new T.MeshBasicMaterial({
-      map: gradient([
-        [0, "#b2eaff"],
-        [0.45, "#5398b5"],
-        [0.56, "#204359"],
-        [1, "#000000"],
-      ]),
-      blending: T.AdditiveBlending,
-      transparent: true,
-      depthWrite: false,
-      side: T.DoubleSide,
-    }),
-    2.39,
-  );
   const base = new T.Mesh(
     new T.CylinderGeometry(2.74, 2.87, 0.125, 160),
     metal(0x18232d, 0.34),
