@@ -41,7 +41,7 @@ export class SimModel {
    */
   shiftRpm = 6600;
   private wotShifts = 0;
-  private upshiftAt(throttle: number) { return throttle > 80 && this.wotShifts % 3 === 2 ? Math.min(6790, this.shiftRpm + 190) : this.shiftRpm; }
+  private upshiftAt(throttle: number) { return throttle > 80 && this.wotShifts % 3 === 2 ? (this.shiftRpm < 5000 ? 6600 : Math.min(6790, this.shiftRpm + 190)) : this.shiftRpm; }
   private dragPhase: 'stop' | 'run' | 'brake' = 'stop';
   private dragT = 0;
   private dragS = 0;
@@ -49,6 +49,10 @@ export class SimModel {
   private knockT = 0;
   private clutch = 0; // seconds left with the clutch in during a shift
   private clutchRpm = 0;
+  /** demo feet: what the pedals do around a shift (most lifts clean, some sloppy so every strip colour shows up) */
+  private footGas = 0; private footRamp = 0;
+  /** Demo Drive: tap the CLUTCH pill in Coach to hold the simulated pedal down, tap again to let go */
+  clutchHeld = false;
   private tireT = [24, 24, 24, 24];
   st: SimState;
   constructor(private lat0 = 34.0522, private lon0 = -118.2437) {
@@ -132,13 +136,16 @@ export class SimModel {
     else if (rpm < (throttle > 60 ? 3800 : 1500) && this.gear > 1) this.gear--;
     if (this.gear !== was && this.v > 3) {
       // Human shift: clutch in for ~0.3 s. Downshifts are blipped well most of the time, sometimes not.
-      this.clutch = 0.3;
+      this.clutch = 0.3; this.footRamp = 0.35;
       const target = wheelRpm * RATIOS[this.gear - 1] * FINAL;
       const r = Math.random();
+      this.footGas = this.gear < was ? 35 : r < 0.75 ? 0 : r < 0.92 ? 32 : 75;
       this.clutchRpm = this.gear < was ? (r < 0.6 ? target * (0.97 + Math.random() * 0.05) : r < 0.85 ? target * 0.9 : rpm) : target * (0.96 + Math.random() * 0.06);
     }
     rpm = Math.max(this.v < 2 && throttle > 50 ? 3500 : 750, wheelRpm * RATIOS[this.gear - 1] * FINAL);
-    if (this.clutch > 0) { this.clutch -= dt; rpm = this.clutchRpm; }
+    let foot = throttle;
+    if (this.clutch > 0) { this.clutch -= dt; rpm = this.clutchRpm; foot = Math.min(100, this.footGas); }
+    else if (this.footRamp > 0) { this.footRamp -= dt; foot = throttle * Math.min(1, 1 - this.footRamp / 0.35); }
 
     const p = this.dragDemo ? { ...this.at(0), k: 0 } : this.at(this.s), q = this.dragDemo ? this.at(3) : this.at(this.s + 3);
     const heading = Math.atan2(q.y - p.y, q.x - p.x);
@@ -152,7 +159,7 @@ export class SimModel {
     st.heading = (90 - (heading * 180) / Math.PI + 360) % 360;
     st.speed = this.v * 3.6;
     st.rpm = rpm + (Math.random() - 0.5) * 20;
-    st.throttle = throttle;
+    st.throttle = foot;
     st.load = Math.min(100, 15 + throttle * 0.85);
     st.gLat = (this.v * this.v * p.k) / G;
     st.gLon = this.lastA / G;
@@ -192,6 +199,7 @@ export class SimModel {
     const cold = 230; // kPa cold (33 psi)
     const out: Record<string, number> = {
       smode: 0,
+      clutchSw: this.clutch > 0 || this.clutchHeld ? 1 : 0,
       oilPress: this.oilPress(),
       wgdc: Math.max(0, Math.min(100, (st.map - 100) * 0.55 + (st.rpm > 5500 ? 8 : 0))),
       ws_fl: v, ws_fr: v, ws_rl: v * (1 + launch), ws_rr: v * (1 + launch * 1.05),

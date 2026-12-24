@@ -19,6 +19,7 @@ import { getSamples, recordDtcScan } from '../db/trips';
 import { notifyCaution } from './phoneNative';
 import { ParkedCheck, parkedVerdict } from './parked';
 import { raceShiftTarget } from './shiftCoach';
+import { clutchOf, gasOf, PedalFrame, PedalTracker } from '../../packages/telemetry-core/src/pedals';
 import { CooldownTracker } from './cooldown';
 import { decodeReadiness, Readiness, readinessWorthLogging } from '../obd/readiness';
 import { addReadiness, discardRun, listReadiness, saveLabeledPull } from '../db/garage';
@@ -116,6 +117,8 @@ export type EngineState = {
   lastShiftLight: ShiftLightLog | null; // last logged shift (quality + cue → lock time)
   /** Coach downshift advice (telemetry-core downshift.ts): lower gear + blip rpm, null = none */
   downshift: DownCue | null;
+  /** gas + clutch pedal strip (telemetry-core pedals.ts); null without an adapter */
+  pedals: PedalFrame | null;
   /** AUTO drive mode: the effective mode (shift points only) and why; null when an explicit mode is picked */
   auto: { eff: AutoEff; since: number; reason: string } | null;
   /** auto-connect to the saved adapter (autoConnect.ts) */
@@ -132,7 +135,7 @@ const initial: EngineState = {
   knock: { retard: 0, estimated: true }, ic: null, taper: 0,
   soak: null, opc: null, warmupSec: null, cooldownSec: 0, cooldownTotal: 0, parked: null, mil: null, readiness: null, hr: null, phone: null, neutral: false,
   coach: { cue: null, target: null, active: false, learned: false }, weather: null,
-  shiftLight: { stage: 'off', fill: 0, rpmToShift: null, secToShift: null, nextGear: null, event: null, quality: null, log: null, target: null }, lastShiftLight: null, downshift: null, auto: null, autoConnect: { phase: 'off', attempt: 0, nextAt: null, lastError: null }, lastTrip: null,
+  shiftLight: { stage: 'off', fill: 0, rpmToShift: null, secToShift: null, nextGear: null, event: null, quality: null, log: null, target: null }, lastShiftLight: null, downshift: null, pedals: null, auto: null, autoConnect: { phase: 'off', attempt: 0, nextAt: null, lastError: null }, lastTrip: null,
 };
 
 const PEAK_KEYS = ['rpm', 'speed', 'boost', 'throttle', 'gTot', 'gLat', 'gLon', 'oil', 'coolant', 'iat'] as const;
@@ -251,6 +254,7 @@ class TelemetryEngine {
   private zeroRpmSince: number | null = null;
   private ecuSilentSince: number | null = null;
   private pedal = new PedalScale();
+  private pedals = new PedalTracker();
   private downAdv = new DownshiftAdvisor();
   private tripModeMs = new Map<string, number>();
   private tripModeAt = 0;
@@ -288,6 +292,8 @@ class TelemetryEngine {
     this.listeners.forEach((l) => l());
   }
 
+  /** Demo Drive only: hold / release the simulated clutch pedal */
+  toggleSimClutch() { if (this.sim) this.sim.clutchHeld = !this.sim.clutchHeld; }
   setSimDrag(on: boolean) { if (this.sim) this.sim.dragDemo = on; }
 
   /** one connection attempt at a time (auto-connect, car Bluetooth and Garage all come through here) */
@@ -403,6 +409,7 @@ class TelemetryEngine {
     this.shiftT = new ShiftTracker();
     this.knockG = new KnockGuard();
     this.downAdv = new DownshiftAdvisor();
+    this.pedals = new PedalTracker();
     this.boostW = new BoostWatch();
     this.gearT = new GearTracker();
     this.wristGear.reset();
@@ -428,7 +435,7 @@ class TelemetryEngine {
     // Medium (e.g. actual torque): one every third cycle. A 7th "fast" PID would cost a whole extra request per cycle
     // because the adapter batches at most 6 (first drive: 5.2 Hz with torque every cycle).
     const medium = this.state.supported.filter((p) => p.rate === 'medium');
-    let slowIdx = 0, mediumIdx = 0, customIdx = 0, wheelIdx = 0, failures = 0, lastCustom = 0, lastWheel = 0, cycleN = 0;
+    let clutchMiss = 0, slowIdx = 0, mediumIdx = 0, customIdx = 0, wheelIdx = 0, failures = 0, lastCustom = 0, lastWheel = 0, cycleN = 0;
     let cycles = 0, cycleT0 = Date.now(), lastCycleEnd: number | null = null;
     while (this.running && this.elm) {
       if (this.paused) { await new Promise((r) => setTimeout(r, 100)); lastCycleEnd = null; continue; }
@@ -462,7 +469,17 @@ class TelemetryEngine {
         const all = customChannels();
         const drag = settings().driveMode === 'drag';
         const wheels = drag ? all.filter((c) => isWheelSlot(c.key)) : [];
-        const cc = all.filter((c) => !isWheelSlot(c.key));
+        const cc = all.filter((c) => !isWheelSlot(c.key) && c.key !== 'clutchSw');
+        // the clutch switch (once found on the car) is read every cycle: a shift lasts ~0.3-0.6 s, so the shared
+        // 1 query/s would miss most presses
+        const clutch = all.find((c) => c.key === 'clutchSw');
+        if (clutch) {
+          const b = await this.elm.query22(clutch.did, clutch.header);
+          await this.elm.engineHeader();
+          const v = b ? evalFormula(clutch.formula, b) : null;
+          if (v != null) { clutchMiss = 0; this.values.clutchSw = v; this.mark({ clutchSw: v }); }
+          else if (++clutchMiss >= 3) delete this.values.clutchSw; // stopped answering: N/A, not a frozen pedal
+        } else if (!this.sim) delete this.values.clutchSw;
         if (!drag) for (const c of all) if (isWheelSlot(c.key)) delete this.values[c.key]; // stale wheel speeds must not feed slip
         if (wheels.length && Date.now() - lastWheel > 100 / wheels.length) {
           lastWheel = Date.now();
@@ -681,6 +698,15 @@ class TelemetryEngine {
     // wrist wheelspin buzz only from real wheel speeds: PID 0D vs GPS reads 15-20% "slip" on any brisk pull because
     // GPS speed lags ~1 s (Dec 18 drive: every watch "knock" buzz was one of these; real knock was 0)
     this.feedWatch(s, v, coach.target, knock, wheelSpeedSlip(v) ? slip : null, set);
+    // pedal strip: same tracker as Trip Replay. The shift point goes into the recording so replay can show the same target.
+    const shiftTgt = this.pendingPatch?.shiftLight?.target ?? null;
+    if (shiftTgt != null) s.v.shiftTgt = shiftTgt;
+    const down = this.pendingPatch && 'downshift' in this.pendingPatch ? this.pendingPatch.downshift ?? null : this.state.downshift;
+    const pedals = phoneOnly ? null : this.pedals.feed({
+      t, gas: gasOf(s), clutch: clutchOf(v), rpm, gear, kph: speed, gLon, target: shiftTgt, down,
+      shift: shift ? { from: shift.from, to: shift.to, quality: shift.quality } : null, tireCircM: set.tireCircM,
+    });
+    if (pedals?.edge && this.state.recording) this.rec.event(Math.round(pedals.edge.t), pedals.edge.kind, pedals.edge.ms, Math.round(pedals.edge.resMs));
     const slowTick = Math.floor(t / 1000) !== Math.floor((this.lastSlowTick ?? 0) / 1000);
     if (slowTick) { this.lastSlowTick = t; this.watchHealth(t, set.watch); }
     const cd = this.cool.feed({ t, kph: speed, rpm, boostKpa: boost, oilC: v.oil ?? null });
@@ -708,7 +734,7 @@ class TelemetryEngine {
     this.set({
       sample: s, history: this.hist, peaks, imuLearned: this.sim ? 1 : this.imu.learned,
       drag: { status: this.runs.status, elapsed: this.runs.elapsed, distM: this.runs.distM },
-      shiftHud: hud, coach, knock: { retard: knock, estimated: this.knockG.estimated }, ic, taper, soak, hr,
+      shiftHud: hud, coach, pedals, knock: { retard: knock, estimated: this.knockG.estimated }, ic, taper, soak, hr,
       ...(opc ? { opc } : {}),
       ...(slowTick || cd.started ? { warmupSec: warmupEta(this.hist, set.oilWarmC), cooldownSec: cd.active ? cd.leftSec : 0, cooldownTotal: cd.totalSec } : {}),
       ...(shift ? { shifts: [...this.state.shifts.slice(-49), shift] } : {}),
@@ -879,7 +905,7 @@ class TelemetryEngine {
     const target = auto ? this.targetHold.feed(raw, s.gear, armed) : raw;
     const sl = this.sl.feed({ t: s.t, rpm: s.rpm, gear: s.gear, throttle: s.throttle, kph: s.speed, target, ageMs: rpmAge });
     this.slStage = sl.stage;
-    if (this.sim) this.sim.shiftRpm = target != null && target >= 5000 ? target : 6600; // demo drives shift on the light (one in three late)
+    if (this.sim) { if (target == null) this.sim.shiftRpm = 6600; else if (s.throttle >= 20) this.sim.shiftRpm = target; } // demo drives shift on the light (one in three late)
     // downshift advice: real rpm only, never while the upshift light is armed, not in Stealth
     const down = this.kind === 'phone' || stale || mode === 'stealth' || (sl.stage !== 'off' && sl.stage !== 'approach') ? null
       : this.downAdv.feed({ t: s.t, rpm: s.rpm, gear: s.gear, kph: s.speed, pedal: s.throttle, gLon: s.gLon, mode: concreteMode(set.driveMode), tireCircM: set.tireCircM });

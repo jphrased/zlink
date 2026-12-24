@@ -18,6 +18,7 @@ import { C, F, pushColor, pushLabel, RADIUS, themed } from '../ui/theme';
 import { fmt, useUnits } from '../ui/units';
 import { DebriefCard, DynoCard } from './TripExtras';
 import { TimeInRange } from './TimeInRange';
+import { ReplayPedalStrip, usePedalTrack } from './PedalStrip';
 import { MetricKey } from '../telemetry/histogram';
 import { weatherBadge } from '../telemetry/weather';
 import type { EngineerInsight } from '../db/trips';
@@ -60,6 +61,7 @@ export function TripDetail({ trip, back, landscape, setLandscape, openTrip, ask,
   useEffect(() => { void loader.open(trip.id); return () => loader.dispose(); }, [loader, trip.id]);
   // one playback clock for charts, gauges, event markers and the map (src/replay/playback.ts)
   const cursor = useMemo(() => (samples && samples.length ? new ReplayCursor(samples) : null), [samples]);
+  const pedals = usePedalTrack(samples ?? null, trip, set.tireCircM);
   useReplayLifecycle(cursor, AppState);
   const changePage = (next: typeof page) => {
     if (next !== 'replay') cursor?.pause();
@@ -196,7 +198,7 @@ export function TripDetail({ trip, back, landscape, setLandscape, openTrip, ask,
   return (
     <>
     {landscape && setLandscape && (
-      <LandscapeReplay trip={trip} samples={samples} cursor={cursor} failed={load.status === 'failed' ? load.error : null} onRetry={() => void loader.retry()} onClose={() => setLandscape(false)} onPickTrip={openTrip} />
+      <LandscapeReplay pedals={pedals} trip={trip} samples={samples} cursor={cursor} failed={load.status === 'failed' ? load.error : null} onRetry={() => void loader.retry()} onClose={() => setLandscape(false)} onPickTrip={openTrip} />
     )}
     <ScrollView ref={scroll} style={{ flex: 1, backgroundColor: C.bg }} contentContainerStyle={{ paddingBottom: 60 }} keyboardShouldPersistTaps="handled">
       <View style={x.top}>
@@ -247,6 +249,7 @@ export function TripDetail({ trip, back, landscape, setLandscape, openTrip, ask,
               {focus && <Text onPress={() => setFocus(null)} style={{ color: C.accent, fontFamily: F.label, fontSize: 11, letterSpacing: 1 }}>FOCUSED: {focus.channels.map((k) => (k === 'cat' && airSource !== 'charge' ? 'intake' : k)).join(' · ').toUpperCase()}  ✕</Text>}
             </View>
             <ReplayControls cursor={cursor} onJump={jump} loop={set.replayLoop} setLoop={(on) => setSettings({ replayLoop: on })} />
+            <View style={{ marginTop: 10 }}><ReplayPedalStrip cursor={cursor} track={pedals} /></View>
             <ReplayEndNote cursor={cursor} />
           </View>
         )}
@@ -379,7 +382,7 @@ export function TripDetail({ trip, back, landscape, setLandscape, openTrip, ask,
                 {sh.map((e, i) => (
                   <Pressable key={i} onPress={() => seek(e.idx)} style={x.runRow}>
                     <Text style={x.runKind}>{e.from} → {e.to} {e.to < e.from ? 'downshift' : 'upshift'}</Text>
-                    <Text style={x.runSlope}>{e.slip ? 'clutch slip' : `${e.mismatchPct.toFixed(0)}% rpm gap`}{e.ms ? ` · ${e.ms} ms` : ''}{e.to < e.from ? ` · ${e.assist === 'smode' ? 'S-Mode assisted' : e.assist === 'manual' ? 'manual blip' : 'S-Mode unknown'}` : ''}</Text>
+                    <Text style={x.runSlope}>{e.slip ? 'clutch slip' : `${e.mismatchPct.toFixed(0)}% rpm gap`}{e.ms ? ` · ${e.ms} ms` : ''}{e.clutchMs != null ? ` · clutch in ${e.clutchMs} ms` : ''}{e.to < e.from ? ` · ${e.assist === 'smode' ? 'S-Mode assisted' : e.assist === 'manual' ? 'manual blip' : 'S-Mode unknown'}` : ''}</Text>
                     <Text style={[x.runTime, { color: Q[e.quality] }]}>{fmtT(samples[e.idx]?.t - samples[0].t)}</Text>
                   </Pressable>
                 ))}

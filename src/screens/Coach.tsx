@@ -15,7 +15,7 @@
  * (Phone / Both) only fires while it is.
  */
 import React, { useEffect, useRef, useState } from 'react';
-import { LayoutChangeEvent, Pressable, StyleSheet, Text, View } from 'react-native';
+import { LayoutChangeEvent, Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { activateKeepAwakeAsync, deactivateKeepAwake } from 'expo-keep-awake';
 import { coachView, CoachState, CoachView, withDownshift } from '../../packages/telemetry-core/src/coach';
 import { CoachFill, FillDriver } from './CoachFill';
@@ -26,6 +26,7 @@ import { engine } from '../telemetry/engine';
 import { setSettings, useSettings } from '../telemetry/settings';
 import { CalibWizard } from './CalibWizard';
 import { useWatchLink } from './LiveViews';
+import { LivePedalStrip, PEDAL_H } from './PedalStrip';
 import { fmt } from '../ui/units';
 import { F } from '../ui/theme';
 
@@ -128,6 +129,9 @@ export function Coach() {
   const watch = useWatchLink(); // label only: cues, haptics and the phone fallback are unchanged
   const moving = (engine.getSnapshot().sample?.speed ?? 0) > 3;
 
+  // tall screens: the strip sits in the empty space above the controls and the gear / action text doesn't move
+  const float = useWindowDimensions().height >= 680;
+
   const night = set.coachBright === 'night' || (set.coachBright === 'auto' && isNight());
   const state: CoachState = held ?? (view.state === 'shift' && timedOut ? 'cruise' : view.state);
   const shown = held === 'shift' && shiftView.current ? shiftView.current : view;
@@ -151,6 +155,7 @@ export function Coach() {
         </View>
       )}
 
+      <View style={float ? st.pedalsFloat : st.pedals}><LivePedalStrip /></View>
       <View style={st.opts}>
         <Opt label="BUZZ" value={set.shiftHaptics} options={['watch', 'phone', 'both']} onPick={(v) => setSettings({ shiftHaptics: v as any })} />
         <Opt label="SCREEN" value={set.coachBright} options={['auto', 'day', 'night']} onPick={(v) => setSettings({ coachBright: v as any })} />
@@ -227,6 +232,8 @@ const st = StyleSheet.create({
   watchChip: { position: 'absolute', top: 46, alignSelf: 'center', flexDirection: 'row', alignItems: 'center', gap: 6, borderRadius: 999, borderWidth: 1, borderColor: 'rgba(148,163,184,0.3)', backgroundColor: 'rgba(5,8,14,0.55)', paddingHorizontal: 10, paddingVertical: 3 },
   watchDot: { width: 7, height: 7, borderRadius: 4 },
   watchT: { color: SUB, fontFamily: F.label, fontSize: 11, letterSpacing: 1.3 },
+  pedals: { height: PEDAL_H, marginHorizontal: 12 },
+  pedalsFloat: { position: 'absolute', left: 12, right: 12, bottom: 54, height: PEDAL_H },
   opts: { height: 52, flexDirection: 'row', justifyContent: 'space-around', alignItems: 'center', paddingHorizontal: 12 },
   opt: { alignItems: 'center', minWidth: 70 },
   calCard: { position: 'absolute', left: 16, right: 16, bottom: 64, backgroundColor: 'rgba(5,8,14,0.92)', borderRadius: 14, borderWidth: 1, borderColor: 'rgba(148,163,184,0.3)', padding: 14 },

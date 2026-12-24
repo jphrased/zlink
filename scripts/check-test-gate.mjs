@@ -39,6 +39,7 @@ const REQUIRED_JEST = [
   'test/polish.test.ts', // Dec 21 polish: Coach lag path, fill motion, AUTO mode, auto-connect, guided calibration wizard, PSAS4 tires
   'test/charge-air.test.ts', // intake air is never labelled charge air; trips keep their sensor location; missing readings are gaps
   'test/redesign.test.ts', // Dec 21 phone redesign: Live view follow-motion, truthful watch label, Last Drive moments + seek, Data groups/health
+  'test/pedals.test.ts', // pedal strip: clutch never inferred, shift timing, coaching colours, old trips N/A
 ];
 const REQUIRED_JUNIT = [
   'com.jay.zlink.wear.BridgeContractTest',
