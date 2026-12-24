@@ -75,10 +75,11 @@ function stack(o, t, freqs, amp, { attack, hold = 0, rel, f0, f1, sweep = attack
 }
 
 /* ---- lengths in seconds (inside the ranges in Jay's spec, section 23) ---- */
-const LEN = { ignition: 1.5, handshake: 0.4, precision: 0.05, selector: 0.17, shift: 0.14, resolution: 1.9, reveal: 0.7, detent: 0.02, attention: 0.95 };
+const LEN = { ignition: 1.5, handshake: 0.4, precision: 0.05, selector: 0.17, shift: 0.14, resolution: 1.9, reveal: 0.7, detent: 0.02, attention: 0.95, sync: 0.6 };
 
 const SETS = {
   titanium: {
+    sync(o) { const r = room(o, 0.4, 0.45, 7000); bar(r, 0, A5 / 2, 0.4, 0.22, 0.35, -0.2); bar(r, 0.13, D5, 0.44, 0.24, 0.3, 0.2); },
     ignition(o) {
       const r = room(o, 0.7, 0.5, 9000);
       stack(gain(r, 0.5), 0, [D4, A4], 0.16, { attack: 0.82, rel: 0.25, f0: 300, f1: 5200, glideFrom: 0.5, type: 'triangle' });
@@ -100,6 +101,7 @@ const SETS = {
     attention(o) { const r = room(o, 0.2, 0.18, 8000); for (const t of [0, 0.44]) { for (const [d, f] of [[0, E6], [0.15, 987.77]]) { tone(r, t + d, f, 0.07, 0.34, { attack: 0.004, hold: 0.09 }); tone(r, t + d, f * 2.756, 0.08, 0.1, { attack: 0.003, hold: 0.04 }); tone(r, t + d, f / 2, 0.07, 0.18, { attack: 0.004, hold: 0.09 }); } } },
   },
   midnight: {
+    sync(o) { const r = room(o, 0.4, 0.45, 4000); key(r, 0, A4, 0.4, 0.26, 1.2, -0.2); key(r, 0.13, D5, 0.44, 0.26, 1, 0.2); },
     ignition(o) {
       const r = room(o, 0.8, 0.5, 4500);
       stack(r, 0, [D3, D4, A4], 0.17, { attack: 0.85, hold: 0.04, rel: 0.6, f0: 220, f1: 4200, glideFrom: 0.75 });
@@ -120,6 +122,7 @@ const SETS = {
     attention(o) { const r = room(o, 0.2, 0.18, 5000); for (const t of [0, 0.44]) stack(r, t, [D5, A5], 0.3, { attack: 0.012, hold: 0.16, rel: 0.1, f0: 1800, f1: 4200, type: 'square' }), tone(r, t, D4, 0.1, 0.25, { attack: 0.01, hold: 0.16 }); },
   },
   machine: {
+    sync(o) { const r = room(o, 0.3, 0.35, 6000); hiss(r, 0, 0.2, 0.16, { f: 900, to: 2600, q: 5, swell: true }); click(r, 0.19, 1500, 0.16, 0.02, 0.3); bar(r, 0.2, D5, 0.36, 0.22, 0.6); bar(r, 0.2, A5, 0.3, 0.1, 0.5); },
     ignition(o) {
       const r = room(o, 0.5, 0.35, 7000);
       click(r, 0, 1500, 0.22, 0.03); // relay, then a turbine spooling

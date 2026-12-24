@@ -3,9 +3,9 @@ import numpy as np, glob, os, subprocess, json
 from scipy.signal import butter, sosfilt, resample_poly
 from scipy.io import wavfile
 SR=48000
-LEN=dict(ignition=1.5,handshake=.4,precision=.05,selector=.17,shift=.14,resolution=1.9,reveal=.7,detent=.02,attention=.95)
+LEN=dict(ignition=1.5,handshake=.4,precision=.05,selector=.17,shift=.14,resolution=1.9,reveal=.7,detent=.02,attention=.95,sync=.6)
 # loudest-100-ms level target (K-ish weighted dB), so taps sit far under the startup and the warning is loudest
-TGT=dict(ignition=-17,handshake=-19,precision=-29,selector=-25,shift=-21,resolution=-18,reveal=-24,detent=-32,attention=-14)
+TGT=dict(ignition=-17,handshake=-19,precision=-29,selector=-25,shift=-21,resolution=-18,reveal=-24,detent=-32,attention=-14,sync=-24)
 hp=butter(2,120,'hp',fs=SR,output='sos'); dc=butter(2,28,'hp',fs=SR,output='sos')
 def loud(x):
     y=sosfilt(hp,np.vstack([np.zeros((4800,2)),x,np.zeros((4800,2))]),axis=0); p=(y**2).mean(1); c=np.cumsum(p); return 10*np.log10(((c[4800:]-c[:-4800])/4800).max()+1e-12)
