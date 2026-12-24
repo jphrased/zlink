@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { airLabel, airSourceOf, airTemp } from '../../packages/telemetry-core/src/chargeAir';
 import { linkMarkers } from '../telemetry/linkMarkers';
 import { ActivityIndicator, Alert, AppState, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { ReplayCursor } from '../replay/playback';
@@ -102,6 +103,8 @@ export function TripDetail({ trip, back, landscape, setLandscape, openTrip, ask,
     }
   };
   const extraKeys = (focus?.channels ?? []).filter((k) => k === 'gLat' || k === 'cat' || k === 'oil').join(',');
+  // which air sensor this trip recorded; older trips don't store it, so read it from their samples
+  const airSource = useMemo(() => trip.airSource ?? (samples ? airSourceOf(samples, trip.iatLocation) : null), [trip.airSource, trip.iatLocation, samples]);
   const channels: Channel[] = useMemo(() => {
     const base: Channel[] = [
       { key: 'rpm', label: 'RPM', color: C.accent, get: (s) => s.rpm, fmt: (v) => Math.round(v).toLocaleString(), min: 0, max: 7500 },
@@ -112,11 +115,11 @@ export function TripDetail({ trip, back, landscape, setLandscape, openTrip, ask,
     // extra lanes appear only when a moment / excursion focuses on them
     const extra: Record<string, Channel> = {
       gLat: { key: 'gLat', label: 'LAT G', color: C.violet, get: (s) => s.gLat, fmt: (v) => v.toFixed(2), min: -1.2, max: 1.2 },
-      cat: { key: 'cat', label: `CAT ${fmt.tempUnit(u)}`, color: '#FF7A1A', get: (s) => fmt.temp(s.v.cact ?? s.v.iat ?? 0, u), fmt: (v) => v.toFixed(0) },
-      oil: { key: 'oil', label: `OIL ${fmt.tempUnit(u)}`, color: C.hot, get: (s) => fmt.temp(s.v.oil ?? 0, u), fmt: (v) => v.toFixed(0) },
+      cat: { key: 'cat', label: `${airSource === 'charge' ? 'CAT' : 'INTAKE'} ${fmt.tempUnit(u)}`, color: '#FF7A1A', get: (s) => { const c = airSource ? airTemp(s.v, airSource, trip.iatLocation) : null; return c == null ? null : fmt.temp(c, u); }, fmt: (v) => v.toFixed(0) },
+      oil: { key: 'oil', label: `OIL ${fmt.tempUnit(u)}`, color: C.hot, get: (s) => (s.v.oil == null ? null : fmt.temp(s.v.oil, u)), fmt: (v) => v.toFixed(0) },
     };
     return [...base, ...extraKeys.split(',').filter(Boolean).map((k) => extra[k])];
-  }, [u, theme, extraKeys]);
+  }, [u, theme, extraKeys, airSource, trip.iatLocation]);
 
   /**
    * "Show me this moment": move the replay clock to the moment (map dot, gauges, chart), zoom the chart around it,
@@ -241,7 +244,7 @@ export function TripDetail({ trip, back, landscape, setLandscape, openTrip, ask,
             <ReplayScrubber cursor={cursor} n={samples.length} width={W} events={chartEvents} range={focus?.range} />
             <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
               <ReplayClock cursor={cursor} />
-              {focus && <Text onPress={() => setFocus(null)} style={{ color: C.accent, fontFamily: F.label, fontSize: 11, letterSpacing: 1 }}>FOCUSED: {focus.channels.join(' · ').toUpperCase()}  ✕</Text>}
+              {focus && <Text onPress={() => setFocus(null)} style={{ color: C.accent, fontFamily: F.label, fontSize: 11, letterSpacing: 1 }}>FOCUSED: {focus.channels.map((k) => (k === 'cat' && airSource !== 'charge' ? 'intake' : k)).join(' · ').toUpperCase()}  ✕</Text>}
             </View>
             <ReplayControls cursor={cursor} onJump={jump} loop={set.replayLoop} setLoop={(on) => setSettings({ replayLoop: on })} />
             <ReplayEndNote cursor={cursor} />
@@ -316,7 +319,7 @@ export function TripDetail({ trip, back, landscape, setLandscape, openTrip, ask,
           <View style={x.thermal}>
             <Therm onPress={() => setHist('oil')} l="OIL" v={T(trip.maxOil)} unit={fmt.tempUnit(u)} c={trip.maxOil == null ? C.faint : trip.maxOil > 130 ? C.hot : trip.maxOil > 115 ? C.accent : C.good} f={(trip.maxOil ?? 0) / 150} />
             <Therm onPress={() => setHist('coolant')} l="COOLANT" v={T(trip.maxCoolant)} unit={fmt.tempUnit(u)} c={trip.maxCoolant == null ? C.faint : trip.maxCoolant > 108 ? C.hot : trip.maxCoolant > 100 ? C.accent : C.good} f={(trip.maxCoolant ?? 0) / 120} />
-            <Therm onPress={() => setHist('cat')} l="CHARGE AIR" v={T(trip.maxCat)} unit={fmt.tempUnit(u)} c={trip.maxCat == null ? C.faint : trip.maxCat > 55 ? C.hot : trip.maxCat > 45 ? C.accent : C.accent2} f={(trip.maxCat ?? 0) / 70} />
+            <Therm onPress={() => setHist('cat')} l={airLabel(airSource)} v={T(trip.maxCat)} unit={fmt.tempUnit(u)} c={trip.maxCat == null ? C.faint : airSource !== 'charge' ? C.accent2 : trip.maxCat > 55 ? C.hot : trip.maxCat > 45 ? C.accent : C.accent2} f={(trip.maxCat ?? 0) / 70} />
           </View>
           {trip.health && (
             <>
@@ -324,7 +327,7 @@ export function TripDetail({ trip, back, landscape, setLandscape, openTrip, ask,
               <View style={x.grid}>
                 <Tile style={x.cell} icon="boost" label="Knock events" value={String(trip.health.knockEvents)} color={trip.health.knockEvents ? C.violet : C.good} sub={trip.health.maxKnock >= 2 ? `WORST -${trip.health.maxKnock.toFixed(1)}°` : 'NO RETARD'} />
                 <Tile style={x.cell} icon="temp" label="Intercooler min" value={trip.health.minIcEff != null ? trip.health.minIcEff.toFixed(0) : '--'} unit="%" />
-                <Tile style={x.cell} icon="temp" label="Heat soak" value={String(trip.health.heatSoakSec)} unit="s" color={trip.health.heatSoakSec > 0 ? C.accent : undefined} />
+                <Tile style={x.cell} icon="temp" label="Heat soak" value={airSource === 'charge' || trip.health.heatSoakSec > 0 ? String(trip.health.heatSoakSec) : '--'} unit="s" color={trip.health.heatSoakSec > 0 ? C.accent : undefined} />
                 <Tile style={x.cell} icon="peak" label="Max WGDC" value={trip.health.maxWgdc != null ? trip.health.maxWgdc.toFixed(0) : '--'} unit="%" />
                 <Tile style={x.cell} icon="g" label="Launch slip" value={trip.health.maxSlip != null ? trip.health.maxSlip.toFixed(0) : '--'} unit="%" />
               </View>
@@ -428,7 +431,7 @@ export function TripDetail({ trip, back, landscape, setLandscape, openTrip, ask,
           </>}
         </View>
       )}
-      {samples && <TimeInRange samples={samples} metric={hist} onClose={() => setHist(null)} onJump={(a, b, f) => showWindow(a, b, [f, 'rpm', 'throttle'].filter((k, i, arr) => arr.indexOf(k) === i))} />}
+      {samples && <TimeInRange samples={samples} metric={hist} airSource={airSource ?? 'intake'} iatLocation={trip.iatLocation} onClose={() => setHist(null)} onJump={(a, b, f) => showWindow(a, b, [f, 'rpm', 'throttle'].filter((k, i, arr) => arr.indexOf(k) === i))} />}
     </ScrollView>
     </>
   );

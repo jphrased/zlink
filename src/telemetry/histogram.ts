@@ -5,6 +5,7 @@
  * Bluetooth drops out). Each interval dt = t[i] − t[i−1] is credited to the bucket of the value at
  * the start of the interval, and intervals longer than 500 ms are excluded entirely.
  */
+import { airTemp, type AirSource, type IatLocation } from '../../packages/telemetry-core/src/chargeAir';
 import { Sample } from './types';
 
 export const MAX_GAP_MS = 500;
@@ -22,7 +23,7 @@ export const METRICS: Record<MetricKey, MetricDef> = {
     { label: 'Hot', min: 104, max: 118, color: 'hot', upper: true }, // 220–245 °F
     { label: 'Critical', min: 118, max: INF, color: 'crit', upper: true }, // > 245 °F
   ] },
-  cat: { key: 'cat', name: 'Charge air', unitKind: 'temp', get: (s) => s.v.cact ?? s.v.iat, buckets: [
+  cat: { key: 'cat', name: 'Charge air', unitKind: 'temp', get: (s) => airTemp(s.v, 'charge', 'postIc'), buckets: [
     { label: 'Cool', min: -INF, max: 40, color: 'ok' }, // < 104 °F
     { label: 'Warm', min: 40, max: 57, color: 'warm' }, // 104–135 °F
     { label: 'Heat soak', min: 57, max: 70, color: 'hot', upper: true }, // 135–158 °F
@@ -55,14 +56,21 @@ export const METRICS: Record<MetricKey, MetricDef> = {
   ] },
 };
 
+/** The "cat" metric for one trip: charge air by its recorded sensor location, or intake air (no heat-soak wording). */
+export function airMetric(source: AirSource, loc?: IatLocation): MetricDef {
+  const get = (s: Sample) => airTemp(s.v, source, loc);
+  if (source === 'charge') return { ...METRICS.cat, get };
+  const names = ['Cool', 'Warm', 'Hot', 'Very hot'];
+  return { ...METRICS.cat, name: 'Intake air', get, buckets: METRICS.cat.buckets.map((b, i) => ({ ...b, label: names[i] })) };
+}
+
 export type Excursion = { durationMs: number; startTimeMs: number; endTimeMs: number; startIdx: number; endIdx: number; peakValue: number };
 export type BucketResult = Bucket & { ms: number; pct: number; samples: number; excursion: Excursion | null };
 export type Histogram = { metric: MetricKey; totalMs: number; totalSamples: number; excludedMs: number; buckets: BucketResult[] };
 
 const bucketOf = (b: Bucket[], v: number) => b.findIndex((x) => v >= x.min && v < x.max);
 
-export function timeInRange(s: Sample[], metric: MetricKey): Histogram {
-  const def = METRICS[metric];
+export function timeInRange(s: Sample[], metric: MetricKey, def: MetricDef = METRICS[metric]): Histogram {
   const ms = def.buckets.map(() => 0), n = def.buckets.map(() => 0);
   let total = 0, excluded = 0, count = 0;
   for (let i = 0; i < s.length; i++) {

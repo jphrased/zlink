@@ -39,7 +39,7 @@ export type DebriefInput = {
   knockEvents: number; maxKnockDeg: number;
   pulls: { gear: number; peakWhp: number; peakTq: number; rpmFrom: number; rpmTo: number; quality: number }[];
   boostRetentionMs: { shift: string; ms: number }[];
-  thermal: { maxOilC: number | null; maxCoolantC: number | null; maxCatC: number | null; heatSoakSec: number; minIcEffPct: number | null; ambientC: number | null };
+  thermal: { maxOilC: number | null; maxCoolantC: number | null; maxCatC: number | null; airSource: 'charge' | 'intake' | 'unknown'; heatSoakSec: number; minIcEffPct: number | null; ambientC: number | null };
   smoothness: { pctWot: number; pctBoost: number; maxBrakeG: number; maxLatG: number };
   runs: { kind: string; seconds: number }[];
   densityAltFt: number | null;
@@ -70,7 +70,7 @@ export function buildDebriefInput(t: TripSummary, recent: TripSummary[] = []): D
     pulls: (t.pulls ?? []).map((p) => ({ gear: p.gear, peakWhp: p.peakWhp, peakTq: p.peakTq, rpmFrom: p.rpmFrom, rpmTo: p.rpmTo, quality: p.quality })),
     boostRetentionMs: (t.boostRetention ?? []).map((b) => ({ shift: `${b.from}→${b.to}`, ms: b.ms })),
     thermal: {
-      maxOilC: r1(t.maxOil), maxCoolantC: r1(t.maxCoolant), maxCatC: r1(t.maxCat), heatSoakSec: t.health?.heatSoakSec ?? 0,
+      maxOilC: r1(t.maxOil), maxCoolantC: r1(t.maxCoolant), maxCatC: r1(t.maxCat), airSource: t.airSource ?? 'unknown', heatSoakSec: t.health?.heatSoakSec ?? 0,
       minIcEffPct: t.health?.minIcEff != null ? Math.round(t.health.minIcEff) : null, ambientC: r1(t.ambientC),
     },
     smoothness: { pctWot: Math.round(t.pctWot), pctBoost: Math.round(t.pctBoost), maxBrakeG: r1(t.maxBrakeG)!, maxLatG: r1(t.maxLatG)! },
@@ -98,7 +98,7 @@ function trendsFor(t: TripSummary, recent: TripSummary[]): DebriefInput['trends'
 export const DEBRIEF_SYSTEM = `You are the race engineer for a 2025 Nissan Z Performance (RZ34, 6-speed manual, VR30DDTT 3.0 twin-turbo V6). After each drive you get a JSON summary from the car's telemetry app.
 Write a debrief of 3 to 5 sentences, plain text, no lists, no headings. Cover, in order of what matters most on this drive: shift accuracy (rev-match and clutch), cornering (apex speed, exit), and thermal management (oil, charge-air heat soak, knock). Give one concrete thing to do differently next time.
 Use the driver's units: ${'{UNITS}'}. Speak to the driver as "you". Don't invent numbers that are not in the JSON. If a section has no data, skip it. Treat knock events and heat soak as safety items and mention them first when present. "unified" merges every source: if sessionType is STANDALONE_SENSOR or WATCH_SOLO there is no engine data, so talk about G, shifts (estimated), launches and heart rate instead; mention wrist shift smoothness, shifter-rest warnings, right-hand time on the shifter vs the wheel (handTime) and heart-rate peaks against peak G or boost when present.
-Use the weather: on a hot or humid day charge-air temperature climbs faster, so judge heat soak against ambient; if grip.lowGrip is true (wet, damp or cold pavement), lower cornering G is the road, not timid driving, so do not criticise it.
+Use the weather: on a hot or humid day charge-air temperature climbs faster, so judge heat soak against ambient; thermal.maxCatC is charge air only when thermal.airSource is "charge", otherwise call it intake air and don't draw heat-soak conclusions from it; if grip.lowGrip is true (wet, damp or cold pavement), lower cornering G is the road, not timid driving, so do not criticise it.
 "trends" compares this drive with the median of the owner's recent drives (post-shift boost recovery, charge-air rise per pull, heat soak, boost taper, knock, rough shifts, Push Score). Spend one sentence on it: name the clearest improvement and any regression (a knock or heat-soak regression first). If trends is missing, this is one of the first drives: skip it.`;
 
 export function buildDebriefPrompt(input: DebriefInput) {
@@ -340,7 +340,7 @@ export async function explainDrift(flags: DriftFlag[]): Promise<string | null> {
 
 const tripRow = (t: TripSummary) => ({
   id: t.id, date: new Date(t.startedAt).toISOString().slice(0, 16), mode: t.mode, km: r1(t.distanceKm), minutes: Math.round(((t.endedAt ?? t.startedAt) - t.startedAt) / 60000),
-  pushScore: t.hardScore, maxKmh: Math.round(t.maxSpeed), maxBoostKpa: Math.round(t.maxBoost), maxLatG: r1(t.maxLatG), maxCatC: r1(t.maxCat), maxOilC: r1(t.maxOil),
+  pushScore: t.hardScore, maxKmh: Math.round(t.maxSpeed), maxBoostKpa: Math.round(t.maxBoost), maxLatG: r1(t.maxLatG), maxCatC: r1(t.maxCat), airSource: t.airSource ?? 'unknown', maxOilC: r1(t.maxOil),
   knockEvents: t.health?.knockEvents ?? 0, densityAltFt: t.densityAltFt ?? null, ambientC: t.ambientC ?? null,
 });
 
@@ -363,10 +363,10 @@ export function zTools(getTrips: () => Promise<TripSummary[]>): ToolImpl[] {
       }))),
     },
     {
-      def: { name: 'get_pulls', description: 'Full-throttle pulls in 3rd/4th gear with estimated wheel horsepower/torque, rpm range and the charge-air temperature peak of that trip.',
+      def: { name: 'get_pulls', description: 'Full-throttle pulls in 3rd/4th gear with estimated wheel horsepower/torque, rpm range and the peak air temperature of that trip (charge air only when airSource is "charge"; otherwise intake air).',
         input_schema: { type: 'object', properties: { gear: { type: 'integer', enum: [3, 4] } } } },
       run: async (q: { gear?: number }) => (await getTrips()).flatMap((t) => (t.pulls ?? []).filter((p) => !q.gear || p.gear === q.gear).map((p) => ({
-        tripId: t.id, date: new Date(p.t).toISOString().slice(0, 10), gear: p.gear, peakWhp: p.peakWhp, peakWhpRpm: p.peakWhpRpm, peakTq: p.peakTq, rpmFrom: p.rpmFrom, rpmTo: p.rpmTo, seconds: p.seconds, quality: p.quality, tripMaxCatC: r1(t.maxCat), ambientC: t.ambientC ?? null,
+        tripId: t.id, date: new Date(p.t).toISOString().slice(0, 10), gear: p.gear, peakWhp: p.peakWhp, peakWhpRpm: p.peakWhpRpm, peakTq: p.peakTq, rpmFrom: p.rpmFrom, rpmTo: p.rpmTo, seconds: p.seconds, quality: p.quality, tripMaxCatC: r1(t.maxCat), airSource: t.airSource ?? 'unknown', ambientC: t.ambientC ?? null,
       }))),
     },
     {

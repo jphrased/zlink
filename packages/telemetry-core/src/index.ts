@@ -18,6 +18,7 @@ export * from './simScript';
 export * from './fixtures';
 export * from './llm';
 export * from './trends';
+export * from './chargeAir';
 export * from './askZ';
 export * from './diagnostics';
 export * from './coach';
