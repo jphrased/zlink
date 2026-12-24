@@ -99,7 +99,7 @@ export const PATTERNS = {
 export type WatchCueKind = keyof typeof PATTERNS;
 
 /** Legacy phone cues that still go to the wrist; shift / heat / knock now come from watchCoach.ts. */
-const LEGACY_TO_WATCH: Partial<Record<CueKind, WatchCueKind>> = { oilPressure: 'critical', revMatchHit: 'revMatch', reconnect: 'soft' };
+const LEGACY_TO_WATCH: Partial<Record<CueKind, WatchCueKind>> = { oilPressure: 'critical', lowVoltage: 'critical', revMatchHit: 'revMatch', reconnect: 'soft' };
 
 type NativeWear = {
   isPaired(): Promise<boolean>;

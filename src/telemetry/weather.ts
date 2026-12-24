@@ -57,6 +57,7 @@ export async function fetchWeather(lat: number, lon: number, timeoutMs = 8000): 
       surface: surfaceState(precipNow, precip3h, rh),
       dewC: Math.round(dewC * 10) / 10,
       densityAltFt: Math.round(densityAltitudeFt(hpa / 10, tempC, dewC)),
+      ...(Number.isFinite(j.elevation) ? { elevationM: Number(j.elevation) } : {}),
     };
   } catch {
     return null;

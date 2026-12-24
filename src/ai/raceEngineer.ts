@@ -21,7 +21,7 @@ import { askSystem, clock, contextBlock, promptForChatApp } from '../../packages
 import type { ChatTurn } from '../../packages/telemetry-core/src/llm';
 import { EngineerInsight, getDebrief, getInsights, listDynoRuns, listMods, ModEntry, Moment, selectRows, setDebrief, setInsights, TripSummary } from '../db/trips';
 import { settings } from '../telemetry/settings';
-import { SLOTS } from '../telemetry/derived';
+import { LOG_SLOTS, SLOTS } from '../telemetry/derived';
 import { spoolDrift, SpoolRamp } from '../telemetry/virtualDyno';
 
 const r1 = (x: number | null | undefined) => (x == null ? null : Math.round(x * 10) / 10);
@@ -445,7 +445,7 @@ const HEX_SCHEMA = {
 export function buildHexPrompt(c: HexCapture, cands: HexCandidate[]) {
   const stats = cands.map((x) => ({ bytes: x.bytes, min: x.min, max: x.max, onDevice: x.matches ? { matches: x.matches, r: x.r, formula: x.formula } : null }));
   const refs = Object.fromEntries(Object.entries(c.refs).map(([k, s]) => [k, { min: Math.min(...s.map((p) => p.v)), max: Math.max(...s.map((p) => p.v)) }]));
-  const slots = SLOTS.map((s) => ({ key: s.key, name: s.name, unit: s.unit }));
+  const slots = [...SLOTS, ...LOG_SLOTS].map((s) => ({ key: s.key, name: s.name, unit: s.unit }));
   return `Header ${c.header}, DID 0x${c.did.toString(16).toUpperCase().padStart(4, '0')}, ${c.frames.length} frames over ${((c.frames[c.frames.length - 1]?.t - c.frames[0]?.t) / 1000 || 0).toFixed(1)} s.\nReference ranges: ${JSON.stringify(refs)}\nFields: ${JSON.stringify(stats)}\nSlots: ${JSON.stringify(slots)}`;
 }
 
@@ -455,7 +455,7 @@ export async function decodeHex(c: HexCapture, validate: (formula: string) => bo
   if (!(await cloudReady())) return { candidates, suggestions: null };
   try {
     const { value: r } = await llmCompleteJson<{ suggestions: HexSuggestion[] }>(HEX_SYSTEM, buildHexPrompt(c, candidates), HEX_SCHEMA, 'high');
-    const known = new Set(SLOTS.map((s) => s.key));
+    const known = new Set([...SLOTS, ...LOG_SLOTS].map((s) => s.key));
     return { candidates, suggestions: r.suggestions.filter((s) => validate(s.formula)).map((s) => ({ ...s, slot: s.slot && known.has(s.slot) ? s.slot : null })) };
   } catch (e) {
     return { candidates, suggestions: null, error: e instanceof Error ? e.message : String(e) };

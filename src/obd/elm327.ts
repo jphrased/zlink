@@ -184,20 +184,9 @@ export class Elm327 {
   async readDtcs(): Promise<string[]> { return this.readCodes('03'); }
 
   /** Mode 03 stored, 07 pending (this or last drive cycle), 0A permanent codes. */
-  async readCodes(mode: '03' | '07' | '0A'): Promise<string[]> {
-    const r = (await this.send(mode, 4000)).replace(/\s/g, '');
-    const out: string[] = [];
-    const resp = (0x40 + parseInt(mode, 16)).toString(16).toUpperCase();
-    const m = r.match(new RegExp(resp + '([0-9A-F]+)'));
-    if (!m) return out;
-    const hex = m[1].length % 4 === 2 ? m[1].slice(2) : m[1]; // CAN replies include a count byte
-    for (let i = 0; i + 4 <= hex.length; i += 4) {
-      const v = parseInt(hex.slice(i, i + 4), 16);
-      if (!v) continue;
-      out.push('PCBU'[v >> 14] + ((v >> 12) & 3) + (v & 0xfff).toString(16).toUpperCase().padStart(3, '0'));
-    }
-    return out;
-  }
+  async readCodes(mode: '03' | '07' | '0A'): Promise<string[]> { return (await this.scanCodes(mode)) ?? []; }
+  /** Same, but null when the car didn't answer: "no reply" is not "no codes". */
+  async scanCodes(mode: '03' | '07' | '0A', timeoutMs = 4000): Promise<string[] | null> { return parseDtcs(await this.send(mode, timeoutMs), mode); }
 
   /**
    * Mode 02 freeze frame 0: the snapshot the ECU stored when a code set.
@@ -265,6 +254,26 @@ export function replyBytes(reply: string): number[] {
   const out: number[] = [];
   for (let j = 0; j + 2 <= hex.length; j += 2) out.push(parseInt(hex.slice(j, j + 2), 16));
   return total > 0 ? out.slice(0, total) : out; // drop frame padding
+}
+
+/** Trouble codes in a Mode 03 / 07 / 0A reply; [] = answered with none, null = not answered. */
+export function parseDtcs(reply: string, mode: '03' | '07' | '0A'): string[] | null {
+  const up = reply.toUpperCase(), resp = 0x40 + parseInt(mode, 16);
+  // several ECUs may answer: single frames come one per line, a long (multi-frame) reply as numbered lines
+  const lines = up.split(/[\r\n]+/).map((l) => l.trim()).filter(Boolean);
+  const replies = lines.some((l) => /^[0-9A-F]:/.test(l)) ? [replyBytes(up.replace(/\r/g, '\n'))] : lines.map((l) => replyBytes(l));
+  const out = new Set<string>();
+  let answered = false;
+  for (const r of replies) {
+    if (r[0] !== resp) continue;
+    answered = true;
+    const b = r.length % 2 === 0 ? r.slice(2) : r.slice(1); // CAN replies carry a count byte after the service byte
+    for (let i = 0; i + 2 <= b.length; i += 2) {
+      const v = (b[i] << 8) | b[i + 1];
+      if (v) out.add('PCBU'[v >> 14] + ((v >> 12) & 3) + (v & 0xfff).toString(16).toUpperCase().padStart(3, '0'));
+    }
+  }
+  return answered ? [...out] : null;
 }
 
 /** Parse a Mode 01 reply that may hold several PIDs ("41 0C 1A F8 0D 3C 11 40"). */

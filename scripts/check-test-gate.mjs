@@ -22,6 +22,9 @@ const REQUIRED_JEST = [
   'test/askz.test.ts', // no GPS reaches Gemini/OpenAI/share prompt; trends; multi-turn roles
   'test/studioask.test.ts', // Studio chat context has no GPS; citations land on the trace
   'test/diagnostics.test.ts', // drive black box: report + bundle have no GPS; Drive gets <trip>-report.md
+  'test/engine-health.test.ts', // regimes, Welford + weather matching, no false alarms over 120 normal drives, guardrails, 2σ×3 / 3σ rules
+  'test/engine-health-phone.test.ts', // silent trip log, re-learning, code scans, elevation only with the GPS opt-in
+  'test/engine-health-studio.test.ts',
   'test/firstdrive.test.ts', // first real RZ34 drive: pedal scaling, PID 68, knock guess, engine-off NO DATA
   'test/studio-sync.test.ts', // Studio: one trip per UUID across sync/import, companions, bad files don't block
   'test/studio-playback.test.ts', // Studio replay clock: pause/seek/rate/end/loop, no interpolation through gaps

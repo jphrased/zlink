@@ -5,8 +5,8 @@
 export type ReadingGroup = 'Thermals' | 'Intake & Boost' | 'Electrical' | 'Other';
 export const READING_GROUPS: ReadingGroup[] = ['Thermals', 'Intake & Boost', 'Electrical', 'Other'];
 
-const THERMAL = new Set(['coolant', 'oil', 'catTemp1', 'catTemp2', 'ambient', 'compOut', 'transTemp']);
-const INTAKE = new Set(['map', 'boost', 'iat', 'iatSensor', 'iatSensor2', 'cact', 'maf', 'baro', 'wgdc', 'turboRpm', 'throttle', 'relThrottle', 'throttleCmd', 'load', 'absLoad']);
+const THERMAL = new Set(['coolant', 'oil', 'catTemp1', 'catTemp2', 'ambient', 'compOut', 'transTemp', 'egt1', 'egt2', 'diffTemp', 'hxTemp']);
+const INTAKE = new Set(['map', 'boost', 'iat', 'iatSensor', 'iatSensor2', 'cact', 'maf', 'baro', 'wgdc', 'turboRpm', 'turboRpm2', 'boostS1', 'boostS2', 'mafSum', 'throttle', 'relThrottle', 'throttleCmd', 'load', 'absLoad']);
 const ELECTRICAL = new Set(['voltage', 'battery']);
 
 export function readingGroup(key: string): ReadingGroup {

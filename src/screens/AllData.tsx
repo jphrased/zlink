@@ -16,7 +16,7 @@ import { engine } from '../telemetry/engine';
 import { customChannels, CustomChannel, evalFormula, saveCustomChannels } from '../telemetry/custom';
 import { parseChannelExport } from '../../packages/telemetry-core/src/mode22';
 import { saveHexCapture } from '../db/trips';
-import { SLOTS } from '../telemetry/derived';
+import { LOG_SLOTS, SLOTS } from '../telemetry/derived';
 import { useEngineSel } from './useEngine';
 import { groupReadings, healthSummary, readingAge } from '../telemetry/dataGroups';
 
@@ -163,6 +163,7 @@ function Scanner({ onAdd }: { onAdd: (c: CustomChannel) => void }) {
   const [formula, setFormula] = useState('A');
   const [unit, setUnit] = useState('');
   const [slot, setSlot] = useState('custom');
+  const [more, setMore] = useState(false);
 
   const run = async () => {
     const s = parseInt(start, 16), e = parseInt(end, 16);
@@ -268,6 +269,8 @@ function Scanner({ onAdd }: { onAdd: (c: CustomChannel) => void }) {
           <View style={{ marginTop: 6 }}>
             <Chips value={slot} options={[{ key: 'custom', label: 'Just show it' }, ...SLOTS.map((x) => ({ key: x.key, label: x.name.replace(/ \(.*\)/, '') }))]}
               onChange={(k) => { setSlot(k); const sl = SLOTS.find((x) => x.key === k); if (sl) { setName(sl.name); setUnit(sl.unit); } }} />
+            <Text style={[a.small, { color: C.accent, paddingVertical: 10 }]} accessibilityRole="button" onPress={() => setMore((m) => !m)}>{more ? 'Hide' : 'Show'} {LOG_SLOTS.length} more for the Engine Health log</Text>
+            {more && <Chips value={slot} options={LOG_SLOTS.map((x) => ({ key: x.key, label: x.name }))} onChange={(k) => { setSlot(k); const sl = LOG_SLOTS.find((x) => x.key === k); if (sl) { setName(sl.name); setUnit(sl.unit); } }} />}
           </View>
           <TextInput value={name} onChangeText={setName} placeholder="Name, e.g. Oil pressure" placeholderTextColor={C.faint} style={[a.input, a.wide]} />
           <TextInput value={formula} onChangeText={setFormula} placeholder="Formula using A B C D, e.g. (A*256+B)/10" placeholderTextColor={C.faint} style={[a.input, a.wide]} autoCapitalize="characters" />

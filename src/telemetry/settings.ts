@@ -81,6 +81,8 @@ export type Settings = {
   parkedCheck: boolean;
   /** Data → Verify Sensors: channels whose latest gauge check matched (alerts for unverified slot channels stay off). */
   verifiedSensors: string[];
+  /** Engine Health: setup names typed in the drawer, each used for drives from its date on (a logged mod works the same way). */
+  healthTags?: { tag: string; at: number }[];
   /** v0.9 Google Drive trip inbox (Garage → Cloud & Backup). Phone = source of truth; one-way to Drive → ZLink Studio. */
   drive: DriveSyncSettings;
   /** In-app updates from the GitHub release (Garage → App updates). */
