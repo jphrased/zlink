@@ -70,7 +70,12 @@ photographs, scaled by the published 9.0 in and 12.3 in screens. They are not fa
 
 - `Dash`, `Console`, `ControlPanel`, `CabinShell`, `CabinSeat_*`, `CabinDoor_*` and `CabinDetail_*` are drawn in Cockpit and Console only. `Cabin_Far` is the light stand-in for other views.
 - Seats and doors are one mesh each, mirrored for the other side. The cabin stays under 65,000 triangles.
-- `Face_*` nodes mark where cockpit.mjs puts the gauge, dial and button faces.
+- `Face_*` nodes mark where cockpit.mjs puts the three gauge needles.
+- `cabin_surfaces.py` lists the cabin materials (`Mat_Interior_*`) and the size of every printed label. `cabin_textures.py` draws the tiling grain, suede, pile and brushed-metal textures from random numbers; no photograph is used.
+- `labels.mjs` paints all lettering and symbols once into one 2048 x 1024 sheet. `CabinLabels`, `WheelLabels` and `ShiftLabel` show cells of it.
+- `textures/light.webp` holds baked light on a second UV set: red is open sky, green the light from the screens, blue the light from the map lamps. After changing cabin shapes run `cabin.py`, `cabin_light.py` (about ten minutes), then `cabin.py` again. cockpit.mjs reads it in the shader; there are no real-time shadows.
+- `cabin-view.mjs` keeps the Cockpit and Console camera inside boxes of free space, so check them when shapes change. It also draws the cabin at up to pixel ratio 2 and returns to the normal ratio for the rest of the session if frames take more than 22 ms.
+- [CABIN_SOURCES.md](CABIN_SOURCES.md) lists where each dimension and material came from.
 - In Cockpit, details.mjs skips exterior parts that cannot be seen from the seats, and only while the camera is inside the cabin.
 
 After changing cabin.py, run geometry.mjs and inspect.mjs, then copy `dist/zlink_nissan_z.glb` to `model.glb`. A change to refine.py does
