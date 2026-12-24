@@ -6,7 +6,7 @@ import type { PullAB } from './abtest';
 import type { TripBaseline } from './baseline';
 import type { BoostRetention, Pull, SpoolRamp } from './virtualDyno';
 
-export type ShiftLog = { idx: number; from: number; to: number; quality: 'smooth' | 'ok' | 'rough'; mismatchPct: number; slip: boolean; ms?: number; assist?: 'smode' | 'manual' | 'unknown' };
+export type ShiftLog = { idx: number; from: number; to: number; quality: 'smooth' | 'ok' | 'rough'; mismatchPct: number; slip: boolean; ms?: number; /** clutch-in time from the pedal switch, only when the car reports it */ clutchMs?: number; assist?: 'smode' | 'manual' | 'unknown' };
 export type Health = { knockEvents: number; maxKnock: number; minIcEff: number | null; heatSoakSec: number; maxWgdc: number | null; maxSlip: number | null };
 
 export type TripEvent = { kind: 'topSpeed' | 'peakBoost' | 'hardBrake' | 'peakLateral' | 'hardPull'; label: string; idx: number; t: number; value: number };

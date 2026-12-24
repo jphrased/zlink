@@ -7,6 +7,7 @@ import { pushScore } from '../../packages/telemetry-core/src/summary';
 import { bestRuns, findRuns } from './runs';
 import { findCorners } from './corners';
 import { ShiftTracker } from './derived';
+import { buildPedalTrack, clutchInPerShift } from '../../packages/telemetry-core/src/pedals';
 import { boostRetention, densityAltitudeFt, findPulls, spoolRamp } from './virtualDyno';
 
 /**
@@ -189,6 +190,9 @@ function shiftLog(s: Sample[], mode: string, config: VehicleSetupSnapshot): Shif
     const e = tr.feed(x, set, mode);
     if (e) out.push({ idx, from: e.from, to: e.to, quality: e.quality, mismatchPct: Math.round(e.mismatchPct * 10) / 10, slip: e.slip, ms: e.durationMs, assist: e.assist });
   });
+  if (out.length && s.some((x) => x.v.clutchSw != null)) {
+    clutchInPerShift(buildPedalTrack(s, out, config.tireCircM), out).forEach((ms, k) => { if (ms != null) out[k].clutchMs = ms; });
+  }
   return out;
 }
 
