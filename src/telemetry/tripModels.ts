@@ -1,4 +1,5 @@
 import type { AirSource, IatLocation } from '../../packages/telemetry-core/src/chargeAir';
+import type { RevMatchBy } from '../../packages/telemetry-core/src/domain/driver/shifts';
 import type { UnifiedDebrief } from '../ai/debriefMerger';
 import type { RunResult } from './runs';
 import type { Corner } from './corners';
@@ -13,6 +14,8 @@ export type TripEvent = { kind: 'topSpeed' | 'peakBoost' | 'hardBrake' | 'peakLa
 
 export type SaveGap = { from: number; to: number; samples: number };
 export type TripSummary = {
+  /** who matched the revs, from Driver DNA. Filled in for the AI texts only (telemetry/driverDna withRevMatch), never saved. */
+  revMatchBy?: RevMatchBy;
   saveGaps?: SaveGap[];
   id: number;
   startedAt: number;

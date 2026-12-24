@@ -178,6 +178,10 @@ const MIGRATIONS: string[] = [
   CREATE TABLE IF NOT EXISTS engine_health_trips (trip_id INTEGER PRIMARY KEY, at INTEGER NOT NULL, stamp TEXT, record TEXT);
   CREATE INDEX IF NOT EXISTS engine_health_at ON engine_health_trips(at);
   `,
+  // v13: Driver DNA. One small record per drive (its clean shifts), worked out from the samples; the trip itself is not touched.
+  `
+  CREATE TABLE IF NOT EXISTS driver_dna_trips (trip_id INTEGER PRIMARY KEY, at INTEGER NOT NULL, record TEXT NOT NULL);
+  `,
 ];
 
 export type TripStartReason = 'manual_rec' | 'engine_start' | 'speed_threshold' | 'car_bt_connect' | 'watch_solo';
@@ -463,6 +467,7 @@ export async function deleteTrip(tripId: number) {
   await d.runAsync('DELETE FROM frame_batches WHERE trip_id = ?', tripId);
   await d.runAsync('DELETE FROM telemetry_frames WHERE trip_id = ?', tripId);
   await d.runAsync('DELETE FROM trips WHERE id = ?', tripId);
+  await d.runAsync('DELETE FROM driver_dna_trips WHERE trip_id = ?', tripId);
   const h = await d.runAsync('DELETE FROM engine_health_trips WHERE trip_id = ?', tripId);
   if (h.changes) await healthDirty();
 }

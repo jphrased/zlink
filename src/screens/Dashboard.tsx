@@ -22,6 +22,7 @@ import { dragPreflight, factoryLaunchControl } from '../telemetry/dragPreflight'
 import type { RunResult } from '../telemetry/runs';
 import { listMods, ModEntry } from '../db/trips';
 import { LastDriveShortcut, LiveViewSwitch, ParkedActions, ReadinessCard } from './LiveViews';
+import { DriverDnaCard } from './DriverDna';
 import { DriveView } from './DriveView';
 import { DriveCluster, type ClusterReadings } from './DriveCluster';
 import { LiveView, liveViewState, pickLiveView, setLiveViewState, stepLiveView } from '../ui/liveView';
@@ -208,6 +209,7 @@ export function Dashboard({ goGarage, openCockpit, askCoach, openCoach, openTrip
 
           <ParkedActions width={W - 28} goGarage={goGarage} />
           {openTrips && <LastDriveShortcut width={W - 28} onOpen={openTrips} />}
+          {set.driverDna && <DriverDnaCard width={W - 28} />}
         </>
       )}
       {lvView === 'drive' && (

@@ -153,6 +153,7 @@ export function Garage({ onConnected, initialPage = 'home' }: { onConnected: () 
         <Row label="Theme"><Chips value={set.theme} options={[{ key: 'night', label: 'Night' }, { key: 'day', label: 'Day' }]} onChange={(x) => setSettings({ theme: x })} /></Row>
         <Row label="Switch to Drive when moving"><Switch value={set.liveFollowMotion} onValueChange={(x) => setSettings({ liveFollowMotion: x })} trackColor={{ true: C.accent }} /></Row>
         <DriveEffectsToggle />
+        <Row label="Show Driver DNA (card under Last Drive)"><Switch value={set.driverDna} onValueChange={(x) => setSettings({ driverDna: x })} trackColor={{ true: C.accent }} /></Row>
         <Row label="Auto-record trips (starts above 400 RPM, saves 15 s after engine off)">
           <Switch value={set.autoRecord} onValueChange={(x) => setSettings({ autoRecord: x })} trackColor={{ true: C.accent }} />
         </Row>

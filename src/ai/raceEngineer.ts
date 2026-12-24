@@ -18,8 +18,11 @@ import { ToolImpl } from './claude';
 import { cloudReady, llmChat, llmComplete, llmCompleteJson, PROVIDER_LABEL, provider } from './llm';
 import { computeTrends, Trends } from '../../packages/telemetry-core/src/trends';
 import { askSystem, clock, contextBlock, promptForChatApp } from '../../packages/telemetry-core/src/askZ';
+import { canCoachRevMatch, revMatchRule, scrubRevMatch, withoutShiftGrades } from '../../packages/telemetry-core/src/domain/driver/revMatch';
+import type { RevMatchBy } from '../../packages/telemetry-core/src/domain/driver/shifts';
 import type { ChatTurn } from '../../packages/telemetry-core/src/llm';
 import { EngineerInsight, getDebrief, getInsights, listDynoRuns, listMods, ModEntry, Moment, selectRows, setDebrief, setInsights, TripSummary } from '../db/trips';
+import { withRevMatch } from '../telemetry/driverDna';
 import { settings } from '../telemetry/settings';
 import { LOG_SLOTS, SLOTS } from '../telemetry/derived';
 import { spoolDrift, SpoolRamp } from '../telemetry/virtualDyno';
@@ -34,7 +37,9 @@ export type DebriefInput = {
   /** TripDebriefMerger payload: session type, engine metrics, wrist/phone shift kinematics, HR vs G/boost, bookmark snapshots */
   unified?: import('./debriefMerger').UnifiedDebrief | null;
   mode: string; minutes: number; km: number; pushScore: number;
-  shiftScores: { total: number; smooth: number; ok: number; rough: number; clutchSlips: number; worst: { from: number; to: number; mismatchPct: number }[] };
+  shiftScores: { total: number; clutchSlips: number;
+    /** only when the driver, not the car, matched the revs (Driver DNA) */
+    grades?: { smooth: number; ok: number; rough: number; worst: { from: number; to: number; mismatchPct: number }[] } };
   corners: { count: number; best: { n: number; dir: string; apexKmh: number; apexG: number }[]; slowestExitKmh: number | null };
   knockEvents: number; maxKnockDeg: number;
   pulls: { gear: number; peakWhp: number; peakTq: number; rpmFrom: number; rpmTo: number; quality: number }[];
@@ -46,7 +51,7 @@ export type DebriefInput = {
   hr: { max: number; avg: number } | null;
   weather: { tempC: number; humidityPct: number; surface: string; windKmh: number; densityAltFt: number } | null;
   grip: { lowGrip: boolean; reason: string | null } | null;
-  vsRecent?: { avgPushScore: number; avgRoughShifts: number; trips: number };
+  vsRecent?: { avgPushScore: number; avgRoughShifts?: number; trips: number };
   /** v0.10: this drive vs the median of up to 10 recent comparable drives (telemetry-core/trends) */
   trends?: { trips: number; changes: string[]; metrics: { key: string; current: number | null; typical: number | null; verdict: string }[] };
 };
@@ -54,12 +59,15 @@ export type DebriefInput = {
 export function buildDebriefInput(t: TripSummary, recent: TripSummary[] = []): DebriefInput {
   const sh = t.shifts ?? [];
   const peer = recent.filter((x) => x.id !== t.id && !x.short).slice(0, 10);
+  const graded = canCoachRevMatch(t.revMatchBy), gradedPeers = graded ? peer.filter((x) => canCoachRevMatch(x.revMatchBy)) : [];
   return {
     mode: t.mode, minutes: Math.round(((t.endedAt ?? t.startedAt) - t.startedAt) / 60000), km: r1(t.distanceKm)!, pushScore: t.hardScore,
     shiftScores: {
-      total: sh.length, smooth: sh.filter((s) => s.quality === 'smooth').length, ok: sh.filter((s) => s.quality === 'ok').length,
-      rough: sh.filter((s) => s.quality === 'rough').length, clutchSlips: sh.filter((s) => s.slip).length,
-      worst: [...sh].sort((a, b) => b.mismatchPct - a.mismatchPct).slice(0, 3).map((s) => ({ from: s.from, to: s.to, mismatchPct: s.mismatchPct })),
+      total: sh.length, clutchSlips: sh.filter((s) => s.slip).length,
+      ...(graded ? { grades: {
+        smooth: sh.filter((s) => s.quality === 'smooth').length, ok: sh.filter((s) => s.quality === 'ok').length, rough: sh.filter((s) => s.quality === 'rough').length,
+        worst: [...sh].sort((a, b) => b.mismatchPct - a.mismatchPct).slice(0, 3).map((s) => ({ from: s.from, to: s.to, mismatchPct: s.mismatchPct })),
+      } } : {}),
     },
     corners: {
       count: t.corners?.length ?? 0,
@@ -83,7 +91,7 @@ export function buildDebriefInput(t: TripSummary, recent: TripSummary[] = []): D
     vsRecent: peer.length ? {
       trips: peer.length,
       avgPushScore: Math.round(peer.reduce((a, x) => a + x.hardScore, 0) / peer.length),
-      avgRoughShifts: r1(peer.reduce((a, x) => a + (x.shifts?.filter((s) => s.quality === 'rough').length ?? 0), 0) / peer.length)!,
+      ...(gradedPeers.length ? { avgRoughShifts: r1(gradedPeers.reduce((a, x) => a + (x.shifts?.filter((s) => s.quality === 'rough').length ?? 0), 0) / gradedPeers.length)! } : {}),
     } : undefined,
     trends: trendsFor(t, recent),
   };
@@ -96,14 +104,14 @@ function trendsFor(t: TripSummary, recent: TripSummary[]): DebriefInput['trends'
 }
 
 export const DEBRIEF_SYSTEM = `You are the race engineer for a 2025 Nissan Z Performance (RZ34, 6-speed manual, VR30DDTT 3.0 twin-turbo V6). After each drive you get a JSON summary from the car's telemetry app.
-Write a debrief of 3 to 5 sentences, plain text, no lists, no headings. Cover, in order of what matters most on this drive: shift accuracy (rev-match and clutch), cornering (apex speed, exit), and thermal management (oil, charge-air heat soak, knock). Give one concrete thing to do differently next time.
+Write a debrief of 3 to 5 sentences, plain text, no lists, no headings. Cover, in order of what matters most on this drive: shifts (clutch slip and boost recovery; smoothness and rev-match only when shiftScores.grades is present), cornering (apex speed, exit), and thermal management (oil, charge-air heat soak, knock). Give one concrete thing to do differently next time.
 Use the driver's units: ${'{UNITS}'}. Speak to the driver as "you". Don't invent numbers that are not in the JSON. If a section has no data, skip it. Treat knock events and heat soak as safety items and mention them first when present. "unified" merges every source: if sessionType is STANDALONE_SENSOR or WATCH_SOLO there is no engine data, so talk about G, shifts (estimated), launches and heart rate instead; mention wrist shift smoothness, shifter-rest warnings, right-hand time on the shifter vs the wheel (handTime) and heart-rate peaks against peak G or boost when present.
 Use the weather: on a hot or humid day charge-air temperature climbs faster, so judge heat soak against ambient; thermal.maxCatC is charge air only when thermal.airSource is "charge", otherwise call it intake air and don't draw heat-soak conclusions from it; if grip.lowGrip is true (wet, damp or cold pavement), lower cornering G is the road, not timid driving, so do not criticise it.
 "trends" compares this drive with the median of the owner's recent drives (post-shift boost recovery, charge-air rise per pull, heat soak, boost taper, knock, rough shifts, Push Score). Spend one sentence on it: name the clearest improvement and any regression (a knock or heat-soak regression first). If trends is missing, this is one of the first drives: skip it.`;
 
-export function buildDebriefPrompt(input: DebriefInput) {
+export function buildDebriefPrompt(input: DebriefInput, by?: RevMatchBy) {
   const units = settings().units === 'imperial' ? 'mph, °F, lb-ft, psi (convert from the metric JSON)' : 'km/h, °C, Nm, kPa';
-  return { system: DEBRIEF_SYSTEM.replace('{UNITS}', units), user: `Trip summary JSON:\n${JSON.stringify(input)}` };
+  return { system: [DEBRIEF_SYSTEM.replace('{UNITS}', units), revMatchRule(by)].filter(Boolean).join('\n'), user: `Trip summary JSON:\n${JSON.stringify(input)}` };
 }
 
 /** On-device debrief: deterministic, always available. */
@@ -114,10 +122,12 @@ export function rulesDebrief(i: DebriefInput): string {
   if (i.knockEvents > 0) out.push(`Knock Guard caught ${i.knockEvents} timing pull${i.knockEvents > 1 ? 's' : ''} (worst ${i.maxKnockDeg}°), so check your fuel and give the car a cool-down before pushing again.`);
   else if (i.thermal.heatSoakSec > 30) out.push(`Charge air sat above the heat-soak line for ${Math.round(i.thermal.heatSoakSec)} s${i.thermal.maxCatC != null ? `, peaking at ${T(i.thermal.maxCatC)}` : ''}; space your pulls out with a minute of cruising.`);
   const s = i.shiftScores;
-  if (s.total) {
-    const pct = Math.round((s.smooth / s.total) * 100);
-    const w = s.worst[0];
-    out.push(`${pct}% of your ${s.total} shifts were smooth${s.rough ? `, with ${s.rough} rough` : ''}${w && w.mismatchPct > 8 ? `; the ${w.from}→${w.to} was ${Math.round(w.mismatchPct)}% off the rev-match target` : ''}${s.clutchSlips ? ` and ${s.clutchSlips} showed clutch slip` : ''}.`);
+  if (s.total && !s.grades) {
+    if (s.clutchSlips) out.push(`${s.clutchSlips} of your ${s.total} shifts showed clutch slip.`);
+  } else if (s.total && s.grades) {
+    const pct = Math.round((s.grades.smooth / s.total) * 100);
+    const w = s.grades.worst[0];
+    out.push(`${pct}% of your ${s.total} shifts were smooth${s.grades.rough ? `, with ${s.grades.rough} rough` : ''}${w && w.mismatchPct > 8 ? `; the ${w.from}→${w.to} was ${Math.round(w.mismatchPct)}% off the rev-match target` : ''}${s.clutchSlips ? ` and ${s.clutchSlips} showed clutch slip` : ''}.`);
   }
   if (i.corners.count) {
     const b = i.corners.best[0];
@@ -132,7 +142,7 @@ export function rulesDebrief(i: DebriefInput): string {
   if (trendLine) out.push(`Compared with your recent drives: ${trendLine.charAt(0).toLowerCase()}${trendLine.slice(1)}`);
   if (i.grip?.lowGrip && out.length < 4) out.push(`Grip was limited (${i.grip.reason}), so lower cornering G on this drive is expected.`);
   if (out.length < 4) {
-    const tip = s.rough > 1 ? 'Next time, blip a little earlier on downshifts so the revs are up before the clutch bites.'
+    const tip = (s.grades?.rough ?? 0) > 1 ? 'Next time, blip a little earlier on downshifts so the revs are up before the clutch bites.'
       : i.corners.count && i.corners.slowestExitKmh != null ? 'Next time, focus on getting back to throttle earlier on corner exit.'
       : i.thermal.maxOilC != null && i.thermal.maxOilC < 80 ? 'The oil never fully warmed up, so keep the revs moderate on short drives like this.'
       : 'Nice, steady drive.';
@@ -153,9 +163,13 @@ const toInsight = (m: Moment, summary: string): EngineerInsight => ({
   id: `ins-${m.id}`, category: m.category, summary, startTimeMs: m.startTimeMs, endTimeMs: m.endTimeMs, focusChannels: m.focusChannels, momentId: m.id,
 });
 
+/** The trip's moments as an AI text may use them: no rev-match grades unless the driver did the matching. */
+const aiMoments = (t: TripSummary): Moment[] => (canCoachRevMatch(t.revMatchBy) ? t : withoutShiftGrades(t)).moments ?? [];
+
 /** On-device insights: the most telling moment in each category, phrased with where it happened. */
 export function rulesInsights(t: TripSummary): EngineerInsight[] {
-  const ms = t.moments ?? [];
+  const graded = canCoachRevMatch(t.revMatchBy);
+  const ms = aiMoments(t);
   const imp = settings().units === 'imperial';
   const sp = (kmh: number) => (imp ? `${Math.round(kmh / 1.609)} mph` : `${Math.round(kmh)} km/h`);
   const out: EngineerInsight[] = [];
@@ -169,7 +183,7 @@ export function rulesInsights(t: TripSummary): EngineerInsight[] {
   const shift = ms.filter((m) => m.category === 'shift').sort((a, b) => (b.value ?? 0) - (a.value ?? 0))[0];
   if (shift) {
     const sh = t.shifts?.[Number(shift.id.split('-')[1])];
-    out.push(toInsight(shift, sh ? `Your ${sh.from}→${sh.to} at ${atDist(shift)} was ${Math.round(sh.mismatchPct)}% off the rev-match target${sh.slip ? ', with clutch slip' : ''}.` : shift.label));
+    out.push(toInsight(shift, sh && !graded ? `Your ${sh.from}→${sh.to} at ${atDist(shift)} showed clutch slip.` : sh ? `Your ${sh.from}→${sh.to} at ${atDist(shift)} was ${Math.round(sh.mismatchPct)}% off the rev-match target${sh.slip ? ', with clutch slip' : ''}.` : shift.label));
   }
   const br = ms.filter((m) => m.id.startsWith('br-')).sort((a, b) => (b.value ?? 0) - (a.value ?? 0))[0];
   if (br) { const b = t.boostRetention?.[Number(br.id.split('-')[1])]; if (b) out.push(toInsight(br, `Your ${b.from}→${b.to} upshift at ${atDist(br)} took ${b.ms} ms to recover full boost.`)); }
@@ -200,22 +214,29 @@ Return JSON: { "debrief": "<the 3-4 sentence debrief>", "insights": [{ "momentId
  * Cloud: one Claude call returns both; times always come from the trip's own moments.
  * Fallback: on-device rules.
  */
-export async function debriefTrip(t: TripSummary, recent: TripSummary[] = [], force = false): Promise<{ text: string; insights: EngineerInsight[]; model: string; error?: string }> {
+export async function debriefTrip(trip: TripSummary, trips: TripSummary[] = [], force = false): Promise<{ text: string; insights: EngineerInsight[]; model: string; error?: string }> {
+  const [t, recent] = await withRevMatch(trip, trips);
+  const graded = canCoachRevMatch(t.revMatchBy);
+  // the model was told not to grade rev-matching; this also covers debriefs saved before that rule
+  const fair = (text: string) => (graded ? text : scrubRevMatch(text));
   if (!force) {
     const [c, ins] = await Promise.all([getDebrief(t.id), getInsights(t.id)]);
-    if (c) return { ...c, insights: ins?.insights ?? rulesInsights(t) };
+    // on-device debriefs are rebuilt when old wording had to go; a cloud one keeps its other sentences (no new request)
+    if (c && fair(c.text) !== c.text && c.model === 'rules') return { ...c, text: rulesDebrief(buildDebriefInput(t, recent)), insights: rulesInsights(t) };
+    if (c) return { ...c, text: fair(c.text), insights: ins ? ins.insights.map((x) => ({ ...x, summary: fair(x.summary) })).filter((x) => x.summary) : rulesInsights(t) };
   }
   const input = buildDebriefInput(t, recent);
   let text: string, insights: EngineerInsight[], model = 'rules', error: string | undefined;
   if (await cloudReady()) {
     try {
-      const p = buildDebriefPrompt(input);
-      const moments = (t.moments ?? []).map((m) => ({ id: m.id, category: m.category, label: m.label, distKm: m.distKm }));
+      const p = buildDebriefPrompt(input, t.revMatchBy);
+      const usable = aiMoments(t);
+      const moments = usable.map((m) => ({ id: m.id, category: m.category, label: m.label, distKm: m.distKm }));
       const { value: r, model: used } = await llmCompleteJson<{ debrief: string; insights: { momentId: string; summary: string }[] }>(
         p.system + INSIGHT_SYSTEM_EXTRA, `${p.user}\nMoments:\n${JSON.stringify(moments)}`, INSIGHT_SCHEMA, 'low');
-      const byId = new Map((t.moments ?? []).map((m) => [m.id, m]));
-      text = r.debrief.trim();
-      insights = r.insights.filter((x) => byId.has(x.momentId)).slice(0, 5).map((x) => toInsight(byId.get(x.momentId)!, x.summary.trim()));
+      const byId = new Map(usable.map((m) => [m.id, m]));
+      text = fair(r.debrief.trim()) || rulesDebrief(input);
+      insights = r.insights.filter((x) => byId.has(x.momentId)).slice(0, 5).map((x) => toInsight(byId.get(x.momentId)!, fair(x.summary.trim()))).filter((x) => x.summary);
       model = used;
     } catch (e) {
       error = e instanceof Error ? e.message : String(e);
@@ -230,7 +251,7 @@ export async function debriefTrip(t: TripSummary, recent: TripSummary[] = [], fo
 export function spokenRecap(i: DebriefInput): string {
   const imp = settings().units === 'imperial';
   const parts = [`Drive done. ${imp ? Math.round(i.km / 1.609) + ' miles' : Math.round(i.km) + ' kilometres'}, push score ${i.pushScore}.`];
-  if (i.shiftScores.total) parts.push(`${i.shiftScores.smooth} of ${i.shiftScores.total} shifts smooth.`);
+  if (i.shiftScores.grades) parts.push(`${i.shiftScores.grades.smooth} of ${i.shiftScores.total} shifts smooth.`);
   if (i.knockEvents) parts.push(`${i.knockEvents} knock events. Check fuel.`);
   else if (i.thermal.heatSoakSec > 30) parts.push('Some heat soak. Idle a minute before shutting down.');
   return parts.join(' ');
@@ -392,15 +413,17 @@ export function zTools(getTrips: () => Promise<TripSummary[]>): ToolImpl[] {
 const unitsLabel = () => (settings().units === 'imperial' ? 'mph, °F, psi, lb-ft' : 'km/h, °C, kPa, Nm');
 
 /** Everything the chat knows about one trip: stats, debrief, moments with [m:ss] times, trends, mods. No GPS. */
-export async function askContext(t: TripSummary, recent: TripSummary[], debrief: string | null, mods: ModEntry[] = []): Promise<string> {
+export async function askContext(trip: TripSummary, trips: TripSummary[], debrief: string | null, mods: ModEntry[] = []): Promise<string> {
+  const [t, recent] = await withRevMatch(trip, trips);
+  const graded = canCoachRevMatch(t.revMatchBy);
   const input = buildDebriefInput(t, recent);
   const tr: Trends = computeTrends(t, recent);
   return contextBlock({
     'This drive (metric JSON)': { date: new Date(t.startedAt).toISOString().slice(0, 16), source: t.source ?? null, ...input, unified: undefined },
-    'Post-drive debrief': debrief,
-    'Moments (time from trip start)': (t.moments ?? []).map((m) => ({ at: clock((m.startTimeMs - t.startedAt) / 1000), category: m.category, label: m.label })),
-    'Shifts in order': (t.shifts ?? []).slice(0, 60).map((x) => ({ from: x.from, to: x.to, quality: x.quality, mismatchPct: Math.round(x.mismatchPct), slip: !!x.slip, ms: x.ms ?? null })),
-    'Trend vs recent drives': tr.trips ? { comparedWith: tr.trips, changes: tr.lines, metrics: tr.metrics.map((m) => ({ metric: m.label, unit: m.unit, now: m.current, typical: m.baseline, verdict: m.verdict })) } : 'No earlier comparable drives yet.',
+    'Post-drive debrief': debrief && !graded ? scrubRevMatch(debrief) : debrief,
+    'Moments (time from trip start)': aiMoments(t).map((m) => ({ at: clock((m.startTimeMs - t.startedAt) / 1000), category: m.category, label: m.label })),
+    'Shifts in order': (t.shifts ?? []).slice(0, 60).map((x) => ({ from: x.from, to: x.to, ...(graded ? { quality: x.quality, mismatchPct: Math.round(x.mismatchPct) } : {}), slip: !!x.slip, ms: x.ms ?? null })),
+    'Trend vs recent drives': tr.trips ? { comparedWith: tr.trips, changes: tr.lines, metrics: tr.metrics.filter((m) => m.key !== 'roughShiftPct' || m.current != null).map((m) => ({ metric: m.label, unit: m.unit, now: m.current, typical: m.baseline, verdict: m.verdict })) } : 'No earlier comparable drives yet.',
     'Recent drives (oldest first)': tr.rows,
     'Mods and fuel log (newest first)': mods.slice(0, 15).map((m) => ({ date: new Date(m.at).toISOString().slice(0, 10), kind: m.kind, title: m.title })),
   });
@@ -410,17 +433,19 @@ export async function askContext(t: TripSummary, recent: TripSummary[], debrief:
  * Ask Your Z: multi-turn questions about one trip with whichever provider is set (free Gemini by default).
  * `turns` is the whole conversation so far, ending with the new question.
  */
-export async function askYourZ(t: TripSummary, turns: ChatTurn[], ctx: { recent: TripSummary[]; debrief: string | null; mods?: ModEntry[] }): Promise<{ text: string; model: string }> {
+export async function askYourZ(trip: TripSummary, turns: ChatTurn[], ctx: { recent: TripSummary[]; debrief: string | null; mods?: ModEntry[] }): Promise<{ text: string; model: string }> {
   if (settings().ai !== 'cloud' || !(await cloudReady())) throw new Error(`Ask Your Z needs Cloud AI with a ${PROVIDER_LABEL[provider()]} key (Garage → Advanced & Privacy → AI Race Engineer). The free Gemini key works.`);
-  const system = `${askSystem(unitsLabel(), 'phone')}
+  const [t] = await withRevMatch(trip);
+  const system = `${askSystem(unitsLabel(), 'phone', t.revMatchBy)}
 
 ${await askContext(t, ctx.recent, ctx.debrief, ctx.mods ?? [])}`;
   return llmChat(system, turns, provider() === 'claude' ? zTools(async () => ctx.recent) : undefined);
 }
 
 /** Same context as Ask Your Z, as one message for the ChatGPT / Gemini / Claude app (Send to AI App). */
-export async function chatAppPrompt(t: TripSummary, recent: TripSummary[], debrief: string | null, mods: ModEntry[] = []): Promise<string> {
-  return promptForChatApp(askSystem(unitsLabel(), 'phone'), await askContext(t, recent, debrief, mods));
+export async function chatAppPrompt(trip: TripSummary, recent: TripSummary[], debrief: string | null, mods: ModEntry[] = []): Promise<string> {
+  const [t] = await withRevMatch(trip);
+  return promptForChatApp(askSystem(unitsLabel(), 'phone', t.revMatchBy), await askContext(t, recent, debrief, mods));
 }
 
 // =================================================================== 4. Mode 22 hex decoder

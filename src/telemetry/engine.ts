@@ -42,6 +42,7 @@ import { coachLag } from './lagProbe';
 import { GearTracker } from './gearRatio';
 import { CRITICAL_LABEL, type CriticalEvent, type CriticalKind, CriticalMonitor } from '../../packages/telemetry-core/src/domain/health/critical';
 import { healthText } from '../../packages/telemetry-core/src/domain/health/schema';
+import { backfillDna, processDna, setDnaBusy } from './driverDna';
 import { backfill, processTrip, setHealthBusy, stampHealth } from './healthLog';
 import { learnTireCirc, nextTireCirc } from '../../packages/telemetry-core/src/gearRatio';
 import { selectGear } from './gearSelect';
@@ -1009,7 +1010,7 @@ class TelemetryEngine {
     const run = (async () => {
       await recoverOpenTrips(() => this.rec.ownedTrips()).catch(() => undefined);
       await catchUpDrive().catch(() => undefined);
-      setTimeout(() => void backfill(), 5000); // Engine Health learns from earlier drives, out of the way of app start
+      setTimeout(() => void backfill().then(backfillDna), 5000); // Engine Health and Driver DNA learn from earlier drives, out of the way of app start
     })();
     this.recovery = run;
     void run.finally(() => { if (this.recovery === run) this.recovery = null; });
@@ -1048,6 +1049,7 @@ class TelemetryEngine {
         if (d && lt?.id === id) this.set({ lastTrip: { ...lt, debrief: d.text, model: d.model } });
       }).catch(() => undefined);
       if (settings().voiceCues) Speech.speak(spokenRecap(buildDebriefInput(summary)), { rate: 1.05 });
+      if (source === 'obd' && settings().driverDna) void processDna(id);
       if (source === 'obd') await processTrip(id); // before the upload, so the trip goes up once with its health record
       void onTripFinished(id); // Google Drive inbox: queue the .zlink-trip upload (no-op unless Drive sync is on)
     }
@@ -1442,7 +1444,9 @@ function phoneShiftBuzz(stage: ShiftCue['stage'], enabled: boolean) {
 }
 
 export const engine = new TelemetryEngine();
-setHealthBusy(() => engine.state.recording || engine.state.status === 'live' || engine.state.status === 'connecting');
+const carBusy = () => engine.state.recording || engine.state.status === 'live' || engine.state.status === 'connecting';
+setHealthBusy(carBusy);
+setDnaBusy(carBusy);
 
 // Watch hub: always listening; opening the watch app turns the watch link on by itself.
 initWatchHub();

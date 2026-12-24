@@ -4,6 +4,9 @@
  * debrief, Ask Your Z and ZLink Studio's chat all see the same numbers. No location data is read.
  */
 
+import { canCoachRevMatch } from './domain/driver/revMatch';
+import type { RevMatchBy } from './domain/driver/shifts';
+
 /** The subset of a trip summary the trends need (all optional except the basics; older trips lack some). */
 export type TrendTrip = {
   id?: number | string;
@@ -18,6 +21,8 @@ export type TrendTrip = {
   pullAB?: { catRise?: number | null; taperPct?: number | null; w3065?: number | null; w4065?: number | null; peakWhp?: number }[];
   health?: { knockEvents?: number; heatSoakSec?: number };
   shifts?: { quality?: string }[];
+  /** who matched the revs (Driver DNA): shift grades only count when it was the driver */
+  revMatchBy?: RevMatchBy;
 };
 
 export type TrendRow = {
@@ -63,7 +68,7 @@ export function trendRow(t: TrendTrip): TrendRow {
     boostTaperPct: r1(med((t.pullAB ?? []).map((p) => p.taperPct))),
     knockEvents: t.health ? t.health.knockEvents ?? 0 : null,
     heatSoakSec: t.health ? t.health.heatSoakSec ?? 0 : null,
-    roughShiftPct: sh.length >= 3 ? Math.round((sh.filter((s) => s.quality === 'rough').length / sh.length) * 100) : null,
+    roughShiftPct: canCoachRevMatch(t.revMatchBy) && sh.length >= 3 ? Math.round((sh.filter((s) => s.quality === 'rough').length / sh.length) * 100) : null,
   };
 }
 
