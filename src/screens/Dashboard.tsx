@@ -224,7 +224,6 @@ export function Dashboard({ goGarage, openCockpit, askCoach, openCoach, openTrip
       )}
 
           {!probeDrive && <ParkedActions width={W - 28} goGarage={goGarage} />}
-          {st.status === 'live' && st.imuLearned < 0.5 && <Text style={d.note}>G-sensor is learning which way the phone faces. Drive normally for a minute.</Text>}
         </>
       )}
       {lvView === 'telemetry' && (
@@ -295,7 +294,6 @@ export function Dashboard({ goGarage, openCockpit, askCoach, openCoach, openTrip
         </View>
       )}
       {set.driveMode !== 'drag' && <Text style={d.note}>Select a reading for its source; engine health and tires are in Data.</Text>}
-      {st.status === 'live' && st.imuLearned < 0.5 && <Text style={d.note}>G-sensor is learning which way the phone faces. Drive normally for a minute.</Text>}
         </>
       )}
     </ScrollView>

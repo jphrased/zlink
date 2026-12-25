@@ -6,7 +6,7 @@ import { connectClassic } from '../obd/classic';
 import { simTransport } from '../obd/sim';
 import { Transport } from '../obd/transport';
 import { PedalPos, SimModel } from './simModel';
-import { MAX_PLAUSIBLE_G, PhoneGps, PhoneImu } from './sensors';
+import { PhoneGps, PhoneImu } from './sensors';
 import { plausibleCarG, SpeedAcceleration, Standstill, safeFallbackG } from './gForce';
 import { FuelLevel, HandledPhone } from '../../packages/telemetry-core/src/recorded';
 import { DownCue, DownshiftAdvisor } from '../../packages/telemetry-core/src/downshift';
@@ -820,9 +820,10 @@ class TelemetryEngine {
       const now = Date.now();
       const imuOk = fresh(this.imu.lastAt, now, IMU_STALE_MS);
       if (imuOk) { this.imu.teach(this.gLonObd, speed); this.imu.autoZero(speed, t); }
-      if (imuOk && this.imu.learned > 0.5 && Math.abs(this.imu.gLat) <= MAX_PLAUSIBLE_G && Math.abs(this.imu.gLon) <= MAX_PLAUSIBLE_G && Math.hypot(this.imu.gLat, this.imu.gLon) <= MAX_PLAUSIBLE_G) { gLat = this.imu.gLat; gLon = this.imu.gLon; }
-      // IMU paused by Android: OBD speed change for longitudinal, no lateral guess (a frozen yaw rate isn't one)
-      else { ({ gLat, gLon } = safeFallbackG(imuOk ? ((speed / 3.6) * this.imu.yawRate) / 9.81 : 0, this.gLonObd)); }
+      // Front to back from the car's speed, sideways from turn rate x speed. Not from the acceleration sensor: in 9 of
+      // 11 drives from Dec 13-24, G fell to about a third of the real thing as soon as that sensor took over. The pattern
+      // fits a phone that takes braking or cornering lasting over a second or two for tilt and subtracts it.
+      ({ gLat, gLon } = safeFallbackG(imuOk ? ((speed / 3.6) * this.imu.yawRate) / 9.81 : 0, this.gLonObd));
       if (settings().flipLateral) gLat = -gLat;
       if (this.kind !== 'phone' && v.speed != null && this.standstill.feed(t, speed, throttle)) gLat = gLon = 0;
       if (this.fix && fresh(this.fixAt, now, GPS_STALE_MS)) ({ lat, lon, alt, heading } = this.fix);
@@ -832,8 +833,8 @@ class TelemetryEngine {
       }
     }
     // the raw reading decides, also when the lines above already refused it. While the phone is handled: speed change only.
-    const imuLive = !this.sim && fresh(this.imu.lastAt, Date.now(), IMU_STALE_MS), aimed = this.imu.learned > 0.5;
-    const held = this.handled.feed(t, gLat, gLon, !imuLive ? 0 : aimed ? Math.hypot(this.imu.gLat, this.imu.gLon) : Math.abs(((speed / 3.6) * this.imu.yawRate) / 9.81));
+    const imuLive = !this.sim && fresh(this.imu.lastAt, Date.now(), IMU_STALE_MS);
+    const held = this.handled.feed(t, gLat, gLon, imuLive ? Math.abs(((speed / 3.6) * this.imu.yawRate) / 9.81) : 0);
     if (held.handled) { gLat = 0; gLon = plausibleCarG(this.gLonObd) ? this.gLonObd : 0; }
     const gTot = Math.hypot(gLat, gLon);
     if (this.sim) this.mark(v, t);
@@ -855,7 +856,7 @@ class TelemetryEngine {
     const slip = wheelSlip(v, gpsSpeed);
     if (slip != null) s.v.slip = slip;
     // cornering from yaw rate × road speed: needs no learned mount angle (Dec 24: the phone put braking on the side axis)
-    if (!this.sim && speed > 3 && fresh(this.imu.lastAt, Date.now(), IMU_STALE_MS)) {
+    if (imuLive && speed > 3 && !held.handled) {
       const turn = ((speed / 3.6) * this.imu.yawRate) / 9.81;
       if (plausibleCarG(turn)) s.v.turnG = turn;
     }

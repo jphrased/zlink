@@ -93,7 +93,6 @@ describe('junk G after the sensor starts', () => {
     const s = read('src/telemetry/sensors.ts');
     expect(s).toContain('IMU_SETTLE_MS = 1_000');
     expect(s).toContain('IMU_MAX_MS2 = 2.5 * 9.81');
-    expect(read('src/telemetry/engine.ts')).toContain('Math.abs(this.imu.gLat) <= MAX_PLAUSIBLE_G');
   });
 });
 
