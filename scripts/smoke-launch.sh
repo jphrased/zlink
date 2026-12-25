@@ -21,6 +21,10 @@ grep -A1 "FATAL EXCEPTION" logcat.txt | grep "Process: " | grep -v "Process: $PK
 
 grep -E "ReactNativeJS|E ReactNative|unknown:React" logcat.txt | grep -iE "error|exception|invariant" | head -40
 if [ "$CRASH" = 1 ]; then
+  # gone without a Java crash: a native crash, or Android closing it (memory, not responding), leaves only these lines
+  echo "---- why the app is gone ----"
+  grep -E "Fatal signal|Low on memory|lmkd|lowmemorykiller|ANR in|am_(crash|anr|kill|proc_died|low_memory)|Process $PKG|Killing .*$PKG|Force stopping $PKG|Start proc .*$PKG" logcat.txt | tail -40
+  grep -A25 "Fatal signal" logcat.txt | grep -E "DEBUG|libc" | head -40
   echo "::error title=App crashed on launch::$PKG crashed or was not running ${WAIT}s after launch (see log above / logcat artifact)"
   exit 1
 fi
