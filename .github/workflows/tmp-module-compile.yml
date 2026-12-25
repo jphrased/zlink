@@ -1,0 +1,16 @@
+name: Temp phone watch-link compile
+on:
+  push:
+    branches: [claude/project-thread-d8uzwg]
+jobs:
+  compile:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with: { node-version: 22, cache: npm }
+      - uses: actions/setup-java@v5
+        with: { distribution: temurin, java-version: 17 }
+      - run: npm ci
+      - run: npx expo prebuild --platform android --no-install
+      - run: cd android && bash ../scripts/gradle-retry.sh :zlink-wear:compileReleaseKotlin :app:processReleaseMainManifest --no-daemon -PreactNativeArchitectures=arm64-v8a
