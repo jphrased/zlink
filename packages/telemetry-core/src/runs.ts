@@ -44,13 +44,15 @@ export class RunTracker {
   elapsed = 0;
   distM = 0;
 
-  feed(s: Sample): RunResult[] {
+  feed(raw: Sample): RunResult[] {
+    const s: Sample = raw.v?.spd != null ? { ...raw, speed: raw.v.spd } : raw; // the corrected speed (roadSpeed)
     const out: RunResult[] = [];
     const p = this.prev;
     this.prev = s;
     if (!p) return out;
     const dt = (s.t - p.t) / 1000;
-    if (dt <= 0 || dt > 2) { this.standing = null; this.rolling = []; this.status = 'idle'; return out; }
+    // a switch between the car's speed and GPS is a jump, not acceleration
+    if (dt <= 0 || dt > 2 || (p.v?.spdGps ?? 0) !== (s.v?.spdGps ?? 0)) { this.standing = null; this.rolling = []; this.status = 'idle'; return out; }
     const ds = (((p.speed + s.speed) / 2) / 3.6) * dt;
     const cross = (target: number) => p.t + ((target - p.speed) / (s.speed - p.speed || 1)) * (s.t - p.t);
     const slope = (alt0: number | null, dist: number) => (alt0 != null && s.alt != null && dist > 50 ? ((s.alt - alt0) / dist) * 100 : null);

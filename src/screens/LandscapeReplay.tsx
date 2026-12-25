@@ -7,6 +7,7 @@
  * chart cursor, map marker and wireframe. Gear text comes from gearView() so the tile, the chart's gear
  * lane and the shift card never disagree. Recording gaps stay gaps; unknown values show "—".
  */
+import { roadSpeed } from '../telemetry/types';
 import React, { memo, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { Modal, PanResponder, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import * as ScreenOrientation from 'expo-screen-orientation';
@@ -227,7 +228,7 @@ function Readouts({ cursor, samples, windows, gearKnown, accent, demo, mode }: {
         <Text style={[P.num, { fontSize: 12 }]}>{fmtClock(snap.ms)}</Text>
       </View>
       <Text style={[P.note, { color: stale ? SEM.warn : K.faint, marginTop: -4 }]}>{snap.inGap ? 'RECORDING GAP · values held, not invented' : `Sample ${Math.round(age)} ms old`}</Text>
-      <SpeedGear speed={String(Math.round(fmt.speed(smp.speed, u)))} unit={fmt.speedUnit(u)} source={gearKnown ? 'OBD 0D' : 'GPS'} gear={g.text} gearSub={g.sub} gearSmall={g.kind === 'shifting'} accent={accent} scale={0.82} dim={stale} />
+      <SpeedGear speed={String(Math.round(fmt.speed(roadSpeed(smp), u)))} unit={fmt.speedUnit(u)} source={gearKnown ? 'OBD 0D' : 'GPS'} gear={g.text} gearSub={g.sub} gearSmall={g.kind === 'shifting'} accent={accent} scale={0.82} dim={stale} />
       <View>
         <RpmStrip rpm={smp.rpm} target={shiftAt(smp, mode)} accent={accent} n={32} height={10} dim={stale} />
         <Text style={[P.num, { fontSize: 15, marginTop: 2 }]}>{Math.round(smp.rpm).toLocaleString()} <Text style={P.lab}>RPM · │ {shiftAt(smp, mode).toLocaleString()}</Text></Text>
@@ -427,7 +428,7 @@ function Inspector({ trip, samples, windows, pinned, accent, onShift, onSeekT, t
             <Fact l="ACTUAL AT LOCK" v={rm ? rm.actual.toLocaleString() : '—'} s={rm ? `${rm.diff >= 0 ? '+' : ''}${rm.diff} rpm (${rm.pct}%)` : 'no speed'} />
             <Fact l="SHIFT DURATION" v={w.ms != null ? `${(w.ms / 1000).toFixed(2)} s` : '—'} s="clutch-in to gear lock" />
             <Fact l="BOOST RECOVERY" v={br?.state === 'ok' ? `${(br.ms / 1000).toFixed(1)} s` : br?.state === 'notReached' ? 'Target not reached' : br?.state === 'gap' ? 'Gap' : '—'} s={br?.state === 'ok' || br?.state === 'notReached' ? `to ${fmt.boost(br.threshold, u).toFixed(1)} ${fmt.boostUnit(u)} (90 %)` : br?.state === 'noBoost' ? 'not in boost before' : 'recording gap'} />
-            <Fact l="SPEED" v={`${Math.round(fmt.speed(samples[w.idx].speed, u))} ${fmt.speedUnit(u)}`} s="OBD 0D at lock" />
+            <Fact l="SPEED" v={`${Math.round(fmt.speed(roadSpeed(samples[w.idx]), u))} ${fmt.speedUnit(u)}`} s="OBD 0D at lock" />
             <Fact l="CLUTCH SLIP" v={w.slip ? 'Flagged' : '—'} s={w.slip ? 'derived from rpm vs speed' : 'no verified signal'} />
           </View>
           <Text style={P.note}>Pinned at {fmtClock(w.tLock - t0)}. Live readouts follow the cursor.</Text>

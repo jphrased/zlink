@@ -21,9 +21,9 @@ export function verdict(item: VerifyItem, zlink: number | null, gauge: number | 
   return Math.abs(zlink - gauge) <= tol ? 'match' : 'off';
 }
 
-/** A channel is verified when its most recent check matched. */
-export function verifiedSet(checks: { at: number; channel: string; verdict: 'match' | 'off' | null }[]): Set<string> {
+/** A channel is verified when its most recent check on the real car matched. Checks made in the demo drive don't count. */
+export function verifiedSet(checks: { at: number; channel: string; verdict: 'match' | 'off' | null; source?: string }[]): Set<string> {
   const latest = new Map<string, 'match' | 'off' | null>();
-  for (const c of [...checks].sort((a, b) => b.at - a.at)) if (!latest.has(c.channel)) latest.set(c.channel, c.verdict);
+  for (const c of [...checks].sort((a, b) => b.at - a.at)) if (c.source !== 'sim' && !latest.has(c.channel)) latest.set(c.channel, c.verdict);
   return new Set([...latest].filter(([, v]) => v === 'match').map(([k]) => k));
 }

@@ -37,6 +37,8 @@ data class TelemetryFrame(
     /** Garage critical limits (°C) from the phone; null = older phone: CriticalWatch uses its safe defaults */
     val coolLimC: Double? = null,
     val oilLimC: Double? = null,
+    /** the car's own G, taken off the hand's motion; null = older phone */
+    val carG: Double? = null,
 ) {
     companion object {
         private fun JSONObject.num(k: String): Double? = if (isNull(k)) null else optDouble(k).takeUnless { it.isNaN() }
@@ -58,7 +60,7 @@ data class TelemetryFrame(
                 sim = o.optBoolean("sim", false),
                 rpmStale = o.optBoolean("rpmStale", false),
                 coolAge = o.num("coolAge")?.toLong(), oilAge = o.num("oilAge")?.toLong(),
-                coolLimC = o.num("coolLimC"), oilLimC = o.num("oilLimC"),
+                coolLimC = o.num("coolLimC"), oilLimC = o.num("oilLimC"), carG = o.num("carG"),
             )
         } catch (_: Exception) { null }
     }

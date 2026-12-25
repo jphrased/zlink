@@ -4,12 +4,15 @@ import { C, F, themed } from '../ui/theme';
 import { engine } from '../telemetry/engine';
 import { ChannelMeta, CONF_COLOR } from '../telemetry/sources';
 import { watchLastHeard } from '../wear/watchBridge';
+import { fmt, useUnits } from '../ui/units';
 import { useEngine } from './useEngine';
 
 /** Tap any gauge or tile → this sheet: exact source, update rate, measured vs estimated. */
 export function ChannelSheet({ channel, onClose }: { channel: string | null; onClose: () => void }) {
   const st = useSt();
   const [meta, setMeta] = useState<ChannelMeta | null>(null);
+  const u = useUnits();
+  const other = channel ? engine.compare(channel) : null;
   useEffect(() => {
     if (!channel) return;
     const upd = () => setMeta(engine.channelInfo(channel));
@@ -31,6 +34,8 @@ export function ChannelSheet({ channel, onClose }: { channel: string | null; onC
           <Row k="Source" v={meta.origin} />
           <Row k="Update rate" v={meta.hz != null ? `${meta.hz} Hz` : '--'} />
           <Row k="Last value" v={meta.ageMs != null ? (meta.ageMs < 1000 ? 'just now' : `${(meta.ageMs / 1000).toFixed(1)} s ago`) : '--'} />
+          {other && <Row k={channel === 'boost' ? 'Air pressure from' : 'Shown from'} v={other.from} />}
+          {other && <Row k={`Compared with ${other.other}`} v={other.value == null ? 'no reading' : `${other.unit === 'kmh' ? `${Math.round(fmt.speed(other.value, u))} ${fmt.speedUnit(u)}` : `${other.value.toFixed(1)} kPa`} · ${other.agree ? 'agrees' : 'DISAGREES'}`} />}
           <Text style={st.how}>{meta.how}</Text>
         </View>
       )}

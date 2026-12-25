@@ -36,7 +36,7 @@ const D: Record<string, Def> = {
   rpm: { label: 'Engine RPM', obd: { origin: 'PID 0C (engine rpm)' } },
   gear: { label: 'Gear', obd: { origin: 'rpm ÷ wheel speed vs FS6R31A ratios', how: 'Calculated from rpm and speed (exact once rpm is known); shows N with the clutch in', estimated: true } },
   throttle: { label: 'Throttle', obd: { origin: 'PID 49 accelerator pedal (or 11 throttle plate)' } },
-  boost: { label: 'Boost', obd: { origin: 'PID 0B manifold pressure − PID 33 barometric', how: 'Measured MAP minus measured barometric pressure' } },
+  boost: { label: 'Boost', obd: { origin: 'PID 0B manifold pressure − air pressure', how: 'Manifold pressure minus outside air pressure: the phone barometer lined up with the car while parked, else the car\'s own (PID 33)' } },
   load: { label: 'Engine load', obd: { origin: 'PID 04 calculated load' } },
   oil: { label: 'Oil temp', obd: { origin: 'PID 5C engine oil temperature' }, staleS: 15 },
   coolant: { label: 'Coolant', obd: { origin: 'PID 05 coolant temperature' }, staleS: 15 },

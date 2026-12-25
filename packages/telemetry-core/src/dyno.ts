@@ -102,14 +102,14 @@ function analyzePull(s: Sample[], a: number, b: number, gear: number, set: DynoP
     const dt = (p1.t - p0.t) / 1000;
     if (dt <= 0) continue;
     const v = s[k].speed / 3.6;
-    const accObd = (p1.speed - p0.speed) / 3.6 / dt;
-    const accImu = s[k].gLon * G;
-    // trust OBD speed; if the phone strongly disagrees (bad mount / clutch slip), down-weight the point
-    const acc = Math.abs(accObd - accImu) > 2 ? (accObd * 2 + accImu) / 3 : accObd;
+    // from the car's speed alone: G comes from that same speed now, and on drives before 2026-12-25 it was often wrong
+    const acc = (p1.speed - p0.speed) / 3.6 / dt;
     let slope = 0;
-    if (p0.alt != null && p1.alt != null) {
+    // the barometer is far steadier than GPS height over a few metres
+    const h0 = p0.v?.baroAlt ?? p0.alt, h1 = p1.v?.baroAlt ?? p1.alt;
+    if (h0 != null && h1 != null) {
       const dist = ((p0.speed + p1.speed) / 2 / 3.6) * dt;
-      if (dist > 5) slope = Math.max(-0.12, Math.min(0.12, (p1.alt - p0.alt) / dist));
+      if (dist > 5) slope = Math.max(-0.12, Math.min(0.12, (h1 - h0) / dist));
     }
     const force = mEff * acc + crr * mass * G + 0.5 * rho * set.cdA * v * v + mass * G * slope;
     const kw = (force * v) / 1000;

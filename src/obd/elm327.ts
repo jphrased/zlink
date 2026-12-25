@@ -292,23 +292,34 @@ export class Elm327 {
    */
   async query22(did: number, header = '7E0'): Promise<number[] | null> {
     if (!this.isCan) return null;
-    if (header !== this.header) {
-      await this.send('ATSH' + header);
-      this.header = header;
-    }
+    if (header !== this.header) await this.useHeader(header);
     const b = replyBytes((await this.send('22' + did.toString(16).toUpperCase().padStart(4, '0'), 1000)).toUpperCase());
     const hi = did >> 8, lo = did & 255;
     const i = b.findIndex((x, k) => x === 0x62 && b[k + 1] === hi && b[k + 2] === lo);
     return i < 0 ? null : b.slice(i + 3);
   }
   private header = '7E0';
+  /**
+   * Nissan's own computers (brakes 740, meter 743…) answer 0x20 higher, where the adapter doesn't listen by default, and
+   * long answers need the go-ahead sent to that computer instead of the engine's.
+   */
+  private async useHeader(header: string) {
+    if (!/^7E/.test(this.header)) await this.nissanOff();
+    await this.send('ATSH' + header);
+    this.header = header;
+    if (/^7[0-6]/.test(header)) {
+      const rx = (parseInt(header, 16) + 0x20).toString(16).toUpperCase();
+      for (const c of ['ATCRA' + rx, 'ATFCSH' + header, 'ATFCSD300000', 'ATFCSM1']) await this.send(c);
+    }
+  }
+  private async nissanOff() {
+    await this.send('ATFCSM0');
+    if (/\?/.test(await this.send('ATCRA'))) await this.send('ATAR');
+  }
 
   /** Make sure later Mode 01 requests go to the engine ECU again. */
   async engineHeader() {
-    if (this.isCan && this.header !== '7E0') {
-      await this.send('ATSH7E0');
-      this.header = '7E0';
-    }
+    if (this.isCan && this.header !== '7E0') await this.useHeader('7E0');
   }
 
   /** Raw data bytes of a Mode 01 reply, or null for NO DATA. */

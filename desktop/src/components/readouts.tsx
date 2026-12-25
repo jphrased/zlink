@@ -34,16 +34,16 @@ export const stateText = (r: Reading, sub?: string) =>
 /** Where each primary value comes from: shown as a tooltip and in Diagnostics, never on the card. */
 export function provenance(tr: Trip): Record<string, string> {
   return {
-    speed: 'Vehicle speed, OBD PID 0D (km/h from the ECU)',
+    speed: 'Vehicle speed, OBD PID 0D. If the car sends 2 km/h steps, the rounding is corrected',
     rpm: 'Engine speed, OBD PID 0C',
-    boost: has(tr, 'v.baro') ? 'Manifold pressure (PID 0B) minus barometric pressure (PID 33): gauge boost' : 'Manifold pressure (PID 0B) minus a standard atmosphere: gauge boost',
+    boost: has(tr, 'v.baroRef') ? 'Manifold pressure (PID 0B) minus air pressure (phone barometer lined up with the car, else PID 33): gauge boost' : has(tr, 'v.baro') ? 'Manifold pressure (PID 0B) minus barometric pressure (PID 33): gauge boost' : 'Manifold pressure (PID 0B) minus a standard atmosphere: gauge boost',
     pedal: pedalKey(tr) === 'v.pedal' ? 'Accelerator pedal, PID 49, rescaled for the RZ34 (12.9 % at rest → 0, 91 % floored → 100)' : 'Throttle plate, PID 11 (tops out near 82 % on the RZ34)',
     gear: 'Derived from the speed/rpm ratio against the FS6R31A ratios (6MT); no gear sensor on the bus',
     oil: 'Engine oil temperature, PID 5C (polled about every 5 s)',
     coolant: 'Coolant temperature, PID 05 (polled about every 5 s)',
     intake: 'Intake air temperature, PID 0F/68 sensor 1. Not charge-air: charge-air is unverified on the RZ34',
-    gLon: 'Phone accelerometer, calibrated to the car at trip start',
-    gLat: 'Phone accelerometer, calibrated to the car at trip start',
+    gLon: 'From how fast the speed changes (drives before 2026-12-25: phone accelerometer)',
+    gLat: 'Phone gyro turn rate x speed (drives before 2026-12-25: phone accelerometer)',
   };
 }
 

@@ -14,6 +14,7 @@
  * Each region subscribes to only the engine slice it shows (useEngineSel), so the stage and the panel
  * don't re-render with every sample; shift cue state is read at full rate.
  */
+import { roadSpeed } from '../telemetry/types';
 import { liveAir } from '../../packages/telemetry-core/src/chargeAir';
 import React, { useEffect, useState } from 'react';
 import { sound } from '../audio/sounds';
@@ -144,7 +145,7 @@ function Instruments({ accent }: { accent: string }) {
   const q = sl.last && Date.now() - sl.last.t < 2500 ? QUALITY[sl.last.quality] : null;
   return (
     <View style={{ flex: 1, gap: 7 }}>
-      <SpeedGear speed={smp ? String(Math.round(fmt.speed(smp.speed, u))) : '—'} unit={fmt.speedUnit(u)} source={isPhone() ? 'GPS' : isSim() ? 'SIM' : 'OBD 0D'} gear={gear} gearSub={isPhone() ? 'NO GEAR SIGNAL' : n.neutral ? 'NO RATIO MATCH' : '≈ RATIO'} accent={accent} dim={!live} />
+      <SpeedGear speed={smp ? String(Math.round(fmt.speed(roadSpeed(smp), u))) : '—'} unit={fmt.speedUnit(u)} source={isPhone() ? 'GPS' : isSim() ? 'SIM' : 'OBD 0D'} gear={gear} gearSub={isPhone() ? 'NO GEAR SIGNAL' : n.neutral ? 'NO RATIO MATCH' : '≈ RATIO'} accent={accent} dim={!live} />
       <View>
         <RpmStrip rpm={sl.rpm} target={target} accent={accent} dim={!live} />
         <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'baseline', marginTop: 3 }}>
@@ -167,7 +168,7 @@ function Instruments({ accent }: { accent: string }) {
 
 function advisory(e: EngineState, set: ReturnType<typeof useSettings>, u: ReturnType<typeof useUnits>) {
   const smp = e.sample, v = smp?.v ?? {};
-  const alerts = liveAlerts({ v, rpm: smp?.rpm ?? null, speed: smp?.speed ?? null, warmupSec: e.warmupSec, cooldownSec: e.cooldownSec, knockRetard: e.knock.estimated ? 0 : e.knock.retard, soak: e.soak, opc: e.opc, reconnecting: e.reconnecting, now: Date.now(), mil: e.mil, dtcCount: e.dtcs?.length ?? 0, verified: isSim() ? undefined : set.verifiedSensors }, set, u);
+  const alerts = liveAlerts({ v, rpm: smp?.rpm ?? null, speed: smp?.speed ?? null, warmupSec: e.warmupSec, cooldownSec: e.cooldownSec, knockRetard: e.knock.estimated ? 0 : e.knock.retard, soak: e.soak, opc: e.opc, reconnecting: e.reconnecting, now: Date.now(), ages: engine.connectKind === 'sim' ? undefined : { oil: engine.channelInfo('oil').ageMs, coolant: engine.channelInfo('coolant').ageMs }, mil: e.mil, dtcCount: e.dtcs?.length ?? 0, verified: isSim() ? undefined : set.verifiedSensors }, set, u);
   const top = alerts[0];
   if (top) {
     const color = top.level === 'crit' ? SEM.crit : top.level === 'warn' || top.level === 'knock' ? SEM.warn : SEM.boost;
@@ -237,7 +238,7 @@ function Context({ accent, tab, setTab }: { accent: string; tab: Tab; setTab: (t
   const tabs: { key: Tab; label: string }[] = [{ key: 'drive', label: 'DRIVE' }, { key: 'shifts', label: 'SHIFTS' }, { key: 'thermals', label: 'THERM' }, ...(parked ? [{ key: 'diag' as Tab, label: 'DIAG' }] : [])];
   const rows = (() => {
     if (tab === 'drive') return [
-      <Row key="b" label="BOOST" value={smp ? fmt.boost(smp.boost, u).toFixed(1) : ''} unit={fmt.boostUnit(u)} tag="MAP 0B − baro 33" state={st8(!!smp && !isPhone(), age('map'), true)} bar={smp ? smp.boost / 140 : null} accent={accent} meter />,
+      <Row key="b" label="BOOST" value={smp ? fmt.boost(smp.boost, u).toFixed(1) : ''} unit={fmt.boostUnit(u)} tag="MAP 0B − air pressure" state={st8(!!smp && !isPhone(), age('map'), true)} bar={smp ? smp.boost / 140 : null} accent={accent} meter />,
       <Row key="p" label="PEDAL" value={v.pedal != null ? Math.round(smp!.throttle).toString() : smp ? Math.round(smp.throttle).toString() : ''} unit="%" tag={v.pedal != null ? 'PID 49, RZ34 scaled' : 'throttle plate'} state={st8(!!smp && !isPhone(), age('pedal'), true)} bar={smp ? smp.throttle / 100 : null} accent={accent} meter />,
       <Row key="lg" label="LONG G" value={smp ? (smp.gLon >= 0 ? '+' : '') + smp.gLon.toFixed(2) : ''} unit="g" tag="from car speed" state={st8(!!smp, null, true)} bar={smp ? Math.abs(smp.gLon) / 1.2 : null} accent={accent} meter />,
       <Row key="la" label="LAT G" value={smp ? Math.abs(smp.gLat).toFixed(2) : ''} unit="g" tag="phone IMU" state={st8(!!smp, null, true)} bar={smp ? Math.abs(smp.gLat) / 1.2 : null} accent={accent} meter />,

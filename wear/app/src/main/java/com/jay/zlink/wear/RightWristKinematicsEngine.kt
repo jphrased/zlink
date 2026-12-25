@@ -31,9 +31,11 @@ class RightWristKinematicsEngine(
 
     /** Road speed from the phone frame or the watch GPS (km/h). */
     var speedKmh: () -> Double = { 0.0 }
+    /** The car's own acceleration from the phone frame (m/s²). */
+    var carAccel: () -> Double = { 0.0 }
 
     /** All the logic (thresholds, throw timing, smoothness, gate check, shifter rest) lives in the pure core. */
-    private val core = WristKinematicsCore({ GateCalibration.gates() }, { speedKmh() }, onShift, onRest)
+    private val core = WristKinematicsCore({ GateCalibration.gates() }, { speedKmh() }, onShift, onRest, { carAccel() })
     val quat: FloatArray get() = core.quat
     private val q = FloatArray(4)
 

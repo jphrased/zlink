@@ -1,3 +1,4 @@
+import { roadSpeed } from '../telemetry/types';
 import { liveAir } from '../../packages/telemetry-core/src/chargeAir';
 import React, { useEffect, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View } from 'react-native';
@@ -105,7 +106,7 @@ export function Dashboard({ goGarage, openCockpit, askCoach, openCoach, openTrip
   const oilState = oil == null ? null : oil < set.oilWarmC ? 'cold' : oil > set.oilHotC ? 'hot' : 'ok';
   const catHot = isHeatSoak(v, set);
   const LEVEL_COLOR = { crit: C.hot, knock: C.violet, warn: C.accent, info: C.accent2 } as const;
-  const alerts = liveAlerts({ v, rpm: s?.rpm ?? null, speed: s?.speed ?? null, warmupSec: st.warmupSec, cooldownSec: st.cooldownSec, knockRetard: st.knock.estimated ? 0 : st.knock.retard, soak: st.soak, opc: st.opc, reconnecting: st.reconnecting, now: Date.now(), mil: st.mil, dtcCount: st.dtcs?.length ?? 0, verified: engine.connectKind === 'sim' ? undefined : set.verifiedSensors }, set, u)
+  const alerts = liveAlerts({ v, rpm: s?.rpm ?? null, speed: s?.speed ?? null, warmupSec: st.warmupSec, cooldownSec: st.cooldownSec, knockRetard: st.knock.estimated ? 0 : st.knock.retard, soak: st.soak, opc: st.opc, reconnecting: st.reconnecting, now: Date.now(), ages: engine.connectKind === 'sim' ? undefined : { oil: engine.channelInfo('oil').ageMs, coolant: engine.channelInfo('coolant').ageMs }, mil: st.mil, dtcCount: st.dtcs?.length ?? 0, verified: engine.connectKind === 'sim' ? undefined : set.verifiedSensors }, set, u)
     .map((a) => ({ text: a.text, color: LEVEL_COLOR[a.level], kind: a.kind }));
   if (set.stealth) return <Stealth alerts={alerts} />;
   // one banner: the most serious alert (red > violet > amber > cyan); tap to see the next
@@ -231,7 +232,7 @@ export function Dashboard({ goGarage, openCockpit, askCoach, openCoach, openTrip
       {/* Telemetry is the instrument workspace; the full 3D stage stays in Showroom. */}
       {live && engine.connectKind === 'sim' && <Text style={[d.note, { color: C.warn }]}>DEMO · SIMULATED</Text>}
       {!st.phone && <View style={[d.row, { width: W - 28 }]}>
-        <Tile style={{ flex: 1 }} label="Speed" value={s && currentTelemetry('speed') ? Math.round(fmt.speed(s.speed, u)).toString() : '--'} unit={fmt.speedUnit(u)} onPress={() => setSheet('speed')} />
+        <Tile style={{ flex: 1 }} label="Speed" value={s && currentTelemetry('speed') ? Math.round(fmt.speed(roadSpeed(s), u)).toString() : '--'} unit={fmt.speedUnit(u)} onPress={() => setSheet('speed')} />
         <Tile style={{ flex: 1 }} label="Gear" value={s && !noRpm && currentTelemetry('rpm') && currentTelemetry('speed') ? s.gear != null ? String(s.gear) : st.neutral ? 'N' : '--' : '--'} onPress={() => setSheet('rpm')} />
         <Tile style={{ flex: 1 }} label="Engine load" value={t('load', x => x)} unit="%" onPress={() => setSheet('load')} />
       </View>}
@@ -350,7 +351,7 @@ function PhonePanel({ width }: { width: number }) {
     <View style={[d.card, { width, flex: 0, marginTop: 10 }]}>
       <Text style={d.cardLabel}>PHONE ONLY · NO OBD-II</Text>
       <View style={{ flexDirection: 'row', justifyContent: 'space-around', marginTop: 8 }}>
-        <View style={{ alignItems: 'center' }}><Text style={d.gText}>{s ? fmt.speed(s.speed, u).toFixed(0) : '--'}</Text><Text style={d.cardLabel}>{imp ? 'MPH (GPS)' : 'KM/H (GPS)'}</Text></View>
+        <View style={{ alignItems: 'center' }}><Text style={d.gText}>{s ? fmt.speed(roadSpeed(s), u).toFixed(0) : '--'}</Text><Text style={d.cardLabel}>{imp ? 'MPH (GPS)' : 'KM/H (GPS)'}</Text></View>
         <View style={{ alignItems: 'center' }}><Text style={[d.gText, { color: C.faint }]}>--</Text><Text style={d.cardLabel}>GEAR · NEEDS RPM</Text></View>
         <View style={{ alignItems: 'center' }}><Text style={d.gText}>{p.best060 != null ? p.best060.toFixed(1) : '--'}</Text><Text style={d.cardLabel}>BEST 0-60 S</Text></View>
       </View>

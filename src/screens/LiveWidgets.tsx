@@ -1,3 +1,4 @@
+import { roadSpeed } from '../telemetry/types';
 import React from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import Svg, { Path, Rect } from 'react-native-svg';
@@ -140,7 +141,7 @@ export function Stealth({ alerts }: { alerts: { text: string; color: string }[] 
   const s = st.sample;
   return (
     <Pressable style={x.stealth} onLongPress={() => setSettings({ stealth: false })}>
-      <Text style={x.stSpeed}>{s ? Math.round(fmt.speed(s.speed, u)) : '--'}</Text>
+      <Text style={x.stSpeed}>{s ? Math.round(fmt.speed(roadSpeed(s), u)) : '--'}</Text>
       <Text style={x.stUnit}>{fmt.speedUnit(u).toUpperCase()} · GEAR {s?.gear ?? 'N'}</Text>
       {st.recording && <Text style={x.stRec}>● REC</Text>}
       {st.reconnecting && <Text style={[x.stRec, { color: C.accent }]}>RECONNECTING…</Text>}

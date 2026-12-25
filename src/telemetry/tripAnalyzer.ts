@@ -1,4 +1,5 @@
 /** Pure trip analysis. All settings and the empty-trip clock fallback are explicit inputs. */
+import { roadSpeed } from './types';
 import type { Sample } from './types';
 import { airSourceOf, airTemp, chargeAirTemp, type IatLocation } from '../../packages/telemetry-core/src/chargeAir';
 import type { VehicleSetupSnapshot } from '../../packages/telemetry-core/src/domain/vehicle/setup';
@@ -72,7 +73,7 @@ export function analyzeTrip(id: number, recorded: Sample[], mode: string, set: V
     if (i > 0) {
       const dt = (x.t - s[i - 1].t) / 1000;
       if (dt > 0 && dt < 5) {
-        dist += (((x.speed + s[i - 1].speed) / 2) * dt) / 3600;
+        dist += (((roadSpeed(x) + roadSpeed(s[i - 1])) / 2) * dt) / 3600;
         totalT += dt;
         if (x.boost > 3) boostT += dt;
         if (x.throttle > 75) wotT += dt;
@@ -91,7 +92,7 @@ export function analyzeTrip(id: number, recorded: Sample[], mode: string, set: V
     if (it != null) maxCat = Math.max(maxCat ?? -99, it);
     maxRpm = Math.max(maxRpm, x.rpm);
     maxG = Math.max(maxG, x.gTot);
-    if (x.speed > best.speed) { best.speed = x.speed; at.speed = i; }
+    if (roadSpeed(x) > best.speed) { best.speed = roadSpeed(x); at.speed = i; }
     if (x.boost > best.boost) { best.boost = x.boost; at.boost = i; }
     if (-x.gLon > best.brake) { best.brake = -x.gLon; at.brake = i; }
     if (Math.abs(x.gLat) > best.lat) { best.lat = Math.abs(x.gLat); at.lat = i; }
@@ -101,7 +102,7 @@ export function analyzeTrip(id: number, recorded: Sample[], mode: string, set: V
   const hours = Math.max(1e-6, (end - start) / 3600000);
   // v0.5 extras
   const med = (k: string) => { const a = s.map((x) => x.v[k]).filter((x): x is number => x != null).sort((p, q) => p - q); return a.length ? a[a.length >> 1] : null; };
-  const ambientC = med('ambient'), baro = med('baro');
+  const ambientC = med('ambient'), baro = med('baroRef') ?? med('baro');
   const crankMinV = crankMinimum(s);
   const ev = (kind: TripEvent['kind'], label: string, idx: number, value: number): TripEvent => ({ kind, label, idx, t: s[idx]?.t ?? start, value });
   const events = s.length ? [

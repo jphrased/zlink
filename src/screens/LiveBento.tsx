@@ -3,6 +3,7 @@
  * 2-column bento cards. Data honesty: every reading is "--" unless the engine is live and that value was
  * measured; phone-only GPS speed and G stay visible with their source named; Demo Pull is labelled simulated.
  */
+import { roadSpeed } from '../telemetry/types';
 import { liveAir } from '../../packages/telemetry-core/src/chargeAir';
 import React, { useEffect, useMemo, useState } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
@@ -147,9 +148,9 @@ export function PerfCard({ width, height, onPick }: { width: number; height: num
   const d = useS();
   const p = useEngineSel((e) => {
     const live = isLive(e), s = e.sample, obd = live && kind() !== 'phone';
-    const sp = e.history.filter((h) => h.speed != null).map((h) => h.speed);
+    const sp = e.history.filter((h) => h.speed != null).map((h) => roadSpeed(h));
     const current = (k: string) => { const m = engine.channelInfo(k); return m.ageMs != null && m.confidence !== 'STALE' && m.confidence !== 'UNAVAILABLE'; };
-    const boost = obd && s && current('boost') ? measuredDriveBoost(s.v.map, s.v.baro, engine.channelInfo('baro').ageMs) : null;
+    const boost = obd && s && current('boost') ? measuredDriveBoost(s.v.map, s.v.baroRef ?? s.v.baro, s.v.baroRef != null ? 0 : engine.channelInfo('baro').ageMs) : null;
     return {
       live, obd, boost, g: live && s ? s.gTot : null, rpm: obd && s && current('rpm') ? s.rpm : null,
       avg: live && sp.length > 5 ? sp.reduce((a, b) => a + b, 0) / sp.length : null,
@@ -366,7 +367,7 @@ export function liveSnapshotLine(s: Sample | null, imperial: boolean): string | 
   const parts: string[] = [];
   if (s.gear != null) parts.push(`gear ${s.gear}`);
   parts.push(`${Math.round(s.rpm)} rpm`);
-  parts.push(imperial ? `${Math.round(s.speed * 0.621371)} mph` : `${Math.round(s.speed)} km/h`);
+  parts.push(imperial ? `${Math.round(roadSpeed(s) * 0.621371)} mph` : `${Math.round(roadSpeed(s))} km/h`);
   if (s.v.map != null) parts.push(imperial ? `boost ${(s.boost * 0.145038).toFixed(1)} psi` : `boost ${Math.round(s.boost)} kPa`);
   const T = (c: number) => (imperial ? `${Math.round(c * 1.8 + 32)} °F` : `${Math.round(c)} °C`);
   if (s.v.oil != null) parts.push(`oil ${T(s.v.oil)}`);

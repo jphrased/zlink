@@ -2,7 +2,7 @@
 import { requireOptionalNativeModule } from 'expo';
 import { PermissionsAndroid, Platform } from 'react-native';
 
-export type NativeFix = { lat: number; lon: number; alt: number | null; speed: number | null; heading: number | null; t: number; /** alt is above mean sea level (older builds and phones: plain GPS height) */ msl?: boolean };
+export type NativeFix = { lat: number; lon: number; alt: number | null; speed: number | null; heading: number | null; t: number; /** alt is above mean sea level (older builds and phones: plain GPS height) */ msl?: boolean; /** how far off the position may be, m (older builds: missing) */ acc?: number | null; altAcc?: number | null };
 type N = {
   startSoundMeter?(): boolean; stopSoundMeter?(): void; getSoundLevel?(): number | null;
   listBondedDevices?(): { name: string; address: string }[];
@@ -32,7 +32,7 @@ export const stopSoundMeter = () => n?.stopSoundMeter?.();
 export const soundLevel = (): number | null => n?.getSoundLevel?.() ?? null;
 
 // ---- drive GPS + G-sensor that keep running while another app is in front (DriveSensors.kt) ----
-/** v = linear acceleration x,y,z (m/s²), gravity x,y,z (m/s², points up), rotation x,y,z (rad/s). null = old build or no sensor. */
+/** v = linear acceleration x,y,z (m/s²), gravity x,y,z (m/s², points up), rotation x,y,z (rad/s), barometer (hPa, 0 = none yet; newer builds). null = old build or no sensor. */
 export function startNativeMotion(fn: (v: number[]) => void): { remove(): void } | null {
   if (!n?.startMotion) return null;
   const sub = n.addListener('motion', (e) => fn(e.v));

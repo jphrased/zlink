@@ -10,6 +10,14 @@ import { hex2, PidDef } from './pids';
 export const MID_MS = 200, LOW_MS = 5000;
 const MID = ['speed', 'map', 'load', 'throttle', 'torqueActual'];
 
+/** Read fast during a pull: they change with every rpm there and came only once in ~5 s (Dec 24: 3 mixture, 2 timing, 0 turbo readings in 6 pulls). */
+export const PULL = ['timing', 'lambda1', 'lambda5', 'afr1', 'afr2', 'turboRpm'];
+export const isPull = (throttle: number, rpm: number) => throttle >= 70 && rpm >= 2000;
+/** one mixture sensor per bank: 24/28 and 34/38 are the same sensors */
+export const pullPids = (s: PidDef[]) => { const has = (k: string) => s.some((p) => p.key === k); return s.filter((p) => PULL.includes(p.key) && !(p.key === 'afr1' && has('lambda1')) && !(p.key === 'afr2' && has('lambda5'))); };
+/** these barely change during a drive */
+export const RARE = new Set(['distMil', 'distClear', 'warmups', 'odometer', 'torqueRef']);
+
 export type Tiers = { high: PidDef[]; mid: PidDef[]; low: PidDef[] };
 export function tiers(supported: PidDef[]): Tiers {
   const by = (k: string) => supported.find((p) => p.key === k);
@@ -39,13 +47,17 @@ export class PriorityPlan {
   private mid: PidDef[][]; private low: PidDef[][];
   private midI = 0; private lowI = 0; private midAt = 0; private lowAt = 0;
   readonly high: PidDef[][];
+  private pull: PidDef[][]; private pullI = 0; private pullAt = 0;
   constructor(t: Tiers, batch: number) {
     this.high = pack(t.high, batch, true);
     this.mid = pack(t.mid, batch, true);
     this.low = pack(t.low, batch);
+    this.pull = pack(pullPids(t.low), batch);
   }
-  next(now: number): PidDef[] | null {
+  /** pulling: mixture, timing and turbo speed join the ~5 a second group; the rest keeps its slow turn */
+  next(now: number, pulling = false): PidDef[] | null {
     if (this.mid.length && now - this.midAt >= MID_MS / this.mid.length) { this.midAt = now; return this.mid[this.midI++ % this.mid.length]; }
+    if (pulling && this.pull.length && now - this.pullAt >= MID_MS / this.pull.length) { this.pullAt = now; return this.pull[this.pullI++ % this.pull.length]; }
     if (this.low.length && now - this.lowAt >= LOW_MS / this.low.length) { this.lowAt = now; return this.low[this.lowI++ % this.low.length]; }
     return null;
   }
@@ -60,11 +72,14 @@ const raw = (g: PidDef[]) => (hex2(1 + g.length) + '01' + g.map((d) => hex2(d.pi
  * on the ECU at the same moment.
  */
 export function periodics(t: Tiers): { list: Periodic[]; rest: PidDef[] } {
-  const small = t.low.filter((d) => oneFrame([d]));
+  const quick = pullPids(t.low).filter((d) => oneFrame([d]));
+  const small = t.low.filter((d) => oneFrame([d]) && !quick.includes(d));
   const list = [
     ...pack(t.high, 6, true).map((g) => ({ ms: 41, data: raw(g) })),
     ...pack(t.mid, 6, true).map((g, i) => ({ ms: [211, 307, 401][Math.min(i, 2)], data: raw(g) })),
+    // a stream can't change halfway a pull, so these run at twice a second all the time
+    ...pack(quick, 6, true).map((g, i) => ({ ms: 503 + i * 10, data: raw(g) })),
     ...pack(small, 6, true).map((g, i) => ({ ms: 5003 + i * 2 * 47, data: raw(g) })),
   ];
-  return { list, rest: t.low.filter((d) => !small.includes(d)) };
+  return { list, rest: t.low.filter((d) => !small.includes(d) && !quick.includes(d)) };
 }

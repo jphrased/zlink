@@ -44,7 +44,8 @@ class DriveSensors(context: Context) {
 
   /**
    * One event per linear-acceleration reading (~100 Hz), phone axes x / y / z:
-   * [linear x, y, z (m/s²), gravity x, y, z (m/s², points up), rotation x, y, z (rad/s)].
+   * [linear x, y, z (m/s²), gravity x, y, z (m/s², points up), rotation x, y, z (rad/s),
+   * barometer (hPa, 0 = no reading or no barometer)].
    * false = this phone lacks one of the sensors.
    */
   @Synchronized fun startMotion(emit: (DoubleArray) -> Unit): Boolean {
@@ -53,11 +54,12 @@ class DriveSensors(context: Context) {
     val lin = sm.getDefaultSensor(Sensor.TYPE_LINEAR_ACCELERATION) ?: return false
     val grav = sm.getDefaultSensor(Sensor.TYPE_GRAVITY) ?: return false
     val gyro = sm.getDefaultSensor(Sensor.TYPE_GYROSCOPE) ?: return false
-    val out = DoubleArray(9)
+    val out = DoubleArray(10)
     val l = object : SensorEventListener {
       private var haveGravity = false
       override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
       override fun onSensorChanged(e: SensorEvent) {
+        if (e.sensor.type == Sensor.TYPE_PRESSURE) { out[9] = e.values[0].toDouble(); return }
         val at = when (e.sensor.type) {
           Sensor.TYPE_LINEAR_ACCELERATION -> 0
           Sensor.TYPE_GRAVITY -> { haveGravity = true; 3 }
@@ -70,6 +72,7 @@ class DriveSensors(context: Context) {
     }
     val h = handler()
     val ok = listOf(grav, gyro, lin).map { sm.registerListener(l, it, PERIOD_US, h) }.all { it }
+    sm.getDefaultSensor(Sensor.TYPE_PRESSURE)?.let { sm.registerListener(l, it, PRESSURE_US, h) } // optional
     motion = l
     if (!ok) stopMotion()
     return ok
@@ -141,6 +144,7 @@ class DriveSensors(context: Context) {
 
   private companion object {
     const val PERIOD_US = 10_000 // 100 Hz, under Android's 200 Hz permission limit
+    const val PRESSURE_US = 200_000 // 5 a second
     const val MAX_TRIES = 10
     val NO_ALTITUDE = Altitude(null, false)
   }

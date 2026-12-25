@@ -8,7 +8,7 @@ export function viewerPacket(sample?: Sample | null, heartRate: number | null = 
   const v = sample?.v ?? {};
   return {
     rpm: v.rpm ?? null,
-    speedMph: v.speed == null ? null : v.speed / 1.609344,
+    speedMph: v.speed == null && v.spd == null ? null : (v.spd ?? v.speed) / 1.609344,
     throttle: v.pedal == null && v.throttle == null ? null : sample?.throttle ?? null,
     boostPsi: sample && (v.map != null || v.boost != null) ? sample.boost / 6.894757 : null,
     gear: sample?.gear ?? null,

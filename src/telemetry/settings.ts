@@ -26,6 +26,8 @@ export type Settings = {
   tireCircM: number; // rear (driven) rolling circumference, derived from tires.rear, then learned from drives
   /** 'learned' once steady cruising in 4th-6th corrected tireCircM (gearRatio.learnTireCirc); tire edits reset it */
   tireCircSource?: 'tires' | 'learned';
+  /** this car sends its speed in 2 km/h steps, rounded down (learned while driving: crossCheck.ts) */
+  speedSteps?: boolean;
   tires: TireSetup; // front/rear sizes and cold target pressures (staggered on the RZ34)
   /** wheel spacers: setup metadata kept apart from the tires (no effect on the gear math) */
   wheelSetup?: WheelSetup | null;

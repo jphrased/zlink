@@ -272,6 +272,8 @@ export type WatchFrame = {
   coolAge?: number | null; oilAge?: number | null;
   /** Garage critical limits (°C, watchTempLimits): the watch face turns red at the same reading as the phone */
   coolLimC?: number; oilLimC?: number;
+  /** the car's own G: the watch takes it off the hand's motion */
+  carG?: number;
   /** v0.9 shift light: stage, approach fill 0..1, gear to shift into, post-shift quality */
   sl?: string; slFill?: number; slNext?: number | null; slQ?: string | null;
 };

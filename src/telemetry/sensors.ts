@@ -13,7 +13,7 @@ const unit = (a: V3) => { const n = norm(a) || 1; return mul(a, 1 / n); };
 
 /** A position source. Phone GPS today; an external 10-25 Hz receiver (RaceBox etc.) can implement this later. */
 export interface GpsSource {
-  start(cb: (fix: { lat: number; lon: number; alt: number | null; speed: number | null; heading: number | null; t: number; msl?: boolean }) => void): Promise<void>;
+  start(cb: (fix: { lat: number; lon: number; alt: number | null; speed: number | null; heading: number | null; t: number; msl?: boolean; /** how far off the position may be, m */ acc?: number | null; altAcc?: number | null }) => void): Promise<void>;
   stop(): void;
 }
 
@@ -31,7 +31,7 @@ export class PhoneGps implements GpsSource {
       (p) => cb({
         lat: p.coords.latitude, lon: p.coords.longitude, alt: p.coords.altitude ?? null,
         speed: p.coords.speed != null && p.coords.speed >= 0 ? p.coords.speed * 3.6 : null,
-        heading: p.coords.heading != null && p.coords.heading >= 0 ? p.coords.heading : null, t: p.timestamp,
+        heading: p.coords.heading != null && p.coords.heading >= 0 ? p.coords.heading : null, t: p.timestamp, acc: p.coords.accuracy ?? null, altAcc: p.coords.altitudeAccuracy ?? null,
       }),
     );
   }
@@ -67,6 +67,18 @@ export class PhoneImu {
   private sub: { remove(): void } | null = null;
   /** 100 Hz longitudinal G (once the forward axis is learned), for the phone-only shift detector. */
   onLon: ((gLon: number, t: number) => void) | null = null;
+  /** Phone barometer, hPa: comes with the motion events (DriveSensors.kt). */
+  onPressure: ((hPa: number) => void) | null = null;
+  hasPressure = false;
+  private sum = { n: 0, a: { x: 0, y: 0, z: 0 } as V3, yaw: 0, g: { x: 0, y: 0, z: 0 } as V3 };
+  /** Mean raw motion (phone axes) since the last call: no learned direction, no bias removed. null = no reading. */
+  takeMotion(): Record<string, number> | null {
+    const { n, a, g, yaw } = this.sum;
+    this.sum = { n: 0, a: { x: 0, y: 0, z: 0 }, yaw: 0, g: { x: 0, y: 0, z: 0 } };
+    if (!n) return null;
+    const r = (x: number, d = 1000) => Math.round((x / n) * d) / d;
+    return { mAx: r(a.x), mAy: r(a.y), mAz: r(a.z), mGx: r(g.x, 100), mGy: r(g.y, 100), mGz: r(g.z, 100), mYaw: r(yaw, 10000) };
+  }
   private still: V3[] = [];
   private stillSince: number | null = null;
   private lastAutoZero = 0;
@@ -83,8 +95,10 @@ export class PhoneImu {
     this.settleUntil = Date.now() + IMU_SETTLE_MS;
     this.fresh = true;
     // ZLink's own listener keeps running while another app is in front; expo-sensors stops itself off screen
-    this.sub = startNativeMotion((v) => this.feed(
-      { x: v[0], y: v[1], z: v[2] }, { x: -v[3], y: -v[4], z: -v[5] }, { x: v[6], y: v[7], z: v[8] }));
+    this.sub = startNativeMotion((v) => {
+      this.feed({ x: v[0], y: v[1], z: v[2] }, { x: -v[3], y: -v[4], z: -v[5] }, { x: v[6], y: v[7], z: v[8] });
+      if (v[9] > 0) { this.hasPressure = true; this.onPressure?.(v[9]); }
+    });
     if (this.sub) return;
     if (!(await DeviceMotion.isAvailableAsync())) return;
     DeviceMotion.setUpdateInterval(10);
@@ -115,6 +129,10 @@ export class PhoneImu {
       a = sub(a, mul(down, dot(a, down)));
       if (this.calib) this.calib.push(a);
       this.ah = add(this.ah, mul(sub(a, this.ah), 0.15));
+    }
+    if (lin) {
+      this.sum.n++; this.sum.a = add(this.sum.a, lin); this.sum.g = add(this.sum.g, g ?? this.grav);
+      if (rot) this.sum.yaw += dot(rot, down);
     }
     if (rot) this.yawRate += (dot(rot, down) - this.yawRate) * 0.2;
     if (this.learned > 0.5) {
@@ -170,5 +188,5 @@ export class PhoneImu {
     this.latSign = 0;
   }
 
-  stop() { this.sub?.remove(); this.sub = null; this.lastAt = null; }
+  stop() { this.sub?.remove(); this.sub = null; this.lastAt = null; this.hasPressure = false; this.takeMotion(); }
 }

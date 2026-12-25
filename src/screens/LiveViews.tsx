@@ -3,6 +3,7 @@
  * the glanceable Drive view and the Last Drive shortcut. Views are presentation only: they read the one engine
  * state and never start, stop or reset anything (rules in src/ui/liveView.ts).
  */
+import { roadSpeed } from '../telemetry/types';
 import { liveAir } from '../../packages/telemetry-core/src/chargeAir';
 import React, { useEffect, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
@@ -165,7 +166,7 @@ export function DriveView({ width, openCoach, onSheet }: { width: number; openCo
     return meta.ageMs != null && meta.confidence !== 'STALE' && meta.confidence !== 'UNAVAILABLE';
   };
   const speedOk = !!s && current('speed');
-  const speed = speedOk && s ? String(Math.round(fmt.speed(s.speed, u))) : '--';
+  const speed = speedOk && s ? String(Math.round(fmt.speed(roadSpeed(s), u))) : '--';
   const rpmOk = !phone && sl.rpm != null && current('rpm');
   const gear = rpmOk && speedOk ? gearLabel({ gear: s?.gear ?? null, known: true }) : '--';
   const target = sl.target ?? markerRpm(concreteMode(set.driveMode), s?.gear);
