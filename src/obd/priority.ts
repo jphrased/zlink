@@ -3,18 +3,19 @@ import { hex2, PidDef } from './pids';
 /**
  * Priority polling (Coach). What is asked how often, kept apart from the engine so it can be tested:
  *   high  every cycle     rpm + gas pedal (PID 49, else 11), plus the clutch switch
- *   mid   ~5 a second     speed, manifold pressure, load: gear, boost and the shift point need them
+ *   mid   ~5 a second     speed, manifold pressure, load, throttle plate: gear, boost, the shift
+ *                         point and Driver DNA (car blip or foot blip) need them
  *   low   each every 5 s  everything else (temperatures, fuel, trims…), batched
  */
 export const MID_MS = 200, LOW_MS = 5000;
-const MID = ['speed', 'map', 'load', 'torqueActual'];
+const MID = ['speed', 'map', 'load', 'throttle', 'torqueActual'];
 
 export type Tiers = { high: PidDef[]; mid: PidDef[]; low: PidDef[] };
 export function tiers(supported: PidDef[]): Tiers {
   const by = (k: string) => supported.find((p) => p.key === k);
   const gas = by('pedal') ?? by('throttle');
   const high = [by('rpm'), gas].filter((p): p is PidDef => !!p);
-  const mid = supported.filter((p) => MID.includes(p.key));
+  const mid = supported.filter((p) => MID.includes(p.key) && !high.includes(p));
   return { high, mid, low: supported.filter((p) => !high.includes(p) && !mid.includes(p)) };
 }
 

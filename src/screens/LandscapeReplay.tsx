@@ -15,6 +15,8 @@ import Svg, { Defs, G, Line, Path, Pattern, Rect } from 'react-native-svg';
 import { ReplayCursor, RATES } from '../replay/playback';
 import { listTrips, TripSummary } from '../db/trips';
 import { Sample } from '../telemetry/types';
+import { markerRpm } from '../../packages/telemetry-core/src/shiftPoints';
+import { asShiftMode } from '../telemetry/derived';
 import { setSettings, useSettings } from '../telemetry/settings';
 import { fmt, useUnits } from '../ui/units';
 import { F } from '../ui/theme';
@@ -34,6 +36,9 @@ type Range = [number, number]; // ms epoch
 const RAIL_H = 34, BAR_H = 54;
 
 const fmtClock = (ms: number) => { const sec = Math.max(0, ms / 1000); return `${Math.floor(sec / 60)}:${(sec % 60).toFixed(1).padStart(4, '0')}`; };
+
+/** the shift point Coach showed at that moment, else today's for the trip's mode and gear */
+const shiftAt = (s: Sample, mode: string) => s.v.shiftTgt ?? markerRpm(asShiftMode(mode), s.gear);
 
 function useSnap(c: ReplayCursor) { return useSyncExternalStore(c.subscribe, c.get); }
 
@@ -113,7 +118,7 @@ function ReplayBody({ trip, samples, cursor, onClose, onPickTrip, pedals }: { pe
           <Pressable onPress={onClose} hitSlop={8} style={s.railBtn} accessibilityLabel="Close landscape replay"><Text style={s.railBtnT}>✕</Text></Pressable>
         </View>
         <View style={{ flex: 1, flexDirection: 'row' }}>
-          <View style={[s.left, { width: leftW }]}><Readouts cursor={cursor} samples={samples} windows={windows} gearKnown={gearKnown} accent={accent} demo={trip.source === 'sim'} /></View>
+          <View style={[s.left, { width: leftW }]}><Readouts mode={trip.mode} cursor={cursor} samples={samples} windows={windows} gearKnown={gearKnown} accent={accent} demo={trip.source === 'sim'} /></View>
           <View style={{ width: centerW, padding: 6, gap: 6 }}>
             <View style={{ height: stageH, flexDirection: 'row', gap: 6 }}>
               {(stage === 'wireframe' || stage === 'both') && (
@@ -142,7 +147,7 @@ function ReplayBody({ trip, samples, cursor, onClose, onPickTrip, pedals }: { pe
             </View>
             <ReplayPedalStrip cursor={cursor} track={pedals} compact />
             <View style={[s.pane, { flex: 1 }]}>
-              <ReplayChartLanes cursor={cursor} samples={samples} windows={windows} gaps={gaps} range={view} accent={accent} width={centerW - 14} height={bodyH - stageH - PEDAL_COMPACT_H - 26}
+              <ReplayChartLanes mode={trip.mode} cursor={cursor} samples={samples} windows={windows} gaps={gaps} range={view} accent={accent} width={centerW - 14} height={bodyH - stageH - PEDAL_COMPACT_H - 26}
                 gearKnown={gearKnown} pinned={pinnedW} onShift={focus} onSeek={seekT} />
             </View>
           </View>
@@ -203,7 +208,7 @@ function TripsPicker({ trip, accent, onPick }: { trip: TripSummary; accent: stri
   );
 }
 
-function Readouts({ cursor, samples, windows, gearKnown, accent, demo }: { cursor: ReplayCursor; samples: Sample[]; windows: ShiftWindow[]; gearKnown: boolean; accent: string; demo: boolean }) {
+function Readouts({ cursor, samples, windows, gearKnown, accent, demo, mode }: { mode: string; cursor: ReplayCursor; samples: Sample[]; windows: ShiftWindow[]; gearKnown: boolean; accent: string; demo: boolean }) {
   const snap = useSnap(cursor);
   const u = useUnits();
   const set = useSettings();
@@ -225,8 +230,8 @@ function Readouts({ cursor, samples, windows, gearKnown, accent, demo }: { curso
       <Text style={[P.note, { color: stale ? SEM.warn : K.faint, marginTop: -4 }]}>{snap.inGap ? 'RECORDING GAP · values held, not invented' : `Sample ${Math.round(age)} ms old`}</Text>
       <SpeedGear speed={String(Math.round(fmt.speed(smp.speed, u)))} unit={fmt.speedUnit(u)} source={gearKnown ? 'OBD 0D' : 'GPS'} gear={g.text} gearSub={g.sub} gearSmall={g.kind === 'shifting'} accent={accent} scale={0.82} dim={stale} />
       <View>
-        <RpmStrip rpm={smp.rpm} target={set.dashShiftRpm} accent={accent} n={32} height={10} dim={stale} />
-        <Text style={[P.num, { fontSize: 15, marginTop: 2 }]}>{Math.round(smp.rpm).toLocaleString()} <Text style={P.lab}>RPM · │ {set.dashShiftRpm.toLocaleString()}</Text></Text>
+        <RpmStrip rpm={smp.rpm} target={shiftAt(smp, mode)} accent={accent} n={32} height={10} dim={stale} />
+        <Text style={[P.num, { fontSize: 15, marginTop: 2 }]}>{Math.round(smp.rpm).toLocaleString()} <Text style={P.lab}>RPM · │ {shiftAt(smp, mode).toLocaleString()}</Text></Text>
       </View>
       <View style={{ flexDirection: 'row', gap: 4 }}>
         <Tile label="BOOST" value={fmt.boost(smp.boost, u).toFixed(1)} unit={fmt.boostUnit(u)} state={st('boost', true)} note="MAP − baro" />
@@ -265,7 +270,8 @@ function WireStage({ cursor, samples, windows, accent, w, h }: { cursor: ReplayC
 
 type Lane = { y: number; h: number };
 /** Synchronised chart: RPM (+ target, rev-match markers), gear (+ transitions), boost (+ recovery window), callout lane, pedal. */
-const ReplayChartLanes = memo(function ReplayChartLanes({ cursor, samples, windows, gaps, range, accent, width, height, gearKnown, pinned, onShift, onSeek }: {
+const ReplayChartLanes = memo(function ReplayChartLanes({ cursor, samples, windows, gaps, range, accent, width, height, gearKnown, pinned, onShift, onSeek, mode }: {
+  mode: string;
   cursor: ReplayCursor; samples: Sample[]; windows: ShiftWindow[]; gaps: [number, number][]; range: Range; accent: string; width: number; height: number; gearKnown: boolean;
   pinned: ShiftWindow | null; onShift: (w: ShiftWindow) => void; onSeek: (t: number) => void;
 }) {
@@ -317,10 +323,10 @@ const ReplayChartLanes = memo(function ReplayChartLanes({ cursor, samples, windo
     for (let t = Math.ceil((r0 - samples[0].t) / tick) * tick + samples[0].t; t <= r1; t += tick) { grid += `M${X(t).toFixed(1)} 4V${L.axis}`; ticks.push({ x: X(t), t: fmtClock(t - samples[0].t).replace(/\.\d$/, '') }); }
     return {
       rpm: line((s) => s.rpm, 0, 7000, L.rpm), boost: line(kpa, bLo, bHi, L.boost), ped: line((s) => s.throttle, 0, 100, L.ped),
-      zero: `M${GUT} ${Y(0, bLo, bHi, L.boost).toFixed(1)}H${GUT + PW}`, target: `M${GUT} ${Y(set.dashShiftRpm, 0, 7000, L.rpm).toFixed(1)}H${GUT + PW}`,
+      zero: `M${GUT} ${Y(0, bLo, bHi, L.boost).toFixed(1)}H${GUT + PW}`, target: line((s) => shiftAt(s, mode), 0, 7000, L.rpm),
       gear: gd, gearT: gt, grid, ticks, Y, bLo, bHi,
     };
-  }, [samples, r0, r1, PW, L, windows, gearKnown, set.dashShiftRpm]);
+  }, [samples, r0, r1, PW, L, windows, gearKnown, mode]);
 
   // shift event markers, gap hatching
   const marks = windows.filter((w) => w.tLock >= r0 && w.tStart <= r1);

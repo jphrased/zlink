@@ -1,7 +1,7 @@
 /**
  * AUTO (smart) driving mode, Jay's spec 2026-12-20. Two effective modes to start with:
- *   AUTO · DAILY     daily shift points (the Street target)
- *   AUTO · SPIRITED  spirited shift points (6,400 rpm, or your dash rpm)
+ *   AUTO · DAILY     the Daily shift points
+ *   AUTO · SPIRITED  the Backroad shift points (shiftPoints.ts)
  * It adapts the recommended shift point only: the watch keeps its familiar cue patterns for that target, and
  * every other feature (downshift advice, drag timers, trip filing) behaves as Daily.
  *

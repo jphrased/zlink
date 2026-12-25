@@ -66,10 +66,6 @@ export type Settings = {
   /** Cloud provider for the race engineer: Gemini (free AI Studio key), OpenAI or Claude (paid keys). */
   aiProvider: 'gemini' | 'openai' | 'claude';
   // v0.8 · shift cues and S-Mode
-  /** Circuit/Drag shift point source: the rpm you set in the Z's cluster shift indicator, one rpm per gear, or the old limiter rule. */
-  shiftTarget: 'dash' | 'perGear' | 'limiter';
-  dashShiftRpm: number; // what the cluster's programmable shift indicator is set to
-  perGearShiftRpm: number[]; // gears 1..6 (Custom by gear)
   /** Manual SynchroRev override until the Nissan S-Mode code is mapped: auto = use the code (or unknown). */
   smodeOverride: 'auto' | 'on' | 'off';
   /** Below this speed ZLink hides rev-match blip targets (assumed S-Mode low-speed cutoff; not confirmed in the manual). */
@@ -141,7 +137,7 @@ const DEFAULTS: Settings = {
   driveMode: 'auto', oilWarmC: 79.4, oilHotC: 130, coolantHotC: 108, catHotC: 57.2, tireColdC: 25, tireHotC: 55, stealth: false,
   speedSource: 'rear', iatLocation: 'postIc', opcDelete: false, upgradedHx: false, curbKg: 1604, driverKg: 80, cdA: 0.66, opcRpm: 3500,
   haptics: true, voiceCues: false, soundProfile: 'motorsport', soundVolume: 'full', watch: false, liveFollowMotion: true, shiftLeadMs: 250, weather: true, ai: 'cloud', aiProvider: 'gemini',
-  tires: DEFAULT_TIRES, shiftTarget: 'dash', dashShiftRpm: 6600, perGearShiftRpm: [6600, 6600, 6600, 6600, 6600, 6600], smodeOverride: 'auto', blipMinKmh: 24.1,
+  tires: DEFAULT_TIRES, smodeOverride: 'auto', blipMinKmh: 24.1,
   liveTiles: ['oil', 'coolant', 'cat', 'timing', 'battery', 'push'], serviceSchedule: 'normal', lastFuel: { aki: 93, ethanolPct: 0 }, obdCautionSeen: false, parkedCheck: true, verifiedSensors: [],
   drive: DRIVE_DEFAULTS,
   updates: UPDATE_DEFAULTS,

@@ -24,9 +24,9 @@
 ## Added in v0.6: coaching and context <span class="b b-built">BUILT</span>
 
 - **Mode-aware shift coach.**
-    - **Daily:** learns your own upshift habits by gear, throttle and road grade (needs 5 trips).
-    - **Backroad:** a fixed sporty point.
-    - **Circuit / Drag:** shifts at the limiter, with a reaction lead so the cue comes early enough to act on. With the VR30's flat torque, the fastest shift really is near the limiter in every gear.
+    - **Daily:** your own usual upshift points by gear, rising with the pedal.
+    - **Backroad:** a sportier point for each gear.
+    - **Circuit / Drag:** near the top of the rev range, with a reaction lead so the cue comes early enough to act on. Every point is locked: no setting moves it.
 - **"Show me this moment".** Debrief insight cards point at real moments in the trip (a rough shift, a knock event, a corner). Tap one and the playback chart zooms, centres and highlights the right lanes, and the map pans there. The AI can only cite moments ZLink found itself, so it can't invent a timestamp.
 - **Time-in-range histograms.** Tap the thermal, boost, rpm or throttle tiles on Trip Detail for time spent in each band. Dropouts are left out, and the longest continuous stretch in each band is listed with a jump button.
 - **Weather at trip start** from Open-Meteo (free, no key): temperature, humidity, pressure, wind, rain and a dry / damp / wet surface guess. Only the start location rounded to about 1 km is sent, and Garage → Advanced & Privacy → Weather turns it off.

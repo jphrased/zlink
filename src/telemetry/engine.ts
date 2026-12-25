@@ -7,9 +7,9 @@ import { simTransport } from '../obd/sim';
 import { Transport } from '../obd/transport';
 import { PedalPos, SimModel } from './simModel';
 import { MAX_PLAUSIBLE_G, PhoneGps, PhoneImu } from './sensors';
-import { SpeedAcceleration, safeFallbackG } from './gForce';
+import { SpeedAcceleration, Standstill, safeFallbackG } from './gForce';
 import { DownCue, DownshiftAdvisor } from '../../packages/telemetry-core/src/downshift';
-import { bookmarkBelongs, failureAfterPause, failureIsKeyOff, fresh, GPS_RESTART_AFTER_MS, GPS_STALE_MS, IMU_RESTART_AFTER_MS, IMU_STALE_MS, pauseNote, RuntimeState, runtimeText, serviceRunning, shouldCloseForEngineOff, shouldRestartSensor } from './sessionGuard';
+import { autoStartText, missedStart, bookmarkBelongs, failureAfterPause, failureIsKeyOff, fresh, GPS_RESTART_AFTER_MS, GPS_STALE_MS, IMU_RESTART_AFTER_MS, IMU_STALE_MS, pauseNote, RuntimeState, runtimeText, serviceRunning, shouldCloseForEngineOff, shouldRestartSensor } from './sessionGuard';
 import { Sample, intensityOf } from './types';
 import { concreteMode, setSettings, settings } from './settings';
 import { RunResult, RunTracker } from './runs';
@@ -21,14 +21,14 @@ import { BoostWatch, HeatSoakPredictor, icEfficiency, isWheelSlot, KnockGuard, P
 import { getSamples, listDtcCases, recordDtcScan } from '../db/trips';
 import { notifyCaution } from './phoneNative';
 import { ParkedCheck, parkedVerdict } from './parked';
-import { raceShiftTarget } from './shiftCoach';
+import { shiftPointFor, type ShiftMode } from '../../packages/telemetry-core/src/shiftPoints';
 import { clutchOf, gasOf, PedalFrame, PedalTracker } from '../../packages/telemetry-core/src/pedals';
 import { CooldownTracker } from './cooldown';
 import { decodeReadiness, Readiness, readinessWorthLogging } from '../obd/readiness';
 import { addReadiness, discardRun, listReadiness, saveLabeledPull } from '../db/garage';
 import { TripEndReason, TripStartReason } from '../db/trips';
-import { listDynoRuns, listTrips, loadHabits, recoverOpenTrips, saveHabits, setTripWeather, Weather } from '../db/trips';
-import { CoachOut, curveFromDyno, ShiftCoach } from './shiftCoach';
+import { listTrips, loadHabits, recoverOpenTrips, saveHabits, setTripWeather, Weather } from '../db/trips';
+import { CoachOut, ShiftCoach } from './shiftCoach';
 import { fetchWeather } from './weather';
 import { filterDtcs, OpcEvent, OpcWatchdog } from './virtualDyno';
 import { cue, CueEdges } from './cues';
@@ -47,7 +47,7 @@ import { backfill, processTrip, setHealthBusy, stampHealth } from './healthLog';
 import { learnTireCirc, nextTireCirc } from '../../packages/telemetry-core/src/gearRatio';
 import { selectGear } from './gearSelect';
 import { BaroGrade, StandaloneShiftDetector } from './standalone';
-import { askNotifications, backgroundRestricted, batteryUnrestricted, carConnected, consumeAutoStart, screenOn, soundLevel, startSoundMeter, stopSoundMeter, tripServiceState } from './phoneNative';
+import { askNotifications, backgroundRestricted, batteryUnrestricted, canAutoOpen, carConnected, carDevice, consumeAutoStart, screenOn, soundLevel, startSoundMeter, stopSoundMeter, tripServiceState } from './phoneNative';
 import { AppState } from 'react-native';
 import { appVersionLabel } from '../update/updater';
 import { watchAppBuild } from '../wear/watchBridge';
@@ -63,7 +63,7 @@ import { CueGate, rpmFresh, ShiftCue } from '../../packages/telemetry-core/src/c
 import { WristGearCheck } from '../../packages/telemetry-core/src/wristGear';
 import { buildDebriefInput, debriefTrip, spokenRecap } from '../ai/raceEngineer';
 import { dwellEvents } from '../ai/debriefMerger';
-import { blackBox, finishTripDiagnostics, flushTripDiagnostics } from './blackBox';
+import { blackBox, finishTripDiagnostics, flushTripDiagnostics, freezeTripDiagnostics, noteEndedTrip, releaseTripDiagnostics } from './blackBox';
 import { onWatchDiag, onWatchMarkIssue } from '../wear/watchBridge';
 import { PIDS } from '../obd/pids';
 import * as Speech from 'expo-speech';
@@ -142,7 +142,7 @@ const initial: EngineState = {
   reconnecting: false, dropouts: 0, shiftHud: { upshift: false, revMatch: null, smode: null, last: null }, shifts: [],
   knock: { retard: 0, estimated: true }, ic: null, taper: 0,
   soak: null, opc: null, warmupSec: null, cooldownSec: 0, cooldownTotal: 0, parked: null, mil: null, readiness: null, hr: null, phone: null, neutral: false,
-  coach: { cue: null, target: null, active: false, learned: false }, weather: null,
+  coach: { cue: null, target: null, active: false }, weather: null,
   shiftLight: { stage: 'off', fill: 0, rpmToShift: null, secToShift: null, nextGear: null, event: null, quality: null, log: null, target: null }, lastShiftLight: null, downshift: null, pedals: null, auto: null, autoConnect: { phase: 'off', attempt: 0, nextAt: null, lastError: null }, lastTrip: null,
 };
 
@@ -205,6 +205,7 @@ class TelemetryEngine {
   private sl = new ShiftLight();
   private autoMode = new AutoMode();
   private targetHold = new ShiftTargetHold();
+  private gearTarget: number | null = null;
   private slStage: ShiftLightOut['stage'] = 'off';
   private wAlerts = new WatchAlerts();
   private peakBoost = 0;
@@ -255,9 +256,12 @@ class TelemetryEngine {
   private tripKind: 'obd' | 'phone' | 'sim' = 'obd';
   private startRetryAt = 0;
   readonly rec = new TripRecorder(tripStore, {
-    onStatus: rec => this.set({ rec }),
+    onStatus: rec => {
+      if (rec.phase === 'finalizeFailed' && rec.error && rec.error !== this.state.rec.error) for (const id of rec.unfinished) noteEndedTrip(id, rec.error);
+      this.set({ rec });
+    },
     beforeSummary: async (id, meta, endedAt) => { await finishTripDiagnostics(id, meta.startedAt ?? endedAt, endedAt); },
-    onFinalized: (id, summary, meta) => this.afterTrip(id, summary, meta.source),
+    onFinalized: (id, summary, meta) => { releaseTripDiagnostics(id); return this.afterTrip(id, summary, meta.source); },
   });
   private lastFlush = 0;
   /** Engine Health, live part: the critical limits, and when to ask the car for trouble codes next */
@@ -265,6 +269,7 @@ class TelemetryEngine {
   private codeScan = { at: Infinity, fails: 0 };
   private weatherTry = { at: 0, n: 0 };
   private speedAcceleration = new SpeedAcceleration();
+  private standstill = new Standstill();
   private gLonObd = 0;
   private zeroRpmSince: number | null = null;
   private ecuSilentSince: number | null = null;
@@ -349,10 +354,13 @@ class TelemetryEngine {
         await this.gps.start(this.onFix).catch(() => undefined);
       }
       this.elm = new Elm327(transport);
+      // auto-connect also tries while the car is off: silence is expected until the first rpm reading says otherwise
+      blackBox.engineOff = opts.auto != null;
       this.set({ message: 'Talking to the car…' });
       await this.elm.init();
       const supported = this.elm.supportedDefs();
       if (!supported.length) throw new Error('Adapter connected, but the car did not answer. Is the ignition on?');
+      blackBox.engineOff = false; // the ECU answers
       // Parked adapter check (Garage → Reliability): port voltage before live polling starts
       if (settings().parkedCheck) {
         const volts = await this.elm.readVoltage();
@@ -375,10 +383,8 @@ class TelemetryEngine {
       this.soakP = new HeatSoakPredictor(settings().upgradedHx);
       this.coach = new ShiftCoach();
       loadHabits().then((h) => { h.cells.forEach((c) => this.coach.habits.cells.set(c.key, c)); this.coach.habits.trips = h.trips; }).catch(() => undefined);
-      // your own torque shape (best recent 3rd/4th pull) if the virtual dyno has one
-      listDynoRuns().then((runs) => { const r = runs.find((x) => x.curve.length >= 6); if (r) this.coach.setTorqueCurve(curveFromDyno(r.curve)); }).catch(() => undefined);
       this.opcW = new OpcWatchdog();
-      this.wShift = new WatchShiftCues(); this.wAlerts = new WatchAlerts(); this.peakBoost = 0; this.cool = new CooldownTracker(); this.sl = new ShiftLight(); this.autoMode = new AutoMode(); this.targetHold.reset(); this.slStage = 'off';
+      this.wShift = new WatchShiftCues(); this.wAlerts = new WatchAlerts(); this.peakBoost = 0; this.cool = new CooldownTracker(); this.sl = new ShiftLight(); this.autoMode = new AutoMode(); this.targetHold.reset(); this.gearTarget = null; this.slStage = 'off';
       if (settings().smodeOverride !== 'auto') setSettings({ smodeOverride: 'auto' }); // the manual S-Mode override is per drive
       if (await initWatch()) { this.stopHr?.(); this.stopHr = startHeartRate(); }
       setWatchSession(true);
@@ -386,7 +392,7 @@ class TelemetryEngine {
       this.loop();
     } catch (e: any) {
       const quiet = opts.auto != null && opts.auto > 1;
-      if (kind !== 'sim' && !quiet) { blackBox.event('obdError', `Connect failed${opts.auto ? ' (auto-connect)' : ''}: ${e?.message ?? e}`); blackBox.snapshot('connect failed', Date.now(), true); }
+      if (kind !== 'sim' && !quiet) { blackBox.event('obdError', `Connect failed${opts.auto ? ' (auto-connect)' : ''}: ${e?.message ?? e}`); if (opts.auto == null) blackBox.snapshot('connect failed', Date.now(), true); }
       await this.disconnect(false);
       if (opts.auto != null) this.set({ ...initial, rec: this.rec.status, autoConnect: this.state.autoConnect, status: 'idle', message: `Adapter not answering yet: ${e?.message ?? e}` });
       else this.set({ status: 'error', message: e?.message ?? String(e) });
@@ -733,6 +739,7 @@ class TelemetryEngine {
     blackBox.rollover(t);
     blackBox.event('note', `Previous session closed: ${why} (nothing left running in the background)`, t);
     this.set({ ...initial, rec: this.rec.status, autoConnect: this.state.autoConnect, status: 'idle', message: 'Engine off: ZLink stopped to save battery. It starts again with the car.' });
+    autoConnect.kick('keyOff'); // still on screen: keep an eye out for the next start
   }
 
   /** Last time Android froze the app (a poll cycle over APP_PAUSE_MS), for telling a frozen app from a dropout. */
@@ -800,6 +807,7 @@ class TelemetryEngine {
       // IMU paused by Android: OBD speed change for longitudinal, no lateral guess (a frozen yaw rate isn't one)
       else { ({ gLat, gLon } = safeFallbackG(imuOk ? ((speed / 3.6) * this.imu.yawRate) / 9.81 : 0, this.gLonObd)); }
       if (settings().flipLateral) gLat = -gLat;
+      if (this.kind !== 'phone' && v.speed != null && this.standstill.feed(t, speed, throttle)) gLat = gLon = 0;
       if (this.fix && fresh(this.fixAt, now, GPS_STALE_MS)) ({ lat, lon, alt, heading } = this.fix);
       if (this.state.recording) {
         if (shouldRestartSensor(this.imu.lastAt, now, IMU_RESTART_AFTER_MS, this.lastImuRestart, speed > 3)) this.restartSensors('imu', `no G-sensor data for 3 s while moving (${runtimeText({ appState: AppState.currentState, screenOn: screenOn() })})`).catch(() => undefined);
@@ -851,7 +859,7 @@ class TelemetryEngine {
     }, t);
     // wrist wheelspin buzz only from real wheel speeds: PID 0D vs GPS reads 15-20% "slip" on any brisk pull because
     // GPS speed lags ~1 s (Dec 18 drive: every watch "knock" buzz was one of these; real knock was 0)
-    this.feedWatch(s, v, coach.target, knock, wheelSpeedSlip(v) ? slip : null, set);
+    this.feedWatch(s, v, knock, wheelSpeedSlip(v) ? slip : null, set);
     for (const e of this.critical.feed({
       t, rpm, voltage: v.voltage ?? null, coolantF: v.coolant != null ? v.coolant * 1.8 + 32 : null, oilTempF: v.oil != null ? v.oil * 1.8 + 32 : null,
       oilPsi: v.oilPress != null && set.verifiedSensors.includes('oilPress') ? v.oilPress * 0.1450377 : null, coolantLimitF: set.coolantHotC * 1.8 + 32,
@@ -969,6 +977,11 @@ class TelemetryEngine {
     // time spent in each drive mode: a trip is filed under the mode it was mostly driven in
     if (this.tripModeAt && s.t > this.tripModeAt) this.tripModeMs.set(set.driveMode, (this.tripModeMs.get(set.driveMode) ?? 0) + Math.min(5000, s.t - this.tripModeAt));
     this.tripModeAt = s.t;
+    if (s.t >= this.startCheckAt && this.state.tripStartedAt != null) {
+      this.startCheckAt = Infinity;
+      const missed = missedStart(this.values.runTime, (s.t - this.state.tripStartedAt) / 1000);
+      if (missed) blackBox.event('note', missed, s.t);
+    }
     if (s.t - this.lastFlush > 2000) {
       this.lastFlush = s.t;
       this.rec.cut();
@@ -988,6 +1001,7 @@ class TelemetryEngine {
   }
 
   private lastDiagFlush = 0;
+  private startCheckAt = Infinity;
   private thin = new RecordThin();
   private startingTrip: Promise<void> | null = null;
   startTrip(reason: TripStartReason = 'manual_rec'): Promise<void> {
@@ -1024,7 +1038,8 @@ class TelemetryEngine {
       // which build recorded this, and whether Android is set up to let it run in the background
       blackBox.app = appVersionLabel();
       const wb = watchAppBuild();
-      blackBox.event('note', `Recording with ZLink ${blackBox.app}${wb != null && wb > 0 ? `, watch app build ${wb}` : ''}: ${runtimeText(this.runtime())}`, t);
+      blackBox.event('note', `Recording with ZLink ${blackBox.app}${wb != null && wb > 0 ? `, watch app build ${wb}` : ''}: ${runtimeText(this.runtime())}, ${autoStartText(settings().carAutoStart && settings().linkMode === 'auto', carDevice().name != null, canAutoOpen())}`, t);
+      this.startCheckAt = this.kind === 'phone' ? Infinity : t + 15_000; // by then the slow readings have come round once
     }
   }
   private recovery: Promise<void> | null = null;
@@ -1061,6 +1076,7 @@ class TelemetryEngine {
     this.restingV = null;
     const mode = [...this.tripModeMs.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? settings().driveMode;
     this.zeroRpmSince = null;
+    if (startedAt != null) freezeTripDiagnostics(id, startedAt, Date.now());
     await this.rec.stop({ reason: reason ?? (manual ? 'manual_stop' : 'disconnect'), mode: () => mode, source: this.tripKind, restingV, startedAt });
   }
 
@@ -1095,20 +1111,23 @@ class TelemetryEngine {
   }
 
   /** Galaxy Watch: shift-mode cues, eyes-free alerts, cool-down prompt and the live cockpit frame. */
-  private feedWatch(s: Sample, v: Record<string, number>, coachTarget: number | null, knock: number, slip: number | null, set: ReturnType<typeof settings>) {
+  private feedWatch(s: Sample, v: Record<string, number>, knock: number, slip: number | null, set: ReturnType<typeof settings>) {
     const mode = getWatchShiftMode();
     this.peakBoost = Math.max(this.peakBoost, s.boost);
     const f = toCoachFrame(s, knock, slip);
-    this.wShift.dashRpm = set.shiftTarget === 'limiter' ? null : (g) => raceShiftTarget(g ?? 3, set);
     // AUTO drive mode: sustained evidence picks Daily or Spirited shift points (telemetry-core autoMode). It never switches
-    // while a cue is armed. The watch cue mode 'auto' then follows it with the same Street / Spirited patterns as ever;
-    // an explicit watch mode (Street, Spirited, Track, Stealth) still wins.
+    // while a cue is armed. The rpm comes from the driving mode and gear alone (shiftPoints.ts);
+    // the watch mode picks the buzz pattern: 'auto' follows the driving mode, an explicit one is kept, Stealth is silent.
     const armed = this.slStage === 'ready' || this.slStage === 'shift' || this.slStage === 'overRev'; // Get Ready cue given
     const auto = set.driveMode === 'auto' ? this.autoMode.feed({ t: s.t, kph: s.speed, rpm: s.rpm, throttle: s.throttle, gLat: s.gLat, gLon: s.gLon, oilC: v.oil ?? null, oilWarmC: set.oilWarmC, armed }) : null;
     if (auto?.changed) blackBox.event('note', `AUTO drive mode → ${auto.eff === 'spirited' ? 'Spirited' : 'Daily'} shift points (${auto.reason})`, s.t);
     if ((auto?.eff ?? null) !== (this.state.auto?.eff ?? null)) this.set({ auto: auto ? { eff: auto.eff, since: auto.since, reason: auto.reason } : null }, false);
-    const cueMode = auto && mode === 'auto' ? (auto.eff === 'spirited' ? 'spirited' : 'street') : mode;
-    const sh = this.wShift.feed(f, cueMode); // resolves the shift rpm (mode, Match my dash, Custom by gear); its own buzzes are replaced by the shift light's
+    const drive: ShiftMode = auto ? (auto.eff === 'spirited' ? 'backroad' : 'daily') : concreteMode(set.driveMode);
+    // clutch in: the gear reads blank for a moment, and the light still needs the point of the gear being left
+    if (s.gear != null || s.speed < 3) this.gearTarget = shiftPointFor(drive, s.gear, s.throttle);
+    this.wShift.shiftRpm = () => this.gearTarget;
+    const cueMode = mode !== 'auto' ? mode : drive === 'daily' ? 'street' : drive === 'backroad' ? 'spirited' : 'track';
+    const sh = this.wShift.feed(f, cueMode); // the pattern; its own buzzes are replaced by the shift light's
     const lim = watchTempLimits(set); // Garage limits: same numbers for the phone banner, watch buzz and watch face
     const al = this.wAlerts.feed(f, lim);
     if (al.cues.includes('warmup')) this.callout('Oil temp ready');
@@ -1117,10 +1136,9 @@ class TelemetryEngine {
     const rpmAge = this.seenAt.rpm != null ? s.t - this.seenAt.rpm : undefined;
     // stale rpm (adapter stopped answering it): no shift cues until a fresh reading (Coach shows "RPM signal lost")
     const stale = !this.sim && !rpmFresh(rpmAge ?? null);
-    const raw = this.kind === 'phone' || mode === 'stealth' || stale ? null : sh.target ?? coachTarget;
-    // AUTO: once a cue is armed the target is held until the pull ends, so it never moves mid-pull (load-based Street
-    // targets rise with the pedal). Explicit modes keep their behaviour.
-    const target = auto ? this.targetHold.feed(raw, s.gear, armed) : raw;
+    const raw = this.kind === 'phone' || mode === 'stealth' || stale ? null : sh.target;
+    // once a cue is armed the target is held until the pull ends, so it never moves mid-pull (Daily's rises with the pedal)
+    const target = this.targetHold.feed(raw, s.gear, armed);
     const sl = this.sl.feed({ t: s.t, rpm: s.rpm, gear: s.gear, throttle: s.throttle, kph: s.speed, target, ageMs: rpmAge });
     this.slStage = sl.stage;
     if (this.sim) { if (target == null) this.sim.shiftRpm = 6600; else if (s.throttle >= 20) this.sim.shiftRpm = target; } // demo drives shift on the light (one in three late)
@@ -1279,7 +1297,7 @@ class TelemetryEngine {
     if (settings().cabinDb) await startSoundMeter().catch(() => false);
     this.set({ status: 'live', source: 'Phone sensors', supported: [], message: 'Phone only (no OBD-II)', adapter: '', phone: { gear: null, shifts: 0, lastShiftMs: null, avgShiftMs: null, gradePct: null, gainM: 0, db: null, dbPeak: null, best060: null, last060: null, best600: null } });
     activateKeepAwakeAsync('zlink').catch(() => undefined);
-    this.wShift = new WatchShiftCues(); this.wAlerts = new WatchAlerts(); this.peakBoost = 0; this.cool = new CooldownTracker(); this.sl = new ShiftLight(); this.autoMode = new AutoMode(); this.targetHold.reset(); this.slStage = 'off';
+    this.wShift = new WatchShiftCues(); this.wAlerts = new WatchAlerts(); this.peakBoost = 0; this.cool = new CooldownTracker(); this.sl = new ShiftLight(); this.autoMode = new AutoMode(); this.targetHold.reset(); this.gearTarget = null; this.slStage = 'off';
       if (settings().smodeOverride !== 'auto') setSettings({ smodeOverride: 'auto' }); // the manual S-Mode override is per drive
     if (await initWatch()) { this.stopHr?.(); this.stopHr = startHeartRate(); }
     setWatchSession(true);

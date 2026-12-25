@@ -9,7 +9,8 @@ import Svg, { Path } from 'react-native-svg';
 import { C, F, RADIUS, SLATE, themed } from '../ui/theme';
 import { fmt, useUnits } from '../ui/units';
 import { engine } from '../telemetry/engine';
-import { setSettings, useSettings } from '../telemetry/settings';
+import { markerRpm } from '../../packages/telemetry-core/src/shiftPoints';
+import { concreteMode, setSettings, useSettings } from '../telemetry/settings';
 import { useEngineSel } from './useEngine';
 import { gearLabel } from '../telemetry/gearSelect';
 import { LIVE_VIEWS, LiveView } from '../ui/liveView';
@@ -166,7 +167,7 @@ export function DriveView({ width, openCoach, onSheet }: { width: number; openCo
   const speed = speedOk && s ? String(Math.round(fmt.speed(s.speed, u))) : '--';
   const rpmOk = !phone && sl.rpm != null && current('rpm');
   const gear = rpmOk && speedOk ? gearLabel({ gear: s?.gear ?? null, known: true }) : '--';
-  const target = sl.target ?? set.dashShiftRpm;
+  const target = sl.target ?? markerRpm(concreteMode(set.driveMode), s?.gear);
   const frac = rpmOk ? Math.max(0, Math.min(1, (sl.rpm ?? 0) / REDLINE)) : 0;
   const fill = sl.stage === 'shift' || sl.stage === 'overRev' ? SLATE.crimson : sl.stage === 'ready' ? SLATE.amber : C.accent;
   const temp = (k: string) => (current(k) && v[k] != null ? Math.round(fmt.temp(v[k], u)).toString() : '--');

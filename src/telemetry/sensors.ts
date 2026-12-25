@@ -1,5 +1,6 @@
 import * as Location from 'expo-location';
 import { DeviceMotion } from 'expo-sensors';
+import { startNativeLocation, startNativeMotion } from './phoneNative';
 
 type V3 = { x: number; y: number; z: number };
 const dot = (a: V3, b: V3) => a.x * b.x + a.y * b.y + a.z * b.z;
@@ -17,11 +18,14 @@ export interface GpsSource {
 }
 
 export class PhoneGps implements GpsSource {
-  private sub: Location.LocationSubscription | null = null;
+  private sub: { remove(): void } | null = null;
   async start(cb: Parameters<GpsSource['start']>[0]) {
     if (this.sub) return;
     const { status } = await Location.requestForegroundPermissionsAsync();
     if (status !== 'granted') return;
+    // ZLink's own listener keeps running while Maps or Spotify is in front; expo-location stops itself off screen
+    this.sub = startNativeLocation(200, (f) => cb({ ...f, speed: f.speed != null && f.speed >= 0 ? f.speed * 3.6 : null }));
+    if (this.sub) return;
     this.sub = await Location.watchPositionAsync(
       { accuracy: Location.Accuracy.BestForNavigation, timeInterval: 200, distanceInterval: 0 },
       (p) => cb({
@@ -78,45 +82,50 @@ export class PhoneImu {
 
   async start() {
     if (this.sub) return;
-    if (!(await DeviceMotion.isAvailableAsync())) return;
-    DeviceMotion.setUpdateInterval(10);
     this.settleUntil = Date.now() + IMU_SETTLE_MS;
     this.fresh = true;
+    // ZLink's own listener keeps running while another app is in front; expo-sensors stops itself off screen
+    this.sub = startNativeMotion((v) => this.feed(
+      { x: v[0], y: v[1], z: v[2] }, { x: -v[3], y: -v[4], z: -v[5] }, { x: v[6], y: v[7], z: v[8] }));
+    if (this.sub) return;
+    if (!(await DeviceMotion.isAvailableAsync())) return;
+    DeviceMotion.setUpdateInterval(10);
     this.sub = DeviceMotion.addListener((m) => {
-      const now = Date.now();
-      this.lastAt = now;
-      const ag = m.accelerationIncludingGravity;
-      const lin = m.acceleration;
-      if (ag) {
-        const g = lin ? sub(ag, lin) : ag;
-        // first event after (re)start: take gravity as measured (the phone may sit differently than last drive)
-        this.grav = this.fresh && Math.abs(norm(g) - 9.81) < 3 ? g : add(this.grav, mul(sub(g, this.grav), now < this.settleUntil ? 0.2 : 0.02));
-        this.fresh = false;
-      }
-      const down = unit(this.grav);
-      // settling, or a reading no car can produce: keep the last good G instead of a spike
-      if (lin && (now < this.settleUntil || norm(lin) > IMU_MAX_MS2)) return;
-      if (lin) {
-        this.rawLin = lin;
-        if (this.stillSince != null) { this.still.push(lin); if (this.still.length > 200) this.still.shift(); }
-        let a = sub(lin, this.bias);
-        a = sub(a, mul(down, dot(a, down)));
-        if (this.calib) this.calib.push(a);
-        this.ah = add(this.ah, mul(sub(a, this.ah), 0.15));
-      }
-      const r = m.rotationRate;
-      if (r) {
-        const w = { x: r.beta, y: r.gamma, z: r.alpha };
-        this.yawRate += ((dot(w, down) * Math.PI) / 180 - this.yawRate) * 0.2;
-      }
-      if (this.learned > 0.5) {
-        const f = unit(sub(this.fwdAcc, mul(down, dot(this.fwdAcc, down))));
-        const right = cross(down, f);
-        this.gLon = dot(this.ah, f) / 9.81;
-        this.gLat = (dot(this.ah, right) / 9.81) * (this.latSign < 0 ? -1 : 1);
-        this.onLon?.(this.gLon, Date.now());
-      }
+      const ag = m.accelerationIncludingGravity, lin = m.acceleration, r = m.rotationRate;
+      const k = Math.PI / 180;
+      // Android's expo-sensors puts the x / y / z rates in alpha / beta / gamma (its docs say z / x / y). Reading them
+      // the documented way measured roll as yaw, which could flip left and right in the middle of a drive (Dec 24).
+      this.feed(lin ?? null, ag ? (lin ? sub(ag, lin) : ag) : null, r ? { x: r.alpha * k, y: r.beta * k, z: r.gamma * k } : null);
     });
+  }
+
+  /** One reading in phone axes: linear acceleration (m/s²), gravity pointing DOWN (m/s²), rotation (rad/s). */
+  feed(lin: V3 | null, g: V3 | null, rot: V3 | null, now = Date.now()) {
+    this.lastAt = now;
+    if (g) {
+      // first event after (re)start: take gravity as measured (the phone may sit differently than last drive)
+      this.grav = this.fresh && Math.abs(norm(g) - 9.81) < 3 ? g : add(this.grav, mul(sub(g, this.grav), now < this.settleUntil ? 0.2 : 0.02));
+      this.fresh = false;
+    }
+    const down = unit(this.grav);
+    // settling, or a reading no car can produce: keep the last good G instead of a spike
+    if (lin && (now < this.settleUntil || norm(lin) > IMU_MAX_MS2)) return;
+    if (lin) {
+      this.rawLin = lin;
+      if (this.stillSince != null) { this.still.push(lin); if (this.still.length > 200) this.still.shift(); }
+      let a = sub(lin, this.bias);
+      a = sub(a, mul(down, dot(a, down)));
+      if (this.calib) this.calib.push(a);
+      this.ah = add(this.ah, mul(sub(a, this.ah), 0.15));
+    }
+    if (rot) this.yawRate += (dot(rot, down) - this.yawRate) * 0.2;
+    if (this.learned > 0.5) {
+      const f = unit(sub(this.fwdAcc, mul(down, dot(this.fwdAcc, down))));
+      const right = cross(down, f);
+      this.gLon = dot(this.ah, f) / 9.81;
+      this.gLat = (dot(this.ah, right) / 9.81) * (this.latSign < 0 ? -1 : 1);
+      this.onLon?.(this.gLon, now);
+    }
   }
 
   /** Feed the car's own longitudinal G (from OBD speed) and speed, to learn orientation. */

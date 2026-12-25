@@ -322,8 +322,10 @@ export async function finishTrip(tripId: number, endedAt: number, mode: string, 
   if (w?.weather_json) {
     summary.weather = JSON.parse(w.weather_json) as Weather;
     summary.densityAltFt = Math.round(summary.weather.densityAltFt);
+    // the car's outside sensor soaks up engine heat and lags (Dec 24: 21 to 3 °C within one drive): the weather service wins
+    if (Number.isFinite(summary.weather.tempC)) summary.ambientC = summary.weather.tempC;
     summary.grip = gripContext(summary.weather, summary.ambientC ?? null);
-    // humidity-aware SAE correction for the dyno (car baro/ambient preferred, weather fills gaps)
+    // humidity-aware SAE correction for the dyno (the car's baro is preferred, the weather's temperature)
     const wx = summary.weather;
     const baros = samples.map((x) => x.v.baro).filter((x): x is number => x != null).sort((p, q) => p - q);
     const baro = baros.length ? baros[baros.length >> 1] : wx.pressureHpa / 10;

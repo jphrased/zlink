@@ -63,7 +63,7 @@ export function pullMetrics(tripId: number, s: Sample[], p: Pull, ambientC: numb
   let dist = 0; for (let k = a + 1; k <= b; k++) dist += ((s[k].speed + s[k - 1].speed) / 2 / 3.6) * ((s[k].t - s[k - 1].t) / 1000);
   const slopePct = alt0 != null && alt1 != null && dist > 30 ? Math.round(((alt1 - alt0) / dist) * 1000) / 10 : null;
   return {
-    tripId, t: p.t, gear: p.gear, ambientC: s[a].v.ambient ?? ambientC, slopePct,
+    tripId, t: p.t, gear: p.gear, ambientC: ambientC ?? s[a].v.ambient ?? null, slopePct,
     w3065: win(3000, 6500), w4065: win(4500, 6500), spoolRpm, taperPct, peakWhp: p.peakWhp,
     catStart: c0, catRise: c0 != null && Number.isFinite(cMax) ? Math.round((cMax - c0) * 10) / 10 : null, catRecoverSec: recover,
   };

@@ -7,6 +7,7 @@ import { pushScore } from '../../packages/telemetry-core/src/summary';
 import { bestRuns, findRuns } from './runs';
 import { findCorners } from './corners';
 import { ShiftTracker } from './derived';
+import { withoutParkedG } from './gForce';
 import { buildPedalTrack, clutchInPerShift } from '../../packages/telemetry-core/src/pedals';
 import { boostRetention, densityAltitudeFt, findPulls, spoolRamp } from './virtualDyno';
 
@@ -56,7 +57,8 @@ export function bookmarkMoments(s: Sample[], times: number[]): Moment[] {
   });
 }
 
-export function analyzeTrip(id: number, s: Sample[], mode: string, set: VehicleSetupSnapshot, fallbackAt: number): TripSummary {
+export function analyzeTrip(id: number, recorded: Sample[], mode: string, set: VehicleSetupSnapshot, fallbackAt: number): TripSummary {
+  const s = withoutParkedG(recorded);
   let dist = 0, boostT = 0, wotT = 0, totalT = 0, gain = 0, loss = 0;
   let altRef: number | null = null;
   const loc = set.iatLocation, airSource = airSourceOf(s, loc);
@@ -186,8 +188,11 @@ function routeShape(s: Sample[], n = 48): [number, number][] {
 function shiftLog(s: Sample[], mode: string, config: VehicleSetupSnapshot): ShiftLog[] {
   // replay never uses the live manual S-Mode override: only the car's own code labels a shift
   const tr = new ShiftTracker(), set = { ...config, smodeOverride: 'auto' as const }, out: ShiftLog[] = [];
-  s.forEach((x, idx) => {
+  s.forEach((x, i) => {
     const e = tr.feed(x, set, mode);
+    // a shift made off the gas is confirmed a moment later: file it where the gear changed
+    let idx = i;
+    if (e) while (idx > 0 && s[idx].t > e.t) idx--;
     if (e) out.push({ idx, from: e.from, to: e.to, quality: e.quality, mismatchPct: Math.round(e.mismatchPct * 10) / 10, slip: e.slip, ms: e.durationMs, assist: e.assist });
   });
   if (out.length && s.some((x) => x.v.clutchSw != null)) {

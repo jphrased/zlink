@@ -10,7 +10,8 @@ import { GCircle } from '../ui/components';
 import { C, F, RADIUS, SLATE, themed } from '../ui/theme';
 import { fmt, useUnits } from '../ui/units';
 import { engine } from '../telemetry/engine';
-import { useSettings } from '../telemetry/settings';
+import { markerRpm } from '../../packages/telemetry-core/src/shiftPoints';
+import { concreteMode, useSettings } from '../telemetry/settings';
 import { REDLINE } from '../telemetry/simModel';
 import { useEngineSel } from './useEngine';
 import { gearLabel } from '../telemetry/gearSelect';
@@ -52,7 +53,7 @@ export function SpeedDial({ size, onPress }: { size: number; onPress?: () => voi
   }), 33);
   const phone = kind() === 'phone';
   const rpmOk = t.live && !phone && t.rpm != null;
-  const target = t.target ?? set.dashShiftRpm;
+  const target = t.target ?? markerRpm(concreteMode(set.driveMode), t.gear);
   const MAX = 7000, A0 = -125, A1 = 125;
   const at = (rpm: number) => A0 + (A1 - A0) * clamp01(rpm / MAX);
   const cx = size / 2, cy = size / 2, r = size / 2 - 12;

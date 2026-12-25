@@ -14,7 +14,7 @@ import { coachLevel, fillDuration, FILL_MOTION } from '../src/ui/chargeBar';
 import { instruction, onProfile, onWatchState, pressed, startWizard, stepRows, tickWizard, LINK_LOST_MS, OPEN_WAIT_MS } from '../src/wear/calibWizard';
 import { ShiftLight } from '../packages/telemetry-core/src/shiftLight';
 import { toCoachFrame, WatchShiftCues } from '../src/wear/watchCoach';
-import { shiftPoint } from '../src/telemetry/derived';
+import { asShiftMode } from '../src/telemetry/derived';
 import fs from 'fs';
 import path from 'path';
 
@@ -73,7 +73,7 @@ describe('AUTO drive mode: Daily / Spirited shift points from sustained evidence
     expect(concreteMode('auto')).toBe('daily');
     expect(concreteMode('drag')).toBe('drag');
     expect(migrateSaved({ driveMode: 'drag' } as any).driveMode).toBe('drag');
-    expect(shiftPoint('auto')).toBe(shiftPoint('daily')); // AUTO trips are summarised as Daily
+    expect(asShiftMode('auto')).toBe('daily'); // AUTO trips are summarised as Daily
     expect(autoLabel('spirited')).toBe('AUTO · SPIRITED');
   });
   test('one hard pull is not enough; two pulls inside 90 s switch to Spirited', () => {

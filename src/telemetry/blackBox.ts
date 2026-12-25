@@ -19,11 +19,30 @@ export async function flushTripDiagnostics(tripId: number, startedAt: number, en
   await setTripDiagnostics(tripId, JSON.stringify(blackBox.slice(startedAt, endedAt))).catch(() => undefined);
 }
 
-/** Trip finished: save its final slice and start the next trip's log fresh. */
-export async function finishTripDiagnostics(tripId: number, startedAt: number, endedAt: number) {
-  await flushTripDiagnostics(tripId, startedAt, endedAt);
+/**
+ * Logs of trips that ended but aren't finalized yet. Finalizing can fail and run again minutes later: by then the
+ * recorder belongs to the next trip, so the slice is taken once, at the moment the trip stops (Dec 24: a drive's whole
+ * log was replaced by an empty one).
+ */
+const ended = new Map<number, Part>();
+
+/** The trip just stopped: take its log now and start the next trip's log fresh. Only the first call counts. */
+export function freezeTripDiagnostics(tripId: number, startedAt: number, endedAt: number) {
+  if (ended.has(tripId)) return;
+  ended.set(tripId, blackBox.slice(startedAt, endedAt));
   blackBox.rollover(endedAt);
 }
+/** Something about an ended trip that isn't finalized yet (a failed save): belongs in its own log. */
+export function noteEndedTrip(tripId: number, detail: string, t = Date.now()) {
+  ended.get(tripId)?.events.push({ t, kind: 'note', detail });
+}
+/** Save an ended trip's log. Safe to run again. */
+export async function finishTripDiagnostics(tripId: number, startedAt: number, endedAt: number) {
+  freezeTripDiagnostics(tripId, startedAt, endedAt);
+  await setTripDiagnostics(tripId, JSON.stringify(ended.get(tripId))).catch(() => undefined);
+}
+/** Finalized: its log is on disk, nothing left to hold. */
+export const releaseTripDiagnostics = (tripId: number) => { ended.delete(tripId); };
 
 /** Full diagnostics for a trip: stored recorder part (if any) + channel health from its samples. */
 export async function tripDiagnostics(tripId: number, samples?: Parameters<typeof buildDiagnostics>[1]): Promise<DiagnosticsLog | null> {
