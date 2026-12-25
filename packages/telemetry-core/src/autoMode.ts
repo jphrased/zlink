@@ -5,12 +5,12 @@
  * Circuit and Drag are only ever picked by hand. Every other feature (downshift advice, drag timers, trip filing) behaves
  * as Daily.
  *
- *   Warm-up lock      coolant under 170 °F, or oil that hasn't reached 175 °F yet this session (when the car reports it):
- *                     Daily, light gas, whatever the pedal does. Without a coolant reading AUTO counts as cold.
- *   Daily → Backroad  warm, and either the gas over 70 % for 1.0 s or two upshifts in a row above 4,800 rpm.
+ *   Warm-up lock      coolant under 170 °F: Daily, light gas, whatever the pedal does. No coolant reading counts as cold.
+ *   Daily → Backroad  coolant warm, oil at 175 °F (when the car reports it), and either the gas over 70 % for 1.0 s or two upshifts in a row above 4,800 rpm.
  *   Backroad → Daily  45 s in a row with the gas under 40 % and no boost spike.
- * Oil only has to get there once, because it can dip back under 175 °F on an easy drive. It must hold for 10 s: a trip's first
- * reading can still be the previous drive's. A car that has sent no oil reading after a minute is taken as not reporting it.
+ * Oil only holds back Backroad, not the rest of Daily: on 3 of Jay's 10 replayed drives it never reached 175 °F. It only has
+ * to get there once, because it can dip again on an easy drive, and it must hold for 10 s, because a trip's first reading
+ * can still be the previous drive's. A car that has sent no oil reading after a minute is taken as not reporting it.
  * boostSpikeKpa (3 psi) comes from Jay's 12 drives, Dec 13-24: with the gas under 40 %, boost stayed below 0.4 psi 99.5 % of the time.
  *
  * While a shift cue is armed (ready / shift / over-rev) nothing switches: the change waits for the pull to end, so the target
@@ -61,13 +61,14 @@ export class AutoMode {
 
     if (i.oilC == null || i.oilC < A.oilWarmC) this.oilSince = null;
     else if (i.t - (this.oilSince ??= i.t) >= A.oilWarmMs) this.oilWarm = true;
-    const cold = i.coolC == null || i.coolC < A.coolantWarmC || !(this.oilWarm || (i.oilC == null && i.t - this.startedAt >= A.oilWaitMs));
+    const cold = i.coolC == null || i.coolC < A.coolantWarmC;
+    const ready = !cold && (this.oilWarm || (i.oilC == null && i.t - this.startedAt >= A.oilWaitMs));
 
     if (i.throttle > A.gas && i.kph >= A.minKph) this.gasSince ??= i.t; else this.gasSince = null;
     if (i.throttle < A.calmGas && i.boostKpa < A.boostSpikeKpa) this.calmSince ??= i.t; else this.calmSince = null;
     if (i.shift != null) this.highUpshifts = typeof i.shift === 'number' && i.shift > A.upshiftRpm ? this.highUpshifts + 1 : 0;
 
-    if (cold) { this.gasSince = null; this.highUpshifts = 0; this.wanted = null; }
+    if (!ready) { this.gasSince = null; this.highUpshifts = 0; this.wanted = null; }
     else if (this.gasSince != null && i.t - this.gasSince >= A.gasMs) this.wanted = `gas over ${A.gas} % for ${(A.gasMs / 1000).toFixed(1)} s`;
     else if (this.highUpshifts >= A.upshifts) this.wanted = `${A.upshifts} upshifts in a row above ${A.upshiftRpm.toLocaleString('en-US')} rpm`;
 
