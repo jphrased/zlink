@@ -67,7 +67,7 @@ A five-second intro clip of the Z plays the first time ZLink opens. Tap to skip.
 Live has three views, picked from the row under the header. Switching views only changes what you see: it never starts or stops a trip, resets a peak or moves a shift target.
 
 - **Header (all views).** ZLink logo, a REC pill with the trip timer, a moon button for Stealth mode, a button for the landscape cockpit, and a status pill with the real source ("LIVE · OBDLINK MX+", "OFFLINE", or "LIVE · SIM" for the demo).
-- **Drive modes (all views).** **AUTO** (the default), Daily, Backroad, Circuit and Drag. AUTO starts in Daily and switches to Spirited after two hard pulls in 90 seconds (or one pull plus hard braking or cornering), then back after a minute of calm driving. It never switches in the middle of a shift cue, and ignores gaps in the data longer than a second.
+- **Drive modes (all views).** **AUTO** (the default), Daily, Backroad, Circuit and Drag. AUTO uses Daily's light-gas shift points until the coolant reaches 170 °F, then the full Daily range. Once the oil has also reached 175 °F, it switches to the Backroad shift points after a second above 70 % gas or two upshifts in a row above 4,800 rpm, then back to Daily after 45 seconds of calm driving. It never picks Circuit or Drag for you. It never switches in the middle of a shift cue, and ignores gaps in the data longer than a second.
 - **Follow motion.** With **Switch to Drive when moving** on (Garage → Driving & Coach), Live moves to Drive once per trip after 3 seconds above 8 km/h, and back to Showroom when the trip ends. If you pick a view yourself, your choice wins for that trip.
 
 ### Showroom
@@ -151,7 +151,7 @@ A car card (2025 Nissan Z Performance, 6MT, mods, shift point) and four sections
 
 - **Connections:** OBD adapter (Find Adapter, Disconnect, Reconnect, Try Demo Drive, the "Before you plug in" caution), Galaxy Watch and link mode (Auto or Manual, test buzz), Google Drive upload, and car Bluetooth for phone-only sessions.
 - **My Vehicle:** transmission, **tires** (factory Performance and Sport sizes, Michelin Pilot Sport All Season 4 265/40R19 and 285/35R19, or custom; the rear 2.079 m rolling circumference drives the gear maths, and ZLink can learn the real figure from 5th and 6th gear), wheel spacers, the **Factory Service Planner** with the odometer, dipstick log and fluids, mods, setup and fuel log (with the **Setup A/B test**), **My Z Baseline**, and Verify on your car.
-- **Driving & Coach:** units and theme, **Switch to Drive when moving**, **Drive visual effects**, auto-record, flip G; warning thresholds; the shift coach (Daily learns your habits, Circuit/Drag shift point: Match my dash at 6,600 rpm, Custom by gear or Torque crossover, reaction lead 250 ms); phone cues; watch buzz style and Test on Watch.
+- **Driving & Coach:** units and theme, **Switch to Drive when moving**, **Drive visual effects**, auto-record, flip G; warning thresholds; the shift coach (the locked shift points for each driving mode and gear); phone cues; watch buzz style and Test on Watch.
 - **Advanced & Privacy:** Android battery and "display over other apps" checks with FIX buttons, the 30-second health check, adapter caution, **AI race engineer** provider and key, weather, maps, backup and restore with the black box, and **App updates**.
 
 ## Reliability built in

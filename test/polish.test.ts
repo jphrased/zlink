@@ -14,7 +14,7 @@ import { coachLevel, fillDuration, FILL_MOTION } from '../src/ui/chargeBar';
 import { canPick, instruction, nextGear, onProfile, onWatchState, pressed, startWizard, stepRows, tickWizard, LINK_LOST_MS, OPEN_WAIT_MS } from '../src/wear/calibWizard';
 import { ShiftLight } from '../packages/telemetry-core/src/shiftLight';
 import { toCoachFrame, WatchShiftCues } from '../src/wear/watchCoach';
-import { shiftPoint } from '../src/telemetry/derived';
+import { asShiftMode } from '../src/telemetry/derived';
 import fs from 'fs';
 import path from 'path';
 
@@ -60,55 +60,73 @@ describe('Pilot Sport All Season 4 preset (265/40ZR19 front, 285/35ZR19 rear, 20
 
 // ---------------------------------------------------------------- AUTO mode
 type In = Parameters<AutoMode['feed']>[0];
-const base: Omit<In, 't'> = { kph: 60, rpm: 2500, throttle: 25, gLat: 0, gLon: 0, oilC: 95, oilWarmC: 79.4, armed: false };
-function run(a: AutoMode, from: number, to: number, f: (t: number) => Partial<In>, dt = 100) {
+const base: Omit<In, 't'> = { kph: 60, throttle: 25, boostKpa: -50, coolC: 90, oilC: 95, armed: false };
+function run(a: AutoMode, from: number, to: number, f: (t: number) => Partial<In> = () => ({}), dt = 100) {
   let out = a.feed({ ...base, t: from, ...f(from) });
   for (let t = from + dt; t <= to; t += dt) out = a.feed({ ...base, t, ...f(t) });
   return out;
 }
-const pull = (t0: number) => (t: number) => (t >= t0 && t < t0 + 3000 ? { throttle: 92, rpm: 4000 + (t - t0) } : {});
+const gas = (from: number, ms: number) => (t: number) => (t >= from && t < from + ms ? { throttle: 71 } : {});
+const upshift = (at: number, rpm: number | 'down') => (t: number) => (t === at ? { shift: rpm } : {});
+const warmed = () => { const a = new AutoMode(); run(a, 0, 12_000); return a; };
 
-describe('AUTO drive mode: Daily / Spirited shift points from sustained evidence', () => {
+describe("AUTO drive mode: Jay's rules, 2026-12-24", () => {
+  test('the numbers', () => {
+    expect(AUTO_MODE).toMatchObject({ gas: 70, gasMs: 1000, upshiftRpm: 4800, upshifts: 2, calmGas: 40, calmMs: 45_000 });
+    expect(AUTO_MODE.coolantWarmC * 1.8 + 32).toBeCloseTo(170);
+    expect(AUTO_MODE.oilWarmC * 1.8 + 32).toBeCloseTo(175);
+    expect(AUTO_MODE.boostSpikeKpa / 6.895).toBeCloseTo(3, 1);
+  });
   test('explicit modes are kept; AUTO behaves as Daily outside the shift point', () => {
     expect(concreteMode('auto')).toBe('daily');
     expect(concreteMode('drag')).toBe('drag');
     expect(migrateSaved({ driveMode: 'drag' } as any).driveMode).toBe('drag');
-    expect(shiftPoint('auto')).toBe(shiftPoint('daily')); // AUTO trips are summarised as Daily
-    expect(autoLabel('spirited')).toBe('AUTO · SPIRITED');
+    expect(asShiftMode('auto')).toBe('daily'); // AUTO trips are summarised as Daily
+    expect(autoLabel('backroad')).toBe('AUTO · BACKROAD');
   });
-  test('one hard pull is not enough; two pulls inside 90 s switch to Spirited', () => {
-    const a = new AutoMode();
-    expect(run(a, 0, 25_000, () => ({})).eff).toBe('daily');
-    expect(run(a, 25_100, 40_000, pull(26_000)).eff).toBe('daily');
-    const o = run(a, 40_100, 50_000, pull(41_000));
-    expect(o.eff).toBe('spirited');
-    expect(o.reason).toContain('2 hard pulls');
+  test('Backroad after 1.0 s above 70 % gas, not before, and 70 % itself is not above', () => {
+    expect(run(warmed(), 12_100, 14_000, gas(12_500, 1000)).eff).toBe('daily'); // 0.9 s
+    expect(run(warmed(), 12_100, 14_000, gas(12_500, 1100))).toMatchObject({ eff: 'backroad', reason: 'gas over 70 % for 1.0 s' });
+    expect(run(warmed(), 12_100, 20_000, () => ({ throttle: 70 })).eff).toBe('daily');
   });
-  test('braking and cornering only support a pull', () => {
+  test('or after two upshifts in a row above 4,800 rpm', () => {
+    const two = (a: number | 'down', b: number | 'down', c?: number) => run(warmed(), 12_100, 30_000, (t) => ({ ...upshift(13_000, a)(t), ...upshift(16_000, b)(t), ...(c ? upshift(19_000, c)(t) : {}) })).eff;
+    expect(two(4900, 4850)).toBe('backroad');
+    expect(two(4900, 4800)).toBe('daily');
+    expect(two(4900, 3000, 4900)).toBe('daily');
+    expect(two(4900, 'down', 4900)).toBe('daily');
+  });
+  test('coolant under 170 °F (or no reading) locks light gas; oil under 175 °F only holds back Backroad', () => {
+    const push = (o: Partial<In>) => run(new AutoMode(), 0, 30_000, (t) => ({ ...o, ...gas(20_000, 5000)(t), ...upshift(26_000, 5000)(t), ...upshift(28_000, 5000)(t) }));
+    expect(push({ coolC: 76 })).toMatchObject({ eff: 'daily', cold: true });
+    expect(push({ oilC: 79 })).toMatchObject({ eff: 'daily', cold: false });
+    expect(push({ coolC: null })).toMatchObject({ eff: 'daily', cold: true });
+    expect(push({ coolC: 77, oilC: 80 })).toMatchObject({ eff: 'backroad', cold: false });
+    expect(push({ oilC: null })).toMatchObject({ eff: 'daily', cold: false }); // no reading yet
+    expect(run(new AutoMode(), 0, 70_000, (t) => ({ oilC: null, ...gas(62_000, 5000)(t) }))).toMatchObject({ eff: 'backroad', cold: false }); // the car doesn't report oil
+  });
+  test("the previous drive's oil reading at the start doesn't count, and an oil dip later doesn't lock again", () => {
     const a = new AutoMode();
-    const brake = (t0: number) => (t: number) => (t >= t0 && t < t0 + 800 ? { gLon: -0.6 } : {});
-    const corner = (t0: number) => (t: number) => (t >= t0 && t < t0 + 800 ? { gLat: 0.6 } : {});
-    expect(run(a, 0, 40_000, (t) => ({ ...brake(22_000)(t), ...corner(30_000)(t), ...brake(36_000)(t) })).eff).toBe('daily');
-    expect(run(a, 40_100, 46_000, pull(41_000)).eff).toBe('spirited'); // a pull + the two supports inside 90 s
+    expect(run(a, 0, 8000, (t) => ({ oilC: t < 5000 ? 85 : 40, throttle: 90 })).eff).toBe('daily');
+    const b = warmed();
+    expect(run(b, 12_100, 30_000, (t) => ({ oilC: 78, ...gas(20_000, 2000)(t) })).eff).toBe('backroad');
+    expect(run(b, 30_100, 31_000, () => ({ coolC: 70 }))).toMatchObject({ eff: 'daily', cold: true });
+  });
+  test('back to Daily only after 45 s in a row under 40 % gas without a boost spike', () => {
+    const go = () => { const a = warmed(); expect(run(a, 12_100, 14_000, () => ({ throttle: 90 })).eff).toBe('backroad'); return a; };
+    let a = go(); // calm from 14.1 s
+    expect(run(a, 14_100, 59_000).eff).toBe('backroad');
+    expect(run(a, 59_100, 59_100)).toMatchObject({ eff: 'daily', reason: '45 s of calm driving' });
+    for (const o of [{ throttle: 40 }, { boostKpa: 25 }]) {
+      a = go();
+      expect(run(a, 14_100, 80_000, (t) => (t === 40_000 ? o : {})).eff).toBe('backroad'); // starts over at 40.1 s
+      expect(run(a, 80_100, 85_200).eff).toBe('daily');
+    }
   });
   test('never switches while a cue is armed: it waits for the pull to end', () => {
-    const a = new AutoMode();
-    run(a, 0, 25_000, () => ({}));
-    run(a, 25_100, 34_000, pull(26_000));
-    // second pull, a cue armed (Get Ready given) the whole time
-    const mid = run(a, 34_100, 38_000, (t) => ({ ...pull(34_500)(t), armed: true }));
-    expect(mid.eff).toBe('daily');
-    expect(run(a, 38_100, 38_200, () => ({ armed: false })).eff).toBe('spirited');
-  });
-  test('cold oil holds Daily; 60 s of calm goes back; 20 s minimum dwell', () => {
-    const cold = new AutoMode();
-    expect(run(cold, 0, 60_000, (t) => ({ ...pull(25_000)(t), ...pull(35_000)(t), oilC: 60 })).eff).toBe('daily');
-    const a = new AutoMode();
-    const s = run(a, 0, 40_000, (t) => ({ ...pull(25_000)(t), ...pull(33_000)(t) }));
-    expect(s.eff).toBe('spirited');
-    const last = 33_800; // the second pull counted 0.8 s after it began
-    expect(run(a, 40_100, last + AUTO_MODE.calmMs - 1000, () => ({})).eff).toBe('spirited');
-    expect(run(a, last + AUTO_MODE.calmMs - 900, last + AUTO_MODE.calmMs + 1000, () => ({})).eff).toBe('daily');
+    const a = warmed();
+    expect(run(a, 12_100, 15_000, () => ({ throttle: 95, armed: true })).eff).toBe('daily');
+    expect(run(a, 15_100, 15_100, () => ({ throttle: 0 })).eff).toBe('backroad');
   });
   test('the target is held from arming until the pull ends or the gear changes', () => {
     const h = new ShiftTargetHold();
@@ -369,8 +387,8 @@ function replay() {
   const frame = (t: number, rpm: number, throttle: number, gear: number) => {
     const s = { t, rpm, speed: 15 + gear * 12, throttle, boost: throttle > 60 ? 80 : 0, gear, v: { oil: 95 } };
     const armed = stage === 'ready' || stage === 'shift' || stage === 'overRev';
-    const a = auto.feed({ t, kph: s.speed, rpm, throttle, gLat: 0, gLon: 0, oilC: 95, oilWarmC: 79.4, armed });
-    const sh = cues.feed(toCoachFrame(s, null, null), a.eff === 'spirited' ? 'spirited' : 'street');
+    const a = auto.feed({ t, kph: s.speed, throttle, boostKpa: s.boost, coolC: 90, oilC: 95, armed });
+    const sh = cues.feed(toCoachFrame(s, null, null), a.eff === 'backroad' ? 'spirited' : 'street');
     const target = hold.feed(sh.target, gear, armed);
     const o = sl.feed({ t, rpm, gear, throttle, kph: s.speed, target, ageMs: 50 });
     stage = o.stage;
@@ -396,10 +414,10 @@ function replay() {
 describe('repeatable replay (simulation): rising/falling rpm, jitter, AUTO change, cue timing', () => {
   const r = replay();
   test('same input, same output (repeatable)', () => { expect(JSON.stringify(replay())).toBe(JSON.stringify(r)); });
-  test('AUTO starts Daily and switches to Spirited only after the second pull ended, never mid-pull', () => {
+  test('AUTO starts Daily and switches to Backroad in the first pull, never while a cue is armed', () => {
     expect(r.find((x) => x.t === 20_000)!.eff).toBe('daily');
-    const sw = r.find((x) => x.eff === 'spirited')!;
-    expect(sw.t).toBeGreaterThanOrEqual(44_000); // after the second pull's rpm peak
+    const sw = r.find((x) => x.eff === 'backroad')!;
+    expect(sw.t).toBeGreaterThanOrEqual(26_000);
     const prev = r[r.indexOf(sw) - 1];
     expect(['ready', 'shift', 'overRev'].includes(prev.stage)).toBe(false);
   });

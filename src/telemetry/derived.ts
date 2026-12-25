@@ -2,6 +2,7 @@ import { Sample } from './types';
 import { Settings } from './settings';
 import { AT_FINAL, AT_RATIOS, MT_FINAL, MT_RATIOS, REDLINE } from './simModel';
 import { matchGear } from './gearRatio';
+import { shiftPointFor, type ShiftMode } from '../../packages/telemetry-core/src/shiftPoints';
 import { HEALTH_SLOTS } from '../../packages/telemetry-core/src/domain/health/schema';
 
 /**
@@ -58,10 +59,9 @@ export function rpmInGear(gear: number, speedKmh: number, s: GearMathSetup) {
   return (speedKmh / 3.6 / s.tireCircM) * 60 * r[gear - 1] * fd;
 }
 
-/** Upshift point per drive mode (rpm). */
 /** AUTO trips are summarised as Daily (AUTO only moves the live shift point). */
 const dailyish = (mode: string) => mode === 'daily' || mode === 'auto';
-export const shiftPoint = (mode: string) => (dailyish(mode) ? 3000 : mode === 'backroad' ? 6200 : 6500);
+export const asShiftMode = (mode: string): ShiftMode => (mode === 'backroad' || mode === 'circuit' || mode === 'drag' ? mode : 'daily');
 
 export type ShiftEvent = {
   t: number; from: number; to: number; kind: 'up' | 'down';
@@ -74,6 +74,8 @@ export type ShiftEvent = {
   durationMs: number;
   /** Only from the car's own S-Mode code (verified signal); the manual override never sets this. */
   assist?: 'smode' | 'manual' | 'unknown';
+  /** throttle in the last sample of the old gear */
+  throttleBefore?: number;
 };
 
 export type ShiftHud = {
@@ -96,11 +98,16 @@ export type ShiftHud = {
  * new gear should turn at that speed: a big gap means a lurch (no rev-match on a
  * downshift, or dumping the clutch on an upshift). Clutch slip = engine speed
  * not matching any gear for over 0.6 s with throttle applied.
+ *
+ * With the foot off the gas the engine speed falls through other gears' ratios while the clutch is in (Dec 24: 26 of
+ * 101 logged "shifts" held the new gear under 0.4 s). Such a shift counts only once the gear has held COAST_HOLD_MS or
+ * the gas is back on; until then nothing is reported, and a gear that doesn't last leaves no trace.
  */
+export const COAST_HOLD_MS = 500, COAST_THROTTLE = 5;
 export class ShiftTracker {
-  private gear: number | null = null;
-  private gearSince = 0;
-  private lastLocked: { gear: number; t: number; rpm: number } | null = null;
+  private lastLocked: { gear: number; t: number; rpm: number; throttle: number } | null = null;
+  /** a coasting shift that hasn't proven itself yet */
+  private unproven: ShiftEvent | null = null;
   private unlockedSince: number | null = null;
   private lastUnlocked: { rpm: number; speed: number } | null = null;
   private loadedUnlockMs = 0;
@@ -108,12 +115,22 @@ export class ShiftTracker {
   events: ShiftEvent[] = [];
   hud: ShiftHud = { upshift: false, revMatch: null, smode: null, last: null };
 
+  private lock(s: Sample) {
+    this.lastLocked = { gear: s.gear!, t: s.t, rpm: s.rpm, throttle: s.throttle };
+    this.unlockedSince = null;
+    this.lastUnlocked = null;
+    this.loadedUnlockMs = 0;
+  }
+
   feed(s: Sample, set: GearMathSetup & Pick<Settings, 'smodeOverride' | 'blipMinKmh'>, mode: string): ShiftEvent | null {
     const dt = this.prevT ? s.t - this.prevT : 0;
     this.prevT = s.t;
     let out: ShiftEvent | null = null;
     const g = s.gear;
-    if (g == null) {
+    if (this.unproven && g !== this.unproven.to) this.unproven = null; // it didn't last: still the old gear, clutch in
+    if (this.unproven) {
+      if (s.t - this.unproven.t >= COAST_HOLD_MS || s.throttle >= COAST_THROTTLE) { out = this.unproven; this.unproven = null; this.lock(s); }
+    } else if (g == null) {
       if (s.speed > 8) {
         this.unlockedSince ??= s.t;
         // A sample that already matches a gear (waiting for the gear tracker's 2-sample confirmation) is the
@@ -129,30 +146,27 @@ export class ShiftTracker {
         const expected = rpmInGear(g, u.speed, set);
         const mismatchPct = Math.abs(u.rpm - expected) / Math.max(800, expected) * 100;
         const slip = this.loadedUnlockMs > 600;
-        out = {
+        const e: ShiftEvent = {
           t: s.t, from: this.lastLocked.gear, to: g, kind: g > this.lastLocked.gear ? 'up' : 'down',
           rpmBefore: this.lastLocked.rpm, rpmAfter: u.rpm, expected, mismatchPct, slip,
           quality: slip || mismatchPct > 12 ? 'rough' : mismatchPct > 5 ? 'ok' : 'smooth',
           durationMs: s.t - this.lastLocked.t,
           // S-Mode can stay on across ignition cycles and switch itself off temporarily, so only the live code counts
           assist: s.v.smode == null ? 'unknown' : s.v.smode >= 0.5 ? 'smode' : 'manual',
+          throttleBefore: this.lastLocked.throttle,
         };
-        this.events.push(out);
-        this.hud.last = out;
+        if (set.transmission === 'MT' && s.throttle < COAST_THROTTLE) this.unproven = e; else out = e;
       }
-      if (g !== this.gear) { this.gear = g; this.gearSince = s.t; }
-      this.lastLocked = { gear: g, t: s.t, rpm: s.rpm };
-      this.unlockedSince = null;
-      this.lastUnlocked = null;
-      this.loadedUnlockMs = 0;
+      if (!this.unproven) this.lock(s);
     }
+    if (out) { this.events.push(out); this.hud.last = out; }
     const code = s.v.smode != null ? s.v.smode >= 0.5 : null;
     const ov = set.smodeOverride ?? 'auto';
     const smode = ov === 'on' ? true : ov === 'off' ? false : code;
     const smodeSrc: ShiftHud['smodeSrc'] = ov !== 'auto' ? 'override' : code != null ? 'code' : null;
     const minKmh = set.blipMinKmh ?? 24.1;
     const top = set.transmission === 'MT' ? 6 : 9;
-    const upshift = g != null && g < top && s.rpm >= Math.min(REDLINE - 300, shiftPoint(mode)) && s.throttle > (dailyish(mode) ? 10 : 50);
+    const upshift = g != null && g < top && s.rpm >= (shiftPointFor(asShiftMode(mode), g, s.throttle) ?? REDLINE - 300) && s.throttle > (dailyish(mode) ? 10 : 50);
     // Braking with the clutch about to go in: show the blip target for one gear down.
     let revMatch: ShiftHud['revMatch'] = null;
     const cur = g ?? this.lastLocked?.gear ?? null;

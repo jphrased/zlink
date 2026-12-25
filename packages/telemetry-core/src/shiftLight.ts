@@ -9,8 +9,8 @@
  *       → overRev  (rpm past the target by 150; only for performance targets ≥ 5,500; urgent buzz)
  *       → post     (new, higher gear locked: 1 s confirmation tinted by shift quality)
  *
- * The rpm target comes from the shift coach (watch mode / Match my dash / Custom by gear), so the
- * light, the buzz and the cluster's own shift indicator agree.
+ * The rpm target comes from the locked table per driving mode and gear (shiftPoints.ts), so the light and the buzz
+ * agree.
  */
 import T from '../shared/shift-light.json';
 import { predictRpm, shiftLeadMs } from './gearRatio';

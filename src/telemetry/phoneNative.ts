@@ -2,6 +2,7 @@
 import { requireOptionalNativeModule } from 'expo';
 import { PermissionsAndroid, Platform } from 'react-native';
 
+export type NativeFix = { lat: number; lon: number; alt: number | null; speed: number | null; heading: number | null; t: number };
 type N = {
   startSoundMeter?(): boolean; stopSoundMeter?(): void; getSoundLevel?(): number | null;
   listBondedDevices?(): { name: string; address: string }[];
@@ -13,6 +14,9 @@ type N = {
   ignoresBatteryOptimizations?(): boolean; isBackgroundRestricted?(): boolean; requestUnrestrictedBattery?(): void; openAppSettings?(): void;
   notify?(id: number, title: string, text: string): boolean;
   tripServiceState?(): string; screenOn?(): boolean;
+  startMotion?(): boolean; stopMotion?(): void; startLocation?(intervalMs: number): boolean; stopLocation?(): void;
+  addListener(event: 'motion', fn: (e: { v: number[] }) => void): { remove(): void };
+  addListener(event: 'location', fn: (e: NativeFix) => void): { remove(): void };
 };
 const n = requireOptionalNativeModule<N>('ZLinkWear');
 
@@ -26,6 +30,26 @@ export async function startSoundMeter(): Promise<boolean> {
 }
 export const stopSoundMeter = () => n?.stopSoundMeter?.();
 export const soundLevel = (): number | null => n?.getSoundLevel?.() ?? null;
+
+// ---- drive GPS + G-sensor that keep running while another app is in front (DriveSensors.kt) ----
+/** v = linear acceleration x,y,z (m/s²), gravity x,y,z (m/s², points up), rotation x,y,z (rad/s). null = old build or no sensor. */
+export function startNativeMotion(fn: (v: number[]) => void): { remove(): void } | null {
+  if (!n?.startMotion) return null;
+  const sub = n.addListener('motion', (e) => fn(e.v));
+  let ok = false;
+  try { ok = n.startMotion(); } catch { /* fall back to expo-sensors */ }
+  if (!ok) { sub.remove(); return null; }
+  return { remove() { sub.remove(); n?.stopMotion?.(); } };
+}
+/** Location permission must already be granted. speed in m/s. */
+export function startNativeLocation(intervalMs: number, fn: (f: NativeFix) => void): { remove(): void } | null {
+  if (!n?.startLocation) return null;
+  const sub = n.addListener('location', fn);
+  let ok = false;
+  try { ok = n.startLocation(intervalMs); } catch { /* fall back to expo-location */ }
+  if (!ok) { sub.remove(); return null; }
+  return { remove() { sub.remove(); n?.stopLocation?.(); } };
+}
 
 // ---- car head unit ----
 export const bondedDevices = () => n?.listBondedDevices?.() ?? [];

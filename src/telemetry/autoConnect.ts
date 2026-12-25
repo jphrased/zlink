@@ -7,12 +7,15 @@
  *  - bounded retries with backoff: 0, 3, 5, 10, 20, 30 s, then every 30 s, at most ATTEMPTS_PER_WINDOW tries; then
  *    it stops and Live stays offline ("--") with Reconnect in Garage. A new window opens when ZLink comes back to the
  *    screen, the car's Bluetooth connects, the session drops, or you tap Reconnect.
+ *  - after a key-off with ZLink still on screen it keeps looking slowly: 30 s later, then once a minute, at most
+ *    KEY_OFF_TRIES times (Dec 24: the first 10 minutes of a drive were missed because nothing looked again)
  *  - a manual Disconnect is honoured: nothing reconnects until you connect again yourself (or restart the app)
  *  - only while ZLink is on screen (the car-Bluetooth path covers the pocket case)
  * Pure scheduling logic with injected effects, so the tests drive it with a fake clock.
  */
 export const BACKOFF_S = [0, 3, 5, 10, 20, 30] as const;
 export const ATTEMPTS_PER_WINDOW = 16; // ≈ 6 minutes of trying
+export const KEY_OFF_TRIES = 30, KEY_OFF_FIRST_MS = 30_000, KEY_OFF_EVERY_MS = 60_000;
 export type AutoConnectPhase = 'off' | 'waiting' | 'trying' | 'connected' | 'gaveUp' | 'held';
 export type AutoConnectState = { phase: AutoConnectPhase; attempt: number; nextAt: number | null; lastError: string | null };
 
@@ -44,17 +47,20 @@ export class AutoConnector<K> {
   private held = false;
   /** this window was started by Reconnect: it runs even with link mode Manual */
   private forced = false;
+  /** this window follows a key-off: slow tries */
+  private slow = false;
   constructor(private d: AutoConnectDeps<K>) {}
 
   get state() { return this.st; }
   get busy() { return this.inFlight; }
 
   /** Start a fresh window of attempts (app on screen, car Bluetooth, session dropped, Reconnect). */
-  kick(why: 'start' | 'foreground' | 'carBt' | 'dropped' | 'manual') {
+  kick(why: 'start' | 'foreground' | 'carBt' | 'dropped' | 'manual' | 'keyOff') {
     if (why === 'manual') this.held = false;
     if (this.held) { this.emit({ phase: 'held', nextAt: null }); return; }
     if (this.inFlight) return; // one attempt at a time; it will reschedule itself
     this.forced = why === 'manual';
+    this.slow = why === 'keyOff';
     if (!this.allowed() || this.d.saved() == null) { this.stop('off'); return; }
     if (this.liveOrConnecting()) { this.stop('connected'); return; }
     this.clear();
@@ -77,8 +83,8 @@ export class AutoConnector<K> {
   }
 
   private schedule(attempt: number) {
-    if (attempt >= ATTEMPTS_PER_WINDOW) { this.stop('gaveUp'); return; }
-    const ms = backoffMs(attempt);
+    if (attempt >= (this.slow ? KEY_OFF_TRIES : ATTEMPTS_PER_WINDOW)) { this.stop('gaveUp'); return; }
+    const ms = !this.slow ? backoffMs(attempt) : attempt === 0 ? KEY_OFF_FIRST_MS : KEY_OFF_EVERY_MS;
     this.emit({ phase: 'waiting', attempt, nextAt: this.d.now() + ms });
     this.timer = this.d.setTimer(() => { this.timer = null; this.attempt(attempt).catch(() => undefined); }, ms);
   }
@@ -115,7 +121,7 @@ export function autoConnectText(a: AutoConnectState, adapter: string | null, now
     case 'trying': return `Connecting to ${name}… (try ${a.attempt})`;
     case 'waiting': {
       const s = a.nextAt == null ? 0 : Math.max(0, Math.ceil((a.nextAt - now) / 1000));
-      return a.attempt === 0 || s === 0 ? `Looking for ${name}…` : `Waiting for ${name} to power up · next try in ${s} s`;
+      return s === 0 ? `Looking for ${name}…` : `Waiting for ${name} to power up · next try in ${s} s`;
     }
     case 'gaveUp': return `${name} didn't answer. Switch the car on, then tap Reconnect.`;
     case 'held': return 'Disconnected. Auto-connect is paused until you connect again.';

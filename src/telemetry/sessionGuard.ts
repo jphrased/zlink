@@ -86,5 +86,18 @@ export function failureAfterPause(lastPause: { endedAt: number; ms: number } | n
   return !!lastPause && lastPause.ms >= LONG_PAUSE_MS && now - lastPause.endedAt <= 30_000;
 }
 
+// ---- Dec 24 drives: the first 10 minutes of a drive were never recorded, and the log couldn't say why ----
+/** Can the car's Bluetooth open ZLink by itself? */
+export function autoStartText(on: boolean, carPicked: boolean, mayOpen: boolean): string {
+  if (!on) return 'start with the car: off';
+  return `start with the car: on (${carPicked ? 'car picked' : 'no car picked, matches the names NISSAN / MY-CAR'}; ${mayOpen ? 'may open by itself' : 'not allowed to open by itself'})`;
+}
+/** Engine run time (PID 1F) says it ran well before this recording began. */
+export const MISSED_START_S = 120;
+export function missedStart(runTimeS: number | null | undefined, recordedS: number): string | null {
+  const before = runTimeS == null ? 0 : runTimeS - recordedS;
+  return before < MISSED_START_S ? null : `The engine had already run ${Math.round(before / 60)} min when recording began: the start of this drive is missing`;
+}
+
 /** The foreground service should be running while a session is: anything else is worth retrying and logging. */
 export const serviceRunning = (state: string | null | undefined) => state == null || state.startsWith('running') || state === 'starting';

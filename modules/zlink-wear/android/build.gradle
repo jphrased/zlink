@@ -19,4 +19,5 @@ dependencies {
   implementation 'com.google.android.gms:play-services-wearable:19.0.0'
   implementation 'androidx.wear:wear-remote-interactions:1.0.0' // open the watch app from the phone (calibration)
   implementation 'androidx.concurrent:concurrent-futures:1.1.0' // ListenableFuture, its return type
+  implementation 'com.google.android.gms:play-services-location:21.0.1' // same version as expo-location
 }

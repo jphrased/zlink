@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Animated, Pressable, StyleSheet, Text } from 'react-native';
+import { Animated, StyleSheet, Text, View } from 'react-native';
 import { useEventListener } from 'expo';
 import { useVideoPlayer, VideoView } from 'expo-video';
 import { introAudible, setIntroPlaying, sound } from '../audio/sounds';
@@ -29,7 +29,7 @@ export function IntroVideo({ onDone }: { onDone: () => void }) {
     done.current = true;
     if (hit.current) clearTimeout(hit.current);
     setLeaving(true);
-    try { player.pause(); } catch {}
+    try { player.muted = true; player.pause(); } catch {} // skipping silences the clip at once
     Animated.timing(fade, { toValue: 0, duration: 380, useNativeDriver: true }).start(() => onDone());
   };
 
@@ -55,10 +55,23 @@ export function IntroVideo({ onDone }: { onDone: () => void }) {
 
   return (
     <Animated.View style={[StyleSheet.absoluteFill, s.root, { opacity: fade }]} pointerEvents={leaving ? 'none' : 'auto'}>
-      <Pressable style={StyleSheet.absoluteFill} onPress={finish} accessibilityRole="button" accessibilityLabel="Skip intro">
-        <VideoView style={StyleSheet.absoluteFill} player={player} contentFit="cover" nativeControls={false} pointerEvents="none" />
+      <VideoView style={StyleSheet.absoluteFill} player={player} contentFit="cover" nativeControls={false} pointerEvents="none" />
+      {/* Android: expo-video's native view swallows touches (a Pressable around it never fired), so the tap target is a
+          plain view stacked ABOVE the video, and the skip happens on finger-down rather than waiting for a clean release. */}
+      <View
+        style={StyleSheet.absoluteFill}
+        collapsable={false}
+        onStartShouldSetResponder={() => true}
+        onResponderGrant={finish}
+        accessible
+        accessibilityRole="button"
+        accessibilityLabel="Skip intro"
+        accessibilityActions={[{ name: 'activate' }]}
+        onAccessibilityAction={finish}
+        testID="intro-skip"
+      >
         <Text style={s.hint}>TAP TO SKIP</Text>
-      </Pressable>
+      </View>
     </Animated.View>
   );
 }

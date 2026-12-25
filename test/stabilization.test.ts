@@ -23,13 +23,14 @@ describe('hardware QA regressions', () => {
     expect(plausibleCarG(4.99)).toBe(false);
     expect(plausibleCarG(NaN)).toBe(false);
   });
-  test('a recording gap cannot complete a sustained auto-mode pull', () => {
+  test('a recording gap cannot complete a sustained auto-mode push', () => {
     const auto = new AutoMode();
-    const input = { kph: 60, rpm: 5000, throttle: 95, oilC: 90, oilWarmC: 80, gLat: 0, gLon: 0, armed: false };
-    expect(auto.feed({ ...input, t: 1000 }).pulls).toBe(0);
-    expect(auto.feed({ ...input, t: 20_000 }).pulls).toBe(0);
-    expect(auto.feed({ ...input, t: 20_400 }).pulls).toBe(0);
-    expect(auto.feed({ ...input, t: 20_800 }).pulls).toBe(1);
+    const input = { kph: 60, throttle: 95, boostKpa: 0, coolC: 90, oilC: 90, armed: false };
+    for (let t = 0; t <= 12_000; t += 500) auto.feed({ ...input, throttle: 20, t }); // warm
+    expect(auto.feed({ ...input, t: 12_500 }).eff).toBe('daily');
+    expect(auto.feed({ ...input, t: 32_000 }).eff).toBe('daily');
+    expect(auto.feed({ ...input, t: 32_500 }).eff).toBe('daily');
+    expect(auto.feed({ ...input, t: 33_000 }).eff).toBe('backroad');
   });
   test('Last Drive never jumps an event across a recording hole', () => {
     const times = [1000, 1100, 10_000, 32_000, 32_100];

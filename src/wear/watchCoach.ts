@@ -54,8 +54,12 @@ export class WatchShiftCues {
   private prevRpm: { t: number; rpm: number } | null = null;
   private rate = 0; // rpm/s, smoothed
   private spiritedUntil = 0; // auto mode: stay in Spirited 20 s after the last hard push (no flapping)
-  /** Garage → Shift coach "Match my dash" / "Custom by gear": Spirited and Track buzz at your cluster's shift rpm (per gear). null = built-in points. */
-  dashRpm: ((gear: number | null) => number) | null = null;
+  /**
+   * The phone's shift point for this frame (driving mode + gear, telemetry-core/shiftPoints.ts). When set, the watch mode
+   * only picks how the cue feels, never the rpm (Dec 24: a watch left on Spirited or Track held every mode at 6,600).
+   * null = the built-in points above, which match the watch's own when it runs without the phone.
+   */
+  shiftRpm: ((f: Frame) => number | null) | null = null;
 
   /** Effective mode and thresholds for this frame. */
   resolve(f: Frame, mode: WatchShiftMode): Omit<ShiftOut, 'cues'> {
@@ -67,14 +71,17 @@ export class WatchShiftCues {
       if (warm && demand) this.spiritedUntil = f.t + 20000;
       eff = warm && f.t < this.spiritedUntil ? 'spirited' : 'street';
     }
+    if (this.shiftRpm) {
+      const target = this.shiftRpm(f);
+      return { eff, target, pre: eff === 'spirited' && target != null ? target - 600 : null };
+    }
     if (eff === 'street') {
       // load-based: 3,200 at light throttle, up to 4,500 when you lean on it
       const load = Math.min(1, Math.max(0, (f.throttle - 40) / 50));
       return { eff, target: Math.round(SHIFT_POINTS.street + load * 1300), pre: null };
     }
-    const dash = this.dashRpm ? this.dashRpm(f.gear) : null;
-    if (eff === 'spirited') return dash != null ? { eff, target: dash, pre: dash - 600 } : { eff, target: SHIFT_POINTS.spirited, pre: SHIFT_POINTS.spiritedPre };
-    return { eff, target: dash ?? SHIFT_POINTS.track, pre: null };
+    if (eff === 'spirited') return { eff, target: SHIFT_POINTS.spirited, pre: SHIFT_POINTS.spiritedPre };
+    return { eff, target: SHIFT_POINTS.track, pre: null };
   }
 
   feed(f: Frame, mode: WatchShiftMode): ShiftOut {

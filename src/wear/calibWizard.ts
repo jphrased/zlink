@@ -35,8 +35,8 @@ export type WizardState = {
   before: WizardPhase | null;
 };
 
-/** First main build whose watch app takes gear picks (build 262 is the last without). */
-export const PICK_MIN_BUILD = 263;
+/** First main build whose watch app takes gear picks (main build 276 is the last without). */
+export const PICK_MIN_BUILD = 277;
 export const outdatedMessage = (build: number) =>
   `Your watch ${build > 0 ? `still runs ZLink build ${build}` : 'runs an older ZLink'}. Picking gears on the phone needs a newer watch app. Send the update, then open ZLink on the watch and confirm the install.`;
 

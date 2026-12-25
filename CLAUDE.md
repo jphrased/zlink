@@ -14,3 +14,7 @@ The script builds the debug APK (`cd wear && ./gradlew :app:assembleDebug`), fin
 - Exit 3 means no watch was found: tell Jay to turn on Wireless debugging on the watch (same Wi-Fi as the PC) and run it again. Exit 4 means one-time setup is missing: point to `docs/watch-dev-deploy.md`.
 - If the build or install fails, fix the cause and run the script again. Never `adb uninstall com.jay.zlink` without asking Jay: it wipes watch-only (SOLO) trips that haven't synced to the phone yet.
 - Run the watch unit tests too (`cd wear && ./gradlew :app:testDebugUnitTest`). CI runs them too.
+
+## Locked shift points
+
+Coach's shift points (`packages/telemetry-core/src/shiftPoints.ts`) and the AUTO mode rules (`AUTO_MODE` in `autoMode.ts`) are Jay's, approved 2026-12-24. Never change a number, or add a setting, default or learned value that overrides one, without Jay's explicit permission for that exact change. `test/shift-points.test.ts` pins every number: if it fails, restore the table, don't edit the test.
