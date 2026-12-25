@@ -226,7 +226,7 @@ function Stage({ accent, tab, w, h }: { accent: string; tab: Tab; w: number; h: 
 function Context({ accent, tab, setTab }: { accent: string; tab: Tab; setTab: (t: Tab) => void }) {
   const u = useUnits();
   const set = useSettings();
-  const c = useEngineSel((e) => ({ smp: e.sample, hist: e.history, last: e.lastShiftLight, rev: e.shiftHud.revMatch, imu: e.imuLearned, hz: e.hz, adapter: e.adapter, drops: e.dropouts, supported: e.supported.length, dtcs: e.dtcs?.length ?? null, lastTrip: e.lastTrip, recording: e.recording, knock: e.knock }), 250);
+  const c = useEngineSel((e) => ({ smp: e.sample, hist: e.history, last: e.lastShiftLight, rev: e.shiftHud.revMatch, hz: e.hz, adapter: e.adapter, drops: e.dropouts, supported: e.supported.length, dtcs: e.dtcs?.length ?? null, lastTrip: e.lastTrip, recording: e.recording, knock: e.knock }), 250);
   const [flash, setFlash] = useState<{ k: string; t: number } | null>(null);
   const smp = c.smp, v = smp?.v ?? {};
   const parked = !smp || smp.speed < 1;
@@ -238,7 +238,7 @@ function Context({ accent, tab, setTab }: { accent: string; tab: Tab; setTab: (t
     if (tab === 'drive') return [
       <Row key="b" label="BOOST" value={smp ? fmt.boost(smp.boost, u).toFixed(1) : ''} unit={fmt.boostUnit(u)} tag="MAP 0B − baro 33" state={st8(!!smp && !isPhone(), age('map'), true)} bar={smp ? smp.boost / 140 : null} accent={accent} meter />,
       <Row key="p" label="PEDAL" value={v.pedal != null ? Math.round(smp!.throttle).toString() : smp ? Math.round(smp.throttle).toString() : ''} unit="%" tag={v.pedal != null ? 'PID 49, RZ34 scaled' : 'throttle plate'} state={st8(!!smp && !isPhone(), age('pedal'), true)} bar={smp ? smp.throttle / 100 : null} accent={accent} meter />,
-      <Row key="lg" label="LONG G" value={smp ? (smp.gLon >= 0 ? '+' : '') + smp.gLon.toFixed(2) : ''} unit="g" tag={c.imu > 0 ? 'phone IMU · calibrated' : 'phone IMU · learning'} state={st8(!!smp, null, true)} bar={smp ? Math.abs(smp.gLon) / 1.2 : null} accent={accent} meter />,
+      <Row key="lg" label="LONG G" value={smp ? (smp.gLon >= 0 ? '+' : '') + smp.gLon.toFixed(2) : ''} unit="g" tag="from car speed" state={st8(!!smp, null, true)} bar={smp ? Math.abs(smp.gLon) / 1.2 : null} accent={accent} meter />,
       <Row key="la" label="LAT G" value={smp ? Math.abs(smp.gLat).toFixed(2) : ''} unit="g" tag="phone IMU" state={st8(!!smp, null, true)} bar={smp ? Math.abs(smp.gLat) / 1.2 : null} accent={accent} meter />,
       <Row key="k" label="KNOCK RETARD" value={c.knock.estimated ? '' : c.knock.retard.toFixed(1)} unit="°" tag={c.knock.estimated ? 'not measured on this car' : 'measured'} state={c.knock.estimated ? 'unavailable' : 'measured'} />,
     ];
@@ -257,7 +257,7 @@ function Context({ accent, tab, setTab }: { accent: string; tab: Tab; setTab: (t
     return [
       <Row key="pb" label="BOOST SOURCE" value="" tag="MAP 0B − baro 33 (gauge)" state="measured" detail />,
       <Row key="pp" label="PEDAL SOURCE" value="" tag={v.pedal != null ? 'PID 49, rescaled for the RZ34' : 'throttle plate PID 11'} state="measured" detail />,
-      <Row key="pg" label="G SOURCE" value="" tag={c.imu > 0 ? 'phone IMU, calibrated to the car' : 'phone IMU, still learning mount'} state="measured" detail />,
+      <Row key="pg" label="G SOURCE" value="" tag="car speed + phone gyro" state="measured" detail />,
       <Row key="pt" label="TEMPS" value="" tag={`oil 5C · coolant 05 · intake ${v.iatSensor != null ? '0168 S1' : '0F'}`} state="measured" detail />,
       <Row key="src" label="OBD RESPONSES" value={c.hz > 0 ? c.hz.toFixed(1) : ''} unit="Hz" tag={c.adapter || 'no adapter'} state={c.hz > 0 ? 'measured' : 'unavailable'} detail />,
       <Row key="pid" label="PIDS ANSWERED" value={c.supported ? String(c.supported) : ''} tag={`${c.drops} reconnect${c.drops === 1 ? '' : 's'} this session`} state={c.supported ? 'measured' : 'unavailable'} detail />,

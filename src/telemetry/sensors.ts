@@ -46,15 +46,13 @@ export class PhoneGps implements GpsSource {
  *    acceleration against the car's own speed changes from OBD
  *  - "right" is down x forward; its sign is checked against gyro yaw x speed
  * Calibrate (zero) once mounted, while parked: it removes sensor bias and restarts learning.
- * Until forward is learned, G falls back to OBD speed change + gyro yaw.
+ * The recorded G does not use this: Android takes acceleration that lasts over a second or two out as tilt, so engine.ts
+ * uses the car's speed change and the gyro. This feeds the short pulses that time launches and phone-only shifts.
  */
 /** Ignore linear acceleration this long after (re)subscribing. */
 export const IMU_SETTLE_MS = 1_000;
 /** 2.5 g: beyond any road car's grip; a phone reading above it is a sensor glitch or the phone being handled. */
 export const IMU_MAX_MS2 = 2.5 * 9.81;
-/** Car-frame G beyond this is not used (falls back to OBD speed change). */
-export const MAX_PLAUSIBLE_G = 2;
-
 export class PhoneImu {
   gLat = 0;
   gLon = 0;
