@@ -50,10 +50,10 @@ export const PATHS = {
 /** The watch's shift-cue modes (chosen on the watch or in Garage). */
 export type WatchShiftMode = 'street' | 'spirited' | 'track' | 'auto' | 'stealth';
 export const WATCH_MODES: { id: WatchShiftMode; label: string; detail: string }[] = [
-  { id: 'street', label: 'STREET / CRUISE', detail: 'one soft tick near 3,200 rpm (later under load)' },
-  { id: 'spirited', label: 'SPIRITED / CANYON', detail: 'tap 300 rpm before 6,400 (or your dash rpm), double tap to shift' },
-  { id: 'track', label: 'TRACK / REDLINE', detail: 'tap 300 rpm early, double tap at 6,750 (or your dash rpm), urgent buzz past it' },
-  { id: 'auto', label: 'AUTO-SMART', detail: 'Street until oil is warm, Spirited when you push; silent when stopped' },
+  { id: 'street', label: 'STREET / CRUISE', detail: 'one soft tick at the shift point' },
+  { id: 'spirited', label: 'SPIRITED / CANYON', detail: 'tap 300 rpm before the shift point, double tap to shift' },
+  { id: 'track', label: 'TRACK / REDLINE', detail: 'tap 300 rpm early, double tap at the shift point, urgent buzz past it' },
+  { id: 'auto', label: 'AUTO-SMART', detail: 'follows your driving mode; silent when stopped' },
   { id: 'stealth', label: 'STEALTH / MUTE', detail: 'no shift buzzes; safety and heat alerts stay on' },
 ];
 
@@ -290,7 +290,11 @@ export function sendFrame(f: WatchFrame, now = Date.now(), fast = false) {
   send(PATHS.frame, { ...f, active: true, t: now });
 }
 /** Session on/off: the watch unlocks its cockpit only while a live or simulated session runs. */
+let sessionSent: boolean | null = null;
 export function setWatchSession(active: boolean) {
+  // every failed auto-connect ends with "session off": tell the watch once, not a dozen times (Dec 24)
+  if (!active && sessionSent === false) return;
+  sessionSent = active;
   native?.setSession?.(active);
   if (!active) send(PATHS.session, { active: false, t: Date.now() });
 }

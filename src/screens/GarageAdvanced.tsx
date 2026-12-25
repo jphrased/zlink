@@ -6,7 +6,8 @@ import { setSettings, useSettings } from '../telemetry/settings';
 import { getApiKey, setApiKey } from '../ai/claude';
 import { getGeminiKey, looksLikeGeminiKey, setGeminiKey } from '../ai/gemini';
 import { getOpenAiKey, looksLikeOpenAiKey, setOpenAiKey } from '../ai/openai';
-import { addMod, deleteMod, listMods, listTrips, loadHabits, ModEntry } from '../db/trips';
+import { SHIFT_POINTS } from '../../packages/telemetry-core/src/shiftPoints';
+import { addMod, deleteMod, listMods, listTrips, ModEntry } from '../db/trips';
 import { BaselineProfile, buildProfile } from '../telemetry/baseline';
 import { SetupAB } from './SetupAB';
 import { beyondStockFuel, FUEL_CHOICES, fuelLabel } from '../telemetry/service';
@@ -51,37 +52,30 @@ export function VehicleSensorSection() {
   );
 }
 
+const SHIFT_ROWS: [string, readonly number[]][] = [
+  ['Daily, light gas', SHIFT_POINTS.dailyLight], ['Daily, full gas', SHIFT_POINTS.dailyFull],
+  ['Backroad', SHIFT_POINTS.backroad], ['Circuit', SHIFT_POINTS.circuit], ['Drag', SHIFT_POINTS.drag],
+];
+
 export function ShiftConfigSection() {
   const set = useSettings();
   const g = useS();
-  const [habitTrips, setHabitTrips] = useState<number | null>(null);
-  useEffect(() => { loadHabits().then((h) => setHabitTrips(h.trips)).catch(() => undefined); }, []);
   return (
     <>
       <SectionTitle>SHIFT COACH</SectionTitle>
       <View style={g.card}>
-        <Text style={g.row}>Daily: {habitTrips == null ? '…' : habitTrips >= 5 ? 'learned your shift habits' : `learning your shift habits (${habitTrips}/5 trips)`}</Text>
-        <Text style={g.hint}>Daily taps once at your own usual upshift for that throttle and hill. Backroad double-pulses at the torque handoff, never mid-corner. Circuit and Drag triple-burst just before your shift point, early by your reaction time.</Text>
-        <Text style={[g.label, { marginTop: 12 }]}>Circuit / Drag shift point</Text>
-        <Chips value={set.shiftTarget} options={[{ key: 'dash', label: 'Match my dash' }, { key: 'perGear', label: 'Custom by gear' }, { key: 'limiter', label: 'Torque crossover' }]} onChange={(x) => setSettings({ shiftTarget: x })} />
-        {set.shiftTarget === 'dash' && (
-          <>
-            <Row label={`Cluster shift indicator set to · ${set.dashShiftRpm.toLocaleString()} rpm`}>
-              <Step onMinus={() => setSettings({ dashShiftRpm: Math.max(3000, set.dashShiftRpm - 100) })} onPlus={() => setSettings({ dashShiftRpm: Math.min(6800, set.dashShiftRpm + 100) })} />
-            </Row>
-            <Text style={g.hint}>Enter the rpm you set for the shift indicator in the Z's digital cluster. The phone shift lights, the Circuit/Drag cue and the watch's Spirited and Track buzzes then line up with your dash (cues still fire slightly early by your reaction lead).</Text>
-          </>
-        )}
-        {set.shiftTarget === 'perGear' && (
-          <>
-            {set.perGearShiftRpm.slice(0, 5).map((r, i) => (
-              <Row key={i} label={`${i + 1} → ${i + 2} · ${r.toLocaleString()} rpm`}>
-                <Step onMinus={() => setSettings({ perGearShiftRpm: set.perGearShiftRpm.map((x, j) => (j === i ? Math.max(3000, x - 100) : x)) })} onPlus={() => setSettings({ perGearShiftRpm: set.perGearShiftRpm.map((x, j) => (j === i ? Math.min(6800, x + 100) : x)) })} />
-              </Row>
-            ))}
-          </>
-        )}
-        {set.shiftTarget === 'limiter' && <Text style={g.hint}>Shifts where the next gear gives more wheel torque. With the VR30's flat torque this is near the limiter.</Text>}
+        <Text style={g.hint}>Coach's upshift rpm for each driving mode and gear. These are locked: no setting moves them.</Text>
+        <View style={{ flexDirection: 'row', marginTop: 10 }}>
+          <Text style={[g.label, { flex: 1.7 }]}>MODE</Text>
+          {[1, 2, 3, 4, 5].map((n) => <Text key={n} style={[g.label, { flex: 1, textAlign: 'right' }]}>{`${n}→${n + 1}`}</Text>)}
+        </View>
+        {SHIFT_ROWS.map(([label, rpms]) => (
+          <View key={label} style={{ flexDirection: 'row', marginTop: 6 }}>
+            <Text style={[g.row, { flex: 1.7 }]}>{label}</Text>
+            {rpms.map((r, i) => <Text key={i} style={[g.row, { flex: 1, textAlign: 'right' }]}>{r.toLocaleString()}</Text>)}
+          </View>
+        ))}
+        <Text style={g.hint}>Daily rises from light to full gas with the pedal. AUTO uses Daily, then Backroad when you push. The watch mode only changes how a cue feels. Backroad cues stay quiet mid-corner; Circuit and Drag cues come early by your reaction time.</Text>
         <Row label={`Reaction lead (Circuit / Drag) · ${set.shiftLeadMs} ms`}>
           <Step onMinus={() => setSettings({ shiftLeadMs: Math.max(0, set.shiftLeadMs - 25) })} onPlus={() => setSettings({ shiftLeadMs: Math.min(600, set.shiftLeadMs + 25) })} />
         </Row>

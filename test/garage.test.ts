@@ -3,8 +3,6 @@ import { circumferenceM, isStaggered, TIRE_PRESETS, tirePatch } from '../src/tel
 import { dueList, estimateOdo, SERVICE_ITEMS, beyondStockFuel, FUEL_CHOICES } from '../src/telemetry/service';
 import { gradeHealth, runHealthCheck } from '../src/telemetry/healthCheck';
 import { parkedVerdict, PARKED_LOW_V } from '../src/telemetry/parked';
-import { raceShiftTarget } from '../src/telemetry/shiftCoach';
-import { WatchShiftCues } from '../src/wear/watchCoach';
 
 describe('staggered tires', () => {
   test('rolling circumference: 275/35R19 = 2.12 m, 285/35R19 = 2.14 m, 255/40R19 = 2.16 m', () => {
@@ -87,20 +85,3 @@ describe('health check and parked adapter check', () => {
   });
 });
 
-describe('Match my dash / Custom by gear', () => {
-  const base = { shiftTarget: 'dash' as const, dashShiftRpm: 6300, perGearShiftRpm: [6000, 6200, 6400, 6500, 6600, 6600] };
-  test('Circuit/Drag target follows the cluster rpm or the per-gear table', () => {
-    expect(raceShiftTarget(2, base)).toBe(6300);
-    expect(raceShiftTarget(2, { ...base, shiftTarget: 'perGear' })).toBe(6200);
-    expect(raceShiftTarget(2, { ...base, dashShiftRpm: 9000 })).toBe(6750); // clamped under the 6,800 redline
-  });
-  test('the watch Spirited and Track buzzes use the same rpm', () => {
-    const w = new WatchShiftCues();
-    w.dashRpm = () => 6300;
-    const f = { t: 0, rpm: 5000, kph: 80, throttle: 90, boostKpa: 80, gear: 3, oilC: 90, coolC: 90, iatC: 30, knockDeg: 0, slipPct: 0 };
-    expect(w.resolve(f, 'spirited')).toMatchObject({ target: 6300, pre: 5700 });
-    expect(w.resolve(f, 'track').target).toBe(6300);
-    w.dashRpm = null;
-    expect(w.resolve(f, 'track').target).toBe(6750);
-  });
-});

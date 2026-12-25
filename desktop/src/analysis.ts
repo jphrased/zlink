@@ -38,14 +38,14 @@ export function analyze(b: TripBundle): Trip {
   const drops = b.events.filter((e) => e.kind === 'obdDrop').map((e) => e.t);
   const gaps: Trip['gaps'] = [];
   for (let i = 1; i < t.length; i++) if (isRecordingIntervalGap(t[i - 1], t[i])) gaps.push({ i, fromT: t[i - 1], toT: t[i], explained: drops.some((d) => d >= t[i - 1] - 500 && d <= t[i]) });
-  // weather for SAE: the car's own baro/ambient PIDs first, else the phone's weather snapshot
+  // weather for SAE: the car's own baro first; temperature from the phone's weather snapshot first (the car's outside sensor lags)
   const w = (b.weather ?? {}) as Record<string, number | undefined>;
   const baroPid = median(s.map((x) => x.v.baro ?? NaN));
   const ambPid = median(s.map((x) => x.v.ambient ?? NaN));
   const baroKpa = baroPid ?? (w.pressureHpa != null ? w.pressureHpa / 10 : null);
-  const ambientC = ambPid ?? w.tempC ?? null;
+  const ambientC = w.tempC ?? ambPid ?? null;
   const dewC = w.dewC ?? null;
-  const from = baroPid != null ? 'car baro + ambient PIDs' : w.pressureHpa != null ? 'weather at trip start' : 'none (raw only)';
+  const from = baroPid != null ? w.tempC != null ? 'car baro + weather temperature' : 'car baro + ambient PIDs' : w.pressureHpa != null ? 'weather at trip start' : 'none (raw only)';
   const car = b.car;
   const pullsRaw = findPulls(s, car, null, null, null);
   const pullsAdj = baroKpa != null && ambientC != null ? findPulls(s, car, baroKpa, ambientC, dewC) : [];

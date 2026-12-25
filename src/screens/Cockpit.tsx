@@ -25,7 +25,8 @@ import { F } from '../ui/theme';
 import { fmt, useUnits } from '../ui/units';
 import { connectionPill, engine, EngineState } from '../telemetry/engine';
 import { useEngineSel } from './useEngine';
-import { ModeChoice, setSettings, useSettings } from '../telemetry/settings';
+import { markerRpm } from '../../packages/telemetry-core/src/shiftPoints';
+import { concreteMode, ModeChoice, setSettings, useSettings } from '../telemetry/settings';
 import { autoLabel } from '../../packages/telemetry-core/src/autoMode';
 import { isHeatSoak, KIND_LABEL, liveAlerts } from '../telemetry/alerts';
 import { shiftPrompt } from '../../packages/telemetry-core/src/shiftLight';
@@ -136,7 +137,7 @@ function Instruments({ accent }: { accent: string }) {
   const live = n.status === 'live' && !n.rec;
   const temp = (c: number | undefined) => (c == null ? '' : Math.round(fmt.temp(c, u)).toString());
   const gear = isPhone() || smp?.gear == null ? '—' : String(smp.gear);
-  const target = sl.target ?? set.dashShiftRpm;
+  const target = sl.target ?? markerRpm(concreteMode(set.driveMode), smp?.gear);
   const catKey = v.cact != null && set.verifiedSensors.includes('cact') ? 'cact' : 'iat';
   const cue = sl.stage === 'ready' ? { t: `${(sl.toShift ?? 0).toLocaleString()} RPM TO SHIFT`, c: SEM.warn } : sl.stage === 'shift' ? { t: shiftPrompt(sl.next) || 'SHIFT', c: SEM.crit } : sl.stage === 'overRev' ? { t: `OVER-REV ${shiftPrompt(sl.next)}`, c: SEM.crit } : sl.stage === 'approach' ? { t: `SHIFT AT ${target.toLocaleString()}`, c: SEM.approach } : null;
   const q = sl.last && Date.now() - sl.last.t < 2500 ? QUALITY[sl.last.quality] : null;

@@ -22,16 +22,37 @@ class ZLinkWearModule : Module() {
   private val context: Context
     get() = appContext.reactContext ?: throw Exceptions.ReactContextLost()
 
+  private var sensors: DriveSensors? = null
+  private fun driveSensors() = sensors ?: DriveSensors(context).also { sensors = it }
+
   @Volatile private var nodeIds: List<String> = emptyList() // cached so live data (4 Hz) doesn't re-query nodes
 
   override fun definition() = ModuleDefinition {
     Name("ZLinkWear")
-    Events("message")
+    Events("message", "motion", "location")
 
     // Everything from the watch arrives through ZLinkPhoneWearableService (background-safe);
     // while the React app is alive it is forwarded here as "message" events.
     OnCreate { ZLinkBridge.sink = { path, json -> sendEvent("message", mapOf("path" to path, "json" to json)) } }
-    OnDestroy { ZLinkBridge.sink = null }
+    OnDestroy { ZLinkBridge.sink = null; sensors?.stop(); sensors = null }
+
+    // ---- drive GPS + G-sensor: keep running while another app is in front (see DriveSensors.kt) ----
+    Function("startMotion") {
+      driveSensors().startMotion { v -> sendEvent("motion", mapOf("v" to v.toList())) }
+    }
+    Function("stopMotion") { sensors?.stopMotion() }
+    Function("startLocation") { intervalMs: Double ->
+      driveSensors().startLocation(intervalMs.toLong()) { l ->
+        sendEvent("location", mapOf(
+          "lat" to l.latitude, "lon" to l.longitude,
+          "alt" to if (l.hasAltitude()) l.altitude else null,
+          "speed" to if (l.hasSpeed()) l.speed.toDouble() else null, // m/s
+          "heading" to if (l.hasBearing()) l.bearing.toDouble() else null,
+          "t" to l.time.toDouble(),
+        ))
+      }
+    }
+    Function("stopLocation") { sensors?.stopLocation() }
 
     Function("setSession") { active: Boolean ->
       ZLinkBridge.session = active

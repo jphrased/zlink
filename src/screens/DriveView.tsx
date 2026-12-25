@@ -4,7 +4,8 @@ import { Switch, Text, View } from 'react-native';
 import { C, F } from '../ui/theme';
 import { useUnits } from '../ui/units';
 import { engine } from '../telemetry/engine';
-import { useSettings } from '../telemetry/settings';
+import { markerRpm } from '../../packages/telemetry-core/src/shiftPoints';
+import { concreteMode, useSettings } from '../telemetry/settings';
 import { gearLabel } from '../telemetry/gearSelect';
 import { DriveCluster } from './DriveCluster';
 import { ShiftHud } from './LiveWidgets';
@@ -56,7 +57,7 @@ export function DriveView({ width, openCoach, onSheet, warning = false }: { widt
   const activeTarget = rpm != null && speedKmh != null ? n.target : null;
   return <DriveCluster width={width} units={u} r={{
     speedKmh, rpm, gear, throttle, boostKpa, throttleLabel: v.pedal != null ? 'PEDAL' : 'THROTTLE',
-    gLon: current('gLon', s?.gLon), gLat: current('gLat', s?.gLat), target: set.dashShiftRpm, activeTarget,
+    gLon: current('gLon', s?.gLon), gLat: current('gLat', s?.gLat), target: markerRpm(concreteMode(set.driveMode), s?.gear), activeTarget,
     stage: activeTarget == null ? 'off' : stage, shiftFill: activeTarget == null ? 0 : n.shiftFill,
     sim, phone, recording: n.recording, neutral: n.neutral && gear === 'N',
     effects, warning: warning || cold || (oil != null && oil > set.oilHotC) || (coolant != null && coolant > set.coolantHotC) || (air != null && air > set.catHotC),

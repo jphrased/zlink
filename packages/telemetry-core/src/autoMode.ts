@@ -1,97 +1,87 @@
 /**
- * AUTO (smart) driving mode, Jay's spec 2026-12-20. Two effective modes to start with:
- *   AUTO · DAILY     daily shift points (the Street target)
- *   AUTO · SPIRITED  spirited shift points (6,400 rpm, or your dash rpm)
- * It adapts the recommended shift point only: the watch keeps its familiar cue patterns for that target, and
- * every other feature (downshift advice, drag timers, trip filing) behaves as Daily.
+ * AUTO driving mode, Jay's rules of 2026-12-24. It picks between two sets of shift points (shiftPoints.ts):
+ *   AUTO · DAILY     Daily, blended by the gas pedal
+ *   AUTO · BACKROAD  Backroad
+ * Circuit and Drag are only ever picked by hand. Every other feature (downshift advice, drag timers, trip filing) behaves
+ * as Daily.
  *
- * It switches on sustained evidence, never on one moment:
- *   - a PULL is the main evidence: pedal >= 70 % above 4,000 rpm, held for 0.8 s (counts once per pull)
- *   - hard BRAKING (<= -0.45 g) and real CORNERING (>= 0.45 g lateral), each held 0.4 s, only SUPPORT a pull
- *   DAILY → SPIRITED: two pulls, or one pull plus two supporting events, inside 90 s, with the oil warm (or no
- *   oil reading). SPIRITED → DAILY: 60 s without any evidence. 20 s minimum in a mode after a switch.
- * While a shift cue is armed (Get Ready given: ready / shift / over-rev) nothing switches: the change waits for the pull to end,
- * so the target never moves mid-pull. ShiftTargetHold freezes the target value itself for the same window.
- * The thresholds are ZLink's starting guesses, not Nissan figures; they're in AUTO_MODE so tests pin them.
+ *   Warm-up lock      coolant under 170 °F, or oil that hasn't reached 175 °F yet this session (when the car reports it):
+ *                     Daily, light gas, whatever the pedal does. Without a coolant reading AUTO counts as cold.
+ *   Daily → Backroad  warm, and either the gas over 70 % for 1.0 s or two upshifts in a row above 4,800 rpm.
+ *   Backroad → Daily  45 s in a row with the gas under 40 % and no boost spike.
+ * Oil only has to get there once, because it can dip back under 175 °F on an easy drive. It must hold for 10 s: a trip's first
+ * reading can still be the previous drive's. A car that has sent no oil reading after a minute is taken as not reporting it.
+ * boostSpikeKpa (3 psi) comes from Jay's 12 drives, Dec 13-24: with the gas under 40 %, boost stayed below 0.4 psi 99.5 % of the time.
+ *
+ * While a shift cue is armed (ready / shift / over-rev) nothing switches: the change waits for the pull to end, so the target
+ * never moves mid-pull. ShiftTargetHold freezes the target value itself for the same window.
  */
-export type AutoEff = 'daily' | 'spirited';
+export type AutoEff = 'daily' | 'backroad';
 export type AutoModeIn = {
-  t: number; kph: number; rpm: number; throttle: number; gLat: number; gLon: number;
-  oilC: number | null; oilWarmC: number;
+  t: number; kph: number;
+  /** gas pedal, % */
+  throttle: number;
+  boostKpa: number; coolC: number | null; oilC: number | null;
+  /** rpm a shift up left the old gear at, on the sample it's reported; 'down' for a downshift */
+  shift?: number | 'down' | null;
   /** a shift cue is armed: the shift light has given Get Ready (ready / shift / over-rev) */
   armed: boolean;
 };
-export type AutoModeOut = { eff: AutoEff; since: number; changed: boolean; reason: string; pulls: number; support: number };
+/** cold: the warm-up lock is on, so the target is Daily's light-gas row */
+export type AutoModeOut = { eff: AutoEff; cold: boolean; since: number; changed: boolean; reason: string };
 
 export const AUTO_MODE = {
-  pullThrottle: 70, pullRpm: 4000, pullMs: 800, pullRearm: 40,
-  brakeG: 0.45, latG: 0.45, supportMs: 400, supportRearmG: 0.2,
-  windowMs: 90_000, calmMs: 60_000, minDwellMs: 20_000, minKph: 10,
+  coolantWarmC: (170 - 32) / 1.8, oilWarmC: (175 - 32) / 1.8, oilWarmMs: 10_000, oilWaitMs: 60_000,
+  gas: 70, gasMs: 1000, upshiftRpm: 4800, upshifts: 2, minKph: 10,
+  calmGas: 40, boostSpikeKpa: 20.7, calmMs: 45_000,
 } as const;
-
-type Edge = { since: number | null; fired: boolean };
-const edge = (): Edge => ({ since: null, fired: false });
 
 export class AutoMode {
   private eff: AutoEff = 'daily';
-  private since = 0;
-  private started = false;
-  private pulls: number[] = [];
-  private support: number[] = [];
-  private pull = edge();
-  private brake = edge();
-  private corner = edge();
-  private lastEvidence = -Infinity;
-  private lastSampleAt: number | null = null;
+  private since: number | null = null;
+  private startedAt: number | null = null;
+  private lastAt: number | null = null;
+  private oilSince: number | null = null;
+  private oilWarm = false;
+  private gasSince: number | null = null;
+  private calmSince: number | null = null;
+  private highUpshifts = 0;
+  private wanted: string | null = null; // why Backroad is due, kept while a cue is armed
   private reason = 'starting in Daily';
 
   get current(): AutoEff { return this.eff; }
 
   feed(i: AutoModeIn): AutoModeOut {
     const A = AUTO_MODE;
-    if (!this.started) { this.started = true; this.since = i.t; }
-    // Time without telemetry cannot establish that a pull/brake/corner was sustained.
-    if (this.lastSampleAt != null && (i.t <= this.lastSampleAt || i.t - this.lastSampleAt > 1000)) {
-      this.pull.since = this.brake.since = this.corner.since = null;
-    }
-    this.lastSampleAt = i.t;
-    const moving = i.kph >= A.minKph;
-    // evidence edges: each one counts once, then needs to let go before it can count again
-    if (this.held(this.pull, moving && i.throttle >= A.pullThrottle && i.rpm >= A.pullRpm, i.throttle < A.pullRearm, i.t, A.pullMs)) { this.pulls.push(i.t); this.lastEvidence = i.t; }
-    if (this.held(this.brake, moving && i.gLon <= -A.brakeG, Math.abs(i.gLon) < A.supportRearmG, i.t, A.supportMs)) { this.support.push(i.t); this.lastEvidence = i.t; }
-    if (this.held(this.corner, moving && Math.abs(i.gLat) >= A.latG, Math.abs(i.gLat) < A.supportRearmG, i.t, A.supportMs)) { this.support.push(i.t); this.lastEvidence = i.t; }
-    this.pulls = this.pulls.filter((t) => i.t - t <= A.windowMs);
-    this.support = this.support.filter((t) => i.t - t <= A.windowMs);
+    this.since ??= i.t;
+    this.startedAt ??= i.t;
+    // time without telemetry proves neither a hard push nor calm driving
+    if (this.lastAt != null && (i.t <= this.lastAt || i.t - this.lastAt > 1000)) this.gasSince = this.calmSince = this.oilSince = null;
+    this.lastAt = i.t;
+
+    if (i.oilC == null || i.oilC < A.oilWarmC) this.oilSince = null;
+    else if (i.t - (this.oilSince ??= i.t) >= A.oilWarmMs) this.oilWarm = true;
+    const cold = i.coolC == null || i.coolC < A.coolantWarmC || !(this.oilWarm || (i.oilC == null && i.t - this.startedAt >= A.oilWaitMs));
+
+    if (i.throttle > A.gas && i.kph >= A.minKph) this.gasSince ??= i.t; else this.gasSince = null;
+    if (i.throttle < A.calmGas && i.boostKpa < A.boostSpikeKpa) this.calmSince ??= i.t; else this.calmSince = null;
+    if (i.shift != null) this.highUpshifts = typeof i.shift === 'number' && i.shift > A.upshiftRpm ? this.highUpshifts + 1 : 0;
+
+    if (cold) { this.gasSince = null; this.highUpshifts = 0; this.wanted = null; }
+    else if (this.gasSince != null && i.t - this.gasSince >= A.gasMs) this.wanted = `gas over ${A.gas} % for ${(A.gasMs / 1000).toFixed(1)} s`;
+    else if (this.highUpshifts >= A.upshifts) this.wanted = `${A.upshifts} upshifts in a row above ${A.upshiftRpm.toLocaleString('en-US')} rpm`;
 
     let changed = false;
-    const dwellOk = i.t - this.since >= A.minDwellMs; // also 20 s after the session starts
-    if (!i.armed && dwellOk) {
-      const p = this.pulls.length, s = this.support.length;
-      const warm = i.oilC == null || i.oilC >= i.oilWarmC;
-      if (this.eff === 'daily' && warm && (p >= 2 || (p >= 1 && s >= 2))) {
-        this.switch('spirited', i.t, p >= 2 ? `${p} hard pulls in ${A.windowMs / 1000} s` : `a hard pull with ${s} hard braking/cornering moments`);
-        changed = true;
-      } else if (this.eff === 'spirited' && i.t - this.lastEvidence >= A.calmMs) {
-        this.switch('daily', i.t, `${A.calmMs / 1000} s of calm driving`);
-        changed = true;
-      }
+    if (!i.armed) {
+      if (this.eff === 'daily' && this.wanted) { this.to('backroad', i.t, this.wanted); changed = true; }
+      else if (this.eff === 'backroad' && cold) { this.to('daily', i.t, 'engine not warm'); changed = true; }
+      else if (this.eff === 'backroad' && this.calmSince != null && i.t - this.calmSince >= A.calmMs) { this.to('daily', i.t, `${A.calmMs / 1000} s of calm driving`); changed = true; }
+      this.wanted = null;
     }
-    return { eff: this.eff, since: this.since, changed, reason: this.reason, pulls: this.pulls.length, support: this.support.length };
+    return { eff: this.eff, cold, since: this.since, changed, reason: this.reason };
   }
 
-  private switch(to: AutoEff, t: number, why: string) {
-    this.eff = to; this.since = t; this.reason = why;
-    if (to === 'daily') { this.pulls = []; this.support = []; }
-  }
-
-  /** true once when `on` has held for `ms`; re-arms when `off` */
-  private held(e: Edge, on: boolean, off: boolean, t: number, ms: number): boolean {
-    if (off) { e.since = null; e.fired = false; return false; }
-    if (!on) { e.since = null; return false; }
-    e.since ??= t;
-    if (!e.fired && t - e.since >= ms) { e.fired = true; return true; }
-    return false;
-  }
+  private to(eff: AutoEff, t: number, why: string) { this.eff = eff; this.since = t; this.reason = why; this.highUpshifts = 0; }
 }
 
 /**
@@ -109,5 +99,5 @@ export class ShiftTargetHold {
   reset() { this.held = null; }
 }
 
-/** Label for the mode chip: "AUTO · DAILY" / "AUTO · SPIRITED". */
-export const autoLabel = (eff: AutoEff) => `AUTO · ${eff === 'spirited' ? 'SPIRITED' : 'DAILY'}`;
+/** Label for the mode chip: "AUTO · DAILY" / "AUTO · BACKROAD". */
+export const autoLabel = (eff: AutoEff) => `AUTO · ${eff === 'backroad' ? 'BACKROAD' : 'DAILY'}`;
