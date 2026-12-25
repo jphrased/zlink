@@ -58,6 +58,8 @@ export type Settings = {
   watch: boolean; // Wear OS companion (needs the watch app)
   /** Live tab follows motion: enters Drive once fresh motion is confirmed, back to Showroom when the trip ends (src/ui/liveView.ts) */
   liveFollowMotion: boolean;
+  /** road, light and heat effects around the 3D car; its own motion stays on */
+  carFx: boolean;
   /** Driver DNA card in Live > Showroom, and reading earlier drives for it */
   driverDna: boolean;
   shiftLeadMs: number; // reaction time: shift cues fire this early, plus the measured rpm delay (shiftCues.ts)
@@ -136,7 +138,7 @@ const DEFAULTS: Settings = {
   linkMode: 'auto', lastAdapter: null, voiceCallouts: 'noWatch', cabinDb: false, carAutoStart: true, units: 'imperial', theme: 'night', transmission: 'MT', tireCircM: 2.12, autoRecord: true, flipLateral: false,
   driveMode: 'auto', oilWarmC: 79.4, oilHotC: 130, coolantHotC: 108, catHotC: 57.2, tireColdC: 25, tireHotC: 55, stealth: false,
   speedSource: 'rear', iatLocation: 'postIc', opcDelete: false, upgradedHx: false, curbKg: 1604, driverKg: 80, cdA: 0.66, opcRpm: 3500,
-  haptics: true, voiceCues: false, soundProfile: 'motorsport', soundVolume: 'full', watch: false, liveFollowMotion: true, shiftLeadMs: 250, weather: true, ai: 'cloud', aiProvider: 'gemini',
+  haptics: true, voiceCues: false, soundProfile: 'motorsport', soundVolume: 'full', watch: false, liveFollowMotion: true, carFx: true, shiftLeadMs: 250, weather: true, ai: 'cloud', aiProvider: 'gemini',
   tires: DEFAULT_TIRES, smodeOverride: 'auto', blipMinKmh: 24.1,
   liveTiles: ['oil', 'coolant', 'cat', 'timing', 'battery', 'push'], serviceSchedule: 'normal', lastFuel: { aki: 93, ethanolPct: 0 }, obdCautionSeen: false, parkedCheck: true, verifiedSensors: [],
   drive: DRIVE_DEFAULTS,

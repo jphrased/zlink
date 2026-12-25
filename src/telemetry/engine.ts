@@ -7,7 +7,7 @@ import { simTransport } from '../obd/sim';
 import { Transport } from '../obd/transport';
 import { PedalPos, SimModel } from './simModel';
 import { MAX_PLAUSIBLE_G, PhoneGps, PhoneImu } from './sensors';
-import { SpeedAcceleration, Standstill, safeFallbackG } from './gForce';
+import { plausibleCarG, SpeedAcceleration, Standstill, safeFallbackG } from './gForce';
 import { DownCue, DownshiftAdvisor } from '../../packages/telemetry-core/src/downshift';
 import { autoStartText, missedStart, bookmarkBelongs, failureAfterPause, failureIsKeyOff, fresh, GPS_RESTART_AFTER_MS, GPS_STALE_MS, IMU_RESTART_AFTER_MS, IMU_STALE_MS, pauseNote, RuntimeState, runtimeText, serviceRunning, shouldCloseForEngineOff, shouldRestartSensor } from './sessionGuard';
 import { Sample, intensityOf } from './types';
@@ -842,6 +842,11 @@ class TelemetryEngine {
     const set = settings();
     const slip = wheelSlip(v, speed, gpsSpeed, set.speedSource);
     if (slip != null) s.v.slip = slip;
+    // cornering from yaw rate × road speed: needs no learned mount angle (Dec 24: the phone put braking on the side axis)
+    if (!this.sim && speed > 3 && fresh(this.imu.lastAt, Date.now(), IMU_STALE_MS)) {
+      const turn = ((speed / 3.6) * this.imu.yawRate) / 9.81;
+      if (plausibleCarG(turn)) s.v.turnG = turn;
+    }
     const hr = currentHr(t);
     if (hr != null) s.v.hr = hr;
     if (s.v.ambient == null && this.state.weather) s.v.ambient = this.state.weather.tempC; // car didn't report PID 46

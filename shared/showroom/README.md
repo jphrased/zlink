@@ -51,6 +51,27 @@ Stationary exterior rendering falls back to 2 fps after 800 ms without input.
 Controls, incoming packets and camera changes wake it. The simulation loop
 continues. This does not establish a hardware frame rate or thermal budget.
 
+## What moves the car, and what each effect means
+
+`motion.mjs` (pure maths, tested in test/car-motion.test.ts) turns the packets into motion; `drive.mjs` draws it; `hud.mjs` draws the two
+readouts. shared/viewer still poses the car first, then `studio.pose()` has the last word: the old viewer dipped the nose when speeding up and
+rolled the wheels backwards. Every effect needs a reading behind it and fades out without one. There are no random effects.
+
+| You see | It comes from | Measured? |
+| --- | --- | --- |
+| Road speed, wheels, driveshaft, lines of air over the body | road speed | measured |
+| Nose dive and squat, the glow behind or ahead of the car | change of road speed; the phone's G may only sharpen it by 0.15 g | worked out |
+| Brake lights, red glow, BRAKING | slowing harder than the car coasts in that gear with the foot off the gas, or `brakeSw` once it is mapped | worked out |
+| Glowing brake discs | speed taken off by braking, cooling with time and airflow | estimate |
+| Lean, front-wheel angle, bend in the road, glow at the loaded tyres | gyro yaw rate x speed (`turnG`), else lateral G | lean and load exaggerated so they can be seen |
+| Ring on the ground | rpm of 7,000, red from 6,800; the amber mark is the shift light's own target | measured |
+| Exhaust glow | rpm x manifold pressure x gas, colour from the catalyst temperature | measured inputs |
+| X-Ray: points in the intake, charge and exhaust pipes, warm turbos | rpm x manifold pressure | illustration of measured inputs |
+| X-Ray: points along the driveline | torque and gear; they run backwards when the engine is holding the car back | illustration of measured inputs |
+
+Packet options from the host: `hud` (readouts and the number on the road), `metric`, `fx: false` (motion only), `follow` (the camera goes
+behind the car once it moves, unless the person picked a view). `Demo Pull` is `demoDrive()`: scripted, and every number fits the others.
+
 ## In the apps
 
 The phone app and ZLink Studio (desktop) ship this studio since 2026-12-23. `release.mjs` combines shared/viewer, the studio modules and the

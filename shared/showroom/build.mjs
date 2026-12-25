@@ -31,6 +31,19 @@ patch(
   "window.updateZLinkTelemetry = packet => { studio.wake();",
 );
 patch(
+  "  demoMode(false);\n  const heart",
+  "  demoMode(false); studio.packet(packet);\n  const heart",
+);
+// The scripted drive in motion.mjs instead of unrelated sine waves: gear, rpm, speed and G fit each other.
+patch(
+  "smoothTelemetry(frameDt);",
+  "if (state.demo) Object.assign(targetState, studio.demo(elapsed));\n      smoothTelemetry(frameDt);",
+);
+patch(
+  "controls.update();\n      if (dock.hidden)",
+  "studio.pose(mats, state, dt, now);\n      controls.update();\n      if (dock.hidden)",
+);
+patch(
   "camera.position.set(2.35, 1.05, -2.15);",
   "camera.position.set(5.4, 3.35, 3.1);",
 );
@@ -41,7 +54,7 @@ patch(
 );
 patch(
   "if (dock.hidden) renderer.render(scene, camera);",
-  "if (dock.hidden && studio.shouldDraw(now,state,speedMps)) renderer.render(scene, camera);",
+  "if (dock.hidden && studio.shouldDraw(now,state)) renderer.render(scene, camera);",
 );
 patch(
   "controls.target.set(0, 0.48, -0.2);",
@@ -61,7 +74,10 @@ patch(
 );
 patch(
   "} else if (mode === 'drivetrain') {",
-  ` } else if(mode==="console"){
+  ` } else if(mode==="chase"){
+  setXRayMode(false);
+  studio.chase();
+} else if(mode==="console"){
   setXRayMode(false);
   camera.position.set(.003,1.069,-.392);
   controls.target.set(.003,.762,.223);
@@ -84,7 +100,7 @@ patch(
 );
 mkdirSync(out, { recursive: true });
 cpSync(source, out, { recursive: true });
-for (const file of ["cabin-view.mjs", "cockpit.mjs", "labels.mjs"]) cpSync(join(here, file), join(out, file));
+for (const file of ["cabin-view.mjs", "cockpit.mjs", "drive.mjs", "hud.mjs", "labels.mjs", "motion.mjs"]) cpSync(join(here, file), join(out, file));
 cpSync(join(here, "details.mjs"), join(out, "details.mjs"));
 cpSync(join(here, "studio.mjs"), join(out, "studio.mjs"));
 cpSync(join(here, "xray.mjs"), join(out, "xray.mjs"));

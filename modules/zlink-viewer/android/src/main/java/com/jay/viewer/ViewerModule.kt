@@ -166,7 +166,7 @@ class Viewer(context: Context, appContext: AppContext) : ExpoView(context, appCo
   companion object {
     private const val TAG = "ZLinkViewer"
     private const val ORBIT_PX = 14f
-    private val CAMERAS = setOf("exterior", "cockpit", "drivetrain")
+    private val CAMERAS = setOf("exterior", "chase", "cockpit", "drivetrain")
     // Injected after load: reports which camera button was used and whether
     // X-Ray / Demo Pull are on, and adds the host-only "bare" style that hides the viewer's own button bar.
     private const val HOST_JS = """(function(){if(window.__zlHost)return;window.__zlHost=1;
