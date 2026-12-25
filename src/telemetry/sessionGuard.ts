@@ -101,3 +101,26 @@ export function missedStart(runTimeS: number | null | undefined, recordedS: numb
 
 /** The foreground service should be running while a session is: anything else is worth retrying and logging. */
 export const serviceRunning = (state: string | null | undefined) => state == null || state.startsWith('running') || state === 'starting';
+
+/** The adapter must be gone this long, on a moving car, before the phone takes the drive over. Most drops are back in seconds. */
+export const PHONE_TAKEOVER_MS = 30_000;
+/** Taken over by the phone and slower than this for this long = parked: the drive ends. */
+export const TAKEOVER_STILL_KMH = 8, TAKEOVER_PARK_MS = 300_000;
+
+/**
+ * The adapter dropped out mid-drive: is the car still being driven? Only GPS can tell by then. Rolling to a stop right
+ * after the drop, walking away and a single jumpy fix don't count.
+ */
+export class DropWatch {
+  private moving = 0;
+  private lastMoving = -Infinity;
+  constructor(private droppedAt: number) {}
+  fix(now: number, kmh: number | null, accM: number | null) {
+    if (kmh == null || kmh < 15 || (accM ?? 0) > 50 || now - this.droppedAt < 10_000) return;
+    this.moving++; this.lastMoving = now;
+  }
+  /** driven at some point since the drop (perhaps at a red light now) */
+  get driven() { return this.moving >= 3; }
+  /** long enough gone, and moving right now */
+  takeOver(now: number) { return this.driven && now - this.droppedAt >= PHONE_TAKEOVER_MS && now - this.lastMoving < 5000; }
+}

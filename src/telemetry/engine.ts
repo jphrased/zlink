@@ -12,7 +12,7 @@ import { FuelLevel, HandledPhone } from '../../packages/telemetry-core/src/recor
 import { GPS_MAX_ERROR_M, SourceCheck, type SourceOut, SpeedSteps } from '../../packages/telemetry-core/src/crossCheck';
 import { tempLost } from '../../packages/telemetry-core/src/domain/health/alerts';
 import { DownCue, DownshiftAdvisor } from '../../packages/telemetry-core/src/downshift';
-import { autoStartText, missedStart, bookmarkBelongs, failureAfterPause, failureIsKeyOff, fresh, GPS_RESTART_AFTER_MS, GPS_STALE_MS, IMU_RESTART_AFTER_MS, IMU_STALE_MS, pauseNote, RuntimeState, runtimeText, serviceRunning, shouldCloseForEngineOff, shouldRestartSensor } from './sessionGuard';
+import { autoStartText, missedStart, bookmarkBelongs, DropWatch, failureAfterPause, failureIsKeyOff, fresh, GPS_RESTART_AFTER_MS, GPS_STALE_MS, IMU_RESTART_AFTER_MS, IMU_STALE_MS, pauseNote, RuntimeState, runtimeText, serviceRunning, shouldCloseForEngineOff, shouldRestartSensor, TAKEOVER_PARK_MS, TAKEOVER_STILL_KMH } from './sessionGuard';
 import { Sample, intensityOf, roadSpeed } from './types';
 import { concreteMode, setSettings, settings } from './settings';
 import { RunResult, RunTracker } from './runs';
@@ -173,6 +173,18 @@ function adapterDiag(e: Elm327, source: string) {
 }
 
 /** Compact connection/rate pill for the landscape cockpit: real adapter name + measured fast-channel rate. */
+/** Open the adapter, but never wait on Bluetooth forever: a link that turns up after the limit is closed again. */
+function openWithin(kind: { ble: string } | { classic: string }, ms = 25_000): Promise<Transport> {
+  return new Promise((resolve, reject) => {
+    let late = false;
+    const timer = setTimeout(() => { late = true; reject(new Error('Bluetooth did not answer')); }, ms);
+    ('ble' in kind ? connectBle(kind.ble) : connectClassic(kind.classic)).then(
+      (t) => { clearTimeout(timer); if (late) t.close().catch(() => undefined); else resolve(t); },
+      (e) => { clearTimeout(timer); if (!late) reject(e); },
+    );
+  });
+}
+
 export function connectionPill(st: Pick<EngineState, 'status' | 'source' | 'hz' | 'reconnecting'>, kind: ConnectKind | null): { label: string; tone: 'good' | 'warn' | 'off' } {
   if (st.status !== 'live') return { label: st.status === 'connecting' ? 'CONNECTING' : 'OFFLINE', tone: 'off' };
   if (st.reconnecting) return { label: 'RECONNECTING', tone: 'warn' };
@@ -204,7 +216,7 @@ class TelemetryEngine {
   get altIsSeaLevel() { return this.sim != null || this.fix?.msl === true; }
   /** when the last GPS fix arrived (phone clock); a fix older than GPS_STALE_MS is not stamped into samples */
   private fixAt: number | null = null;
-  private onFix = (f: NonNullable<TelemetryEngine['fix']>) => { this.fix = f; this.fixAt = Date.now(); if (f.speed != null) this.mark({ gpsSpd: f.speed }); };
+  private onFix = (f: NonNullable<TelemetryEngine['fix']>) => { this.fix = f; this.fixAt = Date.now(); this.dropWatch?.fix(this.fixAt, f.speed, f.acc ?? null); if (f.speed != null) this.mark({ gpsSpd: f.speed }); };
   private lastImuRestart = 0;
   private lastGpsRestart = 0;
   private kind: ConnectKind | null = null;
@@ -454,6 +466,7 @@ class TelemetryEngine {
 
   async disconnect(reset = true) {
     this.running = false;
+    this.endTakeover();
     if (this.state.recording || this.rec.status.phase === 'starting') await this.stopTrip(false, this.endHint ?? 'disconnect');
     this.endHint = null; this.sessionOrigin = null;
     if (this.simTimer) clearInterval(this.simTimer);
@@ -631,7 +644,9 @@ class TelemetryEngine {
         // Two misses in a row usually means the Bluetooth link dropped (bumps, interference).
         // Reconnect in the background; the trip stays open and simply has a short gap.
         if (++failures >= 2 && this.kind !== 'sim') {
-          if (await this.reconnect()) { failures = 0; lastCycleEnd = null; continue; }
+          const back = await this.reconnect();
+          if (back === 'phone' || !this.running) return; // the phone carries on with this drive, or you pressed Disconnect
+          if (back) { failures = 0; lastCycleEnd = null; continue; }
           await this.disconnect(false);
           this.set({ status: 'error', message: 'Lost connection to the car.' });
           setTimeout(() => autoConnect.kick('dropped'), 1000); // the adapter may come back (it's still the saved one)
@@ -741,31 +756,77 @@ class TelemetryEngine {
     return true;
   }
 
-  /** Re-open the same adapter and resume without re-discovery. Retries with backoff for about a minute. */
-  private async reconnect(): Promise<boolean> {
+  /** GPS readings since the adapter dropped out: is the car still being driven? */
+  private dropWatch: DropWatch | null = null;
+  /** The adapter this drive lost: the phone records on its own and keeps trying to get it back. */
+  private takeover: { kind: Exclude<ConnectKind, 'phone' | 'sim'>; timer: ReturnType<typeof setTimeout> | null; stillSince: number | null } | null = null;
+  private endTakeover() { if (this.takeover?.timer) clearTimeout(this.takeover.timer); this.takeover = null; this.dropWatch = null; }
+
+  /**
+   * The adapter stayed away while the car kept moving: same trip, phone sensors only, until the adapter answers again
+   * (upgradeFromPhone) or the car has been parked for 5 minutes. Everything the car sent is dropped, never shown frozen.
+   */
+  private goOnPhone(kind: Exclude<ConnectKind, 'phone' | 'sim'>) {
+    this.elm = null; this.kind = 'phone';
+    this.values = {}; this.seenAt = {}; this.interval = {}; this.freshKeys.clear();
+    this.speedAcceleration.reset(); this.gLonObd = 0;
+    this.ecuSilentSince = null; this.zeroRpmSince = null; this.stillSince = null; this.startCheckAt = Infinity;
+    this.shiftT = new ShiftTracker(); this.shiftDet = new StandaloneShiftDetector(); this.gearT = new GearTracker(); this.wristGear.reset();
+    this.set({ status: 'live', source: 'Phone sensors', supported: [], reconnecting: false, hz: 0, adapter: '', message: 'Adapter lost: recording with the phone, still looking for it', phone: { gear: null, shifts: 0, lastShiftMs: null, avgShiftMs: null, gradePct: null, gainM: 0, db: null, dbPeak: null, best060: null, last060: null, best600: null } });
+    const take: NonNullable<TelemetryEngine['takeover']> = { kind, timer: null, stillSince: null };
+    this.takeover = take;
+    const retry = () => {
+      take.timer = setTimeout(async () => {
+        await this.connect(kind, { auto: 2 }).catch(() => undefined);
+        if (this.takeover === take) retry();
+      }, 20_000);
+    };
+    retry();
+    if (this.phoneTimer) clearInterval(this.phoneTimer);
+    this.phoneTimer = setInterval(() => this.phoneTick(), 50);
+  }
+
+  /**
+   * Re-open the same adapter and resume without re-discovery. Retries with backoff for about a minute; after 30 s on a
+   * car that is still moving the phone takes over the trip instead ('phone').
+   */
+  private async reconnect(): Promise<boolean | 'phone'> {
     const kind = this.kind, prev = this.elm;
     if (!kind || kind === 'sim' || kind === 'phone' || !prev) return false;
     this.set({ reconnecting: true, message: 'Reconnecting…' });
     const t0 = Date.now();
     blackBox.snapshot('adapter dropout (two failed polls in a row)', t0, true);
     this.linkEvent(t0, 'obdDrop');
+    this.dropWatch = new DropWatch(t0);
+    const usePhone = () => {
+      this.linkEvent(Date.now(), 'obdLost', Date.now() - t0);
+      blackBox.event('note', 'Car still moving by GPS: this drive goes on with the phone sensors, still looking for the adapter');
+      this.dropWatch = null; this.goOnPhone(kind);
+      return 'phone' as const;
+    };
     await prev.close().catch(() => undefined);
     for (let i = 0; i < 25 && this.running; i++) {
       // wall-clock cap: Android can freeze timers in the background, so 25 tries must never stretch into hours
       if (Date.now() - t0 > 90_000) break;
       try {
-        const tr = 'ble' in kind ? await connectBle(kind.ble) : await connectClassic(kind.classic);
+        const tr = await openWithin(kind);
         const elm = new Elm327(tr);
-        await elm.resume(prev);
+        try { await elm.resume(prev); } catch (e) { await elm.close().catch(() => undefined); throw e; }
+        if (!this.running) { await elm.close().catch(() => undefined); return false; }
+        this.dropWatch = null;
         this.elm = elm;
         this.set({ reconnecting: false, dropouts: this.state.dropouts + 1, message: `Protocol ${elm.protocol}` });
         this.linkEvent(Date.now(), 'obdBack', Date.now() - t0);
         return true;
       } catch (e) {
         if (i === 0 || i % 5 === 4) blackBox.event('obdError', `Reconnect attempt ${i + 1} failed: ${(e as Error)?.message ?? e}`);
+        if (this.running && this.state.recording && this.dropWatch?.takeOver(Date.now())) return usePhone();
         await new Promise((r) => setTimeout(r, Math.min(3000, 150 * 2 ** i)));
       }
     }
+    // standing at a light right now, but driven since the drop: not a parked car
+    if (this.running && this.state.recording && this.dropWatch?.driven) return usePhone();
+    this.dropWatch = null;
     this.set({ reconnecting: false });
     this.linkEvent(Date.now(), 'obdLost', Date.now() - t0);
     return false;
@@ -885,7 +946,7 @@ class TelemetryEngine {
     // every source is recorded, also the ones that aren't shown (crossCheck.ts)
     if (src) {
       if (v.speed != null || src.speedFrom === 'gps') s.v.spd = src.speed;
-      if (src.speedFrom === 'gps' && !phoneOnly) { s.v.spdGps = 1; delete s.v.speed; }
+      if (this.takeover || (src.speedFrom === 'gps' && !phoneOnly)) { s.v.spdGps = 1; delete s.v.speed; }
       if (v.map != null) s.v.baroRef = Math.round(src.baro * 100) / 100;
       if (this.fix && fresh(this.fixAt, Date.now(), 2000)) {
         if (this.fix.speed != null) s.v.gpsSpd = Math.round(this.fix.speed * 10) / 10;
@@ -1075,6 +1136,17 @@ class TelemetryEngine {
   private async record(s: Sample) {
     const set = settings();
     const phoneOnly = this.kind === 'phone';
+    if (this.takeover) {
+      // slower than a jog for 5 minutes: parked. Close everything, so nothing keeps running in your pocket.
+      const take = this.takeover;
+      if (s.speed < TAKEOVER_STILL_KMH) take.stillSince ??= s.t; else take.stillSince = null;
+      if (take.stillSince && s.t - take.stillSince > TAKEOVER_PARK_MS) {
+        this.endTakeover();
+        await this.stopTrip(false, 'park_timeout');
+        await this.closeAfterKeyOff('adapter lost, then parked for 5 minutes');
+        return;
+      }
+    }
     if (!this.state.recording && set.autoRecord && !this.manualStop && s.t >= this.startRetryAt && this.rec.status.phase !== 'starting' && (phoneOnly ? s.speed > 15 : s.rpm > 400)) await this.startTrip(this.sessionOrigin === 'car_bt' ? 'car_bt_connect' : phoneOnly ? 'speed_threshold' : 'engine_start');
     if (!this.state.recording || this.state.tripId == null) return;
     if (this.thin.keep(s)) {
@@ -1098,6 +1170,7 @@ class TelemetryEngine {
     }
     if (phoneOnly) {
       // no engine data: parked 5 minutes ends the trip (car Bluetooth disconnect ends it sooner)
+      if (this.takeover) return; // its own parked check is above
       if (s.speed < 1) this.stillSince ??= s.t; else this.stillSince = null;
       if (this.stillSince && s.t - this.stillSince > 300000) await this.stopTrip(false, 'park_timeout');
       return;
@@ -1470,7 +1543,7 @@ class TelemetryEngine {
 
   /** Every 100 Hz longitudinal-G sample: phone-only shift detector and the launch timer. */
   private onImu(g: number, t: number) {
-    if (this.kind === 'phone') {
+    if (this.kind === 'phone' && !this.takeover) { // a drive the car timed itself gets no guessed shifts mixed in
       const shift = this.shiftDet.feed(g, t, this.fix?.speed ?? 0, settings().tireCircM);
       if (shift) {
         this.onPhoneShift(shift.ms);
@@ -1550,17 +1623,23 @@ class TelemetryEngine {
   /** OBD adapter connected during a phone-only session: switch to full telemetry without ending the trip. */
   private async upgradeFromPhone(kind: Exclude<ConnectKind, 'phone' | 'sim'>, opts: { auto?: number } = {}) {
     let elm: Elm327;
-    let transport: Transport;
+    let transport: Transport | null = null;
+    const session = this.phoneTimer;
     try {
-      transport = 'ble' in kind ? await connectBle(kind.ble) : await connectClassic(kind.classic);
+      transport = await openWithin(kind);
       elm = new Elm327(transport);
       await elm.init();
       if (!elm.supportedDefs().length) throw new Error('no PIDs');
     } catch (e: any) {
+      await transport?.close().catch(() => undefined); // left open, the next try would find the adapter busy
+      if (this.phoneTimer !== session) return false;
       if (!(opts.auto != null && opts.auto > 1)) blackBox.event('obdError', `Adapter not reachable from a phone-only session: ${e?.message ?? e}`);
       this.set({ message: `Adapter not reachable, staying phone-only (${e?.message ?? e})` });
       return false;
     }
+    // the session ended while the adapter was answering
+    if (!this.running || this.kind !== 'phone' || this.phoneTimer !== session) { await transport.close().catch(() => undefined); return false; }
+    if (this.takeover) { this.endTakeover(); this.set({ dropouts: this.state.dropouts + 1 }, false); }
     if (this.phoneTimer) clearInterval(this.phoneTimer);
     this.phoneTimer = null;
     // the phone's own channels end here (a frozen cabin noise is worse than none); launches still need the motion sensor
