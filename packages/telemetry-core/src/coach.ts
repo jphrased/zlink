@@ -13,7 +13,7 @@
 import T from '../shared/shift-light.json';
 import { ordinal, ShiftLightOut, ShiftQuality, shiftPrompt } from './shiftLight';
 
-export type CoachState = 'idle' | 'lost' | 'cruise' | 'ready' | 'shift' | 'overRev' | 'post' | 'down';
+export type CoachState = 'idle' | 'lost' | 'cruise' | 'ready' | 'shift' | 'overRev' | 'post' | 'down' | 'hot';
 export type CoachIn = {
   live: boolean;
   /** no rpm source at all (phone-only session) */
@@ -22,6 +22,8 @@ export type CoachIn = {
   rpmAgeMs: number | null;
   rpm: number;
   gear: number | null;
+  /** engine too hot (shiftCues HeatGuard), temperatures already in the driver's unit: replaces every shift cue */
+  heat?: { kind: 'coolant' | 'oil'; text: string } | null;
   sl: Pick<ShiftLightOut, 'stage' | 'rpmToShift' | 'secToShift' | 'nextGear' | 'quality'> & { target: number | null };
 };
 export type CoachView = { state: CoachState; gear: string; action: string; detail: string };
@@ -34,6 +36,7 @@ export function coachView(i: CoachIn): CoachView {
   if (!i.live) return { state: 'idle', gear: '–', action: 'NOT CONNECTED', detail: 'Connect on the Live tab or start Demo Drive in Garage' };
   if (i.noRpm) return { state: 'lost', gear: '–', action: 'NO RPM', detail: 'Phone-only session: shift cues need the OBD-II adapter' };
   if (!rpmFresh(i.rpmAgeMs)) return { state: 'lost', gear, action: 'RPM SIGNAL LOST', detail: 'Shift cues paused until fresh rpm returns' };
+  if (i.heat) return { state: 'hot', gear, action: 'ENGINE HOT', detail: `${i.heat.kind.toUpperCase()} ${i.heat.text} · BACK OFF` };
   const sl = i.sl;
   switch (sl.stage) {
     case 'ready': {

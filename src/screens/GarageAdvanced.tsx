@@ -75,8 +75,8 @@ export function ShiftConfigSection() {
             {rpms.map((r, i) => <Text key={i} style={[g.row, { flex: 1, textAlign: 'right' }]}>{r.toLocaleString()}</Text>)}
           </View>
         ))}
-        <Text style={g.hint}>Daily rises from light to full gas with the pedal. AUTO uses Daily, then Backroad when you push. The watch mode only changes how a cue feels. Backroad cues stay quiet mid-corner; Circuit and Drag cues come early by your reaction time.</Text>
-        <Row label={`Reaction lead (Circuit / Drag) · ${set.shiftLeadMs} ms`}>
+        <Text style={g.hint}>Daily rises from light to full gas with the pedal. AUTO uses Daily, then Backroad when you push. The watch mode only changes how a cue feels. Backroad cues stay quiet mid-corner. Every cue comes early by how fast the revs climb and your reaction lead. If coolant or oil passes your hot limit, Coach shows a heat warning instead of shift cues.</Text>
+        <Row label={`Reaction lead · ${set.shiftLeadMs} ms`}>
           <Step onMinus={() => setSettings({ shiftLeadMs: Math.max(0, set.shiftLeadMs - 25) })} onPlus={() => setSettings({ shiftLeadMs: Math.min(600, set.shiftLeadMs + 25) })} />
         </Row>
       </View>

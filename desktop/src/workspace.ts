@@ -32,7 +32,7 @@ export function eventMarkers(tr: MarkerTrip, shifts: MarkerShift[], durationMs: 
   for (const e of tr.b.events) {
     if (e.kind === 'bookmark') out.push({ ms: at(e.t), kind: 'bookmark', label: e.label ?? 'Bookmark' });
     else if (LINK.has(e.kind)) out.push({ ms: at(e.t), kind: 'link', label: e.kind === 'obdBack' || e.kind === 'obdConnect' ? 'OBD reconnected' : 'OBD link dropped', bad: e.kind !== 'obdBack' && e.kind !== 'obdConnect' });
-    else if (!SKIP.has(e.kind)) out.push({ ms: at(e.t), kind: 'event', label: e.label ?? e.kind });
+    else if (!SKIP.has(e.kind) && !e.kind.startsWith('cue:ready')) out.push({ ms: at(e.t), kind: 'event', label: e.label ?? e.kind });
   }
   for (const m of tr.b.diagnostics?.marks ?? []) out.push({ ms: at(m.t), kind: 'issue', label: `Issue marked${m.source ? ` (${m.source})` : ''}`, bad: true });
   tr.pullsRaw.forEach((p, i) => { const x = tr.s[p.startIdx]; if (x) out.push({ ms: at(x.t), kind: 'pull', label: `Pull ${i + 1} · ${p.gear}th · ${p.rpmFrom}→${p.rpmTo}` }); });

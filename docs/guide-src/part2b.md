@@ -26,7 +26,9 @@
 - **Mode-aware shift coach.**
     - **Daily:** a point for each gear that rises with the gas pedal between 25 % and 75 %.
     - **Backroad:** a sportier point for each gear.
-    - **Circuit / Drag:** near the top of the rev range, with a reaction lead so the cue comes early enough to act on. Every point is locked: no setting moves it.
+    - **Circuit / Drag:** near the top of the rev range. Every point is locked: no setting moves it.
+    - **Timing:** in every mode the cue comes early by how fast the revs climb, how old the rpm reading is and your reaction lead (Garage). Easing off the gas to shift keeps the target where it was for 1.5 seconds.
+    - **Engine hot:** if coolant or oil stays over your Garage limit for 5 seconds, Coach shows ENGINE HOT instead of shift cues in every mode, until it is 3 °C under the limit for 5 seconds.
 - **"Show me this moment".** Debrief insight cards point at real moments in the trip (a rough shift, a knock event, a corner). Tap one and the playback chart zooms, centres and highlights the right lanes, and the map pans there. The AI can only cite moments ZLink found itself, so it can't invent a timestamp.
 - **Time-in-range histograms.** Tap the thermal, boost, rpm or throttle tiles on Trip Detail for time spent in each band. Dropouts are left out, and the longest continuous stretch in each band is listed with a jump button.
 - **Weather at trip start** from Open-Meteo (free, no key): temperature, humidity, pressure, wind, rain and a dry / damp / wet surface guess. Only the start location rounded to about 1 km is sent, and Garage → Advanced & Privacy → Weather turns it off.

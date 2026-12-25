@@ -25,6 +25,8 @@ export type ShiftLightIn = {
   target: number | null;
   /** how old the newest rpm reading is (adapter lag); seconds-to-shift is only shown when fresh */
   ageMs?: number;
+  /** rpm the cue fires ahead of the target (shiftCues CueLead). Left out: the built-in lead per gear, as on the watch */
+  leadRpm?: number;
   /** highest gear (6 on the FS6R31A) */
   topGear?: number;
 };
@@ -114,7 +116,7 @@ export class ShiftLight {
       go('off'); return out('off', 0, null, null);
     }
 
-    const ahead = predictRpm(f.rpm, this.rate, shiftLeadMs(gear));
+    const ahead = f.leadRpm != null ? f.rpm + f.leadRpm : predictRpm(f.rpm, this.rate, shiftLeadMs(gear));
     const toGo = target - ahead;
     const rpmToShift = Math.max(0, Math.round((target - f.rpm) / 50) * 50);
     if (toGo <= 0 || ((this.stage === 'shift' || this.stage === 'overRev') && (f.t - this.stageAt < T.shiftHoldMs || f.rpm >= target - T.readyRpm - T.readyExitRpm))) {

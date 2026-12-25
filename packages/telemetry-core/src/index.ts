@@ -12,6 +12,7 @@ export * from './summary';
 export * from './linkMarkers';
 export * from './mode22';
 export * from './shiftLight';
+export * from './shiftCues';
 export * from './sha256';
 export * from './bundle';
 export * from './simScript';

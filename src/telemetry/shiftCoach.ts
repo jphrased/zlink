@@ -4,8 +4,8 @@
  *
  *  Daily / regular: a single tap at the point, not with the foot off the gas.
  *  Backroad / sport: firm double pulse, never mid-corner (|gLat| > 0.35 g), only on half gas or more.
- *  Circuit / drag: urgent triple burst on 80 % gas or more, fired early by a reaction lead (default 250 ms × current
- *    rpm rise rate).
+ *  Circuit / drag: urgent triple burst on 80 % gas or more.
+ *  The engine passes the shift light's steady target and lead (shiftCues.ts), so this and the light fire together.
  * Your own upshift habits are still recorded (gear, throttle, grade), but they never move the shift points.
  */
 import { Sample } from './types';
@@ -50,7 +50,6 @@ export class ShiftCoach {
   habits = new ShiftHabits();
   private firedGearStint: number | null = null; // fire once per gear stint
   private prev: Sample | null = null;
-  private rpmRate = 0; // rpm/s, smoothed
   private elev: { d: number; alt: number }[] = []; // distance (m) vs altitude for grade
   private dist = 0;
   grade: number | null = null; // %
@@ -62,14 +61,12 @@ export class ShiftCoach {
     this.habits.learn(e.from, e.rpmBefore, e.throttleBefore ?? this.lastLockedThrottle, this.grade, e.t);
   }
 
-  feed(s: Sample, set: Settings, mode: ShiftMode, lightGas = false): CoachOut {
+  feed(s: Sample, set: Settings, mode: ShiftMode, lightGas = false, aim?: { target: number | null; leadRpm: number }): CoachOut {
     const p = this.prev;
     this.prev = s;
     if (p) {
       const dt = (s.t - p.t) / 1000;
       if (dt > 0 && dt < 0.5) {
-        const k = Math.min(1, dt * 6);
-        this.rpmRate += ((s.rpm - p.rpm) / dt - this.rpmRate) * k;
         this.dist += ((s.speed + p.speed) / 2 / 3.6) * dt;
       }
     }
@@ -84,8 +81,10 @@ export class ShiftCoach {
     const off: CoachOut = { cue: null, target: null, active: false };
     if (set.transmission !== 'MT' || g == null || g >= 6) { if (g == null) this.firedGearStint = null; return off; }
     if (this.firedGearStint !== null && this.firedGearStint !== g) this.firedGearStint = null;
+    if (aim && aim.target == null) return off;
 
-    let target = shiftPointFor(mode, g, lightGas ? 0 : s.throttle)!, cue: CoachCue;
+    const target = aim?.target ?? shiftPointFor(mode, g, lightGas ? 0 : s.throttle)!;
+    let cue: CoachCue;
     if (mode === 'daily') {
       cue = 'shiftDaily';
       if (s.throttle < 5) return { ...off, target };
@@ -96,10 +95,8 @@ export class ShiftCoach {
     } else {
       cue = 'shiftRace';
       if (s.throttle < 80) return { ...off, target };
-      // reaction lead: fire this much early so the hand moves at the right time
-      target -= Math.max(0, this.rpmRate) * (set.shiftLeadMs / 1000);
     }
-    const active = s.rpm >= target;
+    const active = s.rpm + (aim?.leadRpm ?? 0) >= target;
     const fire = active && this.firedGearStint !== g;
     if (fire) this.firedGearStint = g;
     return { cue: fire ? cue : null, target, active };

@@ -40,8 +40,8 @@ export function CoachFill({ state, level, width, height, dim = false, reduceMoti
   const lvl = useSharedValue(level);
   const pulse = useSharedValue(0); // 0..1: ready breathing, shift pulse, over-rev flash
   const chev = useSharedValue(0); // 0..1 downward chevron travel
-  const full = state === 'shift' || state === 'overRev' || state === 'down';
-  // 0 rising fill, 1 shift, 2 over-rev, 3 downshift, 4 get ready
+  const full = state === 'shift' || state === 'overRev' || state === 'down' || state === 'hot';
+  // 0 rising fill, 1 shift, 2 over-rev, 3 downshift, 4 get ready, 5 engine hot (steady red)
   const mode = useSharedValue(0);
   const rm = ReduceMotion.Never; // `still` decides; don't let the system setting double-handle it
 
@@ -76,7 +76,7 @@ export function CoachFill({ state, level, width, height, dim = false, reduceMoti
     if (pendingId.value >= 0 && prev != null && cur !== prev) { const id = pendingId.value; pendingId.value = -1; scheduleOnRN(markFill, id, Date.now()); }
   });
   useEffect(() => {
-    mode.value = state === 'shift' ? 1 : state === 'overRev' ? 2 : state === 'down' ? 3 : state === 'ready' ? 4 : 0;
+    mode.value = state === 'shift' ? 1 : state === 'overRev' ? 2 : state === 'down' ? 3 : state === 'ready' ? 4 : state === 'hot' ? 5 : 0;
     cancelAnimation(pulse); cancelAnimation(chev);
     pulse.value = 0; chev.value = still && state === 'down' ? 0.35 : 0;
     if (still) return;
@@ -93,14 +93,14 @@ export function CoachFill({ state, level, width, height, dim = false, reduceMoti
   // colour stops: top edge and base, from the level (FILL thresholds shared with the tests)
   const edge = useDerivedValue(() => {
     if (mode.value === 1) return '#2EE6A0';
-    if (mode.value === 2) return '#FF3B30';
+    if (mode.value === 2 || mode.value === 5) return '#FF3B30';
     if (mode.value === 3) return '#67E8F9';
     if (mode.value === 4) return '#FF6A1A';
     return interpolateColor(lvl.value, [0, FILL.charge, FILL.build, FILL.ready, 1], ['#10B981', '#22C88A', '#F5B400', '#FF8A1A', '#FF6A1A']);
   });
   const base = useDerivedValue(() => {
     if (mode.value === 1) return '#0EA371';
-    if (mode.value === 2) return '#B3001B';
+    if (mode.value === 2 || mode.value === 5) return '#B3001B';
     if (mode.value === 3) return '#0E5FA8';
     if (mode.value === 4) return '#F59E0B';
     return interpolateColor(lvl.value, [0, FILL.build, FILL.ready, 1], ['#059669', '#0E9F6E', '#F08A12', '#F07A12']);

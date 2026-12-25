@@ -60,7 +60,7 @@ export type Settings = {
   liveFollowMotion: boolean;
   /** Driver DNA card in Live > Showroom, and reading earlier drives for it */
   driverDna: boolean;
-  shiftLeadMs: number; // circuit/drag shift cue fires this early (reaction time)
+  shiftLeadMs: number; // reaction time: shift cues fire this early, plus the measured rpm delay (shiftCues.ts)
   weather: boolean; // fetch Open-Meteo conditions at trip start (sends the rounded start location to open-meteo.com)
   ai: 'cloud' | 'rules' | 'off'; // race-engineer engine: cloud = your own Gemini or Claude key (falls back to rules), rules = on-device only
   /** Cloud provider for the race engineer: Gemini (free AI Studio key), OpenAI or Claude (paid keys). */

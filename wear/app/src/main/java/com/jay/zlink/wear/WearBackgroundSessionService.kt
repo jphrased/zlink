@@ -52,7 +52,6 @@ class WearBackgroundSessionService : Service(), LocationListener, SensorEventLis
     private lateinit var link: PhoneLink
     private var wrist: RightWristKinematicsEngine? = null
     private var obd: DirectObd? = null
-    private var cues: LocalShiftCues? = null
     private var gpsOn = false
     private var startedAt = 0L
 
@@ -112,7 +111,6 @@ class WearBackgroundSessionService : Service(), LocationListener, SensorEventLis
         val lm = getSystemService(Context.LOCATION_SERVICE) as LocationManager
         if (!gpsOn && has(Manifest.permission.ACCESS_FINE_LOCATION)) requestGps(lm)
         if (WatchPrefs.directObd() && obd == null && DirectObd.allowed(this)) {
-            cues = LocalShiftCues(this)
             obd = DirectObd(this) { rpm, kph -> onObd(rpm, kph) }.also { it.start() }
         }
     }
@@ -153,7 +151,7 @@ class WearBackgroundSessionService : Service(), LocationListener, SensorEventLis
         super.onDestroy()
     }
 
-    private fun stopObd() { obd?.stop(); obd = null; cues = null }
+    private fun stopObd() { obd?.stop(); obd = null }
 
     /** Linked mode housekeeping: stop when the phone session is over. */
     private val tick: Runnable = object : Runnable {
@@ -212,7 +210,6 @@ class WearBackgroundSessionService : Service(), LocationListener, SensorEventLis
 
     // ---- direct OBD (solo only) ----
     private fun onObd(rpm: Double?, kph: Double?) {
-        cues?.feed(rpm)
         val k = kph ?: return
         speedEvent(System.currentTimeMillis(), k)
     }
