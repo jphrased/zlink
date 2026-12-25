@@ -1,4 +1,5 @@
 import { describe, expect, test } from '@jest/globals';
+import fs from 'fs';
 import { SpeedAcceleration, safeFallbackG, plausibleCarG } from '../src/telemetry/gForce';
 import { AutoMode } from '../packages/telemetry-core/src/autoMode';
 import { sampleIndexAt } from '../src/telemetry/lastDrive';
@@ -22,6 +23,15 @@ describe('hardware QA regressions', () => {
     expect(safeFallbackG(0.4, 0.3)).toEqual({ gLat: 0.4, gLon: 0.3 });
     expect(plausibleCarG(4.99)).toBe(false);
     expect(plausibleCarG(NaN)).toBe(false);
+  });
+  test('braking 53 to 21 mph over 5 s reads as 0.29 g for as long as it lasts, never from the acceleration sensor', () => {
+    const a = new SpeedAcceleration(), out: number[] = [];
+    for (let t = 0; t <= 5000; t += 150) out.push(a.read(85.3 - (51.5 * t) / 5000, t + 1000, t + 1000));
+    expect(out[out.length - 1]).toBeCloseTo(-0.29, 2);
+    expect(Math.max(...out.slice(12))).toBeLessThan(-0.27);
+    // the phone's own acceleration reading fades within a second or two of steady braking
+    const engine = fs.readFileSync('src/telemetry/engine.ts', 'utf8');
+    expect(engine).not.toMatch(/this\.imu\.g(Lat|Lon)/);
   });
   test('a recording gap cannot complete a sustained auto-mode push', () => {
     const auto = new AutoMode();

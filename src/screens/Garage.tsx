@@ -90,7 +90,7 @@ export function Garage({ onConnected, initialPage = 'home' }: { onConnected: () 
           <Text style={g.cardTitle}>{st.reconnecting ? "Reconnecting…" : engine.connectKind === "sim" ? "DEMO · SIMULATED" : engine.connectKind === "phone" ? "Phone sensors only" : "Connected to " + st.source}</Text>
           <Text style={g.p}>{st.reconnecting ? "Waiting for fresh readings" : `${st.supported.length} parameters · ${st.adapter} · ${st.hz.toFixed(0)} Hz · ${st.message}`}</Text>
           <Button title={calibrating ? 'HOLD STILL…' : 'CALIBRATE / ZERO G-SENSOR'} kind="ghost" onPress={calibrate} style={{ marginTop: 6 }} />
-          <Text style={g.small}>Do this once the phone is mounted, while parked. Then G-sensor learns which way is forward as you drive ({Math.round(st.imuLearned * 100)}% learned).</Text>
+          <Text style={g.small}>Do this once the phone is mounted, while parked. The G on screen comes from the car's speed and the phone's gyro; this sensor times launches, and shifts in phone-only drives. It learns which way is forward as you drive ({Math.round(st.imuLearned * 100)}% learned).</Text>
           <Button title="DISCONNECT" kind="ghost" onPress={() => engine.userDisconnect()} style={{ marginTop: 10 }} />
           <Text style={g.small}>Disconnect pauses auto-connect until you connect again.</Text>
         </View>

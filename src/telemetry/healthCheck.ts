@@ -27,7 +27,7 @@ export function gradeHealth(r: HealthRaw): HealthItem[] {
   else {
     const p = Math.round(r.imuLearned * 100);
     out.push({ id: 'imu', label: 'Phone orientation lock', value: `${p}%`, grade: p >= 80 ? 'pass' : p >= 40 ? 'warn' : 'fail',
-      hint: p >= 80 ? 'G-force axes are locked to the car.' : 'Still learning which way is forward: drive a few speed changes, or zero the G-sensor while parked.' });
+      hint: p >= 80 ? 'Launch timing and phone-only shift detection know which way is forward.' : 'Still learning which way is forward: drive a few speed changes, or zero the G-sensor while parked.' });
   }
   if (!r.watchMs) out.push({ id: 'watch', label: 'Galaxy Watch round trip', value: '--', grade: 'skip', hint: 'Watch companion is off.' });
   else {

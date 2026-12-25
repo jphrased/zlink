@@ -6,7 +6,7 @@ import { connectClassic } from '../obd/classic';
 import { simTransport } from '../obd/sim';
 import { Transport } from '../obd/transport';
 import { PedalPos, SimModel } from './simModel';
-import { MAX_PLAUSIBLE_G, PhoneGps, PhoneImu } from './sensors';
+import { PhoneGps, PhoneImu } from './sensors';
 import { SpeedAcceleration, Standstill, safeFallbackG } from './gForce';
 import { DownCue, DownshiftAdvisor } from '../../packages/telemetry-core/src/downshift';
 import { autoStartText, missedStart, bookmarkBelongs, failureAfterPause, failureIsKeyOff, fresh, GPS_RESTART_AFTER_MS, GPS_STALE_MS, IMU_RESTART_AFTER_MS, IMU_STALE_MS, pauseNote, RuntimeState, runtimeText, serviceRunning, shouldCloseForEngineOff, shouldRestartSensor } from './sessionGuard';
@@ -813,9 +813,10 @@ class TelemetryEngine {
       const now = Date.now();
       const imuOk = fresh(this.imu.lastAt, now, IMU_STALE_MS);
       if (imuOk) { this.imu.teach(this.gLonObd, speed); this.imu.autoZero(speed, t); }
-      if (imuOk && this.imu.learned > 0.5 && Math.abs(this.imu.gLat) <= MAX_PLAUSIBLE_G && Math.abs(this.imu.gLon) <= MAX_PLAUSIBLE_G && Math.hypot(this.imu.gLat, this.imu.gLon) <= MAX_PLAUSIBLE_G) { gLat = this.imu.gLat; gLon = this.imu.gLon; }
-      // IMU paused by Android: OBD speed change for longitudinal, no lateral guess (a frozen yaw rate isn't one)
-      else { ({ gLat, gLon } = safeFallbackG(imuOk ? ((speed / 3.6) * this.imu.yawRate) / 9.81 : 0, this.gLonObd)); }
+      // Front to back from the car's speed, sideways from turn rate x speed. Not from the acceleration sensor: in 9 of
+      // 11 drives from Dec 13-24, G fell to about a third of the real thing as soon as that sensor took over. The pattern
+      // fits a phone that takes braking or cornering lasting over a second or two for tilt and subtracts it.
+      ({ gLat, gLon } = safeFallbackG(imuOk ? ((speed / 3.6) * this.imu.yawRate) / 9.81 : 0, this.gLonObd));
       if (settings().flipLateral) gLat = -gLat;
       if (this.kind !== 'phone' && v.speed != null && this.standstill.feed(t, speed, throttle)) gLat = gLon = 0;
       if (this.fix && fresh(this.fixAt, now, GPS_STALE_MS)) ({ lat, lon, alt, heading } = this.fix);
