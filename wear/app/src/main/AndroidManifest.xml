@@ -54,10 +54,20 @@
             android:name=".MainActivity"
             android:exported="true"
             android:launchMode="singleTask"
+            android:screenOrientation="locked"
             android:taskAffinity="">
+            <!-- locked: ZLink never turns the display with the wrist (Jay 2026-12-24). Not "portrait": that would show
+                 upside down on a watch set up for the other wrist / button side. -->
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <!-- the phone's calibration wizard opens this screen (RemoteActivityHelper): zlinkwatch://calibrate?sid=… -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="zlinkwatch" android:host="calibrate" />
             </intent-filter>
         </activity>
 

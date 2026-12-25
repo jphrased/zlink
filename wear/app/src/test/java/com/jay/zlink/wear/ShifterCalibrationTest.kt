@@ -27,7 +27,7 @@ class ShifterCalibrationTest {
         a[0] * b[2] - a[1] * b[3] + a[2] * b[0] + a[3] * b[1],
         a[0] * b[3] + a[1] * b[2] - a[2] * b[1] + a[3] * b[0],
     )
-    private val base = axis(0.3, 1.0, 0.2, 40.0)
+    private val base = axis(1.0, 0.1, 0.0, 80.0) // watch on edge, so both lever directions tilt it
     /** H-pattern: forward/back is wrist pitch (x), across the gate is yaw (z). */
     private val pose = mapOf(
         "N" to base,
@@ -38,7 +38,7 @@ class ShifterCalibrationTest {
         "5" to mul(base, mul(axis(1.0, 0.0, 0.0, -12.0), axis(0.0, 0.0, 1.0, -9.0))),
         "6" to mul(base, mul(axis(1.0, 0.0, 0.0, 12.0), axis(0.0, 0.0, 1.0, -9.0))),
         "R" to mul(base, mul(axis(1.0, 0.0, 0.0, -12.0), axis(0.0, 0.0, 1.0, 20.0))),
-        "WHEEL" to mul(base, axis(0.0, 1.0, 0.0, 70.0)),
+        "WHEEL" to mul(base, axis(0.0, 0.0, 1.0, 70.0)),
     )
     private fun jitter(q: FloatArray, i: Int, deg: Double = 0.4) = mul(q, axis(sin(i * 1.7), cos(i * 2.3), 0.5, deg * sin(i * 0.9)))
 
@@ -191,6 +191,28 @@ class ShifterCalibrationTest {
         assertEquals("noOrientation", (capture(null, move = true) as CaptureResult.Failed).reason)
     }
 
+    /** Jay 2026-12-24: the lever is already in gear and the gear is tapped on the phone: a still hold, no throw needed. */
+    @Test fun aGearPickedOnThePhoneNeedsOnlyTheHold() {
+        val c = HoldCapture(false, null, 0) // Neutral may not have been held yet
+        val r = idleStream(c, pose.getValue("3"), 0, 12_500)
+        assertTrue("$r · ${c.stats.line()}", r is CaptureResult.Done)
+        assertNull((r as CaptureResult.Done).pass.throwMs)
+        val d = pose.filterKeys { it != "WHEEL" }.mapValues { (k, q) -> List(2) { (capture(q, move = false, neutral = if (k == "N") null else pose["N"]) as CaptureResult.Done).pass } }
+        val p = ShifterCalibration.evaluate(d, null, "w", 0).profile
+        assertNotNull("a profile from holds alone", p)
+        assertEquals("4", ShifterClassifier.classify(p, pose.getValue("4")).gear)
+        // one gear on top of a saved profile: complete once it was held twice, not before
+        val one = mapOf("2" to d.getValue("2"))
+        assertNull(ShifterCalibration.evaluate(one.mapValues { it.value.take(1) }, p, "w", 0).profile)
+        assertEquals(2, ShifterCalibration.evaluate(one, p, "w", 0).profile!!.version)
+    }
+
+    @Test fun gearsAreStillNamedAfterTheCarTurns() {
+        val p = ShifterCalibration.evaluate(fullDraft(), null, "w", 0).profile!!
+        for (heading in listOf(90.0, 200.0)) for (g in CalibrationPlan.GEARS)
+            assertEquals("gear $g, car turned $heading°", g, ShifterClassifier.classify(p, mul(axis(0.0, 0.0, 1.0, heading), pose.getValue(g))).gear)
+    }
+
     // ---- two passes, profile, classifier ----
     @Test fun twoCleanPassesMakeAProfileThatNamesEveryGear() {
         val ev = ShifterCalibration.evaluate(fullDraft(), null, "SM-L705U", 5_000)
@@ -220,7 +242,7 @@ class ShifterCalibrationTest {
     }
 
     @Test fun aGearThatDoesNotRepeatIsFlaggedAndNeverNamed() {
-        val off = mul(pose.getValue("2"), axis(0.0, 1.0, 0.0, 9.0))
+        val off = mul(pose.getValue("2"), axis(1.0, 0.0, 0.0, 9.0))
         val ev = ShifterCalibration.evaluate(fullDraft(override = mapOf(("2" to 2) to off)), null, "w", 0)
         assertTrue(ev.issues.any { it is CalibIssue.NotRepeatable && it.gears == listOf("2") })
         val p = ev.profile!!

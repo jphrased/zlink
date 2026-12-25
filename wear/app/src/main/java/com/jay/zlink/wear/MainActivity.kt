@@ -26,6 +26,8 @@ class MainActivity : ComponentActivity() {
     private val askPerms = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { res ->
         if (res[Manifest.permission.BODY_SENSORS] == true) vm.startHeartRate()
         if (res[Manifest.permission.ACCESS_FINE_LOCATION] == true) vm.locationAllowed = true
+        // also with a permission refused: an update waiting on the watch was never offered while one was missing
+        if (!vm.ui.value.cockpit) WatchUpdate.maybePrompt(this)
     }
 
     // direct BLE OBD (experimental): scan + connect
@@ -43,17 +45,19 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         lifecycle.addObserver(ambient)
+        WatchPrefs.init(this) // before handleIntent: the phone can start this app cold, straight into calibration
         SessionLog.add("activity", if (savedInstanceState == null) "opened" else "recreated (restored state)")
         handleIntent(intent)
+        // Calibrating keeps it on too: with the hand on the shifter nobody touches the watch, and it used to time out.
         // Keep the screen on only while the live drive cockpit is showing (and the setting is on): the drive view
         // never times out to the watch face mid-drive. Off on the gate, in settings, and when the drive ends.
         lifecycleScope.launch {
             vm.ui.collect { s ->
-                val want = s.cockpit && s.keepScreenOn
+                val want = (s.cockpit && s.keepScreenOn) || s.calib.active
                 if (want != screenOn) {
                     screenOn = want
                     if (want) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-                    SessionLog.add("screen", if (want) "keep-screen-on: on (drive cockpit)" else "keep-screen-on: off")
+                    SessionLog.add("screen", if (want) if (s.calib.active) "keep-screen-on: on (calibrating)" else "keep-screen-on: on (drive cockpit)" else "keep-screen-on: off")
                 }
             }
         }
@@ -75,7 +79,7 @@ class MainActivity : ComponentActivity() {
             if (android.os.Build.VERSION.SDK_INT >= 33 && !has(Manifest.permission.POST_NOTIFICATIONS)) add(Manifest.permission.POST_NOTIFICATIONS)
         }
         if (want.isNotEmpty()) askPerms.launch(want.toTypedArray())
-        else WatchUpdate.maybePrompt(this) // a newer watch app pushed by the phone: Android asks before installing
+        else if (!vm.ui.value.cockpit) WatchUpdate.maybePrompt(this) // not mid-drive; a newer watch app pushed by the phone: Android asks before installing
     }
 
     private fun has(p: String) = ContextCompat.checkSelfPermission(this, p) == PackageManager.PERMISSION_GRANTED
@@ -87,7 +91,15 @@ class MainActivity : ComponentActivity() {
         SessionLog.add("activity", "brought back to the front")
         handleIntent(intent)
     }
-    private fun handleIntent(i: Intent?) { if (i?.getBooleanExtra(EXTRA_CALIBRATE, false) == true) vm.requestCalibration() }
+    private fun handleIntent(i: Intent?) {
+        val fromPhone = i?.data?.takeIf { it.scheme == "zlinkwatch" && it.host == "calibrate" }
+        if (fromPhone == null && i?.getBooleanExtra(EXTRA_CALIBRATE, false) != true) return
+        fromPhone?.getQueryParameter("sid")?.takeIf { it.isNotEmpty() }?.let { LiveState.calibGuidedSid.value = it }
+        setIntent(Intent(this, MainActivity::class.java)) // handled once: a recreated screen must not start over
+        WakeNotice.clearCalibrate(this)
+        WakeNotice.wakeScreen(this)
+        vm.requestCalibration()
+    }
 
     override fun onStop() {
         SessionLog.add("activity", if (isFinishing) "closed (finishing)" else "left the screen (watch face / other app)")

@@ -29,7 +29,25 @@ class WristKinematicsTest {
         fun notchyThrow(ms: Long) { val n = (ms / 20).toInt(); for (i in 0 until n) sample(if (i == n / 2) 30f else 4f, 2.5f) }
     }
 
-    private fun quat(axisZdeg: Double): FloatArray { val h = Math.toRadians(axisZdeg) / 2; return floatArrayOf(cos(h).toFloat(), 0f, 0f, sin(h).toFloat()) }
+    /** A wrist pose tilted by deg (about a level axis: what tells poses apart whichever way the car points). */
+    private fun quat(tiltDeg: Double): FloatArray { val h = Math.toRadians(tiltDeg) / 2; return floatArrayOf(cos(h).toFloat(), sin(h).toFloat(), 0f, 0f) }
+    /** The same pose after the car turned by deg (rotation about the vertical, applied in the world frame). */
+    private fun turned(q: FloatArray, deg: Double): FloatArray {
+        val h = Math.toRadians(deg) / 2; val c = cos(h).toFloat(); val s = sin(h).toFloat()
+        return floatArrayOf(c * q[0] - s * q[3], c * q[1] - s * q[2], c * q[2] + s * q[1], c * q[3] + s * q[0])
+    }
+
+    @Test fun aShiftStillCountsAfterTheCarTurns() {
+        val gates = mapOf("WHEEL" to quat(90.0), "3" to quat(0.0), "4" to quat(-40.0))
+        for (heading in listOf(0.0, 45.0, 90.0, 180.0, 270.0)) {
+            assertEquals("same wrist, car turned $heading°", 0.0, WristKinematicsCore.poseDeg(quat(-40.0), turned(quat(-40.0), heading)), 0.2)
+            assertEquals("tilt is still told apart at $heading°", 40.0, WristKinematicsCore.poseDeg(quat(0.0), turned(quat(-40.0), heading)), 0.2)
+            val r = Rig(gates)
+            r.calm(500, turned(quat(85.0), heading)); r.throwHand(300, 6f, end = turned(quat(-38.0), heading)); r.calm(400, turned(quat(-38.0), heading))
+            assertEquals("shift into 4th at heading $heading°", 1, r.shifts.size)
+            assertEquals("4", WristKinematicsCore.nearestGate(gates, turned(quat(-38.0), heading)))
+        }
+    }
 
     @Test fun cleanThrowIsTimedFromOnsetToSettle() {
         val r = Rig()

@@ -121,10 +121,11 @@ export type UpdateState = {
   error: string | null;
   checkedAt: number | null;
   dismissedBuild: number | null;
+  dismissedWatch: number | null;
 };
 let state: UpdateState = {
   phase: native ? 'idle' : 'unsupported', installed: null, watchBuild: -1, manifest: null, phone: null, watch: null,
-  progress: null, watchNote: null, error: null, checkedAt: null, dismissedBuild: null,
+  progress: null, watchNote: null, error: null, checkedAt: null, dismissedBuild: null, dismissedWatch: null,
 };
 const ls = new Set<() => void>();
 function set(p: Partial<UpdateState>) { state = { ...state, ...p }; ls.forEach((l) => l()); }
@@ -228,6 +229,7 @@ async function maybeAutoPushWatch(now: number) {
 }
 
 export function dismiss() { set({ dismissedBuild: state.phone?.build ?? null }); }
+export function dismissWatch() { set({ dismissedWatch: state.watch?.build ?? null }); }
 
 // ---------------------------------------------------------------- settings + lifecycle
 

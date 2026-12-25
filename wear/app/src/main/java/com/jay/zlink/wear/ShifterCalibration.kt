@@ -22,6 +22,7 @@ import kotlin.math.sqrt
  *
  * While driving, ShifterClassifier names the gear a settled wrist pose matches, or Unknown when the evidence is
  * weak (far from every gear, two gears nearly as close, an ambiguous pair, or a gear that didn't repeat).
+ * Gears are compared by wrist tilt (WristKinematicsCore.poseDeg), never by compass direction: the car turns.
  * That is a candidate shift event only: the gear shown and every shift cue come from the car.
  */
 data class CalibPass(
@@ -368,7 +369,7 @@ object ShifterCalibration {
         fun model(k: String): GearModel? {
             val ps = draft[k]?.takeIf { it.isNotEmpty() } ?: return (if (k == "N") base?.neutral else base?.gears?.get(k))
             if (ps.size < 2) return GearModel(ps[0].q, ps, 0.0, MIN_SIGMA_DEG * 2, "onePass")
-            val rep = WristKinematicsCore.angleDeg(ps[0].q, ps[1].q)
+            val rep = WristKinematicsCore.poseDeg(ps[0].q, ps[1].q)
             return GearModel(meanQuat(ps.map { it.q }), ps.take(2), round1(rep), round1(max(MIN_SIGMA_DEG, rep / 2)), if (rep > REPEAT_MAX_DEG) "notRepeatable" else "ok")
         }
         val neutral = model("N")
@@ -404,7 +405,7 @@ object ShifterCalibration {
         val out = ArrayList<Triple<String, String, Double>>()
         for (i in keys.indices) for (j in i + 1 until keys.size) {
             val a = gears.getValue(keys[i]); val b = gears.getValue(keys[j])
-            val d = WristKinematicsCore.angleDeg(a.mean, b.mean)
+            val d = WristKinematicsCore.poseDeg(a.mean, b.mean)
             if (d < need(a, b)) out += Triple(keys[i], keys[j], round1(d))
         }
         return out
@@ -416,7 +417,7 @@ object ShifterCalibration {
         var worst = Double.MAX_VALUE
         for (i in ks.indices) for (j in i + 1 until ks.size) {
             val a = gears.getValue(ks[i]); val b = gears.getValue(ks[j])
-            worst = min(worst, WristKinematicsCore.angleDeg(a.mean, b.mean) / need(a, b))
+            worst = min(worst, WristKinematicsCore.poseDeg(a.mean, b.mean) / need(a, b))
         }
         if (worst == Double.MAX_VALUE) return 0
         return (((worst - 1.0) / 1.5).coerceIn(0.0, 1.0) * 100).roundToInt()
@@ -458,7 +459,7 @@ object ShifterClassifier {
 
     fun classify(p: ShifterProfile?, q: FloatArray): GearCandidate {
         if (p == null || p.gears.isEmpty()) return GearCandidate(null, 0.0, 0.0, 0, "noProfile")
-        val d = p.gears.map { (k, g) -> Triple(k, g, WristKinematicsCore.angleDeg(g.mean, q)) }.sortedBy { it.third }
+        val d = p.gears.map { (k, g) -> Triple(k, g, WristKinematicsCore.poseDeg(g.mean, q)) }.sortedBy { it.third }
         val (bk, bg, bd) = d[0]
         val second = d.getOrNull(1)
         val margin = second?.let { it.third - bd } ?: 180.0
@@ -492,7 +493,7 @@ object CalibReview {
         val keys = p.gears.keys.sortedWith(compareBy { if (it == "R") 9 else it.toInt() })
         for (k in keys) {
             val g = p.gears.getValue(k)
-            val near = keys.filter { it != k }.map { it to WristKinematicsCore.angleDeg(g.mean, p.gears.getValue(it).mean) }.minByOrNull { it.second }
+            val near = keys.filter { it != k }.map { it to WristKinematicsCore.poseDeg(g.mean, p.gears.getValue(it).mean) }.minByOrNull { it.second }
             val status = if (g.status == "ok" && k in amb) "ambiguous" else g.status
             out += CalibRow(k, status, g.repeatDeg, near?.first, near?.second?.let { round1(it) }, g.passes.mapNotNull { it.throwMs }.takeIf { it.isNotEmpty() }?.average()?.toLong())
         }

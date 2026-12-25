@@ -72,7 +72,7 @@ data class WatchUi(
     val lastCueOut: String? = null,
 )
 
-/** Calibration wizard state for the screen. phase: idle | intro | ready | capturing | accepted | failed | review */
+/** Calibration wizard state for the screen. phase: idle | intro | pick (waiting for a gear from the phone) | ready | capturing | accepted | failed | review */
 data class CalibUi(
     val phase: String = "idle",
     val step: CalibStep? = null,
@@ -92,7 +92,12 @@ data class CalibUi(
     val singleGear: Boolean = false,
     /** the phone's wizard is mirroring this calibration (CalibRemote) */
     val guided: Boolean = false,
-)
+    /** gears held twice so far (phone-guided) */
+    val doneGears: Int = 0,
+) {
+    /** A calibration is under way: the screen stays on and the wizard stays up, wrist down or not. */
+    val active get() = phase != "idle" && phase != "intro"
+}
 
 val SHIFT_MODES = listOf(
     "street" to "STREET / CRUISE",
@@ -107,6 +112,7 @@ val SHIFT_MODES = listOf(
  * on the phone (it has the data) with a safety net in HapticEngine.
  */
 class ZLinkWatchViewModel(app: Application) : AndroidViewModel(app) {
+    private companion object { const val CALIB_IDLE_MS = 10 * 60_000L }
     private val link = PhoneLink(app)
     private val bio = DriverBiometricsManager(app) { link.sendHeartRate(it) }
     private val _ui = MutableStateFlow(WatchUi())
@@ -141,6 +147,9 @@ class ZLinkWatchViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun onStop() {
+        // left the app mid-hold: stop the 50 Hz sensors; the draft stays, and the next hold starts them again
+        if (capture != null) { capture = null; calib = calib.copy(phase = "failed", holdProgress = 0f, message = "ZLink left the screen during the hold. Retry this one.") }
+        stopEngine()
         ticker?.cancel(); keepAlive?.cancel()
         bio.stop()
         link.stop()
@@ -167,6 +176,8 @@ class ZLinkWatchViewModel(app: Application) : AndroidViewModel(app) {
     private var openCalibAt = 0L
     private var lastFresh = false
     fun requestCalibration() { openCalibAt = System.currentTimeMillis(); refresh() }
+    /** The screen opened Calibrate Shifter for that request (a recreated screen must not open it again). */
+    fun calibOpened() { openCalibAt = 0L; calibIntro() }
 
     init {
         // the phone's "Calibrate watch" (Coach tab): open Calibrate Shifter right away when the app is on screen
@@ -242,21 +253,46 @@ class ZLinkWatchViewModel(app: Application) : AndroidViewModel(app) {
         // opened by the phone's guided wizard: go straight to the first step (or keep a calibration that's running)
         val sid = LiveState.calibGuidedSid.value
         if (sid != null) {
-            if (guidedSid == sid && calib.phase !in listOf("idle", "intro")) { lastSentKey = null; refresh(); return }
-            guidedSid = sid; seq = 0; lastSentKey = null
-            calibStart()
+            if (guidedSid == sid && calib.active) { lastSentKey = null; refresh(); return }
+            guidedSid = sid; lastSentKey = null
+            guidedStart()
             return
         }
+        guidedSid = null
         calib = CalibUi(phase = "intro"); refresh()
     }
+
+    /** Phone-guided: nothing is captured until a gear is tapped on the phone. The saved profile stays until Save. */
+    private fun guidedStart() {
+        if (!parked()) { calib = CalibUi(phase = "intro", message = "Park first: calibration runs with the car stopped."); refresh(); return }
+        draft.clear(); base = GateCalibration.profile(); pending = null; reviewTested = emptySet()
+        plan = emptyList(); planIdx = 0
+        toPick(null)
+    }
+
+    private fun toPick(msg: String?) { calib = CalibUi(phase = "pick", message = msg); refresh() }
+
+    /** A gear tapped on the phone: the lever is already there, so record the still hold right away. */
+    private fun guidedPick(key: String) {
+        if (guidedSid == null || !calib.active) return
+        if (!parked()) { capture = null; toPick("The car is moving. Park first, then tap the gear again."); return }
+        val have = draft[key]?.size ?: 0
+        val pass = CalibRemote.nextPass(have)
+        if (pass <= have) draft.remove(key)
+        pending = null
+        calib = CalibUi(phase = "ready", step = CalibStep(key, pass))
+        beginHold(needsMove = false)
+    }
+
+    /** Enough to build a profile: every gear held twice now, or taken from the saved profile. */
+    private fun canReview() = guidedSid != null && draft.isNotEmpty() && calib.phase != "review" &&
+        ShifterCalibration.evaluate(draft, base, "", 0L).profile != null
 
     /** Full calibration: Neutral, 1st–6th, Reverse (skippable), hand on wheel (skippable), twice. The saved profile stays until Save. */
     fun calibStart() {
         if (!parked()) { calib = CalibUi(phase = "intro", message = "Park first: calibration runs with the car stopped."); refresh(); return }
         draft.clear(); base = GateCalibration.profile(); pending = null; reviewTested = emptySet()
-        // guided from the phone: Neutral, 1st-6th, Reverse (the wheel pose is a watch-only extra)
-        plan = CalibrationPlan.full(reverse = true, wheel = guidedSid == null); planIdx = 0
-        startEngine()
+        plan = CalibrationPlan.full(reverse = true, wheel = true); planIdx = 0
         toStep(null)
     }
 
@@ -266,12 +302,24 @@ class ZLinkWatchViewModel(app: Application) : AndroidViewModel(app) {
         if (!parked()) return
         draft.clear(); base = p; pending = null; reviewTested = setOf(key)
         plan = CalibrationPlan.redo(listOf(key)); planIdx = 0
-        startEngine()
         toStep(null, single = true)
     }
 
+    /** Keeps the processor (and so the motion sensors) awake if lowering the wrist turns the screen off mid-hold. */
+    private val awake by lazy {
+        (app.getSystemService(android.content.Context.POWER_SERVICE) as android.os.PowerManager)
+            .newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "zlink:calibration").apply { setReferenceCounted(false) }
+    }
+
+    private fun stopEngine() {
+        calibEngine?.stop(); calibEngine = null
+        if (awake.isHeld) awake.release()
+    }
+
+    /** Sensors run from the first hold until review, cancel or leaving the app. */
     private fun startEngine() {
-        calibEngine?.stop()
+        awake.acquire(10 * 60_000L)
+        if (calibEngine != null) return
         calibEngine = RightWristKinematicsEngine(getApplication(), { _, _, _ -> }, { }).also { e ->
             e.sampleSink = { t, gyro, acc, q -> onSample(t, gyro, acc, q) }
             e.start()
@@ -286,12 +334,15 @@ class ZLinkWatchViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** GO: hand on the knob in Neutral (gears) or at rest (Neutral / wheel), then shift and hold still. */
-    fun calibGo() {
+    fun calibGo() { calib.step?.let { beginHold(needsMove = it.needsMove) } }
+
+    private fun beginHold(needsMove: Boolean) {
         val st = calib.step ?: return
+        startEngine()
         val ref = draft["N"]?.lastOrNull()?.q ?: base?.neutral?.mean
         captureStartedAt = System.currentTimeMillis(); lastSampleAt = null
-        capture = HoldCapture(st.needsMove, if (st.key == "N") null else ref, captureStartedAt)
-        calib = calib.copy(phase = "capturing", message = null, holdProgress = 0f, captureStage = if (st.needsMove) "shift now" else "hold still")
+        capture = HoldCapture(needsMove, if (st.key == "N") null else ref, captureStartedAt)
+        calib = calib.copy(phase = "capturing", message = null, holdProgress = 0f, captureStage = if (needsMove) "shift now" else "hold still")
         refresh()
     }
 
@@ -312,7 +363,7 @@ class ZLinkWatchViewModel(app: Application) : AndroidViewModel(app) {
                 // the lock reached the screen state: logged so a "never locks" report can be told apart from a UI miss
                 SessionLog.add("calib", "${st.label} pass ${st.pass} locked → screen (${c.stats.line()})")
                 refresh()
-                viewModelScope.launch { delay(900); if (calib.phase == "accepted") { planIdx++; toStep(null) } }
+                viewModelScope.launch { delay(900); if (calib.phase == "accepted") { if (guidedSid != null) toPick(null) else { planIdx++; toStep(null) } } }
             }
             is CaptureResult.Failed -> {
                 capture = null
@@ -324,7 +375,11 @@ class ZLinkWatchViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun calibRetry() { calib = calib.copy(phase = "ready", message = null); refresh() }
+    fun calibRetry() {
+        val key = calib.step?.key
+        if (guidedSid != null && key != null) { guidedPick(key); return }
+        calib = calib.copy(phase = "ready", message = null); refresh()
+    }
 
     /** Skip an optional step (Reverse, wheel): drops it from both passes. */
     fun calibSkip() {
@@ -338,7 +393,7 @@ class ZLinkWatchViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun review() {
         capture = null
-        calibEngine?.stop(); calibEngine = null
+        stopEngine()
         val ev = ShifterCalibration.evaluate(draft, base, android.os.Build.MODEL ?: "watch", System.currentTimeMillis())
         pending = ev
         val rows = ev.profile?.let { CalibReview.rows(it) } ?: emptyList()
@@ -359,8 +414,8 @@ class ZLinkWatchViewModel(app: Application) : AndroidViewModel(app) {
         if (keys.isEmpty()) return
         keys.forEach { draft.remove(it) }
         reviewTested = keys.toSet()
+        if (guidedSid != null) { toPick("Hold these twice each again: ${keys.joinToString(", ") { CalibIssue.name(it) }}"); return }
         plan = CalibrationPlan.redo(keys); planIdx = 0
-        startEngine()
         toStep(null)
     }
 
@@ -379,7 +434,7 @@ class ZLinkWatchViewModel(app: Application) : AndroidViewModel(app) {
     fun calibCancel() {
         guidedSid?.let { sid -> sendGuided(sid, "cancelled"); guidedSid = null; LiveState.calibGuidedSid.value = null }
         capture = null
-        calibEngine?.stop(); calibEngine = null
+        stopEngine()
         val had = calib.phase != "idle" && calib.phase != "intro"
         calib = CalibUi(); pending = null; draft.clear()
         if (had) calibNote = GateCalibration.profile()?.let { "Cancelled. Profile v${it.version} kept." } ?: "Cancelled. Nothing saved."
@@ -394,18 +449,22 @@ class ZLinkWatchViewModel(app: Application) : AndroidViewModel(app) {
 
     // ---- phone-guided calibration (CalibRemote): same flow, the phone mirrors it and can press the buttons ----
     private var guidedSid: String? = null
-    private var seq = 0
+    private var seq = 0L
     private var lastSentKey: String? = null
     private var lastSentProgress = 0f
     private var lastSentAt = 0L
     private var captureStartedAt = 0L
     private var lastSampleAt: Long? = null
+    private var seenCalib: CalibUi? = null
+    private var seenCalibAt = 0L
 
     private fun onPhoneCmd(json: String) {
         val c = CalibRemote.parseCmd(json) ?: return
         if (c.sid != guidedSid && c.sid != LiveState.calibGuidedSid.value) return // an old wizard on the phone
-        SessionLog.add("calib", "phone pressed ${c.cmd}")
+        SessionLog.add("calib", "phone pressed ${c.cmd}${c.key?.let { " $it" } ?: ""}")
         when (c.cmd) {
+            "pick" -> c.key?.let { guidedPick(it) }
+            "review" -> if (canReview()) { reviewTested = draft.keys.toSet(); review() }
             "go" -> if (calib.phase == "ready") calibGo()
             "retry" -> if (calib.phase == "failed" || calib.phase == "capturing") { capture = null; calibRetry() }
             "skip" -> calibSkip()
@@ -421,9 +480,9 @@ class ZLinkWatchViewModel(app: Application) : AndroidViewModel(app) {
     private fun sendGuided(sid: String, phase: String, savedVersion: Int? = null) {
         val st = calib.step
         link.send(CalibRemote.STATE_PATH, CalibRemote.state(
-            sid, ++seq, phase, st?.key, st?.pass, st?.label, calib.index, calib.total, calib.captureStage, calib.holdProgress,
+            sid, CalibRemote.nextSeq(seq, System.currentTimeMillis()).also { seq = it }, phase, st?.key, st?.pass, st?.label, calib.index, calib.total, calib.captureStage, calib.holdProgress,
             calib.message, calib.issues, calib.redoGears, calib.canSave, doneSteps(), calib.optional,
-            savedVersion, base?.version ?: GateCalibration.profile()?.version, parked(), System.currentTimeMillis(),
+            savedVersion, base?.version ?: GateCalibration.profile()?.version, parked(), System.currentTimeMillis(), canReview(),
         ))
         lastSentAt = System.currentTimeMillis()
     }
@@ -438,6 +497,9 @@ class ZLinkWatchViewModel(app: Application) : AndroidViewModel(app) {
                 calib = calib.copy(phase = "failed", message = f.message)
             }
         }
+        // walked away: don't hold the screen on for ever
+        if (calib != seenCalib) { seenCalib = calib; seenCalibAt = now }
+        if (calib.active && now - seenCalibAt > CALIB_IDLE_MS) { SessionLog.add("calib", "nothing pressed for 10 min: cancelled"); calibCancel(); return }
         val sid = guidedSid ?: return
         if (calib.phase == "idle") return
         val key = listOf(calib.phase, calib.step?.key, calib.step?.pass, calib.index, calib.captureStage, calib.message, calib.issues.size, calib.canSave).joinToString("|")
@@ -514,7 +576,7 @@ class ZLinkWatchViewModel(app: Application) : AndroidViewModel(app) {
             calibNote = calibNote,
             calibConfidence = GateCalibration.profile()?.confidence ?: GateCalibration.gates().takeIf { it.isNotEmpty() }?.let { WristKinematicsCore.calibrationConfidence(it).pct },
             calibWarn = if (GateCalibration.profile() != null) null else GateCalibration.gates().takeIf { it.isNotEmpty() }?.let { WristKinematicsCore.calibrationConfidence(it).warn },
-            calib = if (guidedSid != null) calib.copy(guided = true) else calib,
+            calib = if (guidedSid != null) calib.copy(guided = true, doneGears = draft.count { it.value.size >= 2 }) else calib,
             profileVersion = GateCalibration.profile()?.version,
             profileRows = GateCalibration.profile()?.let { CalibReview.rows(it) } ?: emptyList(),
             profileSummary = GateCalibration.profile()?.let { CalibReview.summary(it) },
@@ -539,5 +601,8 @@ class ZLinkWatchViewModel(app: Application) : AndroidViewModel(app) {
         )
     }
 
-    override fun onCleared() { calibEngine?.stop(); onStop() }
+    override fun onCleared() {
+        if (calib.active) calibCancel() // closed for good: the phone hears "cancelled" instead of silence
+        onStop()
+    }
 }

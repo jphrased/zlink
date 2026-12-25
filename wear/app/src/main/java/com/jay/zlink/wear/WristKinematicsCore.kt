@@ -93,7 +93,7 @@ class WristKinematicsCore(
         // shifter rest
         val g = gates()
         if (g.isNotEmpty() && haveQuat && speedKmh() > 40 && !moving) {
-            val near = g.filterKeys { it != "WHEEL" }.values.any { angleDeg(it, quat) < REST_DEG }
+            val near = g.filterKeys { it != "WHEEL" }.values.any { poseDeg(it, quat) < REST_DEG }
             if (near && t - lastThrowAt > 2000) {
                 if (inZoneSince == null) inZoneSince = t
                 if (t - inZoneSince!! > 10_000 && t - lastRestAt > 30_000) { lastRestAt = t; onRest(t) }
@@ -104,7 +104,7 @@ class WristKinematicsCore(
     private fun endsInGate(): Boolean {
         val g = gates().filterKeys { it != "WHEEL" }
         if (g.isEmpty() || !haveQuat) return true // not calibrated: every clean throw counts
-        return g.values.any { angleDeg(it, quat) < GATE_DEG }
+        return g.values.any { poseDeg(it, quat) < GATE_DEG }
     }
 
     /** Shifter / wheel / other totals since the last call, then reset (sent to the phone every 30 s). */
@@ -128,8 +128,8 @@ class WristKinematicsCore(
             val wheel = g["WHEEL"] ?: return null
             val gears = g.filterKeys { it != "WHEEL" }.values
             if (gears.isEmpty()) return null
-            val dw = angleDeg(wheel, q)
-            val dg = gears.minOf { angleDeg(it, q) }
+            val dw = poseDeg(wheel, q)
+            val dg = gears.minOf { poseDeg(it, q) }
             return when {
                 dg < GATE_DEG && dg < dw -> Zone.SHIFTER
                 dw < GATE_DEG && dw <= dg -> Zone.WHEEL
@@ -138,13 +138,13 @@ class WristKinematicsCore(
         }
 
         fun calibrationConfidence(g: Map<String, FloatArray>): Confidence {
-            val pairs = NEIGHBOURS.mapNotNull { (a, b) -> val qa = g[a]; val qb = g[b]; if (qa != null && qb != null) Triple(a, b, angleDeg(qa, qb)) else null }
+            val pairs = NEIGHBOURS.mapNotNull { (a, b) -> val qa = g[a]; val qb = g[b]; if (qa != null && qb != null) Triple(a, b, poseDeg(qa, qb)) else null }
             if (pairs.isEmpty()) return Confidence(0, null, null, 0.0, "Not enough gate positions saved")
             val worst = pairs.minByOrNull { it.third }!!
             var pct = (((worst.third - NEAR_DEG) / (CLEAR_DEG - NEAR_DEG)).coerceIn(0.0, 1.0) * 100).toInt()
             var a = worst.first; var b = worst.second; var deg = worst.third
             g["WHEEL"]?.let { w ->
-                val near = g.filterKeys { it != "WHEEL" }.map { (k, q) -> k to angleDeg(w, q) }.minByOrNull { it.second }
+                val near = g.filterKeys { it != "WHEEL" }.map { (k, q) -> k to poseDeg(w, q) }.minByOrNull { it.second }
                 if (near != null) {
                     val wp = (((near.second - WHEEL_MIN_DEG) / (WHEEL_CLEAR_DEG - WHEEL_MIN_DEG)).coerceIn(0.0, 1.0) * 100).toInt()
                     if (wp < pct) { pct = wp; a = "WHEEL"; b = near.first; deg = near.second }
@@ -179,7 +179,7 @@ class WristKinematicsCore(
          * the rpm/speed gear (telemetry-core WristGearCheck).
          */
         fun nearestGate(g: Map<String, FloatArray>, q: FloatArray): String? {
-            val d = g.filterKeys { it != "WHEEL" }.map { (k, v) -> k to angleDeg(v, q) }.sortedBy { it.second }
+            val d = g.filterKeys { it != "WHEEL" }.map { (k, v) -> k to poseDeg(v, q) }.sortedBy { it.second }
             val best = d.firstOrNull() ?: return null
             if (best.second >= GATE_DEG) return null
             val second = d.getOrNull(1)
@@ -190,6 +190,20 @@ class WristKinematicsCore(
         fun smoothness(peakJerk: Float): Int = (100f * (1f - ((peakJerk - 60f) / 340f).coerceIn(0f, 1f))).toInt()
         fun dot(a: FloatArray, b: FloatArray) = a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[3] * b[3]
         fun angleDeg(a: FloatArray, b: FloatArray): Double = Math.toDegrees(2 * acos(min(1.0, abs(dot(a, b).toDouble()))))
+
+        /**
+         * Angle between two wrist poses IGNORING which way the car points. The rotation vector is relative to north, so
+         * the full angle to a gear saved with the car facing north is ~90° once the car faces east: after a calibration
+         * nearly every real shift "ended away from the shifter" and was thrown out. Of the world-frame rotation from a to
+         * b, the part about the vertical is the car's heading; what is left is the tilt of the wrist (angle between the
+         * two gravity directions as the watch sees them), and only that is comparable between a parked and a moving car.
+         */
+        fun poseDeg(a: FloatArray, b: FloatArray): Double {
+            // r = b * conj(a), scalar and vertical parts
+            val w = (b[0] * a[0] + b[1] * a[1] + b[2] * a[2] + b[3] * a[3]).toDouble()
+            val z = (-b[0] * a[3] - b[1] * a[2] + b[2] * a[1] + b[3] * a[0]).toDouble()
+            return Math.toDegrees(2 * acos(min(1.0, sqrt(w * w + z * z))))
+        }
 
         /** Average orientation of a calibration hold (sign-aligned: q and -q are the same rotation). null if < 10 samples. */
         fun averageQuaternion(c: List<FloatArray>): FloatArray? {

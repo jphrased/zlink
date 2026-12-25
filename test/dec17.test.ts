@@ -96,7 +96,7 @@ describe('Coach → Calibrate watch', () => {
   });
   test('the watch opens Calibrate Shifter directly when on screen, else a full-screen notification', () => {
     const svc = read('wear/app/src/main/java/com/jay/zlink/wear/ZLinkWearListenerService.kt');
-    expect(svc).toMatch(/LiveState\.onScreen\.value\) LiveState\.calibrateRequest\.value/);
+    expect(svc).toMatch(/LiveState\.onScreen\.value\) \{ WakeNotice\.wakeScreen\(this\); LiveState\.calibrateRequest\.value/);
     expect(read('wear/app/src/main/java/com/jay/zlink/wear/WakeNotice.kt')).toMatch(/setFullScreenIntent\(pi, true\)/);
     expect(read('wear/app/src/main/AndroidManifest.xml')).toContain('android.permission.USE_FULL_SCREEN_INTENT');
     // Coach opens the guided wizard; it sends the same /zlink/calibrate request (with guided + sid)

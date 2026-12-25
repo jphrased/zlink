@@ -41,7 +41,7 @@ export const PATHS = {
   hapticPreset: '/zlink/haptic_preset', // phone → watch: { preset } standard | strong | triple
   hapticTest: '/zlink/haptic_test', // phone → watch: { preset } plays Get Ready then Shift Now (parked only)
   calibrate: '/zlink/calibrate', // phone → watch: {} asks the watch to open Calibrate Shifter (notification); {guided, sid} = phone-guided
-  calibCmd: '/zlink/calib_cmd', // phone → watch: { sid, cmd } go | retry | skip | redo | save | cancel | ping (guided calibration)
+  calibCmd: '/zlink/calib_cmd', // phone → watch: { sid, cmd, key? } pick (key N/1-6/R) | retry | review | redo | save | cancel | ping (guided calibration)
   calibState: '/zlink/calib_state', // watch → phone: guided calibration state (wear CalibRemote.kt, src/wear/calibWizard.ts)
   gateProfile: '/zlink/gate_profile', // watch → phone: { at, confidence, gates: { N:[w,x,y,z], 1:…, R:…, WHEEL:… } }
   watchLog: '/zlink/watch_log', // watch → phone: { lines: [{ t, kind, text }] } session log (activity, service, link, cues)
@@ -115,6 +115,7 @@ type NativeWear = {
   readSoloTrip?(id: string): string | null;
   deleteSoloTrip?(id: string): boolean;
   watchBuild?(): number;
+  openOnWatch?(uri: string): void;
   sendWatchUpdate?(path: string, build: number): Promise<number>;
 };
 export type WatchStatus = { linked: string[]; withApp: string[]; listening: boolean; error?: string };
@@ -211,22 +212,17 @@ export async function testWatchHaptics(preset: HapticPreset): Promise<{ ok: bool
   try { await native.sendMessage(PATHS.hapticTest, JSON.stringify({ preset, t: Date.now() })); return { ok: true, msg: `Sent "${preset}" to the watch: Get Ready, then Shift Now.` }; }
   catch (e: any) { return { ok: false, msg: `Send failed: ${e?.message ?? e}` }; }
 }
-/** Phone → watch: open Calibrate Shifter (the watch shows a notification to tap). */
-export async function requestWatchCalibration(): Promise<{ ok: boolean; msg: string }> {
-  if (!native) return { ok: false, msg: 'This phone build has no watch link.' };
-  if (!(await initWatch())) return { ok: false, msg: 'No watch connected to this phone.' };
-  try { await native.sendMessage(PATHS.calibrate, JSON.stringify({ t: Date.now() })); return { ok: true, msg: 'Check the watch: tap the "Calibrate shifter" notification.' }; }
-  catch (e: any) { return { ok: false, msg: `Send failed: ${e?.message ?? e}` }; }
-}
 /** Phone-guided calibration: open (or resume) Calibrate Shifter on the watch in guided mode for session `sid`. */
 export async function startGuidedCalibration(sid: string): Promise<{ ok: boolean; msg: string }> {
   if (!native) return { ok: false, msg: 'This phone build has no watch link.' };
   if (!(await initWatch())) return { ok: false, msg: 'No watch connected to this phone.' };
-  try { await native.sendMessage(PATHS.calibrate, JSON.stringify({ t: Date.now(), guided: true, sid })); return { ok: true, msg: 'Opening Calibrate Shifter on your watch…' }; }
+  try { await native.sendMessage(PATHS.calibrate, JSON.stringify({ t: Date.now(), guided: true, sid }));
+    native.openOnWatch?.(`zlinkwatch://calibrate?sid=${encodeURIComponent(sid)}`); // opens the app there without a tap; the notification is the fallback
+    return { ok: true, msg: 'Opening Calibrate Shifter on your watch…' }; }
   catch (e: any) { return { ok: false, msg: `Send failed: ${e?.message ?? e}` }; }
 }
 /** A button pressed in the phone's calibration wizard; the watch does the work and answers with its state. */
-export function sendCalibCmd(sid: string, cmd: 'go' | 'retry' | 'skip' | 'redo' | 'save' | 'cancel' | 'ping') { send(PATHS.calibCmd, { sid, cmd, t: Date.now() }); }
+export function sendCalibCmd(sid: string, cmd: 'pick' | 'retry' | 'review' | 'redo' | 'save' | 'cancel' | 'ping', key?: string) { send(PATHS.calibCmd, { sid, cmd, ...(key ? { key } : {}), t: Date.now() }); }
 let calibStateHandler: ((m: unknown) => void) | null = null;
 /** Guided calibration state from the watch (raw; src/wear/calibWizard.ts parses it). */
 export function onCalibState(fn: ((m: unknown) => void) | null) { calibStateHandler = fn; }

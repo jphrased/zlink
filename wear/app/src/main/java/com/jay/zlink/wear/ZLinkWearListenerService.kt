@@ -29,7 +29,7 @@ class ZLinkWearListenerService : WearableListenerService() {
                 SessionLog.add("link", if (sid != null) "phone started a guided Calibrate Shifter" else "phone asked for Calibrate Shifter")
                 if (sid != null) LiveState.calibGuidedSid.value = sid
                 HapticEngine.play(this, "calibLock")
-                if (LiveState.onScreen.value) LiveState.calibrateRequest.value = System.currentTimeMillis() else WakeNotice.showCalibrate(this)
+                if (LiveState.onScreen.value) { WakeNotice.wakeScreen(this); LiveState.calibrateRequest.value = System.currentTimeMillis() } else WakeNotice.showCalibrate(this)
             }
             // phone-guided calibration: GO / Retry Step / Skip / Redo / Save / Cancel pressed on the phone
             "/zlink/calib_cmd" -> LiveState.calibCmd.value = System.nanoTime() to json

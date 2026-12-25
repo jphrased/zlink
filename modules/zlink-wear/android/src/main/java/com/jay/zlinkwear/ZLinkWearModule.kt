@@ -153,6 +153,17 @@ class ZLinkWearModule : Module() {
         .addOnFailureListener { promise.resolve(mapOf("linked" to emptyList<String>(), "withApp" to emptyList<String>(), "listening" to (ZLinkBridge.sink != null), "error" to (it.message ?: "Wearable API unavailable"))) }
     }
 
+    /** Opens a zlinkwatch:// screen in the watch app. Best effort: the watch also gets a message / notification. */
+    Function("openOnWatch") { uri: String ->
+      try {
+        val i = android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(uri)).addCategory(android.content.Intent.CATEGORY_BROWSABLE)
+        val helper = androidx.wear.remote.interactions.RemoteActivityHelper(context, java.util.concurrent.Executors.newSingleThreadExecutor())
+        Wearable.getCapabilityClient(context).getCapability("zlink_wear", CapabilityClient.FILTER_REACHABLE)
+          .addOnSuccessListener { cap -> cap.nodes.forEach { n -> try { helper.startRemoteActivity(i, n.id) } catch (_: Exception) {} } }
+      } catch (_: Exception) {}
+      null
+    }
+
     AsyncFunction("isPaired") { promise: Promise ->
       Wearable.getNodeClient(context).connectedNodes
         .addOnSuccessListener { nodes -> nodeIds = nodes.map { it.id }; promise.resolve(nodes.isNotEmpty()) }

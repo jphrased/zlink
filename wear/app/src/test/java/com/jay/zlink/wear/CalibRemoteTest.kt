@@ -17,13 +17,27 @@ class CalibRemoteTest {
         assertNull("garbage", CalibRemote.parseCmd("not json"))
     }
 
+    @Test fun gearsArePickedOnThePhone() {
+        assertEquals(CalibRemote.Cmd("c1", "pick", "3"), CalibRemote.parseCmd("""{"sid":"c1","cmd":"pick","key":"3"}"""))
+        assertEquals("R", CalibRemote.parseCmd("""{"sid":"c1","cmd":"pick","key":"R"}""")?.key)
+        assertNull("no gear", CalibRemote.parseCmd("""{"sid":"c1","cmd":"pick"}"""))
+        assertNull("no such gear", CalibRemote.parseCmd("""{"sid":"c1","cmd":"pick","key":"7"}"""))
+        assertEquals(listOf(1, 2, 1), listOf(0, 1, 2).map { CalibRemote.nextPass(it) })
+    }
+
+    @Test fun messageNumbersKeepRisingAfterAWatchRestart() {
+        var s = 0L
+        repeat(5) { val n = CalibRemote.nextSeq(s, 1_000L); assertTrue(n > s); s = n } // same millisecond
+        assertTrue("restarted watch app", CalibRemote.nextSeq(0L, 60_000L) > s)
+    }
+
     @Test fun guidedRequestCarriesTheSession() {
         assertEquals("c9", CalibRemote.guidedSid("""{"t":1,"guided":true,"sid":"c9"}"""))
         assertNull("plain open request (older phone build)", CalibRemote.guidedSid("""{"t":1}"""))
     }
 
     @Test fun stateHasWhatThePhoneShows() {
-        val o = CalibRemote.state("c1", 4, "capturing", "3", 2, "3RD", 11, 16, "hold still", 0.456f, null, listOf("3rd and 4th look alike"),
+        val o = CalibRemote.state("c1", 4L, "capturing", "3", 2, "3RD", 11, 16, "hold still", 0.456f, null, listOf("3rd and 4th look alike"),
             listOf("3", "4"), false, listOf("N:1", "1:1", "N:2"), false, null, 2, true, 1000L)
         val j = JSONObject(o.toString())
         assertEquals("c1", j.getString("sid")); assertEquals(4, j.getInt("seq")); assertEquals("capturing", j.getString("phase"))
@@ -31,6 +45,7 @@ class CalibRemoteTest {
         assertEquals(0.46, j.getDouble("progress"), 1e-9)
         assertTrue(j.isNull("message")); assertTrue(j.isNull("savedVersion")); assertEquals(2, j.getInt("prevVersion"))
         assertEquals(3, j.getJSONArray("done").length()); assertTrue(j.getBoolean("parked"))
+        assertTrue("tells the phone it takes gear picks", j.getBoolean("pick")); assertFalse(j.getBoolean("canReview"))
     }
 
     @Test fun throttleSendsChangesAndAHeartbeat() {
