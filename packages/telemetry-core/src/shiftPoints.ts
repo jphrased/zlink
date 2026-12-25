@@ -22,14 +22,51 @@ export const SHIFT_POINTS = {
 export const SHIFT_POINTS_ID = 'jay-2026-12-24';
 export const DAILY_LIGHT_GAS = 25, DAILY_FULL_GAS = 75; // % gas pedal: light up to 25, full from 75, a straight blend between
 
+export type ShiftRow = keyof typeof SHIFT_POINTS;
+export type ShiftTable = Record<ShiftRow, readonly number[]>;
+/**
+ * Jay's own edits from Garage → Shift points (src/telemetry/shiftCalib.ts), keyed `row:index`. This is the only way a point can
+ * differ from the locked table, and only the confirmed edit there writes it. SHIFT_POINTS itself never changes.
+ */
+export type ShiftEdits = Record<string, number>;
+/** Limits for an edit: under Nissan's 6,800 maximum with room to react, above lugging, in steps of 50. */
+export const SHIFT_EDIT = { min: 2500, max: 6700, step: 50 } as const;
+
+/** Why this number can't go in, or null when it's fine. */
+export function shiftEditProblem(table: ShiftTable, row: ShiftRow, i: number, rpm: number): string | null {
+  if (!(row in SHIFT_POINTS) || !Number.isInteger(i) || i < 0 || i > 4) return 'Unknown shift point.';
+  if (!Number.isFinite(rpm) || rpm % SHIFT_EDIT.step !== 0) return `Use steps of ${SHIFT_EDIT.step} rpm.`;
+  if (rpm < SHIFT_EDIT.min || rpm > SHIFT_EDIT.max) return `Keep it between ${SHIFT_EDIT.min.toLocaleString('en-US')} and ${SHIFT_EDIT.max.toLocaleString('en-US')} rpm.`;
+  if (row === 'dailyLight' && rpm > table.dailyFull[i]) return 'Light gas can\'t be above full gas in the same gear.';
+  if (row === 'dailyFull' && rpm < table.dailyLight[i]) return 'Full gas can\'t be below light gas in the same gear.';
+  return null;
+}
+/** The locked table with these edits on top. null = at least one edit isn't valid, so none of them count. */
+export function editedTable(edits: ShiftEdits): ShiftTable | null {
+  const t = Object.fromEntries(Object.entries(SHIFT_POINTS).map(([k, v]) => [k, [...v]])) as Record<ShiftRow, number[]>;
+  for (const [k, rpm] of Object.entries(edits)) {
+    const [row, i] = k.split(':');
+    if (!Object.hasOwn(t, row) || !/^[0-4]$/.test(i ?? '')) return null;
+    t[row as ShiftRow][+i] = rpm;
+  }
+  for (const k of Object.keys(edits)) { const [row, i] = k.split(':'); if (shiftEditProblem(t, row as ShiftRow, +i, edits[k])) return null; }
+  return t;
+}
+
+let active: { id: string; table: ShiftTable } = { id: SHIFT_POINTS_ID, table: SHIFT_POINTS };
+/** The table Coach uses now: the locked one unless Jay edited it in Garage. */
+export const activeShiftPoints = () => active;
+/** Only for src/telemetry/shiftCalib.ts. */
+export const setActiveShiftPoints = (id: string, table: ShiftTable) => { active = { id, table }; };
+
 /** Upshift rpm for this mode and gear; null in top gear (nothing to shift up to) or when the gear isn't known. */
-export function shiftPointFor(mode: ShiftMode, gear: number | null, throttle: number): number | null {
+export function shiftPointFor(mode: ShiftMode, gear: number | null, throttle: number, table: ShiftTable = active.table): number | null {
   if (gear == null || gear < 1 || gear > 5) return null;
-  if (mode !== 'daily') return SHIFT_POINTS[mode][gear - 1];
-  const lo = SHIFT_POINTS.dailyLight[gear - 1], hi = SHIFT_POINTS.dailyFull[gear - 1];
+  if (mode !== 'daily') return table[mode][gear - 1];
+  const lo = table.dailyLight[gear - 1], hi = table.dailyFull[gear - 1];
   const k = Math.min(1, Math.max(0, (throttle - DAILY_LIGHT_GAS) / (DAILY_FULL_GAS - DAILY_LIGHT_GAS)));
   return Math.round(lo + k * (hi - lo));
 }
 
 /** For a marker on a gauge while Coach has no live target (stopped, clutch in, top gear, replay). */
-export const markerRpm = (mode: ShiftMode, gear: number | null | undefined) => shiftPointFor(mode, Math.min(5, Math.max(1, gear ?? 1)), 0)!;
+export const markerRpm = (mode: ShiftMode, gear: number | null | undefined, table?: ShiftTable) => shiftPointFor(mode, Math.min(5, Math.max(1, gear ?? 1)), 0, table)!;

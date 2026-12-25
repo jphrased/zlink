@@ -15,7 +15,7 @@ import Svg, { Defs, G, Line, Path, Pattern, Rect } from 'react-native-svg';
 import { ReplayCursor, RATES } from '../replay/playback';
 import { listTrips, TripSummary } from '../db/trips';
 import { Sample } from '../telemetry/types';
-import { markerRpm } from '../../packages/telemetry-core/src/shiftPoints';
+import { markerRpm, SHIFT_POINTS } from '../../packages/telemetry-core/src/shiftPoints';
 import { asShiftMode } from '../telemetry/derived';
 import { setSettings, useSettings } from '../telemetry/settings';
 import { fmt, useUnits } from '../ui/units';
@@ -37,8 +37,8 @@ const RAIL_H = 34, BAR_H = 54;
 
 const fmtClock = (ms: number) => { const sec = Math.max(0, ms / 1000); return `${Math.floor(sec / 60)}:${(sec % 60).toFixed(1).padStart(4, '0')}`; };
 
-/** the shift point Coach showed at that moment, else today's for the trip's mode and gear */
-const shiftAt = (s: Sample, mode: string) => s.v.shiftTgt ?? markerRpm(asShiftMode(mode), s.gear);
+/** the shift point Coach showed at that moment, else the locked one for the trip's mode and gear */
+const shiftAt = (s: Sample, mode: string) => s.v.shiftTgt ?? markerRpm(asShiftMode(mode), s.gear, SHIFT_POINTS);
 
 function useSnap(c: ReplayCursor) { return useSyncExternalStore(c.subscribe, c.get); }
 

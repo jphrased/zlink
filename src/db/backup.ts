@@ -11,6 +11,7 @@ import * as Sharing from 'expo-sharing';
 import { closeDb, rawDb } from './trips';
 import { customChannels, saveCustomChannels } from '../telemetry/custom';
 import { setSettings, settings } from '../telemetry/settings';
+import { SHIFT_CALIB_KEY } from '../telemetry/shiftCalib';
 
 const FORMAT = 1;
 const pathOf = (uri: string) => decodeURIComponent(uri.replace(/^file:\/\//, ''));
@@ -69,9 +70,9 @@ export async function restoreBackup(): Promise<{ trips: number; createdAt: numbe
   const main = new File(dbDir, 'zlink.db');
   if (main.exists) main.delete();
   await tmp.move(main);
-  // settings, channels, other kv
+  // settings, channels, other kv. Shift point edits stay as they are on this phone: only an edit in Garage may move those.
   try { if (meta.settings) setSettings(JSON.parse(meta.settings)); } catch {}
   try { if (meta.custom) saveCustomChannels(JSON.parse(meta.custom)); } catch {}
-  try { const kv = JSON.parse(meta.kv || '{}') as Record<string, string>; for (const k in kv) Storage.setItemSync(k, kv[k]); } catch {}
+  try { const kv = JSON.parse(meta.kv || '{}') as Record<string, string>; for (const k in kv) if (k !== SHIFT_CALIB_KEY) Storage.setItemSync(k, kv[k]); } catch {}
   return { trips, createdAt: Number(meta.createdAt) };
 }

@@ -43,6 +43,7 @@ const REQUIRED_JEST = [
   'test/dec20.test.ts', // Dec 18-20 drives: app-pause logging, no GPS-lag knock buzz, shift cue not swallowed, G clamp, tire circ learning, recording build
   'test/dec24.test.ts', // Dec 24 drives: log kept through a retried save, auto-connect after key-off, parked G, phantom shifts, throttle plate rate
   'test/shift-cues.test.ts', // steady target, cue lead, engine-hot guard, cue record
+  'test/shift-calib.test.ts', // Garage shift point edits: confirmed only, locked table untouched, bad data falls back
   'test/shift-points.test.ts', // LOCKED shift points per mode and gear: never change without Jay's permission
   'test/polish.test.ts', // Dec 21 polish: Coach lag path, fill motion, AUTO mode, auto-connect, guided calibration wizard, PSAS4 tires
   'test/charge-air.test.ts', // intake air is never labelled charge air; trips keep their sensor location; missing readings are gaps

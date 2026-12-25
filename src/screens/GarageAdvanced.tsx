@@ -6,7 +6,7 @@ import { setSettings, useSettings } from '../telemetry/settings';
 import { getApiKey, setApiKey } from '../ai/claude';
 import { getGeminiKey, looksLikeGeminiKey, setGeminiKey } from '../ai/gemini';
 import { getOpenAiKey, looksLikeOpenAiKey, setOpenAiKey } from '../ai/openai';
-import { SHIFT_POINTS } from '../../packages/telemetry-core/src/shiftPoints';
+import { ShiftTableEditor } from './ShiftTableEditor';
 import { addMod, deleteMod, listMods, listTrips, ModEntry } from '../db/trips';
 import { BaselineProfile, buildProfile } from '../telemetry/baseline';
 import { SetupAB } from './SetupAB';
@@ -52,11 +52,6 @@ export function VehicleSensorSection() {
   );
 }
 
-const SHIFT_ROWS: [string, readonly number[]][] = [
-  ['Daily, light gas', SHIFT_POINTS.dailyLight], ['Daily, full gas', SHIFT_POINTS.dailyFull],
-  ['Backroad', SHIFT_POINTS.backroad], ['Circuit', SHIFT_POINTS.circuit], ['Drag', SHIFT_POINTS.drag],
-];
-
 export function ShiftConfigSection() {
   const set = useSettings();
   const g = useS();
@@ -64,17 +59,7 @@ export function ShiftConfigSection() {
     <>
       <SectionTitle>SHIFT COACH</SectionTitle>
       <View style={g.card}>
-        <Text style={g.hint}>Coach's upshift rpm for each driving mode and gear. These are locked: no setting moves them.</Text>
-        <View style={{ flexDirection: 'row', marginTop: 10 }}>
-          <Text style={[g.label, { flex: 1.7 }]}>MODE</Text>
-          {[1, 2, 3, 4, 5].map((n) => <Text key={n} style={[g.label, { flex: 1, textAlign: 'right' }]}>{`${n}→${n + 1}`}</Text>)}
-        </View>
-        {SHIFT_ROWS.map(([label, rpms]) => (
-          <View key={label} style={{ flexDirection: 'row', marginTop: 6 }}>
-            <Text style={[g.row, { flex: 1.7 }]}>{label}</Text>
-            {rpms.map((r, i) => <Text key={i} style={[g.row, { flex: 1, textAlign: 'right' }]}>{r.toLocaleString()}</Text>)}
-          </View>
-        ))}
+        <ShiftTableEditor />
         <Text style={g.hint}>Daily rises from light to full gas with the pedal. AUTO uses Daily, then Backroad when you push. The watch mode only changes how a cue feels. Backroad cues stay quiet mid-corner. Every cue comes early by how fast the revs climb and your reaction lead. If coolant or oil passes your hot limit, Coach shows a heat warning instead of shift cues.</Text>
         <Row label={`Reaction lead · ${set.shiftLeadMs} ms`}>
           <Step onMinus={() => setSettings({ shiftLeadMs: Math.max(0, set.shiftLeadMs - 25) })} onPlus={() => setSettings({ shiftLeadMs: Math.min(600, set.shiftLeadMs + 25) })} />
@@ -396,7 +381,7 @@ export function DataSection() {
     <>
       <SectionTitle>BACKUP &amp; RESTORE</SectionTitle>
       <View style={g.card}>
-        <Text style={g.hint}>One .zlink file with every trip (raw frames included), bookmarks, watch data, dyno runs, mods and fuel log, code history, Garage settings and your saved Mode 22 channels. Your Claude API key is not included; paste it again after restoring.</Text>
+        <Text style={g.hint}>One .zlink file with every trip (raw frames included), bookmarks, watch data, dyno runs, mods and fuel log, code history, Garage settings and your saved Mode 22 channels. Your Claude API key is not included; paste it again after restoring. Restoring never changes the shift points on this phone.</Text>
         <View style={{ flexDirection: 'row', gap: 8, marginTop: 10 }}>
           <Button small title="EXPORT FULL BACKUP" onPress={busy ? () => undefined : doExport} />
           <Button small kind="ghost" title="RESTORE BACKUP" onPress={busy ? () => undefined : doRestore} />

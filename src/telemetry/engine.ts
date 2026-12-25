@@ -21,7 +21,8 @@ import { BoostWatch, HeatSoakPredictor, icEfficiency, isWheelSlot, KnockGuard, P
 import { getSamples, listDtcCases, recordDtcScan } from '../db/trips';
 import { notifyCaution } from './phoneNative';
 import { ParkedCheck, parkedVerdict } from './parked';
-import { SHIFT_POINTS_ID, shiftPointFor, type ShiftMode } from '../../packages/telemetry-core/src/shiftPoints';
+import { shiftPointFor, type ShiftMode } from '../../packages/telemetry-core/src/shiftPoints';
+import { shiftTableId } from './shiftCalib';
 import { clutchOf, gasOf, PedalFrame, PedalTracker } from '../../packages/telemetry-core/src/pedals';
 import { CooldownTracker } from './cooldown';
 import { decodeReadiness, Readiness, readinessWorthLogging } from '../obd/readiness';
@@ -1199,7 +1200,7 @@ class TelemetryEngine {
     }
     // what Coach said and the numbers behind it, saved with the trip
     if (this.state.tripId != null) {
-      const rec = { mode: aim.label, points: SHIFT_POINTS_ID, rpm: s.rpm };
+      const rec = { mode: aim.label, points: shiftTableId(), rpm: s.rpm };
       if (sl.event && sl.event !== 'post' && target != null && sl.nextGear != null) this.rec.event(s.t, cueKind({ ...rec, stage: sl.event, from: sl.nextGear - 1, to: sl.nextGear, target, lead: aim.leadRpm }));
       if (down && s.gear != null && prevDown?.gear !== down.gear) this.rec.event(s.t, cueKind({ ...rec, stage: 'down', from: s.gear, to: down.gear, target: down.blipRpm, lead: 0 }));
     }
