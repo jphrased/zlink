@@ -9,7 +9,7 @@ import { labeledToPull, pullMetrics } from '../telemetry/abtest';
 import { tripBaseline } from '../telemetry/baseline';
 import { findPulls } from '../telemetry/virtualDyno';
 import { airPressure } from '../../packages/telemetry-core/src/crossCheck';
-import { cleanRecorded } from '../../packages/telemetry-core/src/recorded';
+import { cleanRecorded, MAX_REAL_G } from '../../packages/telemetry-core/src/recorded';
 import { analyzeTrip, buildMoments as analyzeMoments, bookmarkMoments, gripContext } from '../telemetry/tripAnalyzer';
 import type { TripSummary, Moment, EngineerInsight, Weather, SaveGap } from '../telemetry/tripModels';
 export { gripContext, crankMinimum } from '../telemetry/tripAnalyzer';
@@ -321,6 +321,13 @@ async function keptRuns(tripId: number, runs: TripSummary['runs']) {
 export async function tripsToRecheck(): Promise<number[]> {
   const rows = await (await db()).getAllAsync<{ id: number }>(`SELECT id FROM trips WHERE summary IS NOT NULL
     AND COALESCE(json_extract(summary, '$.source'), 'obd') = 'obd' AND COALESCE(json_extract(summary, '$.numbersV'), 0) < ${NUMBERS_VERSION} ORDER BY started_at DESC`);
+  return rows.map((r) => r.id);
+}
+
+/** Drives whose saved peak G no car can pull (Dec 19: 4.99 g), whatever recorded them. The recording itself is cleaned when read. */
+export async function tripsWithImpossibleG(): Promise<number[]> {
+  const rows = await (await db()).getAllAsync<{ id: number }>(`SELECT id FROM trips WHERE summary IS NOT NULL
+    AND COALESCE(json_extract(summary, '$.source'), 'obd') <> 'sim' AND json_extract(summary, '$.maxG') > ${MAX_REAL_G}`);
   return rows.map((r) => r.id);
 }
 

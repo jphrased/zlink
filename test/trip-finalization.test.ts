@@ -1,5 +1,6 @@
 import { expect, test } from '@jest/globals';
-import { appendSamples, createTrip, finishTrip, listDynoRuns, rawDb, recheckTrip, tripsToRecheck } from '../src/db/trips';
+import { appendSamples, createTrip, finishTrip, listDynoRuns, rawDb, recheckTrip, tripsToRecheck, tripsWithImpossibleG } from '../src/db/trips';
+import { fixImpossibleG, recheckTrips, RECHECK_WAIT_MS, setRecheckBusy } from '../src/telemetry/recheckTrips';
 import { pullSession } from '../src/telemetry/simScript';
 
 test('retrying finalization preserves already persisted dyno identities and labels', async () => {
@@ -55,4 +56,33 @@ test('saved numbers from older rules are worked out again once; the rest of the 
   expect(row.drive_pending).toBe(1); // goes to Studio again
   expect(await tripsToRecheck()).not.toContain(id);
   expect(await recheckTrip(id)).toBe('same');
+});
+
+test('an impossible peak G is corrected before the Trips screen lists it, also on a drive without the adapter', async () => {
+  const samples = pullSession({}, 2).samples;
+  const id = await createTrip(samples[0].t, 'daily');
+  await appendSamples(id, samples);
+  const right = (await finishTrip(id, samples.at(-1)!.t, 'daily', 'phone'))!;
+  const db = await rawDb();
+  await db.runAsync('UPDATE trips SET summary = ? WHERE id = ?', JSON.stringify({ ...right, maxG: 4.99, maxLatG: 4.99 }), id);
+  expect(await tripsToRecheck()).not.toContain(id);
+  expect(await tripsWithImpossibleG()).toContain(id);
+  await fixImpossibleG();
+  expect(await tripsWithImpossibleG()).not.toContain(id);
+  expect(JSON.parse((await db.getFirstAsync<{ summary: string }>('SELECT summary FROM trips WHERE id = ?', id))!.summary).maxG).toBe(right.maxG);
+});
+
+test('connected to the car, correcting saved numbers waits instead of giving up until the next start', async () => {
+  const samples = pullSession({}, 2).samples;
+  const id = await createTrip(samples[0].t, 'daily');
+  await appendSamples(id, samples);
+  const { numbersV: _, ...old } = (await finishTrip(id, samples.at(-1)!.t, 'daily', 'obd'))!;
+  const db = await rawDb();
+  await db.runAsync('UPDATE trips SET summary = ? WHERE id = ?', JSON.stringify(old), id);
+  const real = global.setTimeout; let connected = true; const waits: number[] = [];
+  global.setTimeout = ((f: () => void, ms: number) => { waits.push(ms); if (ms === RECHECK_WAIT_MS) connected = false; return real(f, 0); }) as unknown as typeof setTimeout;
+  setRecheckBusy(() => connected);
+  try { await recheckTrips(); } finally { global.setTimeout = real; setRecheckBusy(() => false); }
+  expect(waits).toContain(RECHECK_WAIT_MS);
+  expect(await tripsToRecheck()).not.toContain(id);
 });

@@ -45,14 +45,47 @@ export class GearTracker {
   private outSince: number | null = null;
   private pending: number | null = null;
   private pendingAt = 0;
-  feed(rpm: number, speedKmh: number, tireCircM: number, t: number): GearState {
-    const g = matchGear(rpm, speedKmh, tireCircM);
+  /** nowKmh: the speed carried forward to this rpm reading (GearSpeed); left out, the reading itself */
+  feed(rpm: number, speedKmh: number, tireCircM: number, t: number, nowKmh = speedKmh): GearState {
+    const g = speedKmh > 0 ? matchGear(rpm, nowKmh, tireCircM) : null;
     if (g != null && (g === this.last || (g === this.pending && t - this.pendingAt >= CONFIRM_MS))) { this.last = g; this.pending = null; this.outSince = null; return { gear: g, neutral: false }; }
     if (g !== this.pending) { this.pending = g; this.pendingAt = t; } // first sighting of a different gear: confirm it on a later sample
     if (speedKmh < 8) { this.outSince = null; this.last = null; return { gear: null, neutral: false } } // < 5 mph: stopped / creeping
     this.outSince ??= t;
     if (t - this.outSince > 150) return { gear: null, neutral: true };
     return { gear: this.last, neutral: false };
+  }
+}
+
+/**
+ * The road speed right now, for matching a gear. The car's speed reading trails the rpm: on Jay's 13 drives (Dec 13-25)
+ * it fitted the gear best 0.15 to 0.25 s later, it then waits for the next reading, and it is rounded down in 2 km/h steps.
+ * Accelerating, the rpm looked too high for the speed, so the gear went blank for 10 to 50 % of the time on the gas in 12
+ * of the 13, and with it the shift cue. This carries the reading forward by how fast it is climbing or falling.
+ * Only for telling gears apart: the speed shown and recorded stays the car's reading.
+ */
+export const GEAR_SPEED = {
+  lagMs: 175, windowMs: 700, maxAgeMs: 300,
+  /** km/h per second a road car can gain and lose */
+  maxGain: 25, maxLoss: 40,
+  /** the 2 km/h rounding put back, and the rolling circumference that goes with it (domain/driver/shifts.ts) */
+  stepKmh: 0.955, circK: 2.0907 / 2.07,
+} as const;
+export class GearSpeed {
+  private seen: { t: number; kmh: number }[] = [];
+  /** readAt = when this reading arrived (the same reading repeats between polls) */
+  feed(kmh: number, readAt: number, t: number, stepped: boolean): number {
+    const G = GEAR_SPEED, last = this.seen[this.seen.length - 1];
+    if (last && (readAt < last.t || readAt - last.t > 1000)) this.seen = [];
+    if (!last || readAt !== last.t) this.seen.push({ t: readAt, kmh });
+    while (this.seen.length > 2 && readAt - this.seen[0].t > G.windowMs) this.seen.shift();
+    if (kmh <= 0) return kmh;
+    const n = this.seen.length, mt = this.seen.reduce((a, p) => a + (p.t - readAt), 0) / n, mv = this.seen.reduce((a, p) => a + p.kmh, 0) / n;
+    let num = 0, den = 0;
+    for (const p of this.seen) { const d = p.t - readAt - mt; num += d * (p.kmh - mv); den += d * d; }
+    const perSec = den > 0 ? Math.max(-G.maxLoss, Math.min(G.maxGain, (num / den) * 1000)) : 0;
+    const now = kmh + (perSec * (G.lagMs + Math.min(G.maxAgeMs, Math.max(0, t - readAt)))) / 1000;
+    return stepped ? (now + G.stepKmh) / G.circK : now;
   }
 }
 
