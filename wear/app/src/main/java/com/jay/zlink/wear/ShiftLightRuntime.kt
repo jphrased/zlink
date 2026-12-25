@@ -17,20 +17,15 @@ internal fun shiftLightHaptic(context: Context, ev: ShiftStage?) {
     HapticEngine.playShift(context, kind)
 }
 
-/** Shift rpm the watch uses on its own (direct OBD): the Watch mode's built-in points. */
-internal fun watchTarget(mode: String): Double? = when (mode) {
-    "track" -> 6750.0
-    "spirited", "auto" -> 6400.0
-    "street" -> 4500.0
-    else -> null
-}
-
 /**
- * Direct OBD (watch → BLE adapter, no phone): the watch reads only rpm and speed, so the gear comes from the
- * FS6R31A ratios (no debounce) and "on throttle" means rpm is climbing. Same ShiftLightCore as the phone.
+ * Direct OBD (watch → BLE adapter, no phone): the gear comes from the FS6R31A ratios (no debounce) and the target from
+ * the locked table (ShiftPoints). If the car doesn't answer the gas pedal, "on throttle" means rpm is climbing.
+ * Same ShiftLightCore as the phone.
  */
 object DirectShiftLight {
-    private val core = ShiftLightCore()
+    private var core = ShiftLightCore()
+    private var hold = TargetHold()
+    private var pedal = PedalScale()
     private var lastRpm = 0.0
     private val ratios = doubleArrayOf(3.794, 2.324, 1.624, 1.271, 1.0, 0.794)
     private const val FINAL = 3.538
@@ -44,10 +39,17 @@ object DirectShiftLight {
         return best
     }
 
-    fun feed(context: Context, rpm: Double?, kph: Double?) {
+    /** New adapter connection: nothing carries over from the last drive. */
+    fun reset() { core = ShiftLightCore(); hold = TargetHold(); pedal = PedalScale(); lastRpm = 0.0 }
+
+    fun feed(context: Context, rpm: Double?, kph: Double?, pedalRaw: Double? = null, coolC: Double? = null) {
         if (rpm == null || kph == null) return
         val now = System.currentTimeMillis()
-        val o = core.feed(ShiftLightIn(now, rpm, gearFor(rpm, kph), if (rpm > lastRpm) 60.0 else 0.0, kph, watchTarget(LiveState.shiftMode.value)))
+        val gear = gearFor(rpm, kph)
+        val gas = pedalRaw?.let { pedal.feed(it) }
+        val mode = LiveState.shiftMode.value
+        val target = hold.feed(now, ShiftPoints.target(mode, gear, gas, coolC), gear, mode)
+        val o = core.feed(ShiftLightIn(now, rpm, gear, gas ?: if (rpm > lastRpm) 60.0 else 0.0, kph, target))
         lastRpm = rpm
         LiveState.onLocalShiftLight(o, now)
         shiftLightHaptic(context, o.event)

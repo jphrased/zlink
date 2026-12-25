@@ -14,7 +14,7 @@
  * boostSpikeKpa (3 psi) comes from Jay's 12 drives, Dec 13-24: with the gas under 40 %, boost stayed below 0.4 psi 99.5 % of the time.
  *
  * While a shift cue is armed (ready / shift / over-rev) nothing switches: the change waits for the pull to end, so the target
- * never moves mid-pull. ShiftTargetHold freezes the target value itself for the same window.
+ * never moves mid-pull. ShiftTargetHold (shiftCues.ts) keeps the value itself steady.
  */
 export type AutoEff = 'daily' | 'backroad';
 export type AutoModeIn = {
@@ -83,21 +83,6 @@ export class AutoMode {
   }
 
   private to(eff: AutoEff, t: number, why: string) { this.eff = eff; this.since = t; this.reason = why; this.highUpshifts = 0; }
-}
-
-/**
- * Keeps the shift target fixed from the moment a cue arms until the pull ends (Get Ready / Shift / Over-rev are over) or the gear
- * changes, so a load-based target (Street rises with pedal) or a mode switch can't move the cue mid-pull.
- */
-export class ShiftTargetHold {
-  private held: { target: number; gear: number | null } | null = null;
-  feed(target: number | null, gear: number | null, armed: boolean): number | null {
-    if (target == null) { this.held = null; return null; }
-    if (!armed) { this.held = null; return target; }
-    if (!this.held || this.held.gear !== gear) this.held = { target, gear };
-    return this.held.target;
-  }
-  reset() { this.held = null; }
 }
 
 /** Label for the mode chip: "AUTO · DAILY" / "AUTO · BACKROAD". */

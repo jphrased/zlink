@@ -7,7 +7,8 @@ import { describe, expect, test } from '@jest/globals';
  */
 import { axleCircM, migrateTires, PSAS4, samePreset, TIRE_PRESETS, tirePatch } from '../src/telemetry/tires';
 import { migrateSaved, concreteMode } from '../src/telemetry/settings';
-import { AUTO_MODE, AutoMode, autoLabel, ShiftTargetHold } from '../packages/telemetry-core/src/autoMode';
+import { AUTO_MODE, AutoMode, autoLabel } from '../packages/telemetry-core/src/autoMode';
+import { ShiftTargetHold } from '../packages/telemetry-core/src/shiftCues';
 import { ATTEMPTS_PER_WINDOW, AutoConnector, autoConnectText, backoffMs } from '../src/telemetry/autoConnect';
 import { LagProbe, lagText } from '../src/telemetry/lagProbe';
 import { coachLevel, fillDuration, FILL_MOTION } from '../src/ui/chargeBar';
@@ -128,15 +129,16 @@ describe("AUTO drive mode: Jay's rules, 2026-12-24", () => {
     expect(run(a, 12_100, 15_000, () => ({ throttle: 95, armed: true })).eff).toBe('daily');
     expect(run(a, 15_100, 15_100, () => ({ throttle: 0 })).eff).toBe('backroad');
   });
-  test('the target is held from arming until the pull ends or the gear changes', () => {
+  test('the target stays up through a shift, rises with the gas, and a mode switch waits for the cue', () => {
     const h = new ShiftTargetHold();
-    expect(h.feed(3400, 2, false)).toBe(3400);
-    expect(h.feed(3500, 2, true)).toBe(3500);
-    expect(h.feed(4300, 2, true)).toBe(3500); // load-based target rose with the pedal: held
-    expect(h.feed(6400, 2, true)).toBe(3500); // mode switched mid-pull: held
-    expect(h.feed(6400, 3, true)).toBe(6400); // new gear
-    expect(h.feed(6400, 3, false)).toBe(6400);
-    expect(h.feed(null, 3, true)).toBeNull();
+    const f = (t: number, target: number | null, gear: number, armed: boolean, mode = 'daily') => h.feed({ t, target, gear, mode, armed });
+    expect(f(0, 3400, 2, false)).toBe(3400);
+    expect(f(100, 3300, 2, true)).toBe(3400); // easing off to shift: held
+    expect(f(200, 4300, 2, true)).toBe(4300); // more gas: rises at once, so light-gas cues never fire at full gas
+    expect(f(300, 5800, 2, true, 'backroad')).toBe(4300); // mode switched mid-pull: held
+    expect(f(400, 5800, 2, false, 'backroad')).toBe(5800);
+    expect(f(500, 3000, 3, true, 'backroad')).toBe(3000); // new gear
+    expect(f(600, null, 3, true)).toBeNull();
   });
 });
 
@@ -389,7 +391,7 @@ function replay() {
     const armed = stage === 'ready' || stage === 'shift' || stage === 'overRev';
     const a = auto.feed({ t, kph: s.speed, throttle, boostKpa: s.boost, coolC: 90, oilC: 95, armed });
     const sh = cues.feed(toCoachFrame(s, null, null), a.eff === 'backroad' ? 'spirited' : 'street');
-    const target = hold.feed(sh.target, gear, armed);
+    const target = hold.feed({ t, target: sh.target, gear, mode: a.eff, armed });
     const o = sl.feed({ t, rpm, gear, throttle, kph: s.speed, target, ageMs: 50 });
     stage = o.stage;
     const cs = o.stage === 'shift' || o.stage === 'overRev' ? 'shift' : o.stage === 'ready' ? 'ready' : 'cruise';

@@ -16,6 +16,7 @@
 import { requireOptionalNativeModule } from 'expo';
 import { Directory, File, Paths } from 'expo-file-system';
 import { buildTripBundle, BundleEvent, BUNDLE_EXT, canonicalJson, TripBundle, uuidV4 } from '../../packages/telemetry-core/src/bundle';
+import { cueLabel } from '../../packages/telemetry-core/src/shiftCues';
 import { sha256 } from '../../packages/telemetry-core/src/sha256';
 import { getDebrief, getInsights, getSamples, getTripDiagnosticsJson, getTripEvents, getVehicleSetupSnapshot, listHexCaptures, listMods, listTrips, rawDb, TripSummary, clearDrivePending, tripsPendingDrive } from '../db/trips';
 import { listService } from '../db/garage';
@@ -96,6 +97,7 @@ export async function exportTripBundle(tripId: number, revision: number, include
   for (const e of await getTripEvents(tripId)) {
     const sl = /^sl:(\w+):(\d)(\d)$/.exec(e.kind);
     if (sl) events.push({ t: e.t, kind: 'shiftLight', label: `${sl[2]}→${sl[3]} ${sl[1]}${e.ms != null ? ` · ${e.ms} ms cue→lock` : ''}${e.score ? ' · over-rev' : ''}`, value: e.ms, to: Number(sl[3]) });
+    else if (e.kind.startsWith('cue:')) events.push({ t: e.t, kind: e.kind, label: cueLabel(e.kind) ?? e.kind, value: null });
     else events.push({ t: e.t, kind: e.kind, value: e.ms });
   }
   const bms = await d.getAllAsync<{ t: number }>('SELECT t FROM bookmarks WHERE trip_id = ? ORDER BY t', tripId).catch(() => []);

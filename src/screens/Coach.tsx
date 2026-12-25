@@ -8,6 +8,7 @@
  *   Get Ready amber-orange, "300 RPM TO SHIFT", the horizon breathes
  *   Shift     full emerald at once, "↑ 4TH", one pulse; held ≥ 600 ms, cleared on the shift (post) or after 2 s
  *   Over-rev  red flash             RPM lost  dark, "RPM SIGNAL LOST", no cues
+ *   Hot       steady red, "ENGINE HOT" with the temperature, no shift cues in any mode (shiftCues.ts HeatGuard)
  *   Downshift full cyan-blue, chevrons travelling down, "↓ 3RD" + the blip rpm (advisory, telemetry-core downshift.ts)
  * The screen and the buzz share the same cue event; this view never buzzes itself.
  * Text is always white with a dark shadow so it reads at every fill height. Layout is fixed (tabular digits, fixed
@@ -23,7 +24,7 @@ import { coachLag, lagText } from '../telemetry/lagProbe';
 import { blackBox } from '../telemetry/blackBox';
 import { coachLevel } from '../ui/chargeBar';
 import { engine } from '../telemetry/engine';
-import { setSettings, useSettings } from '../telemetry/settings';
+import { setSettings, settings, useSettings } from '../telemetry/settings';
 import { CalibWizard } from './CalibWizard';
 import { useWatchLink } from './LiveViews';
 import { LivePedalStrip, PEDAL_H } from './PedalStrip';
@@ -47,6 +48,7 @@ function snapshot(): CoachView & { rpm: number; boost: number | null; level: num
     rpmAgeMs: engine.rpmAgeMs(),
     rpm: s?.rpm ?? 0,
     gear: s?.gear ?? null,
+    heat: st.heat ? { kind: st.heat.kind, text: `${fmt.temp(st.heat.tempC, settings().units).toFixed(0)}${fmt.tempUnit(settings().units)}` } : null,
     sl: st.shiftLight,
   });
   let view = withDownshift(v, st.downshift);
@@ -111,7 +113,7 @@ export function Coach() {
     if (view.state === 'shift') { if (shiftAt.current == null) shiftAt.current = now; shiftView.current = view; setHeld(null); return; }
     if (shiftAt.current == null) { setHeld(null); return; }
     const since = now - shiftAt.current;
-    if (view.state === 'post' || view.state === 'lost' || view.state === 'overRev' || since >= SHIFT_MIN_HOLD) { shiftAt.current = null; setHeld(null); return; }
+    if (view.state === 'post' || view.state === 'lost' || view.state === 'overRev' || view.state === 'hot' || since >= SHIFT_MIN_HOLD) { shiftAt.current = null; setHeld(null); return; }
     setHeld('shift');
     const t = setTimeout(() => { shiftAt.current = null; setHeld(null); }, SHIFT_MIN_HOLD - since);
     return () => clearTimeout(t);

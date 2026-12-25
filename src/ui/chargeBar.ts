@@ -27,9 +27,9 @@ export function displayLevel(remaining: number): number {
   return FILL.ready;
 }
 
-/** Fill level for a Coach state. SHIFT, over-rev and downshift fill the whole screen; idle / stale rpm empty it. */
+/** Fill level for a Coach state. SHIFT, over-rev, downshift and engine-hot fill the whole screen; idle / stale rpm empty it. */
 export function coachLevel(state: CoachState, rpm: number, target: number | null): number {
-  if (state === 'shift' || state === 'overRev' || state === 'down') return 1;
+  if (state === 'shift' || state === 'overRev' || state === 'down' || state === 'hot') return 1;
   if (state === 'idle' || state === 'lost' || target == null || target <= 0) return 0;
   return displayLevel(target - rpm);
 }
@@ -40,6 +40,7 @@ export function stateLabel(state: CoachState): string {
     case 'ready': return 'GET READY';
     case 'shift': return 'SHIFT ▲';
     case 'overRev': return 'OVER-REV';
+    case 'hot': return 'ENGINE HOT';
     case 'down': return '▼ DOWNSHIFT';
     case 'post': return 'SHIFTED';
     case 'cruise': return 'CHARGE ▲';

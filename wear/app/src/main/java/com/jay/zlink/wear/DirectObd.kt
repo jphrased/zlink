@@ -25,7 +25,8 @@ import java.util.UUID
  * Classic-Bluetooth adapters (OBDLink MX+, most cheap blue ELM327s) can't be reached from a
  * watch. Only one device can hold the adapter at a time, so the phone must not be connected to it.
  *
- * Polls 010C (rpm) and 010D (speed) only, back to back (~4–8 Hz depending on the adapter).
+ * Polls 010C (rpm) and 010D (speed) back to back (~4–8 Hz depending on the adapter), the gas pedal (0149) every second
+ * round and coolant (0105) every 40th, for the shift points. A PID the car doesn't answer is dropped after 3 tries.
  */
 @SuppressLint("MissingPermission")
 class DirectObd(private val context: Context, private val onData: (rpm: Double?, kph: Double?) -> Unit) {
@@ -40,6 +41,12 @@ class DirectObd(private val context: Context, private val onData: (rpm: Double?,
     private var stopped = true
     private var rpm: Double? = null
     private var kph: Double? = null
+    private var pedal: Double? = null
+    private var coolC: Double? = null
+    private var round = 0
+    /** optional PIDs: the last one asked, and how many times in a row each went unanswered */
+    private var asked: String? = null
+    private val misses = HashMap<String, Int>()
     private var lastReply = 0L
 
     fun start() {
@@ -143,20 +150,30 @@ class DirectObd(private val context: Context, private val onData: (rpm: Double?,
 
     private fun init() {
         status("Initialising adapter…")
+        pedal = null; coolC = null; round = 0; misses.clear()
+        DirectShiftLight.reset()
         queue = ArrayDeque(listOf("ATZ", "ATE0", "ATL0", "ATS0", "ATH0", "ATSP0", "0100"))
         next()
     }
 
     private fun next() {
         if (stopped || waiting) return
-        if (queue.isEmpty()) queue.addAll(listOf("010C", "010D"))
+        if (queue.isEmpty()) {
+            queue.addAll(listOf("010C", "010D"))
+            if (round % 2 == 0) optional("0149")
+            if (round % 40 == 0) optional("0105")
+            round++
+        }
         val cmd = queue.removeFirst()
+        if (cmd == "0149" || cmd == "0105") { asked = cmd; misses[cmd] = (misses[cmd] ?: 0) + 1 } else asked = null
         write("$cmd\r")
         waiting = true
         val sentAt = System.currentTimeMillis()
         // a dropped prompt shouldn't stall the loop
         main.postDelayed({ if (waiting && lastReply < sentAt) { waiting = false; next() } }, if (cmd == "ATZ") 2500 else 1200)
     }
+
+    private fun optional(cmd: String) { if ((misses[cmd] ?: 0) < 3) queue.addLast(cmd) else if (cmd == "0149") pedal = null else coolC = null }
 
     private fun write(s: String) {
         val g = gatt ?: return
@@ -179,6 +196,8 @@ class DirectObd(private val context: Context, private val onData: (rpm: Double?,
         d.value = v; g.writeDescriptor(d)
     }
 
+    private fun byteAfter(hex: String, head: String): Int? = hex.substringAfter(head).take(2).takeIf { it.length == 2 }?.toInt(16)
+
     private fun handle(raw: String) {
         val hex = raw.uppercase().replace(Regex("[^0-9A-F]"), "")
         when {
@@ -192,9 +211,12 @@ class DirectObd(private val context: Context, private val onData: (rpm: Double?,
                 if (p.length >= 2) kph = p.substring(0, 2).toInt(16).toDouble()
                 LiveState.obdAt.value = System.currentTimeMillis()
                 LiveState.obdFrame.value = rpm to kph
-                DirectShiftLight.feed(context, rpm, kph)
+                DirectShiftLight.feed(context, rpm, kph, pedal, coolC)
                 onData(rpm, kph)
             }
+            asked == "0149" && hex.contains("4149") -> byteAfter(hex, "4149")?.let { pedal = it * 100 / 255.0; misses["0149"] = 0 }
+            asked == "0105" && hex.contains("4105") -> byteAfter(hex, "4105")?.let { coolC = it - 40.0; misses["0105"] = 0 }
+            asked != null -> Unit
             raw.contains("UNABLE") || raw.contains("NO DATA") && queue.isEmpty() -> status("Adapter connected, car not answering (ignition on?)")
         }
     }
@@ -226,29 +248,5 @@ class DirectObd(private val context: Context, private val onData: (rpm: Double?,
             else arrayOf(Manifest.permission.ACCESS_FINE_LOCATION)
 
         fun allowed(c: Context) = PERMS.all { ContextCompat.checkSelfPermission(c, it) == PackageManager.PERMISSION_GRANTED }
-    }
-}
-
-/**
- * Shift cues from rpm alone, for direct-OBD solo drives (the phone's coach isn't there).
- * Same thresholds as the phone: street 3200, spirited 5800 / 6400, track 6750; auto acts as
- * spirited; stealth is silent. Re-arms once rpm falls 800 below the point.
- */
-class LocalShiftCues(private val context: Context) {
-    private var preDone = false
-    private var shiftDone = false
-
-    fun feed(rpm: Double?) {
-        val r = rpm ?: return
-        val mode = LiveState.shiftMode.value
-        val (pre, shift, wave) = when (mode) {
-            "street" -> Triple(null, 3200.0, "street")
-            "track" -> Triple(6400.0, 6750.0, "track")
-            "stealth" -> return
-            else -> Triple(5800.0, 6400.0, "spiritedShift")
-        }
-        if (r < shift - 800) { preDone = false; shiftDone = false }
-        if (pre != null && !preDone && r >= pre && r < shift) { preDone = true; HapticEngine.play(context, "spiritedPre") }
-        if (!shiftDone && r >= shift) { shiftDone = true; preDone = true; HapticEngine.play(context, wave) }
     }
 }

@@ -18,6 +18,8 @@ export const SHIFT_POINTS = {
   circuit: [6600, 6550, 6500, 6450, 6400],
   drag: [6500, 6700, 6700, 6700, 6700],
 } as const;
+/** Which table a cue came from, saved with every cue. */
+export const SHIFT_POINTS_ID = 'jay-2026-12-24';
 export const DAILY_LIGHT_GAS = 25, DAILY_FULL_GAS = 75; // % gas pedal: light up to 25, full from 75, a straight blend between
 
 /** Upshift rpm for this mode and gear; null in top gear (nothing to shift up to) or when the gear isn't known. */
