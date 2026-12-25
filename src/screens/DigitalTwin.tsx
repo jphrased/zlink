@@ -12,9 +12,11 @@ import { requireNativeView } from 'expo';
 import { viewerPacket } from '@core/viewer';
 import type { Sample } from '../telemetry/types';
 import { useEngineSel } from './useEngine';
+import { useSettings } from '../telemetry/settings';
+import { useUnits } from '../ui/units';
 
 /** What the viewer reports back (camera button last used, X-Ray / Demo Pull on, orbit = the user dragged the car). */
-export type ViewerState = { cam: 'exterior' | 'cockpit' | 'console' | 'wheel' | 'drivetrain'; xray: boolean; demo: boolean; orbit: boolean };
+export type ViewerState = { cam: 'exterior' | 'chase' | 'cockpit' | 'console' | 'wheel' | 'drivetrain'; xray: boolean; demo: boolean; orbit: boolean };
 export const VIEWER_START: ViewerState = { cam: 'exterior', xray: false, demo: false, orbit: false };
 type ViewerEvent = Partial<ViewerState> & { orbit: boolean; pick?: boolean };
 type NativeProps = ViewProps & {
@@ -64,10 +66,13 @@ export function useViewerControl(chrome: 'full' | 'bare' | 'wrap' = 'full') {
 }
 
 /** Live viewer: the latest engine sample at most every 33 ms (~30 Hz). Offline or reconnecting = all null. */
-export function DigitalTwin({ style, control }: { style?: StyleProp<ViewStyle>; control?: ViewerControl }) {
-  const packet = useEngineSel(e => JSON.stringify(viewerPacket(
+export function DigitalTwin({ style, control, hud = false }: { style?: StyleProp<ViewStyle>; control?: ViewerControl;
+  /** readouts drawn in the scene (Live View); off where the host has its own gauges */ hud?: boolean }) {
+  const fx = useSettings().carFx, metric = useUnits() !== 'imperial';
+  // follow: the camera goes behind the car once it moves
+  const packet = useEngineSel(e => JSON.stringify({ ...viewerPacket(
     e.status === 'live' && !e.reconnecting ? e.sample : null, e.hr
-  )), 33);
+  ), hud, metric, fx, follow: true }), 33);
   return <TwinView packet={packet} style={style} control={control} />;
 }
 
