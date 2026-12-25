@@ -11,11 +11,9 @@ import { GCircle } from '../ui/components';
 import { C, F, RADIUS, SLATE, themed } from '../ui/theme';
 import { fmt, useUnits } from '../ui/units';
 import { engine } from '../telemetry/engine';
-import { markerRpm } from '../../packages/telemetry-core/src/shiftPoints';
-import { concreteMode, useSettings } from '../telemetry/settings';
+import { useSettings } from '../telemetry/settings';
 import { REDLINE } from '../telemetry/simModel';
 import { useEngineSel } from './useEngine';
-import { gearLabel } from '../telemetry/gearSelect';
 import { getDebrief, listMods, listTrips } from '../db/trips';
 import { askYourZ } from '../ai/raceEngineer';
 import type { ChatTurn } from '../../packages/telemetry-core/src/llm';
@@ -39,95 +37,6 @@ const kind = () => engine.connectKind;
 export function sourceWord(): 'SIM' | 'GPS' | 'OBD' {
   const k = kind();
   return k === 'sim' ? 'SIM' : k === 'phone' ? 'GPS' : 'OBD';
-}
-
-// ---------------------------------------------------------------------------------------------- stage badges
-
-/** Left stage badge: tach ring (0–7,000 rpm, shift target amber, redline crimson) around the speed, gear + rpm plate. */
-export function SpeedDial({ size, onPress }: { size: number; onPress?: () => void }) {
-  const u = useUnits();
-  const set = useSettings();
-  const d = useS();
-  const t = useEngineSel((e) => ({
-    live: isLive(e), speed: e.sample?.speed ?? null, rpm: e.sample?.rpm ?? null, gear: e.sample?.gear ?? null,
-    stage: e.shiftLight.stage, target: e.shiftLight.target,
-  }), 33);
-  const phone = kind() === 'phone';
-  const rpmOk = t.live && !phone && t.rpm != null;
-  const target = t.target ?? markerRpm(concreteMode(set.driveMode), t.gear);
-  const MAX = 7000, A0 = -125, A1 = 125;
-  const at = (rpm: number) => A0 + (A1 - A0) * clamp01(rpm / MAX);
-  const cx = size / 2, cy = size / 2, r = size / 2 - 12;
-  const fillCol = t.stage === 'shift' || t.stage === 'overRev' ? SLATE.crimson : t.stage === 'ready' ? SLATE.amber : C.accent;
-  const speed = t.live && t.speed != null ? String(Math.round(fmt.speed(t.speed, u))) : '--';
-  const gear = rpmOk ? gearLabel({ gear: t.gear, known: true }) : '--';
-  return (
-    <Pressable onPress={onPress} style={[d.dial, { width: size }]} accessibilityLabel={`Speed ${speed} ${fmt.speedUnit(u)}, gear ${gear}`}>
-      <Svg width={size} height={size * 0.86}>
-        <Defs>
-          <LinearGradient id="dialFill" x1="0" y1="1" x2="1" y2="0">
-            <Stop offset="0" stopColor={fillCol} stopOpacity="0.35" />
-            <Stop offset="1" stopColor={fillCol} stopOpacity="1" />
-          </LinearGradient>
-        </Defs>
-        <Circle cx={cx} cy={cy} r={r + 7} fill="rgba(11,17,30,0.72)" stroke={SLATE.border} strokeWidth={1} />
-        <Path d={arc(cx, cy, r, A0, A1)} stroke="rgba(148,163,184,0.16)" strokeWidth={6} fill="none" strokeLinecap="round" />
-        <Path d={arc(cx, cy, r, at(REDLINE), A1)} stroke={SLATE.crimson} strokeOpacity={0.75} strokeWidth={6} fill="none" />
-        {rpmOk && (t.rpm ?? 0) > 30 && <Path d={arc(cx, cy, r, A0, at(t.rpm!))} stroke="url(#dialFill)" strokeWidth={6} fill="none" strokeLinecap="round" />}
-        {Array.from({ length: 8 }, (_, i) => {
-          const a = at(i * 1000), p0 = polar(cx, cy, r - 6, a), p1 = polar(cx, cy, r - 11, a), pl = polar(cx, cy, r - 19, a);
-          return (
-            <G key={i}>
-              <Line x1={p0.x} y1={p0.y} x2={p1.x} y2={p1.y} stroke={i * 1000 >= REDLINE ? SLATE.crimson : C.dim} strokeWidth={1.5} />
-              <SvgText x={pl.x} y={pl.y + 3} fill={C.faint} fontSize={size * 0.062} textAnchor="middle" fontFamily={F.monoMed}>{i}</SvgText>
-            </G>
-          );
-        })}
-        {(() => { const a = at(target), p0 = polar(cx, cy, r + 5, a), p1 = polar(cx, cy, r - 5, a); return <Line x1={p0.x} y1={p0.y} x2={p1.x} y2={p1.y} stroke={SLATE.amber} strokeWidth={2.5} strokeLinecap="round" />; })()}
-        <Circle cx={cx} cy={cy} r={r * 0.52} fill="rgba(11,17,30,0.9)" stroke={C.accent} strokeOpacity={0.45} strokeWidth={1.2} />
-      </Svg>
-      <View pointerEvents="none" style={[StyleSheet.absoluteFill, { alignItems: 'center', paddingTop: size / 2 - size * 0.2 }]}>
-        <Text style={[d.dialSpeed, { fontSize: size * 0.21, lineHeight: size * 0.25 }, speed === '--' && { color: C.faint }]}>{speed}</Text>
-        <Text style={d.dialUnit}>{fmt.speedUnit(u).toUpperCase()}{t.live ? ` · ${sourceWord()}` : ''}</Text>
-      </View>
-      <View style={d.plate}>
-        <Text style={d.plateGear}>{gear}</Text>
-        <Text style={d.plateRpm}>{rpmOk ? `${Math.round(t.rpm!).toLocaleString()} RPM` : phone ? 'NO RPM · PHONE' : '-- RPM'}</Text>
-      </View>
-    </Pressable>
-  );
-}
-
-/** Right stage badge: engine load, oil temperature and boost as thin bars. */
-export function StatusBadge({ width, onPick }: { width: number; onPick?: (k: string) => void }) {
-  const u = useUnits();
-  const set = useSettings();
-  const d = useS();
-  const r = useEngineSel((e) => {
-    const live = isLive(e) && kind() !== 'phone';
-    const v = e.sample?.v ?? {};
-    return { live, load: live ? v.load ?? null : null, oil: live ? v.oil ?? null : null, boost: live && e.sample ? e.sample.boost : null };
-  }, 200);
-  const imp = u === 'imperial';
-  const rows = [
-    { k: 'load', label: 'Engine load', val: r.load == null ? '--' : `${Math.round(r.load)}%`, f: r.load == null ? 0 : r.load / 100, col: C.accent },
-    { k: 'oil', label: 'Oil temp', val: r.oil == null ? '--' : `${Math.round(fmt.temp(r.oil, u))}${fmt.tempUnit(u)}`, f: r.oil == null ? 0 : r.oil / 140, col: r.oil != null && r.oil > set.oilHotC ? SLATE.crimson : r.oil != null && r.oil < set.oilWarmC ? SLATE.amber : C.accent },
-    { k: 'boost', label: 'Boost', val: r.boost == null ? '--' : `${fmt.boost(r.boost, u).toFixed(imp ? 1 : 2)} ${fmt.boostUnit(u)}`, f: r.boost == null ? 0 : r.boost / 140, col: C.accent2 },
-  ];
-  return (
-    <View style={[d.badge, { width }]}>
-      <Text style={d.badgeTitle} numberOfLines={1}>ENGINE · OBD</Text>
-      {rows.map((x) => (
-        <Pressable key={x.k} onPress={() => onPick?.(x.k)} style={{ marginTop: 6 }} hitSlop={4}>
-          <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
-            <Text style={d.badgeLabel} numberOfLines={1}>{x.label}</Text>
-            <Text style={[d.badgeVal, x.val === '--' && { color: C.faint }]} numberOfLines={1}>{x.val}</Text>
-          </View>
-          <View style={d.track}><View style={[d.fill, { width: `${clamp01(x.f) * 100}%`, backgroundColor: x.col }]} /></View>
-        </Pressable>
-      ))}
-    </View>
-  );
 }
 
 // ---------------------------------------------------------------------------------------------- pill bar
@@ -466,16 +375,6 @@ export function liveSnapshotLine(s: Sample | null, imperial: boolean): string | 
 }
 
 const useS = themed(() => StyleSheet.create({
-  dial: { alignItems: 'center' },
-  dialSpeed: { color: C.text, fontFamily: F.mono, fontVariant: ['tabular-nums'], textShadowColor: 'rgba(186,230,253,0.35)', textShadowRadius: 12 },
-  dialUnit: { color: C.dim, fontFamily: F.label, fontSize: 9, letterSpacing: 1.4 },
-  plate: { marginTop: -16, minWidth: 92, paddingHorizontal: 10, paddingVertical: 3, borderRadius: 12, borderWidth: 1, borderColor: SLATE.border, backgroundColor: 'rgba(19,28,46,0.9)', alignItems: 'center' },
-  plateGear: { color: C.text, fontFamily: F.head, fontSize: 18, lineHeight: 21 },
-  plateRpm: { color: C.dim, fontFamily: F.monoMed, fontSize: 9.5, fontVariant: ['tabular-nums'] },
-  badge: { backgroundColor: 'rgba(19,28,46,0.78)', borderRadius: 14, borderWidth: 1, borderColor: SLATE.border, borderTopColor: SLATE.borderTop, padding: 10 },
-  badgeTitle: { color: C.text, fontFamily: F.label, fontSize: 11, letterSpacing: 1.2 },
-  badgeLabel: { color: C.dim, fontFamily: F.label, fontSize: 11, flexShrink: 1 },
-  badgeVal: { color: C.text, fontFamily: F.mono, fontSize: 11.5, fontVariant: ['tabular-nums'] },
   track: { height: 3, borderRadius: 2, backgroundColor: 'rgba(148,163,184,0.16)', marginTop: 4, overflow: 'hidden' },
   fill: { height: 3, borderRadius: 2, backgroundColor: C.accent },
   pill: { flexDirection: 'row', alignSelf: 'center', padding: 3, borderRadius: 14, borderWidth: 1, borderColor: SLATE.border, backgroundColor: 'rgba(19,28,46,0.88)' },

@@ -68,7 +68,7 @@ export const CHANNEL_CATALOG: Record<string, { label: string; unit: string }> = 
   ambient: { label: 'Ambient', unit: '°C' }, voltage: { label: 'Battery', unit: 'V' }, timing: { label: 'Timing advance', unit: '°' }, load: { label: 'Engine load', unit: '%' },
   map: { label: 'Manifold pressure', unit: 'kPa' }, baro: { label: 'Barometric', unit: 'kPa' }, slip: { label: 'Wheel slip', unit: '%' }, hr: { label: 'Heart rate', unit: 'bpm' },
   knockRet: { label: 'Knock retard', unit: '°' }, knockEst: { label: 'Timing drop (estimate)', unit: '°' }, iatSensor: { label: 'Intake air temp (sensor 1)', unit: '°C' }, iatSensor2: { label: 'Intake air temp (sensor 2)', unit: '°C' }, icEff: { label: 'Intercooler efficiency', unit: '%' }, oilPress: { label: 'Oil pressure', unit: 'kPa' }, wgdc: { label: 'Wastegate duty', unit: '%' },
-  clutchSw: { label: 'Clutch pedal switch (1 = pressed)', unit: '' }, shiftTgt: { label: 'Shift point shown', unit: 'rpm' },
+  clutchSw: { label: 'Clutch pedal switch (1 = pressed)', unit: '' }, shiftTgt: { label: 'Shift point shown', unit: 'rpm' }, turnG: { label: 'Cornering G (gyro × speed)', unit: 'g' },
   pedal: { label: 'Accelerator pedal', unit: '%' }, fuel: { label: 'Fuel level', unit: '%' }, transTemp: { label: 'Transmission temp', unit: '°C' },
 };
 

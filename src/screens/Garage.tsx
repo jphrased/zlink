@@ -154,6 +154,7 @@ export function Garage({ onConnected, initialPage = 'home' }: { onConnected: () 
       <View style={g.card}>
         <Row label="Units"><Chips value={set.units} options={[{ key: 'imperial', label: 'mph · °F' }, { key: 'metric', label: 'km/h · °C' }]} onChange={(x) => setSettings({ units: x })} /></Row>
         <Row label="Theme"><Chips value={set.theme} options={[{ key: 'night', label: 'Night' }, { key: 'day', label: 'Day' }]} onChange={(x) => setSettings({ theme: x })} /></Row>
+        <Row label="Live effects around the 3D car"><Switch value={set.carFx} onValueChange={(x) => setSettings({ carFx: x })} trackColor={{ true: C.accent }} /></Row>
         <Row label="Switch to Drive when moving"><Switch value={set.liveFollowMotion} onValueChange={(x) => setSettings({ liveFollowMotion: x })} trackColor={{ true: C.accent }} /></Row>
         <DriveEffectsToggle />
         <Row label="Show Driver DNA (card under Last Drive)"><Switch value={set.driverDna} onValueChange={(x) => setSettings({ driverDna: x })} trackColor={{ true: C.accent }} /></Row>

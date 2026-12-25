@@ -6,7 +6,7 @@ import { Button, SectionTitle, Tile } from '../ui/components';
 import { ShiftHud, Stealth } from './LiveWidgets';
 import { Showroom, stageModeFor } from '../ui/Showroom';
 import { heroLayout } from '../ui/stageGeometry';
-import { CoachCard, PerfCard, RouteCard, SpeedDial, StatusBadge, TraceCard, ViewKey, ViewPill } from './LiveBento';
+import { CoachCard, PerfCard, RouteCard, TraceCard, ViewKey, ViewPill } from './LiveBento';
 import { C, F, RADIUS, themed } from '../ui/theme';
 import { fmt, useUnits } from '../ui/units';
 import { engine } from '../telemetry/engine';
@@ -74,8 +74,6 @@ export function Dashboard({ goGarage, openCockpit, askCoach, openCoach, openTrip
   const W = Math.min(width, 520);
   const [sheet, setSheet] = useState<string | null>(null);
   const [peek, setPeek] = useState(false);
-  // stage badges (speed dial, engine card): off on the parked Showroom hero, on in Telemetry; the Live View pill turns them on
-  const [badgeBy, setBadgeBy] = useState({ showroom: false, telemetry: true });
   const [telemetryChat, setTelemetryChat] = useState(false);
   const hero = heroLayout(W - 28);
   const { control, state: vs, send } = useViewerControl('bare');
@@ -101,8 +99,6 @@ export function Dashboard({ goGarage, openCockpit, askCoach, openCoach, openTrip
   }, [set.liveFollowMotion]);
   const pickView = (k: LiveView) => { if (k !== lv.view) sound(k === 'showroom' ? 'reveal' : 'selector'); const n = pickLiveView(liveViewState(), k); setLiveViewState(n); setLv(n); };
   const lvView = lv.view;
-  const badges = lvView === 'showroom' ? badgeBy.showroom : badgeBy.telemetry;
-  const setBadges = (on: boolean) => setBadgeBy((b) => (lvView === 'showroom' ? { ...b, showroom: on } : { ...b, telemetry: on }));
 
   // Thermal guardrails and other alerts (rules in telemetry/alerts.ts, shared with the tests)
   const oil = v.oil, cool = v.coolant;
@@ -121,12 +117,10 @@ export function Dashboard({ goGarage, openCockpit, askCoach, openCoach, openTrip
   const view = (k: ViewKey) => {
     if (k !== 'demo' || !live) sound('selector');
     if (k === 'demo') { if (!live) send('demo', vs.demo ? 'off' : 'on'); return; }
-    setBadges(k === 'live');
-    if (k === 'cockpit') send('camera', 'cockpit');
-    else { send('camera', 'exterior'); if (k === 'live' && vs.demo) send('demo', 'off'); }
+    // Live View is behind the car, with the readouts drawn in the scene (shared/showroom/hud.mjs)
+    send('camera', k === 'live' ? 'chase' : k);
   };
   const xray = vs.xray || vs.cam === 'drivetrain';
-  const badgesOn = badges && vs.cam === 'exterior' && !vs.xray;
   const cw = (W - 28 - 10) / 2;
 
   return (
@@ -162,32 +156,23 @@ export function Dashboard({ goGarage, openCockpit, askCoach, openCoach, openTrip
         <>
       {/* Showroom stage: the 3D twin (live at ~30 Hz, drag to orbit) in its own studio. */}
       <Showroom width={W - 28} height={hero.height} mode={stageModeFor(vs, twinAvailable)} style={{ marginTop: 8 }}
-        viewer={twinAvailable ? <DigitalTwin control={control} /> : null}>
-        {badgesOn && (
-          <>
-            <View style={{ position: 'absolute', left: 4, top: hero.hudTop }}>
-              <SpeedDial size={hero.dial} onPress={() => setSheet(noRpm ? 'speed' : 'rpm')} />
-            </View>
-            <View style={{ position: 'absolute', right: 8, top: hero.hudTop + 4 }}>
-              <StatusBadge width={hero.badgeW} onPick={(k) => setSheet(k === 'load' ? 'load' : k)} />
-            </View>
-          </>
-        )}
-        {/* X-Ray puts the viewer's system picker along the bottom, so the plaque and button move to the top there */}
-        {(vs.demo || !live) && (
-          <View pointerEvents="none" style={[d.plaque, xray && d.atTop, vs.demo && { borderColor: C.warn }]}>
-            <Text style={[d.stageChipT, vs.demo && { color: C.warn }]}>{vs.demo ? 'DEMO PULL · SIMULATED' : 'OFFLINE · READINGS --'}</Text>
+        viewer={twinAvailable ? <DigitalTwin control={control} hud /> : null}>
+        {/* X-Ray puts the viewer's system picker along the bottom, so the plaque and button move to the top there.
+            Offline has no plaque: the Ready to drive card right below already says what is connected. */}
+        {vs.demo && (
+          <View key={xray ? 'top' : 'bottom'} pointerEvents="none" style={[d.plaque, xray ? d.atTop : d.atBottom]}>
+            <Text style={[d.stageChipT, { color: C.warn }]}>DEMO PULL · SIMULATED</Text>
           </View>
         )}
         {twinAvailable && (
-          <Pressable onPress={() => { sound(xray ? 'selector' : 'reveal'); send('camera', xray ? 'exterior' : 'drivetrain'); }} style={[d.xray, xray && d.xrayOn, xray && d.atTop]} hitSlop={6} accessibilityLabel={`Drivetrain X-Ray ${xray ? 'on' : 'off'}`}>
+          <Pressable onPress={() => { sound(xray ? 'selector' : 'reveal'); send('camera', !xray ? 'drivetrain' : live ? 'chase' : 'exterior'); }} style={[d.xray, xray ? d.atTop : d.atBottom, xray && d.xrayOn]} hitSlop={6} accessibilityLabel={`Drivetrain X-Ray ${xray ? 'on' : 'off'}`}>
             <Text style={[d.xrayT, xray && { color: C.text }]}>X-RAY</Text>
           </Pressable>
         )}
       </Showroom>
       {twinAvailable && (
         <View style={{ marginTop: 6 }}>
-          <ViewPill width={Math.min(W - 60, 360)} onPick={view} active={{ live: badgesOn && !vs.demo, exterior: !badges && vs.cam === 'exterior' && !vs.xray, cockpit: vs.cam === 'cockpit', demo: vs.demo }} />
+          <ViewPill width={Math.min(W - 60, 360)} onPick={view} active={{ live: vs.cam === 'chase' && !vs.xray, exterior: vs.cam === 'exterior' && !vs.xray, cockpit: vs.cam === 'cockpit', demo: vs.demo }} />
         </View>
       )}
           <ReadinessCard width={W - 28} onGarage={goGarage} />
@@ -456,7 +441,7 @@ const useS = themed(() => StyleSheet.create({
   header: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginTop: 4, marginBottom: 8 },
   brand: { color: C.text, fontSize: 21, fontFamily: F.head, letterSpacing: 0.3, marginLeft: -3, textShadowColor: 'rgba(56,189,248,0.35)', textShadowRadius: 10 },
   iconBtn: { width: 30, height: 30, borderRadius: 12, borderWidth: 1, borderColor: C.line, backgroundColor: C.panel, alignItems: 'center', justifyContent: 'center' },
-  plaque: { position: 'absolute', bottom: 8, alignSelf: 'center', borderWidth: 1, borderColor: 'rgba(148,163,184,0.22)', borderRadius: 6, paddingHorizontal: 9, paddingVertical: 3, backgroundColor: 'rgba(11,17,30,0.85)' },
+  plaque: { position: 'absolute', alignSelf: 'center', borderWidth: 1, borderColor: C.warn, borderRadius: 6, paddingHorizontal: 9, paddingVertical: 3, backgroundColor: 'rgba(11,17,30,0.85)' },
   modeBar: { flex: 1, flexDirection: 'row', height: 30, borderRadius: 999, borderWidth: 1, borderColor: C.line, backgroundColor: C.panel, padding: 2 },
   modeSeg: { flex: 1, borderRadius: 999, alignItems: 'center', justifyContent: 'center' },
   modeOn: { backgroundColor: 'rgba(56,189,248,0.16)', borderWidth: 1, borderColor: 'rgba(56,189,248,0.55)' },
@@ -466,8 +451,10 @@ const useS = themed(() => StyleSheet.create({
   cueAlert: { flexDirection: 'row', alignItems: 'center', gap: 7, paddingHorizontal: 12, paddingVertical: 8 },
   stageChip: { position: 'absolute', borderWidth: 1, borderColor: C.line, borderRadius: 999, paddingHorizontal: 9, paddingVertical: 4, backgroundColor: 'rgba(11,17,30,0.8)' },
   stageChipT: { color: C.dim, fontFamily: F.label, fontSize: 9.5, letterSpacing: 1.1 },
-  xray: { position: 'absolute', right: 8, bottom: 8, minWidth: 50, height: 26, borderRadius: 15, borderWidth: 1, borderColor: C.line, backgroundColor: 'rgba(11,17,30,0.8)', alignItems: 'center', justifyContent: 'center', paddingHorizontal: 10 },
-  atTop: { bottom: undefined, top: 8 },
+  xray: { position: 'absolute', right: 8, minWidth: 50, height: 26, borderRadius: 15, borderWidth: 1, borderColor: C.line, backgroundColor: 'rgba(11,17,30,0.8)', alignItems: 'center', justifyContent: 'center', paddingHorizontal: 10 },
+  // One edge each, never `bottom: undefined`: on Android the old bottom stayed and stretched the plaque over the car.
+  atTop: { top: 8 },
+  atBottom: { bottom: 8 },
   xrayOn: { borderColor: C.accent, backgroundColor: 'rgba(56,189,248,0.22)' },
   xrayT: { color: C.dim, fontFamily: F.label, fontSize: 10, letterSpacing: 1.2 },
   pill: { flexDirection: 'row', alignItems: 'center', borderWidth: 1, borderRadius: 999, paddingHorizontal: 9, paddingVertical: 4, gap: 5, flexShrink: 1, backgroundColor: C.panel },

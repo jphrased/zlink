@@ -201,7 +201,7 @@ const fails = (c: CmdStat) => c.noData + c.unknown + c.timeout + c.error;
 
 const NEVER = new Set(['lat', 'lon', 'alt', 'heading', 'baroAlt']); // GPS never enters diagnostics
 /** computed by the app, not read from the car: no polling rate, never "never read" */
-const DERIVED = new Set(['hr', 'slip', 'knockRet', 'knockEst', 'icEff']);
+const DERIVED = new Set(['hr', 'slip', 'knockRet', 'knockEst', 'icEff', 'turnG']);
 const FAST = new Set(['rpm', 'speed', 'map', 'throttle', 'pedal', 'load', 'maf']);
 /**
  * One-reading jump that comes straight back = sensor/bus glitch. Not for throttle, pedal, load or timing: the

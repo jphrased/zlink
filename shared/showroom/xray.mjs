@@ -39,6 +39,7 @@ export function xrayModel(scene, wake) {
   let car = null;
   let state = "waiting";
   let heat = 0;
+  let discs = 0;
   let shown = { filter: "all", pair: "" };
 
   function load(ready) {
@@ -78,8 +79,9 @@ export function xrayModel(scene, wake) {
     const pair = shown.filter === "engine" ? PAIRS[shown.pair] : null;
     for (const [name, { glass }] of parts) {
       const picked = pair?.[0] === name;
-      // Turbos and charge coolers warm with the charge-air reading, as they did in the first X-Ray.
-      const warm = /^(Turbos|ChargeCoolers)$/.test(name) ? heat * 0.8 : 0;
+      // Turbos and charge coolers warm with the charge-air reading, or with boost and airflow without one. Brakes warm with
+      // the speed they take off (an estimate, see motion.mjs).
+      const warm = /^(Turbos|ChargeCoolers)$/.test(name) ? heat * 0.8 : name === "Brakes" ? discs : 0;
       for (const m of glass) {
         m.uniforms.focusOn.value = picked ? 1 : warm;
         m.uniforms.focusTint.value.copy(HOT);
@@ -107,10 +109,13 @@ export function xrayModel(scene, wake) {
       paint();
       wake();
     },
-    update(s) {
-      const next = Math.min(1, Math.max(0, (s.heatPct ?? 0) / 100)) || 0;
-      if (Math.abs(next - heat) < 0.01) return;
+    update(s, m) {
+      const working = m ? Math.min(1, m.air * Math.max(0, m.boost / 14)) : 0;
+      const next = s.heatPct == null ? working : Math.min(1, Math.max(0, s.heatPct / 100)) || 0;
+      const worn = m?.rotorHeat ?? 0;
+      if (Math.abs(next - heat) < 0.01 && Math.abs(worn - discs) < 0.01) return;
       heat = next;
+      discs = worn;
       paint();
     },
     move() {
