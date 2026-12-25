@@ -7,6 +7,8 @@ import { boostRetention, findPulls, saeCorrection, type BoostRetention, type Pul
 import { pullMetrics, type PullAB } from '@core/abtest';
 import type { Sample } from '@core/types';
 import { cleanRecorded } from '@core/recorded';
+import { airPressure } from '@core/crossCheck';
+import { roadSpeed } from '@core/types';
 import { isRecordingIntervalGap } from '@core/domain/trips/replay';
 
 export type Trip = {
@@ -30,8 +32,9 @@ const cache = new WeakMap<TripBundle, Trip>();
 
 /** The bundle with cleanRecorded's changes in its columns, which the charts and readouts draw from. The file stays as it is. */
 function withCleaned(b: TripBundle, raw: Sample[], s: Sample[]): TripBundle {
-  if (raw === s) return b;
+  if (raw === s && !s.some((x) => x.v.spd != null)) return b;
   const columns = { ...b.columns };
+  if (columns.speed) columns.speed = s.map((x) => roadSpeed(x));
   for (const k of ['gLat', 'gLon', 'gTot', 'intensity'] as const) if (columns[k]) columns[k] = columns[k].map((v, i) => (raw[i] === s[i] ? v : s[i][k]));
   for (const k of ['slip', 'knockRet', 'fuel']) if (columns[`v.${k}`]) columns[`v.${k}`] = s.map((x) => x.v[k] ?? null);
   return { ...b, columns };
@@ -50,7 +53,7 @@ export function analyze(b: TripBundle): Trip {
   for (let i = 1; i < t.length; i++) if (isRecordingIntervalGap(t[i - 1], t[i])) gaps.push({ i, fromT: t[i - 1], toT: t[i], explained: drops.some((d) => d >= t[i - 1] - 500 && d <= t[i]) });
   // weather for SAE: the car's own baro first; temperature from the phone's weather snapshot first (the car's outside sensor lags)
   const w = (b.weather ?? {}) as Record<string, number | undefined>;
-  const baroPid = median(s.map((x) => x.v.baro ?? NaN));
+  const baroPid = median(s.map((x) => airPressure(x.v) ?? NaN));
   const ambPid = median(s.map((x) => x.v.ambient ?? NaN));
   const baroKpa = baroPid ?? (w.pressureHpa != null ? w.pressureHpa / 10 : null);
   const ambientC = w.tempC ?? ambPid ?? null;
@@ -61,7 +64,7 @@ export function analyze(b: TripBundle): Trip {
   const pullsAdj = baroKpa != null && ambientC != null ? findPulls(s, car, baroKpa, ambientC, dewC) : [];
   const pullAB = pullsRaw.map((p) => pullMetrics(0, s, p, ambientC));
   const out: Trip = {
-    b: withCleaned(b, raw, s), s, t0, sec: t.map((x) => (x - t0) / 1000), km: distanceKm(t, s.map((x) => x.speed)), fresh, gaps,
+    b: withCleaned(b, raw, s), s, t0, sec: t.map((x) => (x - t0) / 1000), km: distanceKm(t, s.map((x) => roadSpeed(x))), fresh, gaps,
     atmos: { baroKpa, ambientC, dewC, from }, pullsRaw, pullsAdj, pullAB, boost: boostRetention(s),
     sae: baroKpa != null && ambientC != null ? saeCorrection(baroKpa, ambientC, dewC) : null,
   };
