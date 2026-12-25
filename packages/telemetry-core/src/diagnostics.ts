@@ -43,7 +43,7 @@ export type ChannelHealth = {
   frozen: boolean; // same value for the whole trip on a channel that should move
 };
 export type RecordingGap = { t: number; s: number };
-export type AdapterInfo = { source: string; chip: string; protocol: string; batch: number; supported: number; notSupported: string[] };
+export type AdapterInfo = { source: string; chip: string; protocol: string; batch: number; supported: number; notSupported: string[]; /** every code the car says it answers (hex), ZLink reads it or not */ supportedPids?: string[] };
 
 export type DiagnosticsLog = {
   schema: number;
@@ -201,7 +201,7 @@ const fails = (c: CmdStat) => c.noData + c.unknown + c.timeout + c.error;
 
 const NEVER = new Set(['lat', 'lon', 'alt', 'heading', 'baroAlt']); // GPS never enters diagnostics
 /** computed by the app, not read from the car: no polling rate, never "never read" */
-const DERIVED = new Set(['hr', 'slip', 'knockRet', 'knockEst', 'icEff', 'turnG']);
+const DERIVED = new Set(['hr', 'slip', 'knockRet', 'knockEst', 'icEff', 'turnG', 'spd', 'spdGps', 'gpsSpd', 'gpsAcc', 'gpsAltAcc', 'gpsAge', 'phoneBaro', 'baroRef', 'grade', 'mAx', 'mAy', 'mAz', 'mGx', 'mGy', 'mGz', 'mYaw']);
 const FAST = new Set(['rpm', 'speed', 'map', 'throttle', 'pedal', 'load', 'maf']);
 /**
  * One-reading jump that comes straight back = sensor/bus glitch. Not for throttle, pedal, load or timing: the

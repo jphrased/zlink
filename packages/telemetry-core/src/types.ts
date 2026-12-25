@@ -18,6 +18,9 @@ export type Sample = {
   fresh?: string[];
 };
 
+/** Road speed to show and measure with: v.spd (step-corrected, or GPS while the car's went quiet), else the plain reading. `speed` stays as the car sent it. */
+export const roadSpeed = (s: { speed: number; v?: Record<string, number | null | undefined> }): number => s.v?.spd ?? s.speed;
+
 /** Combined push score: the larger of grip used and power used. */
 export function intensityOf(s: Pick<Sample, 'gTot' | 'throttle' | 'rpm'>): number {
   const fromG = s.gTot / 1.0;

@@ -69,6 +69,10 @@ export const CHANNEL_CATALOG: Record<string, { label: string; unit: string }> = 
   map: { label: 'Manifold pressure', unit: 'kPa' }, baro: { label: 'Barometric', unit: 'kPa' }, slip: { label: 'Wheel slip', unit: '%' }, hr: { label: 'Heart rate', unit: 'bpm' },
   knockRet: { label: 'Knock retard', unit: '°' }, knockEst: { label: 'Timing drop (estimate)', unit: '°' }, iatSensor: { label: 'Intake air temp (sensor 1)', unit: '°C' }, iatSensor2: { label: 'Intake air temp (sensor 2)', unit: '°C' }, icEff: { label: 'Intercooler efficiency', unit: '%' }, oilPress: { label: 'Oil pressure', unit: 'kPa' }, wgdc: { label: 'Wastegate duty', unit: '%' },
   clutchSw: { label: 'Clutch pedal switch (1 = pressed)', unit: '' }, shiftTgt: { label: 'Shift point shown', unit: 'rpm' }, turnG: { label: 'Cornering G (gyro × speed)', unit: 'g' },
+  spd: { label: 'Road speed (corrected)', unit: 'km/h' }, spdGps: { label: 'Speed from GPS (car quiet)', unit: '' }, gpsSpd: { label: 'GPS speed', unit: 'km/h' }, gpsAcc: { label: 'GPS accuracy', unit: 'm' }, gpsAltAcc: { label: 'GPS height accuracy', unit: 'm' }, gpsAge: { label: 'GPS delay', unit: 'ms' },
+  phoneBaro: { label: 'Phone barometer', unit: 'hPa' }, baroRef: { label: 'Air pressure used for boost', unit: 'kPa' }, grade: { label: 'Road grade', unit: '%' }, baroAlt: { label: 'Height change (barometer)', unit: 'm' },
+  mAx: { label: 'Phone motion X', unit: 'm/s²' }, mAy: { label: 'Phone motion Y', unit: 'm/s²' }, mAz: { label: 'Phone motion Z', unit: 'm/s²' },
+  mGx: { label: 'Phone gravity X', unit: 'm/s²' }, mGy: { label: 'Phone gravity Y', unit: 'm/s²' }, mGz: { label: 'Phone gravity Z', unit: 'm/s²' }, mYaw: { label: 'Phone turn rate', unit: 'rad/s' },
   pedal: { label: 'Accelerator pedal', unit: '%' }, fuel: { label: 'Fuel level', unit: '%' }, transTemp: { label: 'Transmission temp', unit: '°C' },
 };
 

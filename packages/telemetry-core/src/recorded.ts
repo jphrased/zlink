@@ -2,6 +2,7 @@
  * Readings that can't be true, taken out of a recording when it is read. The stored samples are never changed.
  * Shared by the phone (db/trips getSamples) and Studio (analysis.ts), so both show the same numbers.
  */
+import { fixSteps, SpeedSteps } from './crossCheck';
 import { intensityOf, type Sample } from './types';
 
 type V = Record<string, number | null | undefined>;
@@ -48,19 +49,29 @@ export class FuelLevel {
   }
 }
 
-/** The recording without impossible G, guessed knock and GPS "wheel slip", with a steady fuel level. The same array when nothing changes. */
+/** A drive recorded before v.spd existed, on a car that sends its speed in 2 km/h steps (rounded down)? */
+export function steppedSpeed(s: Sample[]): boolean {
+  if (!s.some((x) => x.rpm > 0) || s.some((x) => x.v.spd != null)) return false;
+  const k = new SpeedSteps();
+  let r: boolean | null = null;
+  for (const x of s) { r = k.feed(x.speed); if (r === false) return false; }
+  return r === true;
+}
+
+/** The recording without impossible G, guessed knock and GPS "wheel slip", with a steady fuel level and v.spd (roadSpeed). The same array when nothing changes. */
 export function cleanRecorded(s: Sample[]): Sample[] {
   const bad = s.filter((x) => impossible(x.gLat, x.gLon)).map((x) => x.t);
-  const tank = new FuelLevel();
+  const tank = new FuelLevel(), stepped = steppedSpeed(s);
   let k = 0, changed = false;
   const out = s.map((x) => {
     while (k < bad.length && bad[k] < x.t - HANDLED_MS) k++;
     const g = k < bad.length && bad[k] <= x.t + HANDLED_MS && (x.gLat !== 0 || x.gLon !== 0 || x.gTot !== 0);
     const slip = x.v.slip != null && !wheelSpeedSlip(x.v), knock = x.v.knockRet != null && !knockMeasured(x.v);
     const fuel = x.v.fuel != null ? tank.feed(x.t, x.v.fuel) : null;
-    if (!g && !slip && !knock && fuel === (x.v.fuel ?? null)) return x;
+    if (!stepped && !g && !slip && !knock && fuel === (x.v.fuel ?? null)) return x;
     changed = true;
     const y: Sample = { ...x, v: { ...x.v } };
+    if (stepped) y.v.spd = fixSteps(x.speed);
     if (fuel != null) y.v.fuel = fuel;
     if (slip) delete y.v.slip;
     if (knock) delete y.v.knockRet;
