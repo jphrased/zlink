@@ -83,6 +83,7 @@ class WearBackgroundSessionService : Service(), LocationListener, SensorEventLis
         LiveState.wrist.value = WristStats()
         wrist = RightWristKinematicsEngine(this, ::onThrow, ::onRest).also {
             it.speedKmh = { speedNow() }
+            it.carAccel = { carAccelNow() }
             it.start()
         }
         main.postDelayed(tick, 5000)
@@ -176,6 +177,13 @@ class WearBackgroundSessionService : Service(), LocationListener, SensorEventLis
     private fun speedNow(): Double = when (mode) {
         MODE_LINKED -> LiveState.frame.value?.kph ?: 0.0
         else -> if (System.currentTimeMillis() - LiveState.obdAt.value < 3000) LiveState.obdFrame.value?.second ?: gpsKph else gpsKph
+    }
+
+    /** Frames come ~4 times a second; one older than 1.5 s says nothing about now. */
+    private fun carAccelNow(): Double {
+        val f = LiveState.frame.value ?: return 0.0
+        if (mode != MODE_LINKED || f.sim || System.currentTimeMillis() - f.receivedAt > 1500) return 0.0
+        return (f.carG ?: 0.0) * 9.81
     }
 
     // ---- right-wrist kinematics ----

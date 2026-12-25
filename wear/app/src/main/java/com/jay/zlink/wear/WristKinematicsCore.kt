@@ -25,6 +25,8 @@ class WristKinematicsCore(
     private val speedKmh: () -> Double,
     private val onShift: (t: Long, ms: Long, smooth: Int) -> Unit,
     private val onRest: (t: Long) -> Unit,
+    /** How hard the car itself is braking, pulling or cornering (m/s², 0 = unknown). */
+    private val carAccel: () -> Double = { 0.0 },
 ) {
     private var accMag = 0f
     private var prevAccMag = 0f
@@ -50,7 +52,9 @@ class WristKinematicsCore(
 
     /** Linear-acceleration magnitude at time t (ms); drives the state machine. */
     fun accel(t: Long, mag: Float) {
-        accMag = mag
+        // The watch rides in the car, so braking or cornering at 0.25 g looked like a hand on the move, and anything over
+        // 0.1 g was never "calm": no shift could start. What is left after the car's share is the least the hand can be doing.
+        accMag = (mag - carAccel().toFloat()).coerceAtLeast(0f)
         if (prevAccT > 0 && t > prevAccT) {
             val jerk = abs(accMag - prevAccMag) / ((t - prevAccT) / 1000f)
             if (moving && jerk > peakJerk) peakJerk = jerk

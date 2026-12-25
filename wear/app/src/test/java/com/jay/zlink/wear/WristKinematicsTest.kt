@@ -13,10 +13,10 @@ import kotlin.math.sin
 class WristKinematicsTest {
     private data class Shift(val t: Long, val ms: Long, val smooth: Int)
 
-    private class Rig(gates: Map<String, FloatArray> = emptyMap(), var speed: Double = 60.0) {
+    private class Rig(gates: Map<String, FloatArray> = emptyMap(), var speed: Double = 60.0, var car: Double = 0.0) {
         val shifts = mutableListOf<Shift>()
         val rests = mutableListOf<Long>()
-        val core = WristKinematicsCore({ gates }, { speed }, { t, ms, s -> shifts += Shift(t, ms, s) }, { rests += it })
+        val core = WristKinematicsCore({ gates }, { speed }, { t, ms, s -> shifts += Shift(t, ms, s) }, { rests += it }, { car })
         var t = 1_000_000L
         fun sample(acc: Float, gyro: Float, q: FloatArray? = null) { q?.let { core.orientation(it) }; core.gyro(gyro); core.accel(t, acc); t += 20 }
         fun calm(ms: Long, q: FloatArray? = null) = repeat((ms / 20).toInt()) { sample(0.3f, 0.2f, q) }
@@ -47,6 +47,17 @@ class WristKinematicsTest {
             assertEquals("shift into 4th at heading $heading°", 1, r.shifts.size)
             assertEquals("4", WristKinematicsCore.nearestGate(gates, turned(quat(-38.0), heading)))
         }
+    }
+
+    /** 0.3 g of braking felt by the watch: before the phone sent the car's G this was never calm, and never a clean start. */
+    @Test fun theCarBrakingIsNotTheHandMoving() {
+        val unaware = Rig(); repeat(100) { unaware.sample(3.0f, 0.2f) }; unaware.throwHand(300, 6f); unaware.calm(400)
+        assertEquals("the old behaviour", 0, unaware.shifts.size)
+        val r = Rig(car = 2.9)
+        repeat(100) { r.sample(3.0f, 0.2f) }
+        assertEquals("braking alone is no shift", 0, r.shifts.size)
+        r.throwHand(300, 6f); repeat(20) { r.sample(3.0f, 0.2f) }
+        assertEquals("a shift while braking counts", 1, r.shifts.size)
     }
 
     @Test fun cleanThrowIsTimedFromOnsetToSettle() {
