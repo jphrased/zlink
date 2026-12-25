@@ -69,6 +69,16 @@ shift cue. When the drive ends the watch compares the candidates with the OBD ge
 to the session log, which lands in the phone's drive black box (`[watch wrist] …` lines): agree, disagree,
 uncertain (Unknown), missed (no throw), false positive (steering / reaching), unverified (no valid OBD gear).
 
+### From the phone (Dec 24)
+
+Coach → WATCH CALIBRATE, or Garage → Shifter calibration. The watch opens by itself, and the gears are picked on the phone:
+put the lever in a gear, right hand on the knob, tap that gear with the left hand, hold still until the watch buzzes. Any
+order, each gear twice (Reverse optional), then FINISH and SAVE. With a saved profile, one gear can be redone on its own.
+Needs a watch app from after build 262; the phone says so when the watch is older. The watch's own START flow is unchanged.
+
+Gears are compared by how the wrist is tilted, not by compass direction, because the car turns after calibrating. Gears
+that differ only sideways can therefore come out as look-alikes; those stay Unknown while driving.
+
 ### Calibration acceptance test
 
 1. Complete a calibration; on one gear move your hand during the hold and RETRY it.

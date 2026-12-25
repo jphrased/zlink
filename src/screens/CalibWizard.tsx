@@ -1,14 +1,14 @@
 /**
- * Phone Calibration Wizard (Coach → WATCH CALIBRATE). The watch captures and saves; this screen guides and mirrors
- * the watch's own Calibrate Shifter flow step by step (src/wear/calibWizard.ts, wear CalibRemote.kt).
- * Full-screen modal; the Coach tab stays underneath. Buttons go to the watch, which answers with its state.
+ * Phone Calibration Wizard (Coach → WATCH CALIBRATE, Garage → Shifter calibration). Tap the gear the lever is in; the
+ * watch records the hold and saves (src/wear/calibWizard.ts, wear CalibRemote.kt). Full-screen modal. Buttons go to the watch, which answers with its state.
  */
 import React, { useEffect, useRef, useState } from 'react';
 import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { engine } from '../telemetry/engine';
 import { settings, useSettings } from '../telemetry/settings';
-import { onCalibState, sendCalibCmd, startGuidedCalibration } from '../wear/watchBridge';
-import { instruction, onProfile, onWatchState, pressed, startWizard, stepRows, tickWizard, WizardState, wizardActive } from '../wear/calibWizard';
+import { onCalibState, sendCalibCmd, startGuidedCalibration, watchAppBuild } from '../wear/watchBridge';
+import { CalibCmd, canPick, instruction, nextGear, onProfile, onWatchState, pressed, startWizard, stepRows, tickWizard, WizardState, wizardActive } from '../wear/calibWizard';
+import { checkForUpdates, sendWatchUpdate, updateState, useUpdate } from '../update/updater';
 import { F } from '../ui/theme';
 
 const INK = '#E8EEF8', DIM = '#7C8AA5', GREEN = '#00E676', AMBER = '#FFB000', RED = '#FF5A5F', ICE = '#38BDF8';
@@ -24,7 +24,7 @@ export function CalibWizard({ visible, onClose }: { visible: boolean; onClose: (
     if (!visible) return;
     const st = engine.getSnapshot();
     const speed = st.status === 'live' && st.sample ? st.sample.speed : null;
-    const first = startWizard(Date.now(), { speedKmh: speed, prevVersion: settings().gateProfile?.version ?? null });
+    const first = startWizard(Date.now(), { speedKmh: speed, prevVersion: settings().gateProfile?.version ?? null, watchBuild: watchAppBuild() });
     ref.current = first; setW(first);
     if (first.phase === 'blocked') return;
     startGuidedCalibration(first.sid).then((r) => { if (!r.ok) update((x) => ({ ...x, phase: 'error', message: r.msg })); });
@@ -40,10 +40,17 @@ export function CalibWizard({ visible, onClose }: { visible: boolean; onClose: (
   // the saved profile reaching the phone (engine stores it in settings().gateProfile)
   useEffect(() => { if (set.gateProfile) update((x) => onProfile(x, set.gateProfile)); }, [set.gateProfile]);
 
-  const cmd = (c: 'go' | 'retry' | 'skip' | 'redo' | 'save' | 'cancel') => {
+  const cmd = (c: CalibCmd, key?: string) => {
     const cur = ref.current; if (!cur) return;
-    sendCalibCmd(cur.sid, c);
-    update((x) => pressed(x, c, Date.now()));
+    sendCalibCmd(cur.sid, c, key);
+    update((x) => pressed(x, c, Date.now(), key));
+  };
+  // an old watch app: get the newest one and stream it to the watch from here
+  const upd = useUpdate();
+  const [sending, setSending] = useState(false);
+  const updateWatch = async () => {
+    setSending(true);
+    try { await checkForUpdates({ force: true }); if (updateState().watch) await sendWatchUpdate(); } finally { setSending(false); }
   };
   const reconnect = () => {
     const cur = ref.current; if (!cur) return;
@@ -54,23 +61,26 @@ export function CalibWizard({ visible, onClose }: { visible: boolean; onClose: (
 
   if (!w) return null;
   const p = w.phase;
-  const color = p === 'saved' ? GREEN : p === 'failed' || p === 'blocked' || p === 'error' ? AMBER : p === 'linkLost' ? RED : p === 'accepted' ? GREEN : INK;
-  const title = { idle: '', blocked: 'PARK FIRST', opening: 'OPENING ON WATCH', ready: 'READY', capturing: 'CAPTURING', accepted: 'LOCKED IN', failed: 'RETRY THIS STEP', review: 'REVIEW', saving: 'SAVING ON WATCH', saved: 'SAVED ON WATCH', cancelled: 'CANCELLED', linkLost: 'LINK LOST', error: 'CAN\'T REACH THE WATCH' }[p];
+  const color = p === 'saved' ? GREEN : p === 'failed' || p === 'blocked' || p === 'error' || p === 'outdated' ? AMBER : p === 'linkLost' ? RED : p === 'accepted' ? GREEN : INK;
+  const title = { idle: '', blocked: 'PARK FIRST', outdated: 'WATCH APP TOO OLD', pick: 'PICK A GEAR', opening: 'OPENING ON WATCH', ready: 'READY', capturing: 'CAPTURING', accepted: 'LOCKED IN', failed: 'RETRY THIS STEP', review: 'REVIEW', saving: 'SAVING ON WATCH', saved: 'SAVED ON WATCH', cancelled: 'CANCELLED', linkLost: 'LINK LOST', error: 'CAN\'T REACH THE WATCH' }[p];
+  const next = nextGear(w);
   const kept = w.prevVersion != null ? `Profile v${w.prevVersion} stays in use until the watch saves the new one.` : 'Nothing is saved until the watch saves it at the end.';
   return (
     <Modal visible={visible} animationType="slide" onRequestClose={close} statusBarTranslucent>
       <View style={st.root}>
         <View style={st.head}>
           <Text style={st.h}>WATCH CALIBRATION</Text>
-          <Text style={st.sub}>Guided from the phone · the watch captures and saves</Text>
+          <Text style={st.sub}>Tap the gear you're in · the watch records it</Text>
         </View>
         <ScrollView contentContainerStyle={{ padding: 18, paddingBottom: 40 }}>
           <View style={st.steps}>
             {stepRows(w).map((r) => (
-              <View key={r.key} style={[st.stepChip, r.current && { borderColor: ICE }]}>
-                <Text style={[st.stepK, r.current && { color: ICE }]}>{r.key}</Text>
-                <Text style={[st.stepP, { color: r.passes >= 2 ? GREEN : r.passes === 1 ? AMBER : DIM }]}>{r.passes >= 2 ? '✓✓' : r.passes === 1 ? '✓·' : '··'}</Text>
-              </View>
+              <Pressable key={r.key} disabled={!canPick(w)} onPress={() => cmd('pick', r.key)}
+                accessibilityRole="button" accessibilityLabel={`Calibrate ${r.name}, held ${r.passes} of 2 times`} accessibilityState={{ disabled: !canPick(w), selected: r.current }}
+                style={({ pressed: dn }) => [st.gear, !canPick(w) && { opacity: 0.45 }, next === r.key && p === 'pick' && { borderColor: ICE }, r.current && { borderColor: AMBER }, r.passes >= 2 && !r.current && { borderColor: GREEN }, dn && { opacity: 0.6 }]}>
+                <Text style={[st.gearK, r.current && { color: AMBER }]}>{r.key}</Text>
+                <Text style={[st.stepP, { color: r.passes >= 2 ? GREEN : r.passes === 1 ? AMBER : DIM }]}>{r.passes >= 2 ? '✓ ✓' : r.passes === 1 ? '✓ ·' : r.key === 'R' ? 'optional' : '· ·'}</Text>
+              </Pressable>
             ))}
           </View>
           <Text style={[st.state, { color }]}>{title}</Text>
@@ -78,7 +88,7 @@ export function CalibWizard({ visible, onClose }: { visible: boolean; onClose: (
             <Text style={st.big}>{w.step.label}</Text>
           )}
           {w.step && ['ready', 'capturing', 'accepted', 'failed'].includes(p) && (
-            <Text style={st.meta}>PASS {w.step.pass} OF 2 · STEP {w.index + 1}/{w.total}</Text>
+            <Text style={st.meta}>HOLD {w.step.pass} OF 2</Text>
           )}
           {p === 'capturing' && (
             <View style={st.bar}><View style={[st.barFill, { width: `${Math.round(w.progress * 100)}%` }]} /></View>
@@ -88,13 +98,14 @@ export function CalibWizard({ visible, onClose }: { visible: boolean; onClose: (
           <Text style={st.kept}>{p === 'saved' ? '' : kept}</Text>
 
           <View style={{ gap: 10, marginTop: 18 }}>
-            {p === 'ready' && <Btn label="GO" tone={GREEN} onPress={() => cmd('go')} />}
-            {(p === 'failed' || p === 'capturing') && <Btn label="RETRY STEP" tone={AMBER} onPress={() => cmd('retry')} />}
-            {w.optional && (p === 'ready' || p === 'failed') && <Btn label="SKIP REVERSE" onPress={() => cmd('skip')} />}
+            {p === 'failed' && w.step && <Btn label={`RETRY ${w.step.label}`} tone={AMBER} onPress={() => cmd('pick', w.step!.key)} />}
+            {w.canReview && (p === 'pick' || p === 'accepted' || p === 'failed') && <Btn label="FINISH" tone={GREEN} onPress={() => cmd('review')} />}
+            {p === 'outdated' && <Btn label={sending ? 'WORKING…' : 'SEND UPDATE TO WATCH'} tone={ICE} onPress={() => { if (!sending) void updateWatch(); }} />}
+            {p === 'outdated' && (upd.watchNote || upd.error) && <Text style={st.msg}>{upd.watchNote ?? upd.error}</Text>}
             {p === 'review' && w.canSave && <Btn label="SAVE ON WATCH" tone={GREEN} onPress={() => cmd('save')} />}
             {p === 'review' && w.redo.length > 0 && <Btn label={`REDO ${w.redo.join(' ')}`} tone={AMBER} onPress={() => cmd('redo')} />}
             {p === 'linkLost' && <Btn label="RECONNECT" tone={ICE} onPress={reconnect} />}
-            {(p === 'blocked' || p === 'error' || p === 'saved' || p === 'cancelled') && <Btn label="DONE" onPress={onClose} />}
+            {(p === 'blocked' || p === 'outdated' || p === 'error' || p === 'saved' || p === 'cancelled') && <Btn label="DONE" onPress={onClose} />}
             {wizardActive(w) && <Btn label="CANCEL" onPress={close} />}
           </View>
         </ScrollView>
@@ -117,8 +128,8 @@ const st = StyleSheet.create({
   h: { color: INK, fontFamily: F.head, fontSize: 18, letterSpacing: 1.5 },
   sub: { color: DIM, fontFamily: F.label, fontSize: 12, marginTop: 2 },
   steps: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
-  stepChip: { width: 38, alignItems: 'center', paddingVertical: 6, borderRadius: 10, borderWidth: 1, borderColor: 'rgba(148,163,184,0.25)', backgroundColor: 'rgba(15,23,42,0.6)' },
-  stepK: { color: INK, fontFamily: F.head, fontSize: 15 },
+  gear: { width: '23%', flexGrow: 1, minHeight: 72, alignItems: 'center', justifyContent: 'center', borderRadius: 14, borderWidth: 1, borderColor: 'rgba(148,163,184,0.25)', backgroundColor: 'rgba(15,23,42,0.6)' },
+  gearK: { color: INK, fontFamily: F.head, fontSize: 28 },
   stepP: { fontFamily: F.mono, fontSize: 10, marginTop: 2 },
   state: { fontFamily: F.label, fontSize: 13, letterSpacing: 2, marginTop: 22 },
   big: { color: INK, fontFamily: F.head, fontSize: 64, marginTop: 4 },

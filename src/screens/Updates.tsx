@@ -3,7 +3,7 @@ import { Linking, StyleSheet, Switch, Text, TextInput, View } from 'react-native
 import { Button, SectionTitle } from '../ui/components';
 import { C, F, themed } from '../ui/theme';
 import { setSettings, UPDATE_DEFAULTS, useSettings } from '../telemetry/settings';
-import { checkForUpdates, dismiss, getToken, installPhoneUpdate, sendWatchUpdate, setToken, useUpdate } from '../update/updater';
+import { checkForUpdates, dismiss, dismissWatch, getToken, installPhoneUpdate, sendWatchUpdate, setToken, useUpdate } from '../update/updater';
 
 const TOKEN_URL = 'https://github.com/settings/personal-access-tokens/new';
 const mb = (b: number) => `${(b / 1048576).toFixed(1)} MB`;
@@ -14,6 +14,7 @@ export function UpdateBanner() {
   const u = useUpdate();
   const g = useS();
   const busy = u.phase === 'downloading' || u.phase === 'installing';
+  if (!u.phone && u.watch && u.dismissedWatch !== u.watch.build) return <WatchBanner />;
   if (!u.phone || (u.dismissedBuild === u.phone.build && !busy)) return null;
   const pct = u.progress && u.progress.total > 0 ? Math.round((100 * u.progress.bytes) / u.progress.total) : null;
   return (
@@ -26,6 +27,22 @@ export function UpdateBanner() {
       </View>
       {!busy && <Button small kind="ghost" title="LATER" onPress={dismiss} />}
       <Button small title={busy ? '…' : 'INSTALL'} onPress={() => { if (!busy) void installPhoneUpdate(); }} />
+    </View>
+  );
+}
+
+/** The watch app is behind the phone's release. It only ever updates after a confirm on the watch, so say so here. */
+function WatchBanner() {
+  const u = useUpdate();
+  const g = useS();
+  return (
+    <View style={g.banner}>
+      <View style={{ flex: 1 }}>
+        <Text style={g.bTitle}>WATCH APP IS OLD · BUILD {u.watchBuild} → {u.watch!.build}</Text>
+        <Text style={g.bText} numberOfLines={3}>{u.watchNote ?? 'Send it, then open ZLink on the watch and confirm the install.'}</Text>
+      </View>
+      <Button small kind="ghost" title="LATER" onPress={dismissWatch} />
+      <Button small title="SEND" onPress={() => void sendWatchUpdate()} />
     </View>
   );
 }

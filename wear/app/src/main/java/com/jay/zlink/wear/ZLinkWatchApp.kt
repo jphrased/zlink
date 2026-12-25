@@ -76,32 +76,50 @@ fun ZLinkWatchApp(vm: ZLinkWatchViewModel, enableDirectObd: () -> Unit = {}) {
     val s by vm.ui.collectAsStateWithLifecycle()
     Box(Modifier.fillMaxSize().background(Black)) {
         val nav = rememberSwipeDismissableNavController()
+        // The wizard stays up while a calibration runs, also with the wrist down. The ambient view used to replace it, and
+        // that threw the calibration away: a hand on the shifter IS a lowered wrist, so it ended after a few seconds.
+        val showApp = !s.ambient || s.calib.active || s.openCalib > 0L
         // the phone (or the "Calibrate shifter" notification) asked for calibration
-        androidx.compose.runtime.LaunchedEffect(s.openCalib) { if (s.openCalib > 0L) { vm.calibIntro(); nav.navigate("calib") } }
-        when {
-            s.ambient && s.cockpit -> CockpitFace(s, ambient = true, onCenter = {}, onBookmark = {})
-            s.ambient -> AmbientParked(s)
-            else -> SwipeDismissableNavHost(navController = nav, startDestination = "home") {
-                composable("home") {
-                    when {
-                        s.cockpit -> CockpitFace(s, ambient = false, onCenter = { nav.navigate("drive") }, onBookmark = { vm.bookmark() })
-                        s.topology == Topology.WATCH_STANDALONE || s.topology == Topology.WATCH_DIRECT_OBD -> SoloScreen(s, vm) { nav.navigate("settings") }
-                        else -> ParkedScreen(s, vm, { vm.calibIntro(); nav.navigate("calib") }, { nav.navigate("haptics") }, { nav.navigate("settings") }, { nav.navigate("modes") })
-                    }
-                }
-                composable("drive") { DriveMenu(s, vm, { nav.navigate("thermal") }, { nav.navigate("settings") }, { nav.navigate("modes") }) }
-                composable("thermal") { ThermalScreen(s) }
-                composable("modes") { ShiftModeScreen(s, vm) { nav.popBackStack() } }
-                composable("settings") { SettingsScreen(s, vm, enableDirectObd, { nav.navigate("log") }) }
-                composable("haptics") { TestHapticsScreen(s, vm) }
-                composable("calib") { CalibrationScreen(s, vm, { nav.navigate("profile") }) { nav.popBackStack() } }
-                composable("profile") { ProfileScreen(s, vm, { nav.navigate("calib") }) }
-                composable("log") { SessionLogScreen(s) }
+        androidx.compose.runtime.LaunchedEffect(s.openCalib) { if (s.openCalib > 0L) { vm.calibOpened(); nav.navigate("calib") { launchSingleTop = true } } }
+        // leaving the wizard (swipe / back) mid-calibration cancels it: the previous profile stays
+        androidx.compose.runtime.DisposableEffect(nav) {
+            var last: String? = null
+            val l = androidx.navigation.NavController.OnDestinationChangedListener { _, d, _ ->
+                if (last == "calib" && d.route != "calib" && vm.ui.value.calib.let { it.active && it.phase != "review" }) vm.calibCancel()
+                last = d.route
             }
+            nav.addOnDestinationChangedListener(l)
+            onDispose { nav.removeOnDestinationChangedListener(l) }
+        }
+        when {
+            showApp -> AppScreens(s, vm, nav, enableDirectObd)
+            s.cockpit -> CockpitFace(s, ambient = true, onCenter = {}, onBookmark = {})
+            else -> AmbientParked(s)
         }
         if (s.cooldownLeftSec > 0 && !s.ambient) CooldownOverlay(s) { vm.dismissCooldown() }
         // direct OBD on the solo screen keeps the plain shift-light ring; the cockpit draws its own
         if (!s.cockpit && s.directObd) ShiftLightOverlay(s.ambient)
+    }
+}
+
+@Composable
+private fun AppScreens(s: WatchUi, vm: ZLinkWatchViewModel, nav: androidx.navigation.NavHostController, enableDirectObd: () -> Unit) {
+    SwipeDismissableNavHost(navController = nav, startDestination = "home") {
+        composable("home") {
+            when {
+                s.cockpit -> CockpitFace(s, ambient = false, onCenter = { nav.navigate("drive") }, onBookmark = { vm.bookmark() })
+                s.topology == Topology.WATCH_STANDALONE || s.topology == Topology.WATCH_DIRECT_OBD -> SoloScreen(s, vm) { nav.navigate("settings") }
+                else -> ParkedScreen(s, vm, { vm.calibIntro(); nav.navigate("calib") }, { nav.navigate("haptics") }, { nav.navigate("settings") }, { nav.navigate("modes") })
+            }
+        }
+        composable("drive") { DriveMenu(s, vm, { nav.navigate("thermal") }, { nav.navigate("settings") }, { nav.navigate("modes") }) }
+        composable("thermal") { ThermalScreen(s) }
+        composable("modes") { ShiftModeScreen(s, vm) { nav.popBackStack() } }
+        composable("settings") { SettingsScreen(s, vm, enableDirectObd, { nav.navigate("log") }) }
+        composable("haptics") { TestHapticsScreen(s, vm) }
+        composable("calib") { CalibrationScreen(s, vm, { nav.navigate("profile") }) { nav.popBackStack() } }
+        composable("profile") { ProfileScreen(s, vm, { nav.navigate("calib") }) }
+        composable("log") { SessionLogScreen(s) }
     }
 }
 
@@ -305,8 +323,6 @@ private fun SettingsScreen(s: WatchUi, vm: ZLinkWatchViewModel, enableDirectObd:
 private fun CalibrationScreen(s: WatchUi, vm: ZLinkWatchViewModel, openProfile: () -> Unit, close: () -> Unit) {
     val c = s.calib
     val list = rememberScalingLazyListState()
-    // leaving the screen mid-calibration cancels it: the previous profile stays
-    androidx.compose.runtime.DisposableEffect(Unit) { onDispose { if (vm.ui.value.calib.phase !in listOf("idle", "intro", "review")) vm.calibCancel() } }
     Box(Modifier.fillMaxSize()) {
         if (c.phase == "capturing" || c.phase == "accepted") {
             Canvas(Modifier.fillMaxSize().padding(3.dp)) {
@@ -328,11 +344,18 @@ private fun CalibrationScreen(s: WatchUi, vm: ZLinkWatchViewModel, openProfile: 
                         if (s.profileVersion != null) item { BigButton("REVIEW SAVED PROFILE", "v${s.profileVersion} · redo one gear · reset", Ink, openProfile) }
                         s.calibNote?.let { n -> item { StatusLine(n, Green) } }
                     }
+                    "pick" -> {
+                        item { Text("PICK A GEAR", color = Ink, fontSize = 22.sp, fontWeight = FontWeight.Bold) }
+                        item { Text("on your phone. Put the lever in that gear first, right hand on the knob, then tap it on the phone.", color = Dim, fontSize = 11.sp, textAlign = TextAlign.Center) }
+                        c.message?.let { m -> item { StatusLine(m, Amber) } }
+                        item { Text("${c.doneGears} of 7 done (Reverse is optional)", color = Green, fontSize = 10.sp, style = Tnum) }
+                        item { BigButton("CANCEL", s.profileVersion?.let { "keeps profile v$it" } ?: "nothing is saved", Dim) { vm.calibCancel(); close() } }
+                    }
                     "ready", "capturing", "accepted", "failed" -> {
                         val st = c.step
                         item {
                             Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                Text("${if (c.singleGear) "REDO" else "PASS ${st?.pass ?: 1}"} · ${c.index + 1}/${c.total}", color = Dim, fontSize = 10.sp, style = Tnum)
+                                Text(if (c.guided) "HOLD ${st?.pass ?: 1} OF 2" else "${if (c.singleGear) "REDO" else "PASS ${st?.pass ?: 1}"} · ${c.index + 1}/${c.total}", color = Dim, fontSize = 10.sp, style = Tnum)
                                 Text(st?.label ?: "", color = Ink, fontSize = if (st?.needsMove == true) 40.sp else 20.sp, fontWeight = FontWeight.Bold, style = Tnum)
                                 Text(
                                     when (c.phase) {
@@ -350,7 +373,7 @@ private fun CalibrationScreen(s: WatchUi, vm: ZLinkWatchViewModel, openProfile: 
                             }
                         }
                         if (c.phase == "failed") item { StatusLine(c.message ?: "Capture failed", Red) }
-                        if (c.phase == "ready") { c.message?.let { m -> item { StatusLine(m, Dim) } }; item { BigButton("GO", null, Green) { vm.calibGo() } } }
+                        if (c.phase == "ready" && !c.guided) { c.message?.let { m -> item { StatusLine(m, Dim) } }; item { BigButton("GO", null, Green) { vm.calibGo() } } }
                         if (c.phase == "failed") item { BigButton("RETRY", "this step only", ZYellow) { vm.calibRetry() } }
                         if (c.optional && (c.phase == "ready" || c.phase == "failed")) item { BigButton("SKIP", "optional", Dim) { vm.calibSkip() } }
                         item { BigButton("CANCEL", s.profileVersion?.let { "keeps profile v$it" } ?: "nothing is saved", Dim) { vm.calibCancel(); close() } }

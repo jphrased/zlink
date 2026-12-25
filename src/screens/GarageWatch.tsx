@@ -8,7 +8,8 @@ import { Button, Chips, SectionTitle } from '../ui/components';
 import { C, F, themed } from '../ui/theme';
 import { setSettings, useSettings } from '../telemetry/settings';
 import { engine } from '../telemetry/engine';
-import { HapticPreset, requestWatchCalibration, sendHapticPreset, testWatchHaptics } from '../wear/watchBridge';
+import { HapticPreset, sendHapticPreset, testWatchHaptics } from '../wear/watchBridge';
+import { CalibWizard } from './CalibWizard';
 import { getMapToken, setMapToken } from '../map/mapToken';
 
 const PRESETS: { key: HapticPreset; label: string; detail: string }[] = [
@@ -27,6 +28,7 @@ export function WatchHapticsCard() {
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const pick = (p: HapticPreset) => { setSettings({ watchHaptic: p }); sendHapticPreset(p); };
   const gp = set.gateProfile;
+  const [wizard, setWizard] = useState(false);
   return (
     <View style={g.card}>
       <Text style={g.label}>Shift buzz on the watch</Text>
@@ -44,12 +46,12 @@ export function WatchHapticsCard() {
       <Text style={g.hint}>Phone buzz plays only while the Coach tab is open. Every output uses the same shift event, and each cue plays once.</Text>
 
       <Text style={[g.label, { marginTop: 14 }]}>Shifter calibration</Text>
-      <Text style={g.hint}>{gp ? `Calibrated ${new Date(gp.at).toLocaleDateString()} · ${Object.keys(gp.gates).length} positions${gp.confidence != null ? ` · confidence ${Math.round(gp.confidence)}%` : ''}. A wrist throw now has to agree with the rpm/speed gear before a gear change is shown early.` : 'Not calibrated. On the watch: Settings → Calibrate shifter, then hold N, 1–6 and R for about 1.5 s each.'}</Text>
-      <Button small kind="ghost" title="CALIBRATE ON WATCH" style={{ marginTop: 6 }} onPress={async () => {
+      <Text style={g.hint}>{gp ? `Calibrated ${new Date(gp.at).toLocaleDateString()} · ${Object.keys(gp.gates).length} positions${gp.confidence != null ? ` · confidence ${Math.round(gp.confidence)}%` : ''}. A wrist throw now has to agree with the rpm/speed gear before a gear change is shown early.` : 'Not calibrated. Park, put the lever in a gear, then tap that gear on this phone while the watch records your hand.'}</Text>
+      <Button small kind="ghost" title="CALIBRATE FROM THIS PHONE" style={{ marginTop: 6 }} onPress={() => {
         if (!parked()) { setMsg({ ok: false, text: 'Calibrate while parked, engine off or idling.' }); return; }
-        const r = await requestWatchCalibration();
-        setMsg({ ok: r.ok, text: r.msg });
+        setWizard(true);
       }} />
+      <CalibWizard visible={wizard} onClose={() => setWizard(false)} />
       {msg && <Text style={[g.hint, { color: msg.ok ? C.text : C.hot }]}>{msg.text}</Text>}
     </View>
   );

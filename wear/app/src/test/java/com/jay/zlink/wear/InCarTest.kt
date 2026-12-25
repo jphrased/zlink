@@ -85,7 +85,8 @@ class InCarTest {
     }
 
     // ---- shifter calibration ----
-    private fun quat(axisZdeg: Double): FloatArray { val h = Math.toRadians(axisZdeg) / 2; return floatArrayOf(cos(h).toFloat(), 0f, 0f, sin(h).toFloat()) }
+    /** A wrist pose tilted by deg about a level axis: gears are told apart by tilt, never by compass heading. */
+    private fun quat(tiltDeg: Double): FloatArray { val h = Math.toRadians(tiltDeg) / 2; return floatArrayOf(cos(h).toFloat(), sin(h).toFloat(), 0f, 0f) }
 
     @Test fun calibrationStepsWalkTheHPattern() {
         assertEquals(listOf("N", "1", "2", "3", "4", "5", "6", "R", "WHEEL"), WristKinematicsCore.CALIB_STEPS)

@@ -102,7 +102,8 @@ object WatchUpdate {
                 c.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + c.packageName)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             }.isSuccess
             LiveState.syncNote.value = if (opened) "Allow installs from ZLink, then reopen" else "Allow installs: see phone"
-            if (opened) askedPermissionFor = build else status(c, "needs_permission", build, null)
+            if (opened) askedPermissionFor = build
+            status(c, "needs_permission", build, null) // the phone says so either way: some watches open an empty screen
             prompted = build to now
             return
         }

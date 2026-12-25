@@ -48,6 +48,18 @@ object WakeNotice {
         try { nm.notify(6, b.build()) } catch (_: SecurityException) {}
     }
 
+    fun clearCalibrate(c: Context) { c.getSystemService(NotificationManager::class.java)?.cancel(6) }
+
+    /** Calibration asked for from the phone while the watch screen is dark: light it (the app then keeps it on). */
+    @Suppress("DEPRECATION")
+    fun wakeScreen(c: Context) {
+        val pm = c.getSystemService(android.os.PowerManager::class.java) ?: return
+        if (pm.isInteractive && !LiveState.ambient.value) return
+        try {
+            pm.newWakeLock(android.os.PowerManager.SCREEN_BRIGHT_WAKE_LOCK or android.os.PowerManager.ACQUIRE_CAUSES_WAKEUP, "zlink:calibrate").acquire(3_000L)
+        } catch (_: Exception) {}
+    }
+
     /**
      * Whether to attach the full-screen intent. Below API 34 the manifest permission is enough;
      * from 34 the user/system can deny it, so ask [canUse] (NotificationManager.canUseFullScreenIntent).

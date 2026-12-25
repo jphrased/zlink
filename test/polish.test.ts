@@ -11,7 +11,7 @@ import { AUTO_MODE, AutoMode, autoLabel, ShiftTargetHold } from '../packages/tel
 import { ATTEMPTS_PER_WINDOW, AutoConnector, autoConnectText, backoffMs } from '../src/telemetry/autoConnect';
 import { LagProbe, lagText } from '../src/telemetry/lagProbe';
 import { coachLevel, fillDuration, FILL_MOTION } from '../src/ui/chargeBar';
-import { instruction, onProfile, onWatchState, pressed, startWizard, stepRows, tickWizard, LINK_LOST_MS, OPEN_WAIT_MS } from '../src/wear/calibWizard';
+import { canPick, instruction, nextGear, onProfile, onWatchState, pressed, startWizard, stepRows, tickWizard, LINK_LOST_MS, OPEN_WAIT_MS } from '../src/wear/calibWizard';
 import { ShiftLight } from '../packages/telemetry-core/src/shiftLight';
 import { toCoachFrame, WatchShiftCues } from '../src/wear/watchCoach';
 import { asShiftMode } from '../src/telemetry/derived';
@@ -281,30 +281,64 @@ describe('Coach lag probe and fill motion', () => {
 // ---------------------------------------------------------------- calibration wizard
 describe('phone calibration wizard (watch captures and saves, phone mirrors)', () => {
   const T0 = 1_800_000_000_000;
-  const msg = (w: { sid: string }, seq: number, o: Record<string, unknown>) => ({ sid: w.sid, seq, step: null, index: 0, total: 16, stage: '', progress: 0, message: null, issues: [], redo: [], canSave: false, done: [], optional: false, savedVersion: null, prevVersion: 3, parked: true, ...o });
+  const msg = (w: { sid: string }, seq: number, o: Record<string, unknown>) => ({ sid: w.sid, seq, step: null, index: 0, total: 16, stage: '', progress: 0, message: null, issues: [], redo: [], canSave: false, canReview: false, pick: true, done: [], optional: false, savedVersion: null, prevVersion: 3, parked: true, ...o });
   test('parked only', () => {
     expect(startWizard(T0, { speedKmh: 40, prevVersion: 3 }).phase).toBe('blocked');
     expect(startWizard(T0, { speedKmh: 0, prevVersion: 3 }).phase).toBe('opening');
     expect(startWizard(T0, { speedKmh: null, prevVersion: null }).phase).toBe('opening');
   });
-  test('mirrors Neutral → 1st … 6th → Reverse, with retry', () => {
+  test('gears are tapped on the phone: once round, then a second time, then Finish', () => {
     let w = startWizard(T0, { speedKmh: 0, prevVersion: 3, sid: 'c1' });
-    w = onWatchState(w, msg(w, 1, { phase: 'ready', step: { key: 'N', pass: 1, label: 'NEUTRAL' } }), T0 + 1000);
-    expect(w.phase).toBe('ready');
+    expect(canPick(w)).toBe(false); // nothing to tap until the watch answers
+    w = onWatchState(w, msg(w, 1, { phase: 'pick' }), T0 + 1000);
+    expect(canPick(w)).toBe(true);
+    expect(nextGear(w)).toBe('N');
     expect(instruction(w)).toContain('Neutral');
-    w = onWatchState(w, msg(w, 2, { phase: 'failed', step: { key: 'N', pass: 1, label: 'NEUTRAL' }, message: 'Never steady long enough' }), T0 + 13_000);
-    expect(w.phase).toBe('failed');
+    // any gear can be tapped, not just the suggested one
+    w = pressed(w, 'pick', T0 + 2000, '3');
+    expect(w.phase).toBe('capturing');
+    expect(w.step).toMatchObject({ key: '3', pass: 1 });
+    w = onWatchState(w, msg(w, 2, { phase: 'failed', step: { key: '3', pass: 1, label: '3RD' }, message: 'Never steady long enough' }), T0 + 13_000);
     expect(instruction(w)).toContain('Never steady');
-    w = onWatchState(w, msg(w, 3, { phase: 'accepted', step: { key: 'N', pass: 1, label: 'NEUTRAL' }, done: ['N:1'] }), T0 + 15_000);
-    w = onWatchState(w, msg(w, 4, { phase: 'ready', step: { key: 'R', pass: 1, label: 'REVERSE' }, optional: true, done: ['N:1', '1:1', '2:1', '3:1', '4:1', '5:1', '6:1'] }), T0 + 40_000);
+    expect(canPick(w)).toBe(true);
+    const round1 = ['N:1', '1:1', '2:1', '3:1', '4:1', '5:1', '6:1'];
+    w = onWatchState(w, msg(w, 3, { phase: 'pick', done: round1 }), T0 + 40_000);
+    expect(nextGear(w)).toBe('N');
+    expect(instruction(w)).toContain('Second round');
+    expect(pressed(w, 'pick', T0 + 41_000, '1').step).toMatchObject({ key: '1', pass: 2 });
     const rows = stepRows(w);
     expect(rows.map((r) => r.key)).toEqual(['N', '1', '2', '3', '4', '5', '6', 'R']);
-    expect(rows.find((r) => r.key === 'R')!.current).toBe(true);
     expect(rows.filter((r) => r.passes === 1).length).toBe(7);
+    w = onWatchState(w, msg(w, 4, { phase: 'pick', canReview: true, done: round1.flatMap((d) => [d, d.replace(':1', ':2')]) }), T0 + 80_000);
+    expect(nextGear(w)).toBeNull();
+    expect(w.canReview).toBe(true);
+    expect(instruction(w)).toContain('FINISH');
     // an older, out-of-order message changes nothing
-    expect(onWatchState(w, msg(w, 2, { phase: 'failed' }), T0 + 41_000).phase).toBe('ready');
+    expect(onWatchState(w, msg(w, 2, { phase: 'failed' }), T0 + 81_000).phase).toBe('pick');
     // another wizard's session is ignored
-    expect(onWatchState(w, { ...msg(w, 9, { phase: 'review' }), sid: 'other' }, T0 + 41_000)).toBe(w);
+    expect(onWatchState(w, { ...msg(w, 9, { phase: 'review' }), sid: 'other' }, T0 + 81_000)).toBe(w);
+  });
+  test('an old watch app is named instead of a silent wait (Dec 24: the watch was on build 131)', () => {
+    const old = startWizard(T0, { speedKmh: 0, prevVersion: null, sid: 'c1', watchBuild: 131 });
+    expect(old.phase).toBe('outdated');
+    expect(instruction(old)).toContain('build 131');
+    // builds 158-262 answer, but can't take gear picks
+    const { pick: _pick, ...noPick } = msg({ sid: 'c1' }, 1, { phase: 'ready' });
+    expect(onWatchState(startWizard(T0, { speedKmh: 0, prevVersion: null, sid: 'c1' }), noPick, T0 + 500).phase).toBe('outdated');
+    // a newer app installed from the PC keeps the old build number: its answer wins
+    expect(onWatchState(old, msg(old, 1, { phase: 'pick' }), T0 + 500).phase).toBe('pick');
+    expect(startWizard(T0, { speedKmh: 0, prevVersion: null, watchBuild: -1 }).phase).toBe('opening');
+  });
+  test('the calibration survives a lowered wrist, and both places on the phone open the gear picker', () => {
+    const app = read('wear/app/src/main/java/com/jay/zlink/wear/ZLinkWatchApp.kt');
+    expect(app).toMatch(/val showApp = !s\.ambient \|\| s\.calib\.active/);
+    expect(app).not.toMatch(/onDispose \{ if \(vm\.ui\.value\.calib/);
+    expect(read('wear/app/src/main/java/com/jay/zlink/wear/MainActivity.kt')).toMatch(/s\.keepScreenOn\) \|\| s\.calib\.active/);
+    const mf = read('wear/app/src/main/AndroidManifest.xml');
+    expect(mf).toContain('android:screenOrientation="locked"');
+    expect(mf).toMatch(/android:scheme="zlinkwatch" android:host="calibrate"/);
+    expect(read('src/wear/watchBridge.ts')).toContain('zlinkwatch://calibrate?sid=');
+    for (const f of ['src/screens/Coach.tsx', 'src/screens/GarageWatch.tsx']) expect(read(f)).toMatch(/<CalibWizard /);
   });
   test('Link Lost when the watch goes quiet; Reconnect resumes', () => {
     let w = startWizard(T0, { speedKmh: 0, prevVersion: 3, sid: 'c1' });
@@ -316,7 +350,7 @@ describe('phone calibration wizard (watch captures and saves, phone mirrors)', (
     expect(instruction(lost)).toContain('previous profile is still in use');
     const back = pressed(lost, 'reconnect', T0 + 20_000);
     expect(back.phase).toBe('capturing');
-    expect(onWatchState(back, msg(w, 2, { phase: 'ready', step: { key: '3', pass: 2, label: '3RD' } }), T0 + 21_000).phase).toBe('ready');
+    expect(onWatchState(back, msg(w, 2, { phase: 'pick' }), T0 + 21_000).phase).toBe('pick');
   });
   test('the previous profile stays until the watch confirms the save and the new profile arrives', () => {
     let w = startWizard(T0, { speedKmh: 0, prevVersion: 3, sid: 'c1' });
