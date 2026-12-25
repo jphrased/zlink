@@ -172,14 +172,15 @@ export function Dashboard({ goGarage, openCockpit, askCoach, openCoach, openTrip
             </View>
           </>
         )}
-        {/* X-Ray puts the viewer's system picker along the bottom, so the plaque and button move to the top there */}
-        {(vs.demo || !live) && (
-          <View pointerEvents="none" style={[d.plaque, xray && d.atTop, vs.demo && { borderColor: C.warn }]}>
-            <Text style={[d.stageChipT, vs.demo && { color: C.warn }]}>{vs.demo ? 'DEMO PULL · SIMULATED' : 'OFFLINE · READINGS --'}</Text>
+        {/* X-Ray puts the viewer's system picker along the bottom, so the plaque and button move to the top there.
+            Offline has no plaque: the Ready to drive card right below already says what is connected. */}
+        {vs.demo && (
+          <View key={xray ? 'top' : 'bottom'} pointerEvents="none" style={[d.plaque, xray ? d.atTop : d.atBottom]}>
+            <Text style={[d.stageChipT, { color: C.warn }]}>DEMO PULL · SIMULATED</Text>
           </View>
         )}
         {twinAvailable && (
-          <Pressable onPress={() => { sound(xray ? 'selector' : 'reveal'); send('camera', xray ? 'exterior' : 'drivetrain'); }} style={[d.xray, xray && d.xrayOn, xray && d.atTop]} hitSlop={6} accessibilityLabel={`Drivetrain X-Ray ${xray ? 'on' : 'off'}`}>
+          <Pressable onPress={() => { sound(xray ? 'selector' : 'reveal'); send('camera', xray ? 'exterior' : 'drivetrain'); }} style={[d.xray, xray ? d.atTop : d.atBottom, xray && d.xrayOn]} hitSlop={6} accessibilityLabel={`Drivetrain X-Ray ${xray ? 'on' : 'off'}`}>
             <Text style={[d.xrayT, xray && { color: C.text }]}>X-RAY</Text>
           </Pressable>
         )}
@@ -455,7 +456,7 @@ const useS = themed(() => StyleSheet.create({
   header: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginTop: 4, marginBottom: 8 },
   brand: { color: C.text, fontSize: 21, fontFamily: F.head, letterSpacing: 0.3, marginLeft: -3, textShadowColor: 'rgba(56,189,248,0.35)', textShadowRadius: 10 },
   iconBtn: { width: 30, height: 30, borderRadius: 12, borderWidth: 1, borderColor: C.line, backgroundColor: C.panel, alignItems: 'center', justifyContent: 'center' },
-  plaque: { position: 'absolute', bottom: 8, alignSelf: 'center', borderWidth: 1, borderColor: 'rgba(148,163,184,0.22)', borderRadius: 6, paddingHorizontal: 9, paddingVertical: 3, backgroundColor: 'rgba(11,17,30,0.85)' },
+  plaque: { position: 'absolute', alignSelf: 'center', borderWidth: 1, borderColor: C.warn, borderRadius: 6, paddingHorizontal: 9, paddingVertical: 3, backgroundColor: 'rgba(11,17,30,0.85)' },
   modeBar: { flex: 1, flexDirection: 'row', height: 30, borderRadius: 999, borderWidth: 1, borderColor: C.line, backgroundColor: C.panel, padding: 2 },
   modeSeg: { flex: 1, borderRadius: 999, alignItems: 'center', justifyContent: 'center' },
   modeOn: { backgroundColor: 'rgba(56,189,248,0.16)', borderWidth: 1, borderColor: 'rgba(56,189,248,0.55)' },
@@ -465,8 +466,10 @@ const useS = themed(() => StyleSheet.create({
   cueAlert: { flexDirection: 'row', alignItems: 'center', gap: 7, paddingHorizontal: 12, paddingVertical: 8 },
   stageChip: { position: 'absolute', borderWidth: 1, borderColor: C.line, borderRadius: 999, paddingHorizontal: 9, paddingVertical: 4, backgroundColor: 'rgba(11,17,30,0.8)' },
   stageChipT: { color: C.dim, fontFamily: F.label, fontSize: 9.5, letterSpacing: 1.1 },
-  xray: { position: 'absolute', right: 8, bottom: 8, minWidth: 50, height: 26, borderRadius: 15, borderWidth: 1, borderColor: C.line, backgroundColor: 'rgba(11,17,30,0.8)', alignItems: 'center', justifyContent: 'center', paddingHorizontal: 10 },
-  atTop: { bottom: undefined, top: 8 },
+  xray: { position: 'absolute', right: 8, minWidth: 50, height: 26, borderRadius: 15, borderWidth: 1, borderColor: C.line, backgroundColor: 'rgba(11,17,30,0.8)', alignItems: 'center', justifyContent: 'center', paddingHorizontal: 10 },
+  // One edge each, never `bottom: undefined`: on Android the old bottom stayed and stretched the plaque over the car.
+  atTop: { top: 8 },
+  atBottom: { bottom: 8 },
   xrayOn: { borderColor: C.accent, backgroundColor: 'rgba(56,189,248,0.22)' },
   xrayT: { color: C.dim, fontFamily: F.label, fontSize: 10, letterSpacing: 1.2 },
   pill: { flexDirection: 'row', alignItems: 'center', borderWidth: 1, borderRadius: 999, paddingHorizontal: 9, paddingVertical: 4, gap: 5, flexShrink: 1, backgroundColor: C.panel },
