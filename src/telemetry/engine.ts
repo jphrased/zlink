@@ -36,7 +36,7 @@ import { cooldownPrompt, currentHr, shiftLightCue, getWatchShiftMode, initWatch,
 import { toCoachFrame, WatchAlerts, WatchShiftCues, watchTempLimits } from '../wear/watchCoach';
 import { catchUpDrive, onTripFinished } from '../sync/driveSync';
 import { SHIFT_LIGHT, ShiftLight, ShiftLightLog, ShiftLightOut } from '../../packages/telemetry-core/src/shiftLight';
-import { AutoEff, AutoMode, ShiftTargetHold } from '../../packages/telemetry-core/src/autoMode';
+import { AutoEff, AutoMode, AutoModeOut, ShiftTargetHold } from '../../packages/telemetry-core/src/autoMode';
 import { AutoConnector, AutoConnectState } from './autoConnect';
 import { coachLag } from './lagProbe';
 import { GearTracker } from './gearRatio';
@@ -204,6 +204,7 @@ class TelemetryEngine {
   private wShift = new WatchShiftCues();
   private sl = new ShiftLight();
   private autoMode = new AutoMode();
+  private autoOut: AutoModeOut | null = null; // the last sample's
   private targetHold = new ShiftTargetHold();
   private gearTarget: number | null = null;
   private slStage: ShiftLightOut['stage'] = 'off';
@@ -384,7 +385,7 @@ class TelemetryEngine {
       this.coach = new ShiftCoach();
       loadHabits().then((h) => { h.cells.forEach((c) => this.coach.habits.cells.set(c.key, c)); this.coach.habits.trips = h.trips; }).catch(() => undefined);
       this.opcW = new OpcWatchdog();
-      this.wShift = new WatchShiftCues(); this.wAlerts = new WatchAlerts(); this.peakBoost = 0; this.cool = new CooldownTracker(); this.sl = new ShiftLight(); this.autoMode = new AutoMode(); this.targetHold.reset(); this.gearTarget = null; this.slStage = 'off';
+      this.wShift = new WatchShiftCues(); this.wAlerts = new WatchAlerts(); this.peakBoost = 0; this.cool = new CooldownTracker(); this.sl = new ShiftLight(); this.autoMode = new AutoMode(); this.autoOut = null; this.targetHold.reset(); this.gearTarget = null; this.slStage = 'off';
       if (settings().smodeOverride !== 'auto') setSettings({ smodeOverride: 'auto' }); // the manual S-Mode override is per drive
       if (await initWatch()) { this.stopHr?.(); this.stopHr = startHeartRate(); }
       setWatchSession(true);
@@ -850,7 +851,7 @@ class TelemetryEngine {
     if (shift) this.coach.onShift(shift, dm);
     if (shift?.kind === 'up' && !set.stealth) sound('shift'); // the higher gear locked in (Motorsport sounds only)
     if (this.helloAt != null) this.hello(v.speed ?? null);
-    const coach = this.coach.feed(s, set, this.state.auto?.eff === 'spirited' ? 'backroad' : dm);
+    const coach = this.coach.feed(s, set, set.driveMode === 'auto' ? this.autoOut?.eff ?? 'daily' : dm, this.lightGas(set));
     const hud = { ...this.shiftT.hud, upshift: coach.active };
     this.cues.update({
       shiftDaily: coach.cue === 'shiftDaily', shiftSport: coach.cue === 'shiftSport', shiftRace: coach.cue === 'shiftRace', revMatch: !!hud.revMatch && !hud.revMatch.inWindow, revMatchHit: !!hud.revMatch?.inWindow,
@@ -859,7 +860,7 @@ class TelemetryEngine {
     }, t);
     // wrist wheelspin buzz only from real wheel speeds: PID 0D vs GPS reads 15-20% "slip" on any brisk pull because
     // GPS speed lags ~1 s (Dec 18 drive: every watch "knock" buzz was one of these; real knock was 0)
-    this.feedWatch(s, v, knock, wheelSpeedSlip(v) ? slip : null, set);
+    this.feedWatch(s, v, knock, wheelSpeedSlip(v) ? slip : null, set, shift);
     for (const e of this.critical.feed({
       t, rpm, voltage: v.voltage ?? null, coolantF: v.coolant != null ? v.coolant * 1.8 + 32 : null, oilTempF: v.oil != null ? v.oil * 1.8 + 32 : null,
       oilPsi: v.oilPress != null && set.verifiedSensors.includes('oilPress') ? v.oilPress * 0.1450377 : null, coolantLimitF: set.coolantHotC * 1.8 + 32,
@@ -1110,21 +1111,28 @@ class TelemetryEngine {
     blackBox.event('note', `Tire circumference ${cur.toFixed(3)} m → ${next.toFixed(3)} m (this drive's 4th-6th cruising says ${got.circM.toFixed(3)} m, ${got.samples} samples)`);
   }
 
+  /** AUTO's warm-up lock: Daily's light-gas shift points, whatever the pedal does */
+  private lightGas(set: ReturnType<typeof settings>) { return set.driveMode === 'auto' && (this.autoOut?.cold ?? true); }
+
   /** Galaxy Watch: shift-mode cues, eyes-free alerts, cool-down prompt and the live cockpit frame. */
-  private feedWatch(s: Sample, v: Record<string, number>, knock: number, slip: number | null, set: ReturnType<typeof settings>) {
+  private feedWatch(s: Sample, v: Record<string, number>, knock: number, slip: number | null, set: ReturnType<typeof settings>, shift: ShiftEvent | null) {
     const mode = getWatchShiftMode();
     this.peakBoost = Math.max(this.peakBoost, s.boost);
     const f = toCoachFrame(s, knock, slip);
-    // AUTO drive mode: sustained evidence picks Daily or Spirited shift points (telemetry-core autoMode). It never switches
+    // AUTO drive mode: picks the Daily or Backroad shift points (rules: telemetry-core autoMode). It never switches
     // while a cue is armed. The rpm comes from the driving mode and gear alone (shiftPoints.ts);
     // the watch mode picks the buzz pattern: 'auto' follows the driving mode, an explicit one is kept, Stealth is silent.
     const armed = this.slStage === 'ready' || this.slStage === 'shift' || this.slStage === 'overRev'; // Get Ready cue given
-    const auto = set.driveMode === 'auto' ? this.autoMode.feed({ t: s.t, kph: s.speed, rpm: s.rpm, throttle: s.throttle, gLat: s.gLat, gLon: s.gLon, oilC: v.oil ?? null, oilWarmC: set.oilWarmC, armed }) : null;
-    if (auto?.changed) blackBox.event('note', `AUTO drive mode → ${auto.eff === 'spirited' ? 'Spirited' : 'Daily'} shift points (${auto.reason})`, s.t);
+    const auto = set.driveMode === 'auto' ? this.autoMode.feed({
+      t: s.t, kph: s.speed, throttle: s.throttle, boostKpa: s.boost, coolC: v.coolant ?? null, oilC: v.oil ?? null,
+      shift: shift ? (shift.kind === 'up' ? shift.rpmBefore : 'down') : null, armed,
+    }) : null;
+    this.autoOut = auto;
+    if (auto?.changed) blackBox.event('note', `AUTO drive mode → ${auto.eff === 'backroad' ? 'Backroad' : 'Daily'} shift points (${auto.reason})`, s.t);
     if ((auto?.eff ?? null) !== (this.state.auto?.eff ?? null)) this.set({ auto: auto ? { eff: auto.eff, since: auto.since, reason: auto.reason } : null }, false);
-    const drive: ShiftMode = auto ? (auto.eff === 'spirited' ? 'backroad' : 'daily') : concreteMode(set.driveMode);
+    const drive: ShiftMode = auto ? auto.eff : concreteMode(set.driveMode);
     // clutch in: the gear reads blank for a moment, and the light still needs the point of the gear being left
-    if (s.gear != null || s.speed < 3) this.gearTarget = shiftPointFor(drive, s.gear, s.throttle);
+    if (s.gear != null || s.speed < 3) this.gearTarget = shiftPointFor(drive, s.gear, this.lightGas(set) ? 0 : s.throttle);
     this.wShift.shiftRpm = () => this.gearTarget;
     const cueMode = mode !== 'auto' ? mode : drive === 'daily' ? 'street' : drive === 'backroad' ? 'spirited' : 'track';
     const sh = this.wShift.feed(f, cueMode); // the pattern; its own buzzes are replaced by the shift light's
@@ -1297,7 +1305,7 @@ class TelemetryEngine {
     if (settings().cabinDb) await startSoundMeter().catch(() => false);
     this.set({ status: 'live', source: 'Phone sensors', supported: [], message: 'Phone only (no OBD-II)', adapter: '', phone: { gear: null, shifts: 0, lastShiftMs: null, avgShiftMs: null, gradePct: null, gainM: 0, db: null, dbPeak: null, best060: null, last060: null, best600: null } });
     activateKeepAwakeAsync('zlink').catch(() => undefined);
-    this.wShift = new WatchShiftCues(); this.wAlerts = new WatchAlerts(); this.peakBoost = 0; this.cool = new CooldownTracker(); this.sl = new ShiftLight(); this.autoMode = new AutoMode(); this.targetHold.reset(); this.gearTarget = null; this.slStage = 'off';
+    this.wShift = new WatchShiftCues(); this.wAlerts = new WatchAlerts(); this.peakBoost = 0; this.cool = new CooldownTracker(); this.sl = new ShiftLight(); this.autoMode = new AutoMode(); this.autoOut = null; this.targetHold.reset(); this.gearTarget = null; this.slStage = 'off';
       if (settings().smodeOverride !== 'auto') setSettings({ smodeOverride: 'auto' }); // the manual S-Mode override is per drive
     if (await initWatch()) { this.stopHr?.(); this.stopHr = startHeartRate(); }
     setWatchSession(true);

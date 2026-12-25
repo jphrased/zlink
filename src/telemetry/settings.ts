@@ -32,7 +32,7 @@ export type Settings = {
   tiresV?: number;
   autoRecord: boolean;
   flipLateral: boolean;
-  /** AUTO adapts the shift point (Daily / Spirited); explicit modes behave exactly as before */
+  /** AUTO adapts the shift point (Daily / Backroad); explicit modes behave exactly as before */
   driveMode: ModeChoice;
   oilWarmC: number; // below this, oil is "still warming up"
   oilHotC: number;

@@ -17,4 +17,4 @@ The script builds the debug APK (`cd wear && ./gradlew :app:assembleDebug`), fin
 
 ## Locked shift points
 
-Coach's shift points (`packages/telemetry-core/src/shiftPoints.ts`) are Jay's. Never change a number, or add a setting, default or learned value that overrides one, without Jay's explicit permission for that exact change. `test/shift-points.test.ts` pins every number: if it fails, restore the table, don't edit the test.
+Coach's shift points (`packages/telemetry-core/src/shiftPoints.ts`) and the AUTO mode rules (`AUTO_MODE` in `autoMode.ts`) are Jay's, approved 2026-12-25. Never change a number, or add a setting, default or learned value that overrides one, without Jay's explicit permission for that exact change. `test/shift-points.test.ts` pins every number: if it fails, restore the table, don't edit the test.

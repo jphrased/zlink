@@ -24,7 +24,7 @@
 ## Added in v0.6: coaching and context <span class="b b-built">BUILT</span>
 
 - **Mode-aware shift coach.**
-    - **Daily:** your own usual upshift points by gear, rising with the pedal.
+    - **Daily:** a point for each gear that rises with the gas pedal between 25 % and 75 %.
     - **Backroad:** a sportier point for each gear.
     - **Circuit / Drag:** near the top of the rev range, with a reaction lead so the cue comes early enough to act on. Every point is locked: no setting moves it.
 - **"Show me this moment".** Debrief insight cards point at real moments in the trip (a rough shift, a knock event, a corner). Tap one and the playback chart zooms, centres and highlights the right lanes, and the map pans there. The AI can only cite moments ZLink found itself, so it can't invent a timestamp.

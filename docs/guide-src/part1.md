@@ -67,7 +67,7 @@ A five-second intro clip of the Z plays the first time ZLink opens. Tap to skip.
 Live has three views, picked from the row under the header. Switching views only changes what you see: it never starts or stops a trip, resets a peak or moves a shift target.
 
 - **Header (all views).** ZLink logo, a REC pill with the trip timer, a moon button for Stealth mode, a button for the landscape cockpit, and a status pill with the real source ("LIVE · OBDLINK MX+", "OFFLINE", or "LIVE · SIM" for the demo).
-- **Drive modes (all views).** **AUTO** (the default), Daily, Backroad, Circuit and Drag. AUTO starts in Daily and switches to Spirited after two hard pulls in 90 seconds (or one pull plus hard braking or cornering), then back after a minute of calm driving. It never switches in the middle of a shift cue, and ignores gaps in the data longer than a second.
+- **Drive modes (all views).** **AUTO** (the default), Daily, Backroad, Circuit and Drag. AUTO uses Daily's light-gas shift points until the coolant reaches 170 °F and the oil 175 °F. Once warm, it switches to the Backroad shift points after a second above 70 % gas or two upshifts in a row above 4,800 rpm, then back to Daily after 45 seconds of calm driving. It never picks Circuit or Drag for you. It never switches in the middle of a shift cue, and ignores gaps in the data longer than a second.
 - **Follow motion.** With **Switch to Drive when moving** on (Garage → Driving & Coach), Live moves to Drive once per trip after 3 seconds above 8 km/h, and back to Showroom when the trip ends. If you pick a view yourself, your choice wins for that trip.
 
 ### Showroom

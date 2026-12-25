@@ -1,5 +1,5 @@
 /**
- * LOCKED SHIFT POINTS. Jay's rule (2026-12-24): Coach's shift points never change without Jay's explicit permission.
+ * LOCKED SHIFT POINTS, approved by Jay 2026-12-25. Jay's rule: Coach's shift points never change without Jay's explicit permission.
  * If this file fails, put the numbers back. Don't edit the numbers here to make it pass unless Jay has approved the new
  * ones in their own words; then change the table, this file and the date together.
  */
@@ -17,15 +17,15 @@ describe('locked shift points: never changed without Jay', () => {
   test('every number, by mode and gear', () => {
     expect(SHIFT_POINTS).toEqual({
       //            1→2   2→3   3→4   4→5   5→6
-      dailyLight: [3200, 2900, 2950, 3100, 3500],
-      dailyFull: [4500, 4500, 4500, 4500, 4500],
-      backroad: [5500, 5500, 5500, 5500, 5500],
-      circuit: [6500, 6500, 6500, 6500, 6500],
+      dailyLight: [3100, 2800, 2850, 2900, 2950],
+      dailyFull: [4600, 4500, 4400, 4300, 4300],
+      backroad: [5850, 5800, 5650, 5600, 5500],
+      circuit: [6600, 6550, 6500, 6450, 6400],
       drag: [6500, 6700, 6700, 6700, 6700],
     });
   });
   test('Daily rises with the pedal between the two rows, the other modes ignore it', () => {
-    expect([0, 40, 65, 90, 100].map((thr) => shiftPointFor('daily', 2, thr))).toEqual([2900, 2900, 3700, 4500, 4500]);
+    expect([0, 25, 50, 75, 100].map((thr) => shiftPointFor('daily', 2, thr))).toEqual([2800, 2800, 3650, 4500, 4500]);
     for (const m of ['backroad', 'circuit', 'drag'] as const) expect(shiftPointFor(m, 3, 0)).toBe(shiftPointFor(m, 3, 100));
   });
   test('no point in 6th, in neutral or without a gear; gauges still get a marker', () => {
@@ -34,7 +34,7 @@ describe('locked shift points: never changed without Jay', () => {
   test('no setting can move them, and an old saved 6,600 is ignored', () => {
     expect(Object.keys(settings()).filter((k) => /shift(Target|Rpm)|dashShift/i.test(k))).toEqual([]);
     migrateSaved({ dashShiftRpm: 6600, shiftTarget: 'dash' } as never);
-    expect(shiftPointFor('daily', 2, 20)).toBe(2900);
+    expect(shiftPointFor('daily', 2, 20)).toBe(2800);
   });
 });
 
@@ -43,21 +43,24 @@ describe('every output uses the same number', () => {
   test('phone coach', () => {
     for (const m of MODES) for (const g of [1, 2, 3, 4, 5]) expect(new ShiftCoach().feed(s(g, 30), settings(), m).target).toBe(shiftPointFor(m, g, 30));
   });
+  test('the warm-up lock keeps Daily on the light-gas row at full gas', () => {
+    for (const g of [1, 2, 3, 4, 5]) expect(new ShiftCoach().feed(s(g, 100), settings(), 'daily', true).target).toBe(SHIFT_POINTS.dailyLight[g - 1]);
+  });
   test('your own habits are recorded but never move the point', () => {
     const c = new ShiftCoach();
     for (let k = 0; k < 6; k++) { for (let i = 0; i < 5; i++) c.habits.learn(2, 4200, 20, 0); c.habits.endTrip(); }
-    expect(c.feed(s(2, 20), settings(), 'daily').target).toBe(2900);
+    expect(c.feed(s(2, 20), settings(), 'daily').target).toBe(2800);
   });
   test('the watch mode changes the feel, never the rpm (Dec 24: 6,600 in every mode)', () => {
     const w = new WatchShiftCues();
     const f: Frame = { t: 0, rpm: 2000, kph: 60, throttle: 20, boostKpa: 0, gear: 3, oilC: 90, coolC: 90, iatC: 30, knockDeg: 0, slipPct: 0 };
     w.shiftRpm = (x) => shiftPointFor('daily', x.gear, x.throttle);
-    for (const m of ['street', 'spirited', 'track'] as const) expect(w.resolve(f, m)).toMatchObject({ eff: m, target: 2950 });
+    for (const m of ['street', 'spirited', 'track'] as const) expect(w.resolve(f, m)).toMatchObject({ eff: m, target: 2850 });
     expect(w.resolve(f, 'stealth').target).toBeNull();
   });
   test('the engine wires the driving mode, not the watch mode, to the target', () => {
     const src = fs.readFileSync('src/telemetry/engine.ts', 'utf8');
-    expect(src).toContain('shiftPointFor(drive, s.gear, s.throttle)');
+    expect(src).toContain('shiftPointFor(drive, s.gear, this.lightGas(set) ? 0 : s.throttle)');
     expect(src).not.toMatch(/dashShiftRpm|raceShiftTarget/);
   });
 });

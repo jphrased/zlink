@@ -62,7 +62,7 @@ export class ShiftCoach {
     this.habits.learn(e.from, e.rpmBefore, e.throttleBefore ?? this.lastLockedThrottle, this.grade, e.t);
   }
 
-  feed(s: Sample, set: Settings, mode: ShiftMode): CoachOut {
+  feed(s: Sample, set: Settings, mode: ShiftMode, lightGas = false): CoachOut {
     const p = this.prev;
     this.prev = s;
     if (p) {
@@ -85,7 +85,7 @@ export class ShiftCoach {
     if (set.transmission !== 'MT' || g == null || g >= 6) { if (g == null) this.firedGearStint = null; return off; }
     if (this.firedGearStint !== null && this.firedGearStint !== g) this.firedGearStint = null;
 
-    let target = shiftPointFor(mode, g, s.throttle)!, cue: CoachCue;
+    let target = shiftPointFor(mode, g, lightGas ? 0 : s.throttle)!, cue: CoachCue;
     if (mode === 'daily') {
       cue = 'shiftDaily';
       if (s.throttle < 5) return { ...off, target };

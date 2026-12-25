@@ -4,25 +4,21 @@
  * Jay's rule, 2026-12-24: these numbers never change without Jay's explicit permission. That covers this table, and any
  * setting, learned value or default that would override it. test/shift-points.test.ts pins every number.
  *
- * Where they come from:
- *   Daily, light gas  measured: the median of Jay's own upshifts below half gas, 140 on 12 drives, Dec 13-24 (5→6: only 4)
- *   Daily, full gas   where the dash's upshift indicator turns green on Auto, ~4,500 (one 2025 6MT owner's report)
- *   Backroad          where it turns yellow, ~5,500 (same report); Jay's car reads flat torque from 2,500 to 5,500
- *   Circuit           where it turns red, ~6,500 (same report); published peak power is at 6,400
- *   Drag              published: 6,800 maximum, 400 hp at 6,400, gear ratios. Every gear pulls hardest held to the top unless
- *                     power falls over 11 % past 6,400. Kept 100 rpm short of it, 300 in 1st where revs climb fastest.
+ * The table is Jay's own, approved 2026-12-25 with one change they agreed to: Drag is 6,500 in 1st, where revs climb fastest,
+ * and 6,700 after it. Lower gears wind out a little further because their ratios are further apart.
+ * Nissan's figures behind it: 400 hp at 6,400 rpm, 6,800 maximum, ratios 3.795 / 2.325 / 1.625 / 1.272 / 1.000 / 0.795.
  */
 export type ShiftMode = 'daily' | 'backroad' | 'circuit' | 'drag';
 
 /** index 0 = 1→2 … 4 = 5→6 */
 export const SHIFT_POINTS = {
-  dailyLight: [3200, 2900, 2950, 3100, 3500],
-  dailyFull: [4500, 4500, 4500, 4500, 4500],
-  backroad: [5500, 5500, 5500, 5500, 5500],
-  circuit: [6500, 6500, 6500, 6500, 6500],
+  dailyLight: [3100, 2800, 2850, 2900, 2950],
+  dailyFull: [4600, 4500, 4400, 4300, 4300],
+  backroad: [5850, 5800, 5650, 5600, 5500],
+  circuit: [6600, 6550, 6500, 6450, 6400],
   drag: [6500, 6700, 6700, 6700, 6700],
 } as const;
-export const DAILY_LIGHT_GAS = 40, DAILY_FULL_GAS = 90; // % throttle
+export const DAILY_LIGHT_GAS = 25, DAILY_FULL_GAS = 75; // % gas pedal: light up to 25, full from 75, a straight blend between
 
 /** Upshift rpm for this mode and gear; null in top gear (nothing to shift up to) or when the gear isn't known. */
 export function shiftPointFor(mode: ShiftMode, gear: number | null, throttle: number): number | null {
