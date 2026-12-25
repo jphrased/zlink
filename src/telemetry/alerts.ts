@@ -18,6 +18,8 @@ export function liveAlerts(i: AlertInput, set: Settings, u: Units): LiveAlert[] 
       case 'oilCold': return { ...decision, text: `Warm-up advisory: go easy (ZLink suggests under 4,000 rpm) until oil reaches ${T(set.oilWarmC)}${eta}.` };
       case 'oilHot': return { ...decision, text: `Oil ${T(oil!)}, above your ${T(set.oilHotC)} limit. Back off and let it cool.` };
       case 'coolHot': return { ...decision, text: `Coolant ${T(cool!)}, above your ${T(set.coolantHotC)} limit.` };
+      case 'coolLost': return { ...decision, text: `Coolant temperature stopped updating (last: ${T(cool!)}). ZLink can't warn you about overheating; watch the car's gauge.` };
+      case 'oilLost': return { ...decision, text: `Oil temperature stopped updating (last: ${T(oil!)}). Watch the car's gauge.` };
       case 'heatSoak': return { ...decision, text: `Heat soak: charge air ${T(cat!)}. Cruise to cool the intercooler.` };
       case 'knock': return { ...decision, text: `Timing retard detected: -${i.knockRetard.toFixed(1)}° (fuel or heat limit)` };
       case 'soakPulls': return { ...decision, text: i.soak!.pullsLeft > 0 ? `About ${i.soak!.pullsLeft} pull${i.soak!.pullsLeft > 1 ? 's' : ''} left before heat soak pulls timing. ~${i.soak!.cruiseSecPerPull}s of cruising earns one back.` : `No pulls left: charge air is at the timing-pull line. Cruise ~${i.soak!.cruiseSecPerPull}s to cool.` };

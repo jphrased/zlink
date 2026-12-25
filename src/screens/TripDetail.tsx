@@ -1,3 +1,4 @@
+import { roadSpeed } from '../telemetry/types';
 import React, { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { airLabel, airSourceOf, airTemp } from '../../packages/telemetry-core/src/chargeAir';
 import { COOLANT_HOT_C, COOLANT_WARM_C, OIL_HOT_C } from '../../packages/telemetry-core/src/domain/health/limits';
@@ -112,7 +113,7 @@ export function TripDetail({ trip, back, landscape, setLandscape, openTrip, ask,
     const base: Channel[] = [
       { key: 'rpm', label: 'RPM', color: C.accent, get: (s) => s.rpm, fmt: (v) => Math.round(v).toLocaleString(), min: 0, max: 7500 },
       { key: 'boost', label: fmt.boostUnit(u).toUpperCase(), color: C.accent2, get: (s) => fmt.boost(s.boost, u), fmt: (v) => v.toFixed(1) },
-      { key: 'speed', label: fmt.speedUnit(u).toUpperCase(), color: C.text, get: (s) => fmt.speed(s.speed, u), fmt: (v) => v.toFixed(0), min: 0 },
+      { key: 'speed', label: fmt.speedUnit(u).toUpperCase(), color: C.text, get: (s) => fmt.speed(roadSpeed(s), u), fmt: (v) => v.toFixed(0), min: 0 },
       { key: 'throttle', label: 'THR %', color: C.good, get: (s) => s.throttle, fmt: (v) => v.toFixed(0), min: 0, max: 100 },
     ];
     // extra lanes appear only when a moment / excursion focuses on them

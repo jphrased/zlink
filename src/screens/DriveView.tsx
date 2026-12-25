@@ -1,4 +1,5 @@
 /** Portrait Drive only: adapts the existing live engine to the GPU HUD. */
+import { roadSpeed } from '../telemetry/types';
 import { liveAir } from '../../packages/telemetry-core/src/chargeAir';
 import React, { useEffect, useState, useSyncExternalStore } from 'react';
 import { Switch, Text, View } from 'react-native';
@@ -45,11 +46,11 @@ export function DriveView({ width, openCoach, onSheet, warning = false }: { widt
     const meta = engine.channelInfo(k);
     return meta.ageMs != null && meta.confidence !== 'STALE' && meta.confidence !== 'UNAVAILABLE' ? finiteReading(value) : null;
   };
-  const speedKmh = current('speed', s?.speed);
+  const speedKmh = current('speed', s ? roadSpeed(s) : null);
   const rpm = phone ? null : current('rpm', s?.rpm);
   const gear = gearLabel({ gear: s?.gear, known: rpm != null && speedKmh != null });
   const throttle = phone ? null : current('throttle', s?.throttle);
-  const boostKpa = live && !phone ? measuredDriveBoost(current('boost', v.map), v.baro, engine.channelInfo('baro').ageMs) : null;
+  const boostKpa = live && !phone ? measuredDriveBoost(current('boost', v.map), v.baroRef ?? v.baro, v.baroRef != null ? 0 : engine.channelInfo('baro').ageMs) : null;
   const airNow = liveAir(v, set.verifiedSensors.includes('cact')), airKey = airNow.key;
   const oil = current('oil', v.oil);
   const coolant = current('coolant', v.coolant);

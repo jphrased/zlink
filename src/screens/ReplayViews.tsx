@@ -2,6 +2,7 @@
  * Trip Replay pieces that follow the shared playback cursor (src/replay/playback.ts). Each one subscribes
  * on its own, so a playing replay re-renders only these, not the whole trip screen.
  */
+import { roadSpeed } from '../telemetry/types';
 import React, { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { PanResponder, Pressable, StyleSheet, Text, View } from 'react-native';
 import { ScrubClicks, sound } from '../audio/sounds';
@@ -65,7 +66,7 @@ export function ReplayGauges({ cursor, samples, width, peakG, unknownGear, nearE
             <View style={{ flex: 1 }}>
               <Text style={[x.big, { color: cur.rpm >= REDLINE ? C.hot : C.accent }]}>{Math.round(cur.rpm).toLocaleString()}</Text>
               <Text style={x.gLbl}>RPM</Text>
-              <Text style={x.big}>{fmt.speed(cur.speed, u).toFixed(0)}</Text>
+              <Text style={x.big}>{fmt.speed(roadSpeed(cur), u).toFixed(0)}</Text>
               <Text style={x.gLbl}>{fmt.speedUnit(u).toUpperCase()}</Text>
             </View>
           </View>

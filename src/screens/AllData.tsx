@@ -22,7 +22,7 @@ import { useEngineSel } from './useEngine';
 import { groupReadings, healthSummary, readingAge } from '../telemetry/dataGroups';
 
 const MODULES = [
-  { key: '7E0', label: 'Engine 7E0' }, { key: '7E1', label: 'Trans 7E1' }, { key: '7E2', label: '7E2' }, { key: '7E3', label: '7E3' },
+  { key: '7E0', label: 'Engine 7E0' }, { key: '7E1', label: 'Trans 7E1' }, { key: '7E2', label: '7E2' }, { key: '7E3', label: '7E3' }, { key: '740', label: 'Brakes / ABS 740' },
 ] as const;
 
 /** Every parameter the car reported as supported, live, plus the Mode 22 scanner. */
@@ -170,6 +170,7 @@ function Scanner({ onAdd, clutch, onRemove }: { onAdd: (c: CustomChannel) => voi
   const run = async () => {
     const s = parseInt(start, 16), e = parseInt(end, 16);
     if (!(s >= 0 && e >= s && e <= 0xffff && e - s <= 4096)) { setProgress('Enter a hex range of up to 4096 DIDs, e.g. 1100 to 11FF.'); return; }
+    if (mod === '740' && (engine.connectKind !== 'sim' && (engine.state.sample?.speed ?? 0) > 0)) { setProgress('Park first: the brake computer is only scanned with the car standing still.'); return; }
     stop.current = false;
     setBusy(true);
     setHits([]);
@@ -229,7 +230,8 @@ function Scanner({ onAdd, clutch, onRemove }: { onAdd: (c: CustomChannel) => voi
           </View>
           <Button small kind="ghost" title="RE-READ" onPress={() => reread(h)} />
           <Button small kind="ghost" title={dec?.did === h.did && dec.progress < 1 ? `${Math.round(dec.progress * 100)}%` : 'DECODE'} onPress={() => decode(h)} />
-          <Button small kind="ghost" title="ADD" onPress={() => { setAdding(h); setName(''); setFormula('A'); setUnit(''); setSlot('custom'); }} />
+          {/* reading another computer means switching the adapter over and back: too slow to run next to rpm while driving */}
+          {mod !== '740' && <Button small kind="ghost" title="ADD" onPress={() => { setAdding(h); setName(''); setFormula('A'); setUnit(''); setSlot('custom'); }} />}
         </View>
       ))}
       {dec && dec.progress >= 1 && (() => {

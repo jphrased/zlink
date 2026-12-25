@@ -9,14 +9,16 @@ import { PedalPos, SimModel } from './simModel';
 import { PhoneGps, PhoneImu } from './sensors';
 import { plausibleCarG, SpeedAcceleration, Standstill, safeFallbackG } from './gForce';
 import { FuelLevel, HandledPhone } from '../../packages/telemetry-core/src/recorded';
+import { GPS_MAX_ERROR_M, SourceCheck, type SourceOut, SpeedSteps } from '../../packages/telemetry-core/src/crossCheck';
+import { tempLost } from '../../packages/telemetry-core/src/domain/health/alerts';
 import { DownCue, DownshiftAdvisor } from '../../packages/telemetry-core/src/downshift';
 import { autoStartText, missedStart, bookmarkBelongs, failureAfterPause, failureIsKeyOff, fresh, GPS_RESTART_AFTER_MS, GPS_STALE_MS, IMU_RESTART_AFTER_MS, IMU_STALE_MS, pauseNote, RuntimeState, runtimeText, serviceRunning, shouldCloseForEngineOff, shouldRestartSensor } from './sessionGuard';
-import { Sample, intensityOf } from './types';
+import { Sample, intensityOf, roadSpeed } from './types';
 import { concreteMode, setSettings, settings } from './settings';
 import { RunResult, RunTracker } from './runs';
 import { CustomChannel, customChannels, evalFormula } from './custom';
 import { RecordThin } from './recordThin';
-import { periodics, PriorityPlan, tiers } from '../obd/priority';
+import { isPull, periodics, PriorityPlan, pullPids, RARE, tiers } from '../obd/priority';
 import type { CanFrame } from '../../packages/telemetry-core/src/canDiff';
 import { BoostWatch, HeatSoakPredictor, icEfficiency, isWheelSlot, KnockGuard, PedalScale, ShiftEvent, ShiftHud, ShiftTracker, turboCooldownSec, warmupEta, wheelSlip } from './derived';
 import { getSamples, listDtcCases, recordDtcScan } from '../db/trips';
@@ -166,6 +168,7 @@ function adapterLabel(e: { isStn: boolean; chip: string; batch: number }) {
 /** Drive black box: what this adapter + car can and can't do (standard PIDs ZLink knows that the car doesn't advertise). */
 function adapterDiag(e: Elm327, source: string) {
   blackBox.setAdapter({ source, chip: e.chip, protocol: e.protocol, batch: e.batch, supported: e.supported.size,
+    supportedPids: [...e.supported].sort((a, b) => a - b).map((p) => p.toString(16).toUpperCase().padStart(2, '0')),
     notSupported: PIDS.filter((p) => !e.supported.has(p.pid)).map((p) => `01${p.pid.toString(16).toUpperCase().padStart(2, '0')} ${p.key}`) });
 }
 
@@ -196,12 +199,12 @@ class TelemetryEngine {
   private simTimer: ReturnType<typeof setInterval> | null = null;
   private imu = new PhoneImu();
   private gps = new PhoneGps();
-  private fix: { lat: number; lon: number; alt: number | null; heading: number | null; speed: number | null; t: number; msl?: boolean } | null = null;
+  private fix: { lat: number; lon: number; alt: number | null; heading: number | null; speed: number | null; t: number; msl?: boolean; acc?: number | null; altAcc?: number | null } | null = null;
   /** the phone's height is above sea level; false = plain GPS height, which can be tens of metres off */
   get altIsSeaLevel() { return this.sim != null || this.fix?.msl === true; }
   /** when the last GPS fix arrived (phone clock); a fix older than GPS_STALE_MS is not stamped into samples */
   private fixAt: number | null = null;
-  private onFix = (f: NonNullable<TelemetryEngine['fix']>) => { this.fix = f; this.fixAt = Date.now(); };
+  private onFix = (f: NonNullable<TelemetryEngine['fix']>) => { this.fix = f; this.fixAt = Date.now(); if (f.speed != null) this.mark({ gpsSpd: f.speed }); };
   private lastImuRestart = 0;
   private lastGpsRestart = 0;
   private kind: ConnectKind | null = null;
@@ -229,6 +232,11 @@ class TelemetryEngine {
   readonly wristGear = new WristGearCheck();
   private baro = new BaroGrade();
   private baroSub: { remove(): void } | null = null;
+  /** newest phone barometer reading */
+  private hpa: { v: number; at: number } | null = null;
+  private sources = new SourceCheck();
+  private sourceOut: SourceOut | null = null;
+  private steps = new SpeedSteps();
   private phoneTimer: ReturnType<typeof setInterval> | null = null;
   private stillSince: number | null = null;
   private launch: { goAt: number; reactionMs: number | null; peakG: number; shift12Ms: number | null; hit60: boolean; until: number } | null = null;
@@ -255,17 +263,19 @@ class TelemetryEngine {
   channelInfo(key: string): ChannelMeta {
     const setup: Setup = this.state.status !== 'live' ? 'none' : this.kind === 'sim' ? 'sim' : this.kind === 'phone' ? 'phone' : 'obd';
     const alias: Record<string, string> = { throttle: this.values.pedal != null ? 'pedal' : 'throttle', boost: 'map', gear: 'rpm', intensity: 'speed', gLat: '_imu', gLon: '_imu', icEff: 'iat', knock: 'timing' };
-    const k = alias[key] ?? key;
+    const gpsBackup = setup === 'obd' && key === 'speed' && this.sourceOut?.speedFrom === 'gps';
+    const k = gpsBackup ? 'gpsSpd' : alias[key] ?? key;
     const now = Date.now();
     const seen = key === 'hr' ? (this.state.hr != null ? watchLastHeard() : null) : this.seenAt[k] ?? null;
     const iv = this.interval[k];
-    const hasValue = key === 'hr' ? this.state.hr != null : key === 'gLat' || key === 'gLon' || key === 'intensity' ? this.state.sample != null : this.values[k] != null;
+    const hasValue = key === 'hr' ? this.state.hr != null : key === 'gLat' || key === 'gLon' || key === 'intensity' || gpsBackup ? this.state.sample != null : this.values[k] != null;
     const slots = customChannels().map((c) => c.key);
-    return channelMeta(key, {
+    const meta = channelMeta(key, {
       setup, hasValue, ageMs: seen != null ? now - seen : null, hz: iv ? Math.round((1000 / iv) * 10) / 10 : null,
       watchLinked: (() => { const h = watchLastHeard(); return h != null && now - h < 30000; })(),
       slotAssigned: key === 'icEff' ? slots.includes('compOut') : key === 'knock' ? slots.includes('knock') : false,
     });
+    return gpsBackup ? { ...meta, source: 'PHONE', origin: 'GPS', how: 'The car stopped sending its speed, so this is GPS speed. It lags about 1 s.' } : meta;
   }
   private tripKind: 'obd' | 'phone' | 'sim' = 'obd';
   private startRetryAt = 0;
@@ -368,6 +378,7 @@ class TelemetryEngine {
         setSettings({ lastAdapter: kind });
         await this.imu.start().catch(() => undefined);
         await this.gps.start(this.onFix).catch(() => undefined);
+        await this.startBaro();
       }
       this.elm = new Elm327(transport);
       // auto-connect also tries while the car is off: silence is expected until the first rpm reading says otherwise
@@ -453,7 +464,8 @@ class TelemetryEngine {
     setWatchSession(false);
     if (this.phoneTimer) clearInterval(this.phoneTimer);
     this.phoneTimer = null;
-    this.baroSub?.remove(); this.baroSub = null;
+    this.baroSub?.remove(); this.baroSub = null; this.imu.onPressure = null;
+    this.hpa = null; this.baroFedAt = 0; this.sources = new SourceCheck(); this.sourceOut = null; this.steps = new SpeedSteps();
     this.imu.onLon = null;
     stopSoundMeter();
     this.gps.stop();
@@ -510,7 +522,10 @@ class TelemetryEngine {
     // Fast: RPM, speed, throttle, MAP, load... every cycle. Slow: one temp/etc per cycle.
     // Custom Mode 22 channels: about once a second.
     const fast = this.state.supported.filter((p) => p.rate === 'fast');
-    const slow = this.state.supported.filter((p) => p.rate === 'slow');
+    // trip distance, odometer and the like barely move: they get one turn in ten
+    const slow = this.state.supported.filter((p) => p.rate === 'slow' && !RARE.has(p.key)), rare = this.state.supported.filter((p) => p.rate === 'slow' && RARE.has(p.key));
+    const pullSet = pullPids(this.state.supported);
+    let turn = 0, rareIdx = 0;
     // Medium (e.g. actual torque): one every third cycle. A 7th "fast" PID would cost a whole extra request per cycle
     // because the adapter batches at most 6 (first drive: 5.2 Hz with torque every cycle).
     const medium = this.state.supported.filter((p) => p.rate === 'medium');
@@ -545,14 +560,22 @@ class TelemetryEngine {
         // fresh rpm back by one or two adapter round trips (~60 ms each on the MX+). Their values join the next sample.
         this.emit(Date.now()); emitted = true;
         if (prio) {
-          const g = prio.next(Date.now());
+          const g = prio.next(Date.now(), this.pulling());
           if (g) { const r = await this.elm.readFast(g); Object.assign(this.values, r); this.mark(r); }
         }
         if (!prio && medium.length && cycleN++ % 3 === 0) {
           const r = await this.elm.readAll(medium[mediumIdx++ % medium.length]);
           Object.assign(this.values, r); this.mark(r);
         }
-        if (!prio && slow.length) {
+        // on the gas: mixture, timing and turbo speed in one request, three turns out of four; temperatures keep the fourth
+        turn++;
+        if (!prio && pullSet.length && turn % 4 !== 0 && this.pulling()) {
+          const r = await this.elm.readMany(pullSet);
+          Object.assign(this.values, r); this.mark(r);
+        } else if (!prio && rare.length && turn % 10 === 5) {
+          const r = await this.elm.readAll(rare[rareIdx++ % rare.length]);
+          Object.assign(this.values, r); this.mark(r);
+        } else if (!prio && slow.length) {
           const r = await this.elm.readAll(slow[slowIdx++ % slow.length]);
           Object.assign(this.values, r); this.mark(r);
         }
@@ -641,6 +664,9 @@ class TelemetryEngine {
   canStream = false;
   private flip: { t: number; resMs: number } | null = null;
   private lastFrameAt: number | null = null;
+
+  /** foot down with the engine working: the moment mixture, timing and turbo speed matter */
+  private pulling() { return isPull(this.state.sample?.throttle ?? 0, this.values.rpm ?? 0); }
 
   private async readHigh(p: PriorityPlan) {
     const out: Record<string, number> = {};
@@ -807,11 +833,15 @@ class TelemetryEngine {
   }
   private emitSample(t: number) {
     const v = this.sim ? Object.assign(this.values, this.sim.extras()) : this.values;
-    const speed = v.speed ?? 0, rpm = v.rpm ?? 0;
+    const rpm = v.rpm ?? 0;
+    if (!this.sim) this.baroValues(t);
+    const src = this.sim ? null : this.checkSources(t, v);
+    // the car's own reading (gear, shift timing and tire learning are matched to it); GPS only while the car sends none
+    const speed = src?.speedFrom === 'gps' ? src.speed : v.speed ?? 0;
     // PID 49 isn't 0–100 on every car (RZ34: 12.9% foot off, 91% floored): scale it to the real pedal travel
     const throttle = v.pedal != null ? (this.sim ? v.pedal : this.pedal.feed(v.pedal)) : v.throttle ?? 0;
     if (!this.sim && this.kind !== 'phone') blackBox.engineOff = rpm < 1; // NO DATA with the engine off is expected, not a fault
-    const boost = v.map != null ? v.map - (v.baro ?? 101.3) : 0;
+    const boost = v.map != null ? v.map - (src?.baro ?? v.baro ?? 101.3) : 0;
     if (!this.sim) this.gLonObd = this.speedAcceleration.read(speed, this.seenAt.speed ?? null, t);
     let gLat: number, gLon: number, lat: number | null = null, lon: number | null = null, alt: number | null = null, heading: number | null = null;
     if (this.sim) {
@@ -826,7 +856,9 @@ class TelemetryEngine {
       ({ gLat, gLon } = safeFallbackG(imuOk ? ((speed / 3.6) * this.imu.yawRate) / 9.81 : 0, this.gLonObd));
       if (settings().flipLateral) gLat = -gLat;
       if (this.kind !== 'phone' && v.speed != null && this.standstill.feed(t, speed, throttle)) gLat = gLon = 0;
-      if (this.fix && fresh(this.fixAt, now, GPS_STALE_MS)) ({ lat, lon, alt, heading } = this.fix);
+      if (this.fix && fresh(this.fixAt, now, GPS_STALE_MS)) {
+        if ((this.fix.acc ?? 0) <= GPS_MAX_ERROR_M) ({ lat, lon, alt, heading } = this.fix);
+      }
       if (this.state.recording) {
         if (shouldRestartSensor(this.imu.lastAt, now, IMU_RESTART_AFTER_MS, this.lastImuRestart, speed > 3)) this.restartSensors('imu', `no G-sensor data for 3 s while moving (${runtimeText({ appState: AppState.currentState, screenOn: screenOn() })})`).catch(() => undefined);
         if (shouldRestartSensor(this.fixAt, now, GPS_RESTART_AFTER_MS, this.lastGpsRestart, speed > 10)) this.restartSensors('gps', `no GPS fix for 15 s while moving (${runtimeText({ appState: AppState.currentState, screenOn: screenOn() })})`).catch(() => undefined);
@@ -843,11 +875,26 @@ class TelemetryEngine {
     // speed alone can't tell gears apart: phone-only shows -- rather than guess (gearSelect.ts)
     const pick = selectGear(this.gearT, phoneOnly ? 'phone' : this.sim ? 'sim' : 'obd', rpm, speed, t, settings());
     this.wristGear.calibrated = !!settings().gateProfile && this.watchUp === true && !phoneOnly;
-    const gear = pick.known ? this.wristGear.filter(pick.gear, t) : pick.gear;
+    // GPS speed trails by a second: no gear from it
+    const gear = src?.speedFrom === 'gps' && !phoneOnly ? null : pick.known ? this.wristGear.filter(pick.gear, t) : pick.gear;
     if (pick.neutral !== this.state.neutral) this.set({ neutral: pick.neutral }, false);
     const s: Sample = { t, lat, lon, alt, heading, speed, rpm, throttle, boost, gear, gLat, gLon, gTot, intensity: 0, v: { ...v }, fresh: [...this.freshKeys] };
     this.freshKeys.clear();
     s.intensity = intensityOf(s);
+
+    // every source is recorded, also the ones that aren't shown (crossCheck.ts)
+    if (src) {
+      if (v.speed != null || src.speedFrom === 'gps') s.v.spd = src.speed;
+      if (src.speedFrom === 'gps' && !phoneOnly) { s.v.spdGps = 1; delete s.v.speed; }
+      if (v.map != null) s.v.baroRef = Math.round(src.baro * 100) / 100;
+      if (this.fix && fresh(this.fixAt, Date.now(), 2000)) {
+        if (this.fix.speed != null) s.v.gpsSpd = Math.round(this.fix.speed * 10) / 10;
+        if (this.fix.acc != null) s.v.gpsAcc = Math.round(this.fix.acc * 10) / 10;
+        if (this.fix.altAcc != null) s.v.gpsAltAcc = Math.round(this.fix.altAcc * 10) / 10;
+        s.v.gpsAge = Math.max(0, Date.now() - this.fix.t); // how old the position is by GPS time
+      }
+      if (this.hpa && t - this.hpa.at < 5000) s.v.phoneBaro = Math.round(this.hpa.v * 100) / 100;
+    }
 
     // Derived channels (recorded with the trip so playback and summaries can use them)
     const gpsSpeed = this.sim ? this.sim.st.speed : this.fix && fresh(this.fixAt, Date.now(), 2000) ? this.fix.speed : null;
@@ -873,10 +920,10 @@ class TelemetryEngine {
     if (knock >= 0.5) s.v[this.knockG.estimated ? 'knockEst' : 'knockRet'] = knock;
     const taper = this.boostW.feed(s);
     const dm = concreteMode(set.driveMode); // AUTO runs everything as Daily except the shift point (feedWatch)
-    const shift = this.shiftT.feed(s, set, dm);
+    const shift = s.v.spdGps ? null : this.shiftT.feed(s, set, dm); // GPS speed is too late to time a shift
     const soak = this.soakP.feed(s, set);
     const opc = this.opcW.feed(s, set);
-    if (shift) this.coach.onShift(shift, dm);
+    if (shift && !this.sim) this.coach.onShift(shift, dm); // a demo shift is not yours
     if (shift?.kind === 'up' && !set.stealth) sound('shift'); // the higher gear locked in (Motorsport sounds only)
     if (this.helloAt != null) this.hello(v.speed ?? null);
     const aim = this.aimShift(s, v, set, shift);
@@ -889,7 +936,7 @@ class TelemetryEngine {
     }, t);
     this.feedWatch(s, v, realKnock, slip, set, aim);
     for (const e of this.critical.feed({
-      t, rpm, voltage: v.voltage ?? null, coolantF: v.coolant != null ? v.coolant * 1.8 + 32 : null, oilTempF: v.oil != null ? v.oil * 1.8 + 32 : null,
+      t, rpm, voltage: v.voltage ?? null, coolantF: v.coolant != null && !tempLost(v.coolant, this.ageOf('coolant', t)) ? v.coolant * 1.8 + 32 : null, oilTempF: v.oil != null && !tempLost(v.oil, this.ageOf('oil', t)) ? v.oil * 1.8 + 32 : null,
       oilPsi: v.oilPress != null && set.verifiedSensors.includes('oilPress') ? v.oilPress * 0.1450377 : null, coolantLimitF: set.coolantHotC * 1.8 + 32,
     })) this.criticalAlert(e, set);
     // pedal strip: same tracker as Trip Replay. The shift point goes into the recording so replay can show the same target.
@@ -940,6 +987,33 @@ class TelemetryEngine {
     }, newRuns.length > 0 || shift != null || this.pendingForce);
     this.pendingPatch = null; this.pendingForce = false;
     this.record(s);
+  }
+
+  /** Which sensor each reading comes from right now; what changes goes in the drive's log. */
+  private checkSources(t: number, v: Record<string, number>): SourceOut {
+    const phone = this.kind === 'phone', now = Date.now();
+    if (!phone && v.speed != null) {
+      const k = this.steps.feed(v.speed);
+      if (k != null && k !== settings().speedSteps) { setSettings({ speedSteps: k }); if (k) blackBox.event('note', 'This car sends its speed in 2 km/h steps, rounded down: ZLink adds 0.6 mph to match GPS', t); }
+    }
+    const out = this.sources.feed({
+      t, car: v.speed ?? null, carAge: v.speed != null ? this.ageOf('speed', t) : null,
+      gps: phone ? null : this.fix?.speed ?? null, gpsAge: this.fixAt != null ? now - this.fixAt : null, gpsAccM: this.fix?.acc ?? null,
+      gLon: this.gLonObd, stepped: !phone && settings().speedSteps === true,
+      carBaro: v.baro ?? null, carBaroAge: this.ageOf('baro', t), phoneHpa: this.hpa?.v ?? null, phoneAge: this.hpa ? now - this.hpa.at : null,
+    });
+    // phone-only: GPS is the speed; phoneTick already zeroes it when fixes stop
+    if (phone) { out.speed = v.speed ?? 0; out.speedFrom = 'car'; out.notes = []; }
+    for (const n of out.notes) blackBox.event('note', n, t);
+    return (this.sourceOut = out);
+  }
+  /** The second opinion on a reading, for the sheet behind a tile: null when nothing else measures it. */
+  compare(key: string): { from: string; other: string; value: number | null; unit: 'kmh' | 'kPa'; agree: boolean } | null {
+    const o = this.sourceOut;
+    if (!o || this.kind === 'phone' || this.sim) return null;
+    if (key === 'speed') return { from: o.speedFrom === 'gps' ? 'GPS (car not sending)' : 'Car', other: o.speedFrom === 'gps' ? 'Car' : 'GPS', value: o.speedFrom !== 'gps' && fresh(this.fixAt, Date.now(), 3000) ? this.fix?.speed ?? null : null, unit: 'kmh', agree: !o.mismatch.speed };
+    if (key === 'boost') return { from: o.baroFrom === 'phone' ? 'Phone barometer' : o.baroFrom === 'car' ? 'Car air pressure' : 'Standard air pressure', other: o.baroFrom === 'phone' ? 'Car air pressure' : 'Phone barometer', value: o.baroFrom === 'phone' ? this.values.baro ?? null : this.hpa ? this.hpa.v / 10 : null, unit: 'kPa', agree: !o.mismatch.baro };
+    return null;
   }
 
   private loadWeather(tripId: number, lat: number, lon: number) {
@@ -1003,7 +1077,12 @@ class TelemetryEngine {
     const phoneOnly = this.kind === 'phone';
     if (!this.state.recording && set.autoRecord && !this.manualStop && s.t >= this.startRetryAt && this.rec.status.phase !== 'starting' && (phoneOnly ? s.speed > 15 : s.rpm > 400)) await this.startTrip(this.sessionOrigin === 'car_bt' ? 'car_bt_connect' : phoneOnly ? 'speed_threshold' : 'engine_start');
     if (!this.state.recording || this.state.tripId == null) return;
-    if (this.thin.keep(s)) this.rec.add(s);
+    if (this.thin.keep(s)) {
+      // mean phone motion since the last stored sample, untouched: what a blend of this sensor with car speed is tested on
+      const m = this.sim ? null : this.imu.takeMotion();
+      if (m) Object.assign(s.v, m);
+      this.rec.add(s);
+    }
     // time spent in each drive mode: a trip is filed under the mode it was mostly driven in
     if (this.tripModeAt && s.t > this.tripModeAt) this.tripModeMs.set(set.driveMode, (this.tripModeMs.get(set.driveMode) ?? 0) + Math.min(5000, s.t - this.tripModeAt));
     this.tripModeAt = s.t;
@@ -1100,8 +1179,8 @@ class TelemetryEngine {
     this.set({ recording: false, tripId: null, tripStartedAt: null });
     setHrTrip(null);
     this.weatherFor = null;
-    this.coach.habits.endTrip();
-    saveHabits([...this.coach.habits.cells.values()], this.coach.habits.trips).catch(() => undefined);
+    if (this.tripKind !== 'sim') this.coach.habits.endTrip();
+    if (this.tripKind !== 'sim') saveHabits([...this.coach.habits.cells.values()], this.coach.habits.trips).catch(() => undefined);
     const restingV = this.restingV;
     this.restingV = null;
     const mode = [...this.tripModeMs.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? settings().driveMode;
@@ -1179,6 +1258,9 @@ class TelemetryEngine {
     const auto = this.autoOut;
     this.peakBoost = Math.max(this.peakBoost, s.boost);
     const f = toCoachFrame(s, knock, slip);
+    // a frozen temperature must not buzz the wrist (or call a hot engine cooled down)
+    if (!this.sim && tempLost(f.oilC, this.ageOf('oil', s.t))) f.oilC = null;
+    if (!this.sim && tempLost(f.coolC, this.ageOf('coolant', s.t))) f.coolC = null;
     this.wShift.shiftRpm = () => aim.target;
     const cueMode = mode !== 'auto' ? mode : drive === 'daily' ? 'street' : drive === 'backroad' ? 'spirited' : 'track';
     const sh = this.wShift.feed(f, cueMode); // the pattern; its own buzzes are replaced by the shift light's
@@ -1237,7 +1319,7 @@ class TelemetryEngine {
     if (cue && set.shiftHaptics !== 'phone') shiftLightCue(cue.stage, sh.eff, cue.next, sl.quality, cue);
     if (al.cooldownSec) cooldownPrompt(al.cooldownSec);
     sendFrame({
-      rpm: v.rpm ?? null, gear: s.gear, kph: v.speed ?? null, oilC: v.oil ?? null, coolC: v.coolant ?? null, iatC: v.iat ?? v.iatSensor ?? null,
+      rpm: v.rpm ?? null, gear: s.gear, kph: s.v.spd ?? v.speed ?? null, carG: Math.round(s.gTot * 100) / 100, oilC: v.oil ?? null, coolC: v.coolant ?? null, iatC: v.iat ?? v.iatSensor ?? null,
       boostKpa: v.map != null ? s.boost : null, peakBoostKpa: v.map != null ? this.peakBoost : null,
       target, pre: target != null ? target - SHIFT_LIGHT.readyRpm : null, eff: sh.eff, mode, drive: auto ? `auto-${auto.eff}` : set.driveMode, push: Math.round(s.intensity * 100), imp: set.units === 'imperial', topo: this.topology(s.t), sim: this.sim != null,
       // Watch 1.1: RPM STALE vs LINK LOST, and the age of the verified temperature channels (critical face needs a fresh reading)
@@ -1332,6 +1414,39 @@ class TelemetryEngine {
     Speech.speak(text, { rate: 1.05 });
   }
 
+  /**
+   * The phone's barometer for the whole session, with or without the adapter: height, road grade and the air pressure under
+   * boost. ZLink's own listener reads it with the motion sensors (it keeps going behind Maps); expo-sensors is the fallback.
+   */
+  private async startBaro() {
+    this.imu.onPressure = this.onHpa;
+    if (this.imu.hasPressure) return;
+    try {
+      if (!this.baroSub && await Barometer.isAvailableAsync()) {
+        Barometer.setUpdateInterval(500);
+        this.baroSub = Barometer.addListener((b) => { if (!this.imu.hasPressure) this.onHpa(b.pressure); });
+      }
+    } catch {}
+  }
+  private baroFedAt = 0;
+  private onHpa = (hPa: number) => {
+    if (!(hPa > 500 && hPa < 1100)) return;
+    const now = Date.now();
+    this.hpa = { v: hPa, at: now };
+    if (now - this.baroFedAt < 500) return;
+    const s = this.baroFedAt ? Math.min(2, (now - this.baroFedAt) / 1000) : 0;
+    this.baroFedAt = now;
+    this.baro.feed(hPa, ((this.values.speed ?? 0) / 3.6) * s);
+    this.mark({ phoneBaro: hPa }, now);
+  };
+  /** Height and grade from the barometer, gone when it stops (never a frozen grade). */
+  private baroValues(now: number) {
+    if (this.hpa && now - this.hpa.at < 5000) {
+      if (this.baro.gradePct != null) { this.values.grade = this.baro.gradePct; this.mark({ grade: this.baro.gradePct }, this.baroFedAt); }
+      if (this.baro.altM != null) this.values.baroAlt = this.baro.altM;
+    } else { delete this.values.grade; delete this.values.baroAlt; }
+  }
+
   /** Phone-only session: GPS + 100 Hz IMU + barometer (+ optional cabin sound level). No adapter needed. */
   private async startPhone() {
     this.kind = 'phone';
@@ -1340,15 +1455,7 @@ class TelemetryEngine {
     await this.gps.start(this.onFix).catch(() => undefined);
     askNotifications();
     this.imu.onLon = (g, t) => this.onImu(g, t);
-    try {
-      if (await Barometer.isAvailableAsync()) {
-        Barometer.setUpdateInterval(500);
-        this.baroSub = Barometer.addListener((b) => {
-          const v = this.fix?.speed ?? 0;
-          this.baro.feed(b.pressure, (v / 3.6) * 0.5);
-        });
-      }
-    } catch {}
+    await this.startBaro();
     if (settings().cabinDb) await startSoundMeter().catch(() => false);
     this.set({ status: 'live', source: 'Phone sensors', supported: [], message: 'Phone only (no OBD-II)', adapter: '', phone: { gear: null, shifts: 0, lastShiftMs: null, avgShiftMs: null, gradePct: null, gainM: 0, db: null, dbPeak: null, best060: null, last060: null, best600: null } });
     activateKeepAwakeAsync('zlink').catch(() => undefined);
@@ -1378,7 +1485,6 @@ class TelemetryEngine {
     const L = this.launch;
     if (L && t >= L.goAt) {
       if (L.reactionMs == null && g > 0.15) L.reactionMs = t - L.goAt;
-      if (L.reactionMs != null) L.peakG = Math.max(L.peakG, g);
     }
   }
 
@@ -1399,7 +1505,9 @@ class TelemetryEngine {
 
   private launchTick(s: Sample, newRuns: RunResult[]) {
     const L = this.launch; if (!L) return;
-    if (!L.hit60 && s.speed >= 96.56 && s.t > L.goAt) { L.hit60 = true; watchBuzz('hit60'); }
+    // from the car's speed: the acceleration sensor loses anything that lasts over a second or two
+    if (s.t > L.goAt && !L.hit60) L.peakG = Math.max(L.peakG, s.gLon);
+    if (!L.hit60 && roadSpeed(s) >= 96.56 && s.t > L.goAt) { L.hit60 = true; watchBuzz('hit60'); }
     const r060 = newRuns.find((r) => r.kind === '0-60 mph' && r.t >= L.goAt - 3000);
     const shift12 = L.shift12Ms ?? (this.state.shifts.find((x) => x.from === 1 && x.to === 2 && (x.t ?? 0) > L.goAt))?.durationMs ?? null;
     if (r060 || s.t > L.until) {
@@ -1432,8 +1540,6 @@ class TelemetryEngine {
     if (fresh && f!.speed != null && f!.t !== this.seenAt.speed) this.mark({ speed: f!.speed }, f!.t);
     const db = soundLevel();
     if (db != null) { this.values.cabinDb = Math.round(db); this.mark({ cabinDb: db }); }
-    if (this.baro.gradePct != null) { this.values.grade = this.baro.gradePct; this.mark({ grade: this.baro.gradePct }); }
-    if (this.baro.altM != null) this.values.baroAlt = this.baro.altM;
     this.emit(now);
     if (Math.floor(now / 1000) !== Math.floor((now - 50) / 1000)) {
       const p = this.state.phone;
@@ -1457,7 +1563,9 @@ class TelemetryEngine {
     }
     if (this.phoneTimer) clearInterval(this.phoneTimer);
     this.phoneTimer = null;
-    this.imu.onLon = null;
+    // the phone's own channels end here (a frozen cabin noise is worse than none); launches still need the motion sensor
+    stopSoundMeter(); delete this.values.cabinDb; delete this.values.speed; delete this.seenAt.speed;
+    this.speedAcceleration.reset();
     this.kind = kind;
     this.elm = elm;
     setSettings({ lastAdapter: kind });
@@ -1486,7 +1594,7 @@ class TelemetryEngine {
     return true;
   }
   /** Road grade (%) from altitude over the last ~150 m, for the Drag pre-flight. */
-  get gradePct() { return this.coach.grade; }
+  get gradePct() { return this.values.grade ?? this.coach.grade; }
   calibrateImu() { return this.imu.calibrate(); }
 
   /** Mode 01 PID 01: check-engine light + emissions monitors; logged to the readiness timeline when something changed. */

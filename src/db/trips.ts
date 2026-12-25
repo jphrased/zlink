@@ -8,6 +8,7 @@ import type { HabitCell } from '../telemetry/shiftCoach';
 import { labeledToPull, pullMetrics } from '../telemetry/abtest';
 import { tripBaseline } from '../telemetry/baseline';
 import { findPulls } from '../telemetry/virtualDyno';
+import { airPressure } from '../../packages/telemetry-core/src/crossCheck';
 import { cleanRecorded } from '../../packages/telemetry-core/src/recorded';
 import { analyzeTrip, buildMoments as analyzeMoments, bookmarkMoments, gripContext } from '../telemetry/tripAnalyzer';
 import type { TripSummary, Moment, EngineerInsight, Weather, SaveGap } from '../telemetry/tripModels';
@@ -306,9 +307,9 @@ export async function getSamples(tripId: number): Promise<Sample[]> {
 }
 
 /** Raised when the rules behind saved trip numbers change; trips below it are worked out again once (telemetry/recheckTrips.ts). */
-export const NUMBERS_VERSION = 1;
-/** The part of a summary that the 2026-12-25 rules change: G, shifts, wheel slip, knock and drag runs. */
-const RECHECKED = ['maxG', 'maxLatG', 'maxBrakeG', 'maxAccelG', 'hardScore', 'events', 'shifts', 'corners', 'health', 'runs', 'moments'] as const;
+export const NUMBERS_VERSION = 2;
+/** The part of a summary that the 2026-12-25 rules change: G, shifts, wheel slip, knock and drag runs (1); speed rounding (2). */
+const RECHECKED = ['distanceKm', 'maxSpeed', 'avgSpeed', 'maxG', 'maxLatG', 'maxBrakeG', 'maxAccelG', 'hardScore', 'events', 'shifts', 'corners', 'health', 'runs', 'moments'] as const;
 
 /** Runs you discarded in Drag mode don't count. */
 async function keptRuns(tripId: number, runs: TripSummary['runs']) {
@@ -366,7 +367,7 @@ export async function finishTrip(tripId: number, endedAt: number, mode: string, 
     summary.grip = gripContext(summary.weather, summary.ambientC ?? null);
     // humidity-aware SAE correction for the dyno (the car's baro is preferred, the weather's temperature)
     const wx = summary.weather;
-    const baros = samples.map((x) => x.v.baro).filter((x): x is number => x != null).sort((p, q) => p - q);
+    const baros = samples.map((x) => airPressure(x.v)).filter((x): x is number => x != null).sort((p, q) => p - q);
     const baro = baros.length ? baros[baros.length >> 1] : wx.pressureHpa / 10;
     summary.pulls = findPulls(samples, analysisSettings, baro, summary.ambientC ?? wx.tempC, wx.dewC);
     summary.moments = buildMoments(samples, summary, analysisSettings.catHotC);

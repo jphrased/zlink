@@ -1,3 +1,4 @@
+import { roadSpeed } from './types';
 import { Sample } from './types';
 
 /**
@@ -47,7 +48,7 @@ export function findCorners(s: Sample[]): Corner[] {
     const ap = s[apex];
     out.push({
       n: out.length + 1, dir: sign > 0 ? 'R' : 'L', startIdx: a, apexIdx: apex, endIdx: b,
-      lat: ap.lat!, lon: ap.lon!, entryKmh: s[e0].speed, apexKmh: ap.speed, exitKmh: s[e1].speed,
+      lat: ap.lat!, lon: ap.lon!, entryKmh: roadSpeed(s[e0]), apexKmh: roadSpeed(ap), exitKmh: roadSpeed(s[e1]),
       apexG: peak, apexThrottle: ap.throttle, turnDeg: Math.abs(deg), seconds: (s[b].t - s[a].t) / 1000,
     });
   }

@@ -48,6 +48,8 @@ class ZLinkWearModule : Module() {
           "alt" to alt.metres, "msl" to alt.seaLevel,
           "speed" to if (l.hasSpeed()) l.speed.toDouble() else null, // m/s
           "heading" to if (l.hasBearing()) l.bearing.toDouble() else null,
+          "acc" to if (l.hasAccuracy()) l.accuracy.toDouble() else null, // m
+          "altAcc" to if (l.hasVerticalAccuracy()) l.verticalAccuracyMeters.toDouble() else null, // m
           "t" to l.time.toDouble(),
         ))
       }
