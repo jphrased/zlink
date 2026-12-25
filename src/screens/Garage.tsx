@@ -7,7 +7,8 @@ import { C, F, RADIUS, themed } from '../ui/theme';
 import { fmt } from '../ui/units';
 import { autoConnect, ConnectKind, engine } from '../telemetry/engine';
 import { autoConnectText } from '../telemetry/autoConnect';
-import { ShiftMode, SHIFT_POINTS } from '../../packages/telemetry-core/src/shiftPoints';
+import { activeShiftPoints, type ShiftMode, type ShiftTable } from '../../packages/telemetry-core/src/shiftPoints';
+import { useShiftCalib } from '../telemetry/shiftCalib';
 import { concreteMode, setSettings, useSettings } from '../telemetry/settings';
 import { FoundDevice, requestBlePermissions, scan } from '../obd/ble';
 import { bondedDevices, ClassicDevice, classicPermissions } from '../obd/classic';
@@ -240,14 +241,15 @@ const useS = themed(() => StyleSheet.create({
 }));
 
 /** "5,800-6,000": lowest to highest upshift rpm of the mode picked on Live */
-const shiftRange = (m: ShiftMode) => {
-  const r = m === 'daily' ? [...SHIFT_POINTS.dailyLight, ...SHIFT_POINTS.dailyFull] : SHIFT_POINTS[m];
+const shiftRange = (m: ShiftMode, t: ShiftTable) => {
+  const r = m === 'daily' ? [...t.dailyLight, ...t.dailyFull] : t[m];
   return [Math.min(...r), Math.max(...r)].map((x) => x.toLocaleString()).join('-');
 };
 
 /** Vehicle profile: the car this ZLink is set up for, its gearbox and the mods logged in Garage → My Vehicle → Mods. */
 function VehicleCard() {
   const set = useSettings();
+  useShiftCalib(); // redraw when a shift point is edited
   const g = useS();
   const [mods, setMods] = useState<number | null>(null);
   useEffect(() => { listMods().then((m) => setMods(m.filter((x) => x.kind === 'mod').length)).catch(() => setMods(null)); }, []);
@@ -265,7 +267,7 @@ function VehicleCard() {
       <View style={{ flexDirection: 'row', gap: 6, marginTop: 12 }}>
         <StatPill label="GEARBOX" value={set.transmission === 'MT' ? '6MT' : '9AT'} />
         <StatPill label="MODS" value={mods == null ? '--' : String(mods)} color={C.accent} />
-        <StatPill label="SHIFT AT" value={shiftRange(concreteMode(set.driveMode))} unit="rpm" />
+        <StatPill label="SHIFT AT" value={shiftRange(concreteMode(set.driveMode), activeShiftPoints().table)} unit="rpm" />
       </View>
     </View>
   );

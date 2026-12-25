@@ -151,7 +151,7 @@ A car card (2025 Nissan Z Performance, 6MT, mods, shift point) and four sections
 
 - **Connections:** OBD adapter (Find Adapter, Disconnect, Reconnect, Try Demo Drive, the "Before you plug in" caution), Galaxy Watch and link mode (Auto or Manual, test buzz), Google Drive upload, and car Bluetooth for phone-only sessions.
 - **My Vehicle:** transmission, **tires** (factory Performance and Sport sizes, Michelin Pilot Sport All Season 4 265/40R19 and 285/35R19, or custom; the rear 2.079 m rolling circumference drives the gear maths, and ZLink can learn the real figure from 5th and 6th gear), wheel spacers, the **Factory Service Planner** with the odometer, dipstick log and fluids, mods, setup and fuel log (with the **Setup A/B test**), **My Z Baseline**, and Verify on your car.
-- **Driving & Coach:** units and theme, **Switch to Drive when moving**, **Drive visual effects**, auto-record, flip G; warning thresholds; the shift coach (the locked shift points for each driving mode and gear); phone cues; watch buzz style and Test on Watch.
+- **Driving & Coach:** units and theme, **Switch to Drive when moving**, **Drive visual effects**, auto-record, flip G; warning thresholds; the shift coach (your locked shift points for each driving mode and gear; tap one to change it, see recent changes, or restore the locked table); phone cues; watch buzz style and Test on Watch.
 - **Advanced & Privacy:** Android battery and "display over other apps" checks with FIX buttons, the 30-second health check, adapter caution, **AI race engineer** provider and key, weather, maps, backup and restore with the black box, and **App updates**.
 
 ## Reliability built in
