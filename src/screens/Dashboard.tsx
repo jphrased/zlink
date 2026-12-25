@@ -5,7 +5,7 @@ import { Button, SectionTitle, Tile } from '../ui/components';
 import { ShiftHud, Stealth } from './LiveWidgets';
 import { Showroom, stageModeFor } from '../ui/Showroom';
 import { heroLayout } from '../ui/stageGeometry';
-import { CoachCard, PerfCard, RouteCard, SpeedDial, StatusBadge, TraceCard, ViewKey, ViewPill } from './LiveBento';
+import { CoachCard, PerfCard, RouteCard, TraceCard, ViewKey, ViewPill } from './LiveBento';
 import { C, F, RADIUS, themed } from '../ui/theme';
 import { fmt, useUnits } from '../ui/units';
 import { engine } from '../telemetry/engine';
@@ -73,8 +73,6 @@ export function Dashboard({ goGarage, openCockpit, askCoach, openCoach, openTrip
   const W = Math.min(width, 520);
   const [sheet, setSheet] = useState<string | null>(null);
   const [peek, setPeek] = useState(false);
-  // stage badges (speed dial, engine card): off on the parked Showroom hero, on in Telemetry; the Live View pill turns them on
-  const [badgeBy, setBadgeBy] = useState({ showroom: false, telemetry: true });
   const [telemetryChat, setTelemetryChat] = useState(false);
   const hero = heroLayout(W - 28);
   const { control, state: vs, send } = useViewerControl('bare');
@@ -100,8 +98,6 @@ export function Dashboard({ goGarage, openCockpit, askCoach, openCoach, openTrip
   }, [set.liveFollowMotion]);
   const pickView = (k: LiveView) => { if (k !== lv.view) sound(k === 'showroom' ? 'reveal' : 'selector'); const n = pickLiveView(liveViewState(), k); setLiveViewState(n); setLv(n); };
   const lvView = lv.view;
-  const badges = lvView === 'showroom' ? badgeBy.showroom : badgeBy.telemetry;
-  const setBadges = (on: boolean) => setBadgeBy((b) => (lvView === 'showroom' ? { ...b, showroom: on } : { ...b, telemetry: on }));
 
   // Thermal guardrails and other alerts (rules in telemetry/alerts.ts, shared with the tests)
   const oil = v.oil, cool = v.coolant;
@@ -120,12 +116,10 @@ export function Dashboard({ goGarage, openCockpit, askCoach, openCoach, openTrip
   const view = (k: ViewKey) => {
     if (k !== 'demo' || !live) sound('selector');
     if (k === 'demo') { if (!live) send('demo', vs.demo ? 'off' : 'on'); return; }
-    setBadges(k === 'live');
-    if (k === 'cockpit') send('camera', 'cockpit');
-    else { send('camera', 'exterior'); if (k === 'live' && vs.demo) send('demo', 'off'); }
+    // Live View is behind the car, with the readouts drawn in the scene (shared/showroom/hud.mjs)
+    send('camera', k === 'live' ? 'chase' : k);
   };
   const xray = vs.xray || vs.cam === 'drivetrain';
-  const badgesOn = badges && vs.cam === 'exterior' && !vs.xray;
   const cw = (W - 28 - 10) / 2;
 
   return (
@@ -161,17 +155,7 @@ export function Dashboard({ goGarage, openCockpit, askCoach, openCoach, openTrip
         <>
       {/* Showroom stage: the 3D twin (live at ~30 Hz, drag to orbit) in its own studio. */}
       <Showroom width={W - 28} height={hero.height} mode={stageModeFor(vs, twinAvailable)} style={{ marginTop: 8 }}
-        viewer={twinAvailable ? <DigitalTwin control={control} /> : null}>
-        {badgesOn && (
-          <>
-            <View style={{ position: 'absolute', left: 4, top: hero.hudTop }}>
-              <SpeedDial size={hero.dial} onPress={() => setSheet(noRpm ? 'speed' : 'rpm')} />
-            </View>
-            <View style={{ position: 'absolute', right: 8, top: hero.hudTop + 4 }}>
-              <StatusBadge width={hero.badgeW} onPick={(k) => setSheet(k === 'load' ? 'load' : k)} />
-            </View>
-          </>
-        )}
+        viewer={twinAvailable ? <DigitalTwin control={control} hud /> : null}>
         {/* X-Ray puts the viewer's system picker along the bottom, so the plaque and button move to the top there.
             Offline has no plaque: the Ready to drive card right below already says what is connected. */}
         {vs.demo && (
@@ -180,14 +164,14 @@ export function Dashboard({ goGarage, openCockpit, askCoach, openCoach, openTrip
           </View>
         )}
         {twinAvailable && (
-          <Pressable onPress={() => { sound(xray ? 'selector' : 'reveal'); send('camera', xray ? 'exterior' : 'drivetrain'); }} style={[d.xray, xray ? d.atTop : d.atBottom, xray && d.xrayOn]} hitSlop={6} accessibilityLabel={`Drivetrain X-Ray ${xray ? 'on' : 'off'}`}>
+          <Pressable onPress={() => { sound(xray ? 'selector' : 'reveal'); send('camera', !xray ? 'drivetrain' : live ? 'chase' : 'exterior'); }} style={[d.xray, xray ? d.atTop : d.atBottom, xray && d.xrayOn]} hitSlop={6} accessibilityLabel={`Drivetrain X-Ray ${xray ? 'on' : 'off'}`}>
             <Text style={[d.xrayT, xray && { color: C.text }]}>X-RAY</Text>
           </Pressable>
         )}
       </Showroom>
       {twinAvailable && (
         <View style={{ marginTop: 6 }}>
-          <ViewPill width={Math.min(W - 60, 360)} onPick={view} active={{ live: badgesOn && !vs.demo, exterior: !badges && vs.cam === 'exterior' && !vs.xray, cockpit: vs.cam === 'cockpit', demo: vs.demo }} />
+          <ViewPill width={Math.min(W - 60, 360)} onPick={view} active={{ live: vs.cam === 'chase' && !vs.xray, exterior: vs.cam === 'exterior' && !vs.xray, cockpit: vs.cam === 'cockpit', demo: vs.demo }} />
         </View>
       )}
           <ReadinessCard width={W - 28} onGarage={goGarage} />

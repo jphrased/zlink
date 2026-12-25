@@ -1,5 +1,7 @@
 import { cabinCamera, pace } from "./cabin-view.mjs";
 import { detail } from "./details.mjs";
+import { createDrive } from "./drive.mjs";
+import { createHud } from "./hud.mjs";
 import { anchors as v2Anchors, xrayModel } from "./xray.mjs";
 
 // false brings the first X-Ray back in the phone app and ZLink Studio. Nothing else has to change.
@@ -144,6 +146,8 @@ export function createStudio(
     }),
     0.001,
   );
+  const drive = createDrive(scene, camera, mask),
+    hud = createHud();
   function shade(x, z, w, h, alpha) {
     ctx.save();
     ctx.translate(256 + x * 102.4, 256 + z * 102.4);
@@ -182,15 +186,16 @@ export function createStudio(
   controls.addEventListener("change", wake);
   for (const event of ["click", "input", "visibilitychange"])
     document.addEventListener(event, wake);
-  function shouldDraw(now, state, speed) {
+  function shouldDraw(now, state) {
     if (document.hidden) return false;
     if (
       // The first X-Ray has always drawn every frame; V2 rests with the car to save the battery.
       (xrayOn ? v2?.ready : exterior) &&
+      !drive.busy &&
+      !sweep &&
       !state.demo &&
       !state.turnL &&
       !state.turnR &&
-      Math.abs(speed) < 0.01 &&
       now > activeUntil &&
       now - lastFrame < 500
     )
@@ -394,6 +399,7 @@ export function createStudio(
     });
     kit?.dispose();
     kit = detail(root, renderer);
+    drive.bind(root);
     anchors =
       kit && root.getObjectByName("VR_AirCleaner_L")
         ? {
@@ -454,6 +460,58 @@ export function createStudio(
     resize();
     controls.update();
   }
+  // Behind the car: the view that shows the brake lights, the lean and the road coming.
+  const CHASE = new T.Vector3(-2.3, 2.95, -8.4);
+  let sweep = null, // the camera on its way to CHASE
+    swinging = false, // the studio itself pressed the button
+    picked = false, // the person chose a view or turned the car: leave it alone until the car is offline again
+    followed = false,
+    movingFor = 0;
+  function chase() {
+    resize();
+    controls.target.set(0, 0.64, 0);
+    const from = camera.position;
+    sweep = { k: 0, r: Math.hypot(from.x, from.z), a: Math.atan2(from.x, from.z), y: from.y };
+  }
+  controls.addEventListener("start", () => {
+    sweep = null;
+    picked = true;
+  });
+  function swing(dt) {
+    if (!sweep) return;
+    sweep.k = Math.min(1, sweep.k + dt / 1.3);
+    const e = sweep.k * sweep.k * (3 - 2 * sweep.k);
+    const end = Math.atan2(CHASE.x, CHASE.z);
+    const turn = ((((end - sweep.a) % (2 * Math.PI)) + 3 * Math.PI) % (2 * Math.PI)) - Math.PI;
+    const a = sweep.a + turn * e,
+      radius = sweep.r + (Math.hypot(CHASE.x, CHASE.z) - sweep.r) * e;
+    camera.position.set(Math.sin(a) * radius, sweep.y + (CHASE.y - sweep.y) * e, Math.cos(a) * radius);
+    if (sweep.k === 1) sweep = null;
+    wake();
+  }
+  function press(name) {
+    swinging = true;
+    document.querySelector(`[data-cam="${name}"]`)?.click();
+    swinging = false;
+  }
+  /** Once the car really moves, go behind it (hosts that ask for it); back to the front when the drive is over. */
+  function follow(dt) {
+    if (!drive.state.live) {
+      if (followed && cameraMode === "chase") press("exterior");
+      followed = picked = false;
+      movingFor = 0;
+      return;
+    }
+    movingFor = drive.state.mps > 2 ? movingFor + dt : 0;
+    if (!drive.options.follow || picked || followed || xrayOn || cameraMode !== "exterior" || movingFor < 1.5) return;
+    followed = true;
+    press("chase");
+  }
+  const behind = document.createElement("button");
+  behind.className = "btn";
+  behind.dataset.cam = "chase";
+  behind.textContent = "Live";
+  document.querySelector('[data-cam="exterior"]').before(behind);
   const wheel = document.createElement("button");
   wheel.className = "btn";
   wheel.dataset.cam = "wheel";
@@ -467,7 +525,18 @@ export function createStudio(
   return {
     update(s) {
       kit?.update(s);
-      v2?.update(s);
+      v2?.update(s, drive.state);
+    },
+    packet: (p) => drive.packet(p, performance.now()),
+    demo: (seconds) => drive.demo(seconds, performance.now()),
+    chase,
+    /** Runs after the viewer has posed the car, right before drawing. */
+    pose(mats, state, dt, now) {
+      swing(dt);
+      drive.pose({ mats, dt, now, xray: xrayOn, filter, chase: cameraMode === "chase" && !xrayOn });
+      follow(dt);
+      const shown = cameraMode === "chase" || (xrayOn && filter === "all");
+      hud.draw(drive.options.hud && drive.state.live && shown, drive.state, state, drive.options.metric, now, xrayOn);
     },
     shouldDraw,
     wake,
@@ -478,7 +547,9 @@ export function createStudio(
     mode(name) {
       if (name === "drivetrain") select("all");
       cameraMode = name;
-      exterior = name === "exterior";
+      exterior = name === "exterior" || name === "chase";
+      sweep = null;
+      if (!swinging) picked = true;
       cabin = name === "cockpit" || name === "console";
       limits(cabin);
       resolution.enter(cabin);

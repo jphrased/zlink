@@ -19,5 +19,9 @@ export function viewerPacket(sample?: Sample | null, heartRate: number | null = 
     brake: null, clutch: null, steerDeg: null, oilPressure: null,
     diffTemp: null, tmOilTemp: null, odometerMiles: null, rangeMiles: null,
     heatPct: null, intakePct: null, coolantPct: null,
+    // for shared/showroom/motion.mjs, which moves the car: when it was read, cornering from the gyro (works however the
+    // phone is mounted), torque, catalyst heat, the shift point on the shift light, and the brake switch once it is mapped
+    t: sample?.t ?? null, turnG: v.turnG ?? null, torquePct: v.torqueActual ?? null, catC: v.catTemp1 ?? null,
+    shiftRpm: v.shiftTgt ?? null, brakeOn: v.brakeSw == null ? null : v.brakeSw >= 0.5,
   };
 }
