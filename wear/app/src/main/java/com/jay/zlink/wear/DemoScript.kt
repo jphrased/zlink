@@ -51,7 +51,7 @@ object DemoScript {
             else -> null
         }
         fun step(rpm: Double, gear: Int?, throttle: Double, up: Boolean = true, extra: List<DemoCue> = emptyList()) {
-            val kph = if (gear != null && gear > 0) rpm * 2.12 * 60 / (RATIOS[gear - 1] * 3.538 * 1000) else 60.0
+            val kph = if (gear != null && gear > 0) rpm * DirectShiftLight.TIRE_CIRC_M * 60 / (RATIOS[gear - 1] * 3.538 * 1000) else 60.0
             val out = core.feed(ShiftLightIn(t, rpm, gear, throttle, kph, TARGET, 60))
             val c = cueFor(out.event, out, t)
             // while the link is down the phone still runs the light; its cues are queued (see the outage below)
@@ -88,7 +88,7 @@ object DemoScript {
         val outageStart = t
         var midSent = false
         while (t - outageStart < OUTAGE_MS) {
-            rpm = minOf(rpm + 500 * STEP_MS / 1000.0, TARGET + 250)
+            rpm = minOf(rpm + 600 * STEP_MS / 1000.0, ShiftLightConfig.OVER_REV_AT_RPM + 50)
             val extra = ArrayList<DemoCue>()
             // the phone's Shift Now gets through mid-outage while frames are still missing: must stay silent
             if (!midSent && t - outageStart >= 2000 && queued.isNotEmpty()) { midSent = true; extra += queued.removeAt(0) }

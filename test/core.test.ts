@@ -145,13 +145,19 @@ describe('shift light (phone strip + watch ring)', () => {
     expect(o.some((x) => x.stage === 'ready' && x.secToShift != null)).toBe(true);
   });
   test('late shift past the light: over-rev, logged as late', () => {
-    const d = new ScriptedDrive({ dtMs: 50, oilStartC: 90 }); d.idle(2).launch(125, 3800, 6790);
+    const d = new ScriptedDrive({ dtMs: 50, oilStartC: 90 }); d.idle(2).launch(125, 3800, 6860);
     const o = run(d, 6600);
     expect(o.some((x) => x.event === 'overRev')).toBe(true);
     const logs = o.map((x) => x.log).filter(Boolean);
     expect(logs.length).toBeGreaterThanOrEqual(2); // 1→2 and 2→3 are both graded (an over-rev keeps the light armed through the lift)
     expect(logs.every((l) => l!.quality === 'late' && l!.overRev)).toBe(true);
     expect(logs.every((l) => (l!.cueToLockMs ?? 0) > 300)).toBe(true); // timed from the first cue, not from the end of the over-rev
+  });
+  test('OVER-REV is 6,800 rpm for every target; past the shift point but under it stays SHIFT', () => {
+    for (const target of [2850, 5650, 6600, 6700]) {
+      const at = (rpm: number) => { const sl = new ShiftLight(); sl.feed({ t: 0, rpm: target - 50, gear: 3, throttle: 95, kph: 90, target, ageMs: 50 }); return sl.feed({ t: 50, rpm, gear: 3, throttle: 95, kph: 90, target, ageMs: 50 }).stage; };
+      expect([target, at(6799), at(6800)]).toEqual([target, 'shift', 'overRev']);
+    }
   });
   test('street targets never flash over-rev; stale signal hides seconds-to-shift', () => {
     const d = new ScriptedDrive({ dtMs: 50, oilStartC: 90 }); d.idle(2).upshifts(4, 4600, 70);

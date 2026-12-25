@@ -25,8 +25,8 @@ export const PEDAL = {
   clashGas: 50, clashMs: 200,
   /** engine flaring this far above its rpm at the press with gas on = hard clash (red) */
   flareRpm: 600,
-  /** over-rev (red): past the published 6,800 maximum with a margin for reading noise */
-  overRevRpm: REDLINE + 100,
+  /** over-rev (red): the published 6,800 maximum, the same line as the shift light */
+  overRevRpm: REDLINE,
   /** shift window: opens this far below the shift point, ring shows from nearRpm below */
   openRpm: 150, nearRpm: 600,
   /** pressing this long after the window opened (or not at all) = late */

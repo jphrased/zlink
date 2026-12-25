@@ -400,7 +400,7 @@ export function App() {
       </main>
       {onPlayback && A && eA && (
         <div className="bottomdock">
-          <TelemetryStrip tr={A} idx={cursor ?? 0} elapsedMs={elapsed} shifts={shifts} units={units} accent={accentColor} shiftRpm={prefs.get('shiftRpm', 6200)}
+          <TelemetryStrip tr={A} idx={cursor ?? 0} elapsedMs={elapsed} shifts={shifts} units={units} accent={accentColor}
             dimmed={demoPull ? 'Demo Pull is running in the 3D pane; these are the trip values at the playhead.' : null} />
           <PlaybackBar cs={{ ...cs, elapsed }} gaps={A.gaps.map((g) => ({ from: g.fromT - A.t0, to: g.toT - A.t0 }))} markers={markers}
             toggle={togglePlay} replay={() => { setDemoPull(false); act((c) => { c.seek(0); c.play(); }); }} seek={seekMs}

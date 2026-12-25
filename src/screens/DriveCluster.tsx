@@ -17,7 +17,7 @@ import { DriveGForce } from './DriveGForce';
 import { Bevel, driveIce } from './DriveMaterials';
 import type { ShiftStage } from '../../packages/telemetry-core/src/shiftLight';
 
-export type Thermal = { key: string; label: string; c: number | null; hot: number; cold?: boolean };
+export type Thermal = { key: string; label: string; c: number | null; hot: number; cold?: boolean; noLimit?: boolean };
 export type ClusterReadings = {
   speedKmh: number | null; rpm: number | null; gear: string; throttle: number | null; boostKpa: number | null;
   throttleLabel: 'THROTTLE' | 'PEDAL'; gLon: number | null; gLat: number | null; target: number; activeTarget: number | null;
@@ -64,14 +64,14 @@ function TempIcon({ k, color }: { k: string; color: string }) {
 const VitalGauge = memo(function VitalGauge({ t, units, onSheet }: { t: Thermal; units: Units; onSheet: (k: string) => void }) {
   const d = useStyle();
   const available = t.c != null;
-  const hot = available && t.c! > t.hot;
+  const hot = available && !t.noLimit && t.c! > t.hot;
   const color = !available ? C.faint : hot ? C.hot : t.cold ? C.warn : t.key === 'coolant' && C.bg !== '#EEF2F7' ? '#6FDFD7' : driveIce();
   const f = thermalFill(t.c, t.hot);
   const num = available ? String(Math.round(fmt.temp(t.c!, units))) : '--';
   return <Pressable onPress={() => onSheet(t.key)} style={d.vital} accessibilityLabel={`${t.label} ${num} ${fmt.tempUnit(units)}${hot ? ', above threshold' : t.cold ? ', warming up' : ''}`}>
     <Bevel kind="vital" color={color} active={available}/>
     <Text style={d.vitalLabel} numberOfLines={1} adjustsFontSizeToFit>{t.label}</Text>
-    <Text style={[d.vitalStatus, { color }]} numberOfLines={1}>{!available ? 'NO SIGNAL' : hot ? 'ABOVE LIMIT' : t.cold ? 'WARMING UP' : 'BELOW LIMIT'}</Text>
+    <Text style={[d.vitalStatus, { color }]} numberOfLines={1}>{!available ? 'NO SIGNAL' : hot ? 'ABOVE LIMIT' : t.cold ? 'WARMING UP' : t.noLimit ? 'NOW' : 'BELOW LIMIT'}</Text>
     <View style={d.thermalGraphic}>
       <DriveThermal available={available} f={f} color={color}/>
       <View pointerEvents="none" style={d.thermalIcon}><TempIcon k={t.key} color={color}/></View>

@@ -1,5 +1,5 @@
 import { expect, test } from '@jest/globals';
-import { appendSamples, createTrip, finishTrip, listDynoRuns, rawDb } from '../src/db/trips';
+import { appendSamples, createTrip, finishTrip, listDynoRuns, rawDb, recheckTrip, tripsToRecheck } from '../src/db/trips';
 import { pullSession } from '../src/telemetry/simScript';
 
 test('retrying finalization preserves already persisted dyno identities and labels', async () => {
@@ -31,4 +31,28 @@ test('a failed dyno insert rolls back the trip finalization and allows retry', a
     expect((await listDynoRuns()).filter(p => p.tripId === id)).toHaveLength(0);
   } finally { await db.execAsync('DROP TRIGGER reject_dyno'); }
   expect(await finishTrip(id, samples.at(-1)!.t, 'drag', 'obd')).not.toBeNull();
+});
+
+test('saved numbers from older rules are worked out again once; the rest of the trip stays', async () => {
+  const samples = pullSession({}, 2).samples.map((x, i) => (i === 60 ? { ...x, gLat: 4.9, gTot: 4.9 } : x));
+  samples.forEach((x) => { x.v = { ...x.v, knockRet: 5 }; delete (x.v as Record<string, number>).knock; });
+  const id = await createTrip(samples[0].t, 'drag');
+  await appendSamples(id, samples);
+  const right = (await finishTrip(id, samples.at(-1)!.t, 'drag', 'obd'))!;
+  expect(right.maxG).toBeLessThan(1.5);
+  expect(await tripsToRecheck()).not.toContain(id);
+  // as an older build saved it
+  const { numbersV: _, ...old } = right;
+  const saved = { ...old, maxG: 4.9, maxLatG: 4.9, health: { ...right.health!, knockMeasured: undefined, knockEvents: 7 }, restingV: 12.4, moments: [...(right.moments ?? []), { id: 'bm-1', category: 'bookmark' }] };
+  const db = await rawDb();
+  await db.runAsync('UPDATE trips SET summary = ?, short = 0, drive_pending = NULL WHERE id = ?', JSON.stringify(saved), id);
+  expect(await tripsToRecheck()).toContain(id);
+  expect(await recheckTrip(id)).toBe('changed');
+  const row = (await db.getFirstAsync<{ summary: string; drive_pending: number }>('SELECT summary, drive_pending FROM trips WHERE id = ?', id))!;
+  const now = JSON.parse(row.summary);
+  expect(now).toMatchObject({ maxG: right.maxG, restingV: 12.4, pulls: JSON.parse(JSON.stringify(right.pulls)), health: { knockMeasured: false, knockEvents: 0 } });
+  expect(now.moments.at(-1)).toMatchObject({ id: 'bm-1' });
+  expect(row.drive_pending).toBe(1); // goes to Studio again
+  expect(await tripsToRecheck()).not.toContain(id);
+  expect(await recheckTrip(id)).toBe('same');
 });

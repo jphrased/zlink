@@ -6,15 +6,15 @@
  */
 import { useMemo } from 'react';
 import type { Trip } from '../analysis';
-import { gearView } from '@core/cockpit/replayModel';
+import { gearView, replayShiftRpm } from '@core/cockpit/replayModel';
 import { inGap } from '../playback';
 import { gearKnown, type StudioShift } from '../shifts';
 import { fmtU, unitOf, type Units } from '../units';
 import { pedalKey, provenance, read, stateText, type Reading } from './readouts';
 import { Tach } from './Tach';
 
-export function TelemetryStrip({ tr, idx, elapsedMs, shifts, units, accent, shiftRpm, dimmed }: {
-  tr: Trip; idx: number; elapsedMs: number; shifts: StudioShift[]; units: Units; accent: string; shiftRpm: number; dimmed?: string | null;
+export function TelemetryStrip({ tr, idx, elapsedMs, shifts, units, accent, dimmed }: {
+  tr: Trip; idx: number; elapsedMs: number; shifts: StudioShift[]; units: Units; accent: string; dimmed?: string | null;
 }) {
   const prov = useMemo(() => provenance(tr), [tr]);
   const known = useMemo(() => gearKnown(tr), [tr]);
@@ -27,6 +27,7 @@ export function TelemetryStrip({ tr, idx, elapsedMs, shifts, units, accent, shif
   const oil = read(tr, 'v.oil', idx, gap, 12_000), cool = read(tr, 'v.coolant', idx, gap, 12_000);
   let peak: number | null = null;
   if (!gap) for (let i = idx; i >= 0 && t - tr.s[i].t <= 2000; i--) { const v = tr.s[i].rpm; if (v != null && (peak == null || v > peak)) peak = v; }
+  const shiftRpm = replayShiftRpm(tr.s[idx] ?? { t: tr.t0, gear: null, v: {} }, tr.b.trip.mode);
   return (
     <div className={`tstrip ${dimmed ? 'dimmed' : ''}`} title={dimmed ?? undefined} aria-label="Telemetry at the playhead">
       {gap && <span className="gapnote">NO DATA · recording gap</span>}

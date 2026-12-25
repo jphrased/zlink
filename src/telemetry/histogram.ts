@@ -6,6 +6,7 @@
  * the start of the interval, and intervals longer than 500 ms are excluded entirely.
  */
 import { airTemp, type AirSource, type IatLocation } from '../../packages/telemetry-core/src/chargeAir';
+import { COOLANT_HOT_C, COOLANT_WARM_C, OIL_HOT_C } from '../../packages/telemetry-core/src/domain/health/limits';
 import { Sample } from './types';
 
 export const MAX_GAP_MS = 500;
@@ -20,8 +21,8 @@ export const METRICS: Record<MetricKey, MetricDef> = {
   oil: { key: 'oil', name: 'Oil temp', unitKind: 'temp', get: (s) => s.v.oil, buckets: [
     { label: 'Cold', min: -INF, max: 80, color: 'cold' }, // < 176 °F
     { label: 'Optimal', min: 80, max: 104, color: 'ok' }, // 176–220 °F
-    { label: 'Hot', min: 104, max: 118, color: 'hot', upper: true }, // 220–245 °F
-    { label: 'Critical', min: 118, max: INF, color: 'crit', upper: true }, // > 245 °F
+    { label: 'Hot', min: 104, max: OIL_HOT_C, color: 'hot', upper: true }, // 220–245 °F
+    { label: 'Critical', min: OIL_HOT_C, max: INF, color: 'crit', upper: true }, // > 245 °F
   ] },
   cat: { key: 'cat', name: 'Charge air', unitKind: 'temp', get: (s) => airTemp(s.v, 'charge', 'postIc'), buckets: [
     { label: 'Cool', min: -INF, max: 40, color: 'ok' }, // < 104 °F
@@ -31,9 +32,9 @@ export const METRICS: Record<MetricKey, MetricDef> = {
   ] },
   coolant: { key: 'coolant', name: 'Coolant', unitKind: 'temp', get: (s) => s.v.coolant, buckets: [
     { label: 'Cold', min: -INF, max: 75, color: 'cold' },
-    { label: 'Normal', min: 75, max: 100, color: 'ok' },
-    { label: 'Hot', min: 100, max: 108, color: 'hot', upper: true },
-    { label: 'Critical', min: 108, max: INF, color: 'crit', upper: true },
+    { label: 'Normal', min: 75, max: COOLANT_WARM_C, color: 'ok' },
+    { label: 'Hot', min: COOLANT_WARM_C, max: COOLANT_HOT_C, color: 'hot', upper: true },
+    { label: 'Critical', min: COOLANT_HOT_C, max: INF, color: 'crit', upper: true },
   ] },
   boost: { key: 'boost', name: 'Boost', unitKind: 'boost', get: (s) => s.boost, buckets: [
     { label: 'Vacuum', min: -INF, max: 0, color: 'dim' },
@@ -45,8 +46,8 @@ export const METRICS: Record<MetricKey, MetricDef> = {
     { label: 'Idle–2k', min: -INF, max: 2000, color: 'dim' },
     { label: '2–4k', min: 2000, max: 4000, color: 'ok' },
     { label: '4–5.6k', min: 4000, max: 5600, color: 'warm' },
-    { label: '5.6–6.5k', min: 5600, max: 6500, color: 'hot', upper: true },
-    { label: '6.5k+', min: 6500, max: INF, color: 'crit', upper: true },
+    { label: '5.6–6.8k', min: 5600, max: 6800, color: 'hot', upper: true },
+    { label: '6.8k+', min: 6800, max: INF, color: 'crit', upper: true },
   ] },
   throttle: { key: 'throttle', name: 'Throttle', unitKind: 'pct', get: (s) => s.throttle, buckets: [
     { label: 'Off', min: -INF, max: 10, color: 'dim' },

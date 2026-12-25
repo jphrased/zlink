@@ -13,7 +13,8 @@ import {
   APP_PAUSE_MS, failureAfterPause, LONG_PAUSE_MS, pauseNote, runtimeText, serviceRunning, shouldRestartSensor,
 } from '../src/telemetry/sessionGuard';
 import { FS6R31A, learnTireCirc, nextTireCirc, TIRE_LEARN_MIN_SAMPLES } from '../packages/telemetry-core/src/gearRatio';
-import { wheelSlip, wheelSpeedSlip } from '../src/telemetry/derived';
+import { wheelSlip } from '../src/telemetry/derived';
+import { wheelSpeedSlip } from '../packages/telemetry-core/src/recorded';
 import { toCoachFrame, WatchAlerts } from '../src/wear/watchCoach';
 import { DiagRecorder } from '../packages/telemetry-core/src/diagnostics';
 
@@ -69,10 +70,10 @@ describe('Android pausing the app is logged, not filed as an app error', () => {
 describe('watch "knock" buzz only on real knock or real wheelspin', () => {
   test('PID 0D vs GPS reads 15-20 % "slip" on a brisk pull (GPS lag), so it never reaches the watch', () => {
     // Dec 18 6:41 PM at 0:55: 40 km/h OBD, GPS still showing ~34 km/h a second behind
-    expect(wheelSlip({}, 40, 34)).toBeGreaterThan(15); // still computed for the trip summary...
-    expect(wheelSpeedSlip({})).toBe(false); // ...but it isn't a wheel-speed reading
+    expect(wheelSlip({}, 34)).toBeNull();
+    expect(wheelSpeedSlip({})).toBe(false);
     expect(wheelSpeedSlip({ ws_rl: 60, ws_rr: 61 })).toBe(true);
-    expect(read('src/telemetry/engine.ts')).toContain('wheelSpeedSlip(v) ? slip : null');
+    expect(read('src/telemetry/engine.ts')).toContain('this.feedWatch(s, v, realKnock, slip, set, aim)');
   });
   test('without slip, a part-throttle pull gives no knock cue', () => {
     const a = new WatchAlerts();

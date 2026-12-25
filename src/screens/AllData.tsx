@@ -81,7 +81,7 @@ export function AllData({ initialPage = 'overview' }: { initialPage?: DataPage }
         {matches('Longitudinal G') && <Row name="Longitudinal G" value={sample?.gLon != null ? sample.gLon.toFixed(2) : '--'} unit="g" spark={live ? st.history.map((h) => h.gLon) : undefined} />}
         {matches('Calculated gear') && <Row name="Calculated gear" value={engine.connectKind === 'phone' ? '-- (needs rpm)' : sample?.gear != null ? String(sample.gear) : sample && st.neutral ? 'N' : '--'} unit="" />}
         {matches('GPS') && <Row name="GPS" value={sample?.lat != null && sample.lon != null ? `${sample.lat.toFixed(5)}, ${sample.lon.toFixed(5)}` : 'no fix'} unit="" />}
-        {matches('Altitude') && <Row name="Altitude" value={sample?.alt != null ? sample.alt.toFixed(0) : '--'} unit="m" />}
+        {matches('Altitude') && <Row name={engine.altIsSeaLevel || sample?.alt == null ? 'Altitude (sea level)' : 'Altitude (GPS height, not sea level)'} value={sample?.alt != null ? sample.alt.toFixed(0) : '--'} unit="m" />}
           {channels.some((c) => matches(c.name, c.key, c.did.toString(16))) && <SectionTitle>CUSTOM CHANNELS</SectionTitle>}
           {channels.filter((c) => matches(c.name, c.key, c.did.toString(16))).map((c) => {
             const lg = live ? engine.lastGood(c.key) : null;

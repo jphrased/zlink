@@ -8,6 +8,7 @@ import type { HabitCell } from '../telemetry/shiftCoach';
 import { labeledToPull, pullMetrics } from '../telemetry/abtest';
 import { tripBaseline } from '../telemetry/baseline';
 import { findPulls } from '../telemetry/virtualDyno';
+import { cleanRecorded } from '../../packages/telemetry-core/src/recorded';
 import { analyzeTrip, buildMoments as analyzeMoments, bookmarkMoments, gripContext } from '../telemetry/tripAnalyzer';
 import type { TripSummary, Moment, EngineerInsight, Weather, SaveGap } from '../telemetry/tripModels';
 export { gripContext, crankMinimum } from '../telemetry/tripAnalyzer';
@@ -291,7 +292,7 @@ export async function clearDrivePending(id: number) {
 type Row = { t: number; lat: number | null; lon: number | null; alt: number | null; heading: number | null; speed: number; rpm: number; throttle: number; boost: number; gear: number | null; glat: number; glon: number; intensity: number; extra: string };
 export async function getSamples(tripId: number): Promise<Sample[]> {
   const rows = await (await db()).getAllAsync<Row>('SELECT * FROM telemetry_frames WHERE trip_id = ? ORDER BY t', tripId);
-  return rows.map((r) => {
+  return cleanRecorded(rows.map((r) => {
     const v = JSON.parse(r.extra || '{}');
     // v0.9: which PIDs had a NEW reading at this sample (slow PIDs repeat between polls); older trips don't have it
     const f = v._f;
@@ -301,7 +302,45 @@ export async function getSamples(tripId: number): Promise<Sample[]> {
       gear: r.gear, gLat: r.glat, gLon: r.glon, gTot: Math.hypot(r.glat, r.glon), intensity: r.intensity, v,
       ...(typeof f === 'string' ? { fresh: f ? f.split(',') : [] } : {}),
     };
-  });
+  }));
+}
+
+/** Raised when the rules behind saved trip numbers change; trips below it are worked out again once (telemetry/recheckTrips.ts). */
+export const NUMBERS_VERSION = 1;
+/** The part of a summary that the 2026-12-25 rules change: G, shifts, wheel slip, knock and drag runs. */
+const RECHECKED = ['maxG', 'maxLatG', 'maxBrakeG', 'maxAccelG', 'hardScore', 'events', 'shifts', 'corners', 'health', 'runs', 'moments'] as const;
+
+/** Runs you discarded in Drag mode don't count. */
+async function keptRuns(tripId: number, runs: TripSummary['runs']) {
+  const disc = await (await db()).getAllAsync<{ t: number; run_name: string }>('SELECT t, run_name FROM discarded_runs WHERE trip_id = ?', tripId).catch(() => []);
+  return runs.filter((r) => !disc.some((x) => Math.abs(x.t - r.t) < 1500 && x.run_name === r.kind));
+}
+
+/** Drives through the adapter whose saved numbers come from older rules, newest first. */
+export async function tripsToRecheck(): Promise<number[]> {
+  const rows = await (await db()).getAllAsync<{ id: number }>(`SELECT id FROM trips WHERE summary IS NOT NULL
+    AND COALESCE(json_extract(summary, '$.source'), 'obd') = 'obd' AND COALESCE(json_extract(summary, '$.numbersV'), 0) < ${NUMBERS_VERSION} ORDER BY started_at DESC`);
+  return rows.map((r) => r.id);
+}
+
+/** Work out RECHECKED again from the recording. Everything else in the summary, and the recording itself, stays as it is. */
+export async function recheckTrip(tripId: number): Promise<'changed' | 'same' | 'skipped'> {
+  const d = await db();
+  const row = await d.getFirstAsync<{ summary: string | null; mode: string | null; ended_at: number | null; short: number | null }>('SELECT summary, mode, ended_at, short FROM trips WHERE id = ?', tripId);
+  if (!row?.summary) return 'skipped';
+  const samples = await getSamples(tripId);
+  if (samples.length < 10) return 'skipped';
+  const was = JSON.parse(row.summary) as TripSummary, set = { ...settings(), ...(await getVehicleSetupSnapshot(tripId)) };
+  const now = analyzeTrip(tripId, samples, row.mode ?? was.mode, set, row.ended_at ?? was.startedAt);
+  now.runs = await keptRuns(tripId, now.runs);
+  // moments also describe the pulls, which keep their weather-corrected numbers
+  const next: TripSummary = { ...was, ...Object.fromEntries(RECHECKED.filter((k) => k !== 'moments').map((k) => [k, now[k]])) };
+  next.moments = [...buildMoments(samples, next, set.catHotC), ...(was.moments ?? []).filter((m) => m.category === 'bookmark')];
+  const changed = RECHECKED.some((k) => JSON.stringify(was[k]) !== JSON.stringify(next[k]));
+  next.numbersV = NUMBERS_VERSION;
+  // only over the summary that was read: a shift review or trip edit made meanwhile wins, and the trip is tried again next time
+  const w = await d.runAsync(`UPDATE trips SET summary = ?${changed && !row.short ? ', drive_pending = 1' : ''} WHERE id = ? AND summary = ?`, JSON.stringify(next), tripId, row.summary);
+  return w.changes ? (changed ? 'changed' : 'same') : 'skipped';
 }
 
 export async function finishTrip(tripId: number, endedAt: number, mode: string, source?: 'obd' | 'phone' | 'sim' | 'watch', extra: { restingV?: number | null; saveGaps?: SaveGap[] } = {}) {
@@ -347,8 +386,8 @@ export async function finishTrip(tripId: number, endedAt: number, mode: string, 
     if (p) summary.pullAB.push({ ...pullMetrics(tripId, samples, p, summary.ambientC ?? null), label: lp.label });
   }
   // v0.8: runs you discarded in Drag mode don't count
-  const disc = await d.getAllAsync<{ t: number; run_name: string }>('SELECT t, run_name FROM discarded_runs WHERE trip_id = ?', tripId).catch(() => []);
-  if (disc.length) summary.runs = summary.runs.filter((r) => !disc.some((x) => Math.abs(x.t - r.t) < 1500 && x.run_name === r.kind));
+  summary.runs = await keptRuns(tripId, summary.runs);
+  summary.numbersV = NUMBERS_VERSION;
   if (extra.saveGaps?.length) summary.saveGaps = extra.saveGaps;
   if (extra.restingV != null) summary.restingV = extra.restingV;
   summary.chargeV = (() => { const v = samples.filter((x) => x.rpm > 1500 && x.speed > 5 && x.v.voltage != null).map((x) => x.v.voltage).sort((a, b) => a - b); return v.length ? Math.round(v[v.length >> 1] * 100) / 100 : null; })();

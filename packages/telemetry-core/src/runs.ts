@@ -25,6 +25,9 @@ const MPH = 1.609344;
 const ROLLING: [number, number][] = [[30, 70], [40, 80]];
 const DIST: [string, number][] = [['60 ft', 18.288], ['1/8 mile', 201.168], ['1/4 mile', 402.336]];
 
+/** Still short of 60 ft after this long = an ordinary pull-away, not a launch (Dec drives: a 12.1 s "60 ft"). 4 s is about 0.25 g. */
+const PULL_AWAY_MS = 4000;
+
 type Standing = { t0: number; alt0: number | null; dist: number; maxV: number; done: Set<string>; launchRpm: number; slip: number | null };
 type Braking = { t0: number; dist: number; minV: number };
 type Rolling = { lo: number; hi: number; t0: number; alt0: number | null; dist: number; maxV: number };
@@ -89,6 +92,7 @@ export class RunTracker {
           out.push({ kind: name, seconds: (te - st.t0) / 1000, trapKmh: p.speed + f * (s.speed - p.speed), slopePct: slope(st.alt0, st.dist), distM: d, t: st.t0, endT: te, ...extra });
         }
       }
+      if (st.dist < 18.288 && s.t - st.t0 > PULL_AWAY_MS) { this.standing = null; this.status = 'idle'; }
       // run over: lifted (lost 5 km/h from peak), quarter mile done, or not a launch at all (no 60 mph within 15 s:
       // an ordinary pull-away that later speeds up must not become a "27 s 0–60")
       if (s.speed < st.maxV - 5 || st.done.has('1/4 mile') || (!st.done.has('0-60 mph') && s.t - st.t0 > 15000)) { this.standing = null; this.status = 'idle'; }

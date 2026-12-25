@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { airLabel, airSourceOf, airTemp } from '../../packages/telemetry-core/src/chargeAir';
+import { COOLANT_HOT_C, COOLANT_WARM_C, OIL_HOT_C } from '../../packages/telemetry-core/src/domain/health/limits';
 import { linkMarkers } from '../telemetry/linkMarkers';
 import { ActivityIndicator, Alert, AppState, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { ReplayCursor } from '../replay/playback';
@@ -320,15 +321,15 @@ export function TripDetail({ trip, back, landscape, setLandscape, openTrip, ask,
           {page === 'analysis' && tab === 'engine' && <>
           <SectionTitle>VR30DDTT THERMAL PEAKS · TAP FOR TIME IN RANGE</SectionTitle>
           <View style={x.thermal}>
-            <Therm onPress={() => setHist('oil')} l="OIL" v={T(trip.maxOil)} unit={fmt.tempUnit(u)} c={trip.maxOil == null ? C.faint : trip.maxOil > 130 ? C.hot : trip.maxOil > 115 ? C.accent : C.good} f={(trip.maxOil ?? 0) / 150} />
-            <Therm onPress={() => setHist('coolant')} l="COOLANT" v={T(trip.maxCoolant)} unit={fmt.tempUnit(u)} c={trip.maxCoolant == null ? C.faint : trip.maxCoolant > 108 ? C.hot : trip.maxCoolant > 100 ? C.accent : C.good} f={(trip.maxCoolant ?? 0) / 120} />
+            <Therm onPress={() => setHist('oil')} l="OIL" v={T(trip.maxOil)} unit={fmt.tempUnit(u)} c={trip.maxOil == null ? C.faint : trip.maxOil > OIL_HOT_C ? C.hot : trip.maxOil > 104 ? C.accent : C.good} f={(trip.maxOil ?? 0) / 150} />
+            <Therm onPress={() => setHist('coolant')} l="COOLANT" v={T(trip.maxCoolant)} unit={fmt.tempUnit(u)} c={trip.maxCoolant == null ? C.faint : trip.maxCoolant > COOLANT_HOT_C ? C.hot : trip.maxCoolant > COOLANT_WARM_C ? C.accent : C.good} f={(trip.maxCoolant ?? 0) / 120} />
             <Therm onPress={() => setHist('cat')} l={airLabel(airSource)} v={T(trip.maxCat)} unit={fmt.tempUnit(u)} c={trip.maxCat == null ? C.faint : airSource !== 'charge' ? C.accent2 : trip.maxCat > 55 ? C.hot : trip.maxCat > 45 ? C.accent : C.accent2} f={(trip.maxCat ?? 0) / 70} />
           </View>
           {trip.health && (
             <>
               <SectionTitle>ENGINE HEALTH</SectionTitle>
               <View style={x.grid}>
-                <Tile style={x.cell} icon="boost" label="Knock events" value={String(trip.health.knockEvents)} color={trip.health.knockEvents ? C.violet : C.good} sub={trip.health.maxKnock >= 2 ? `WORST -${trip.health.maxKnock.toFixed(1)}°` : 'NO RETARD'} />
+                <Tile style={x.cell} icon="boost" label="Knock events" value={trip.health.knockMeasured ? String(trip.health.knockEvents) : '--'} color={!trip.health.knockMeasured ? C.faint : trip.health.knockEvents ? C.violet : C.good} sub={!trip.health.knockMeasured ? 'NOT MEASURED' : trip.health.maxKnock >= 2 ? `WORST -${trip.health.maxKnock.toFixed(1)}°` : 'NO RETARD'} />
                 <Tile style={x.cell} icon="temp" label="Intercooler min" value={trip.health.minIcEff != null ? trip.health.minIcEff.toFixed(0) : '--'} unit="%" />
                 <Tile style={x.cell} icon="temp" label="Heat soak" value={airSource === 'charge' || trip.health.heatSoakSec > 0 ? String(trip.health.heatSoakSec) : '--'} unit="s" color={trip.health.heatSoakSec > 0 ? C.accent : undefined} />
                 <Tile style={x.cell} icon="peak" label="Max WGDC" value={trip.health.maxWgdc != null ? trip.health.maxWgdc.toFixed(0) : '--'} unit="%" />

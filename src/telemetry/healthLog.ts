@@ -3,6 +3,7 @@
  * in the background; the only screen is the card in Garage. The rules live in telemetry-core domain/health.
  */
 import { useEffect, useSyncExternalStore } from 'react';
+import { cToF } from '../../packages/telemetry-core/src/domain/health/limits';
 import { analyzeTripHealth, HEALTH_VERSION, type TripHealth, type TripStamp } from '../../packages/telemetry-core/src/domain/health/analyze';
 import { applyTrip, emptyHealthState, HEALTH_STATE_VERSION, replayHealth, resolveModTag, type HealthState, type Verdict } from '../../packages/telemetry-core/src/domain/health/evaluate';
 import { getSamples, getVehicleSetupSnapshot, healthDirty, listMods, rawDb, type TripSummary } from '../db/trips';
@@ -56,7 +57,7 @@ async function analyze(tripId: number): Promise<TripHealth | null> {
   const setup = await getVehicleSetupSnapshot(tripId);
   const rec = analyzeTripHealth(samples, {
     trip_id: tripId, source: 'obd', short: sum.short === true, weather: sum.weather ?? null, stamp, mod_tag: await tagFor(row.started_at, stamp),
-    iatLocation: setup?.iatLocation, coolantLimitF: settings().coolantHotC * 1.8 + 32, oilPressureVerified: settings().verifiedSensors.includes('oilPress'),
+    iatLocation: setup?.iatLocation, coolantLimitF: cToF(settings().coolantHotC), oilPressureVerified: settings().verifiedSensors.includes('oilPress'),
   });
   await d.runAsync('INSERT INTO engine_health_trips (trip_id, at, record) VALUES (?, ?, ?) ON CONFLICT(trip_id) DO UPDATE SET at = excluded.at, record = excluded.record', tripId, rec.at, JSON.stringify(rec));
   return rec;

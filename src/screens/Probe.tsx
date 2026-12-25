@@ -51,7 +51,7 @@ const COACH: Record<string, Face> = {
   'coach-ready': { state: 'ready', gear: '3', action: '300 RPM TO SHIFT', detail: 'NEXT 4TH', level: coachLevel('ready', 6100, T), rpm: 6100 },
   'coach-shift': { state: 'shift', gear: '3', action: '↑ 4TH', detail: 'SHIFT NOW', level: 1, rpm: 6400 },
   'coach-down': { state: 'down', gear: '4', action: '↓ 3RD', detail: 'BLIP TO 3,878 RPM', level: 1, rpm: 2100 },
-  'coach-overrev': { state: 'overRev', gear: '3', action: 'OVER-REV ↑ 4TH', detail: 'PAST 6,400', level: 1, rpm: 6900 },
+  'coach-overrev': { state: 'overRev', gear: '3', action: 'OVER-REV ↑ 4TH', detail: 'PAST 6,800', level: 1, rpm: 6900 },
   'coach-stale': { state: 'lost', gear: '3', action: 'RPM SIGNAL LOST', detail: 'Shift cues paused until fresh rpm returns', level: 0, rpm: 0 },
   'coach-reduced': { state: 'down', gear: '4', action: '↓ 3RD', detail: 'BLIP TO 3,878 RPM', level: 1, rpm: 2100, reduce: true },
 };
@@ -94,7 +94,7 @@ function driveFixture(screen: ProbeScreen, seconds = 0): ClusterReadings | undef
     target: 6600, activeTarget: 6600, stage: pull ? 'approach' : 'off', shiftFill: pull ? 0.2 : 0,
     sim: true, phone: false, recording: true, neutral: false, effects: true, warning: false,
     thermal: [
-      { key: 'oil', label: 'OIL', c: pull ? 90 : 80, hot: 130, cold: false },
+      { key: 'oil', label: 'OIL', c: pull ? 90 : 80, hot: 118.3, cold: false },
       { key: 'coolant', label: 'COOLANT', c: 86.67, hot: 108 },
       { key: 'iat', label: 'INTAKE AIR', c: 40, hot: 57.2 },
     ],

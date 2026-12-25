@@ -1,8 +1,9 @@
 import { Sample } from './types';
 import { Settings } from './settings';
+import { wheelSpeedSlip } from '../../packages/telemetry-core/src/recorded';
 import { AT_FINAL, AT_RATIOS, MT_FINAL, MT_RATIOS, REDLINE } from './simModel';
 import { matchGear } from './gearRatio';
-import { shiftPointFor, type ShiftMode } from '../../packages/telemetry-core/src/shiftPoints';
+import { asShiftMode, shiftPointFor, type ShiftMode } from '../../packages/telemetry-core/src/shiftPoints';
 import { HEALTH_SLOTS } from '../../packages/telemetry-core/src/domain/health/schema';
 
 /**
@@ -61,7 +62,7 @@ export function rpmInGear(gear: number, speedKmh: number, s: GearMathSetup) {
 
 /** AUTO trips are summarised as Daily (AUTO only moves the live shift point). */
 const dailyish = (mode: string) => mode === 'daily' || mode === 'auto';
-export const asShiftMode = (mode: string): ShiftMode => (mode === 'backroad' || mode === 'circuit' || mode === 'drag' ? mode : 'daily');
+export { asShiftMode };
 
 export type ShiftEvent = {
   t: number; from: number; to: number; kind: 'up' | 'down';
@@ -96,30 +97,54 @@ export type ShiftHud = {
  * goes blank (clutch in) and comes back as a different gear, that's a shift.
  * The first locked sample after the clutch comes up is compared to the rpm the
  * new gear should turn at that speed: a big gap means a lurch (no rev-match on a
- * downshift, or dumping the clutch on an upshift). Clutch slip = engine speed
- * not matching any gear for over 0.6 s with throttle applied.
+ * downshift, or dumping the clutch on an upshift). Clutch slip = the engine turning
+ * faster than the new gear needs for over 0.6 s with throttle applied, at more than a pull-away's speed.
+ *
+ * Three things that are not a slow or slipping shift (Dec 13-24 drives: 28 of 243 shifts said "clutch slip" and six
+ * said 10-24 s):
+ *  - the new gear is in, but the car's speed reading is rounded down in 2 km/h steps, so at low speed the ratio only
+ *    fits seconds later. engagedAt() reads it with that rounding put back, and the shift ends there.
+ *  - slipping the clutch to pull away (under SLIP_MIN_KMH) is how a manual starts moving.
+ *  - a stop ends the old gear: whatever comes after it is a new start, not a shift.
  *
  * With the foot off the gas the engine speed falls through other gears' ratios while the clutch is in (Dec 24: 26 of
  * 101 logged "shifts" held the new gear under 0.4 s). Such a shift counts only once the gear has held COAST_HOLD_MS or
  * the gas is back on; until then nothing is reported, and a gear that doesn't last leaves no trace.
  */
 export const COAST_HOLD_MS = 500, COAST_THROTTLE = 5;
+export const SLIP_MIN_KMH = 20, SLIP_MS = 600, STOP_KMH = 5, MAX_SHIFT_MS = 4000;
+/** The speed reading's rounding, and the rolling circumference once it is put back (domain/driver/shifts.ts, 30,198 samples). */
+const SPEED_ROUND_KMH = 0.955, CIRC_K = 2.0907 / 2.07;
+/** Pulling away, the speed reading trails the engine: up to about 15 % more rpm than the gear says, with the clutch fully up. */
+const SPEED_LAG = 0.16;
+type Unlocked = { t: number; dt: number; rpm: number; speed: number; throttle: number };
 export class ShiftTracker {
   private lastLocked: { gear: number; t: number; rpm: number; throttle: number } | null = null;
   /** a coasting shift that hasn't proven itself yet */
   private unproven: ShiftEvent | null = null;
-  private unlockedSince: number | null = null;
+  private unprovenAt = 0;
+  /** every sample since the last locked gear */
+  private open: Unlocked[] = [];
   private lastUnlocked: { rpm: number; speed: number } | null = null;
-  private loadedUnlockMs = 0;
   private prevT = 0;
   events: ShiftEvent[] = [];
   hud: ShiftHud = { upshift: false, revMatch: null, smode: null, last: null };
 
   private lock(s: Sample) {
     this.lastLocked = { gear: s.gear!, t: s.t, rpm: s.rpm, throttle: s.throttle };
-    this.unlockedSince = null;
+    this.open = [];
     this.lastUnlocked = null;
-    this.loadedUnlockMs = 0;
+  }
+
+  /** Index in `open` from which the engine already ran at gear g's speed without a break; open.length = only now. */
+  private engagedAt(g: number, set: GearMathSetup): number {
+    let i = this.open.length;
+    const fits = (x: Unlocked) => {
+      const e = x.rpm / rpmInGear(g, x.speed, set) - 1, r = x.rpm / (rpmInGear(g, x.speed + SPEED_ROUND_KMH, set) / CIRC_K) - 1;
+      return Math.abs(e) <= 0.08 || (r >= -0.08 && r <= SPEED_LAG);
+    };
+    while (i > 0 && fits(this.open[i - 1])) i--;
+    return i;
   }
 
   feed(s: Sample, set: GearMathSetup & Pick<Settings, 'smodeOverride' | 'blipMinKmh'>, mode: string): ShiftEvent | null {
@@ -129,33 +154,34 @@ export class ShiftTracker {
     const g = s.gear;
     if (this.unproven && g !== this.unproven.to) this.unproven = null; // it didn't last: still the old gear, clutch in
     if (this.unproven) {
-      if (s.t - this.unproven.t >= COAST_HOLD_MS || s.throttle >= COAST_THROTTLE) { out = this.unproven; this.unproven = null; this.lock(s); }
+      if (s.t - this.unprovenAt >= COAST_HOLD_MS || s.throttle >= COAST_THROTTLE) { out = this.unproven; this.unproven = null; this.lock(s); }
     } else if (g == null) {
+      if (s.speed < STOP_KMH) { this.lastLocked = null; this.open = []; this.lastUnlocked = null; }
+      else if (this.lastLocked && s.t - this.lastLocked.t < 30_000) this.open.push({ t: s.t, dt, rpm: s.rpm, speed: s.speed, throttle: s.throttle });
       if (s.speed > 8) {
-        this.unlockedSince ??= s.t;
         // A sample that already matches a gear (waiting for the gear tracker's 2-sample confirmation) is the
         // clutch coming up, not "engine speed before it bit": keep the clutch-in rpm we already have.
         const lockingIn = set.transmission === 'MT' && matchGear(s.rpm, s.speed, set.tireCircM) != null;
         if (!lockingIn || !this.lastUnlocked) this.lastUnlocked = { rpm: s.rpm, speed: s.speed };
-        if (s.throttle > 20) this.loadedUnlockMs += dt;
       }
     } else {
-      if (this.lastLocked && this.lastLocked.gear !== g && s.speed > 15 && (this.unlockedSince == null || s.t - this.unlockedSince < 4000)) {
+      const n = this.lastLocked ? this.engagedAt(g, set) : 0, at = this.open[n]?.t ?? s.t;
+      if (this.lastLocked && this.lastLocked.gear !== g && s.speed > 15 && at - this.lastLocked.t < MAX_SHIFT_MS) {
         // The engine speed just before the clutch bit (last unlocked sample) vs. what the new gear needed.
         const u = this.lastUnlocked ?? { rpm: s.rpm, speed: s.speed };
         const expected = rpmInGear(g, u.speed, set);
         const mismatchPct = Math.abs(u.rpm - expected) / Math.max(800, expected) * 100;
-        const slip = this.loadedUnlockMs > 600;
+        const slip = this.open.slice(0, n).reduce((ms, x) => ms + (x.throttle > 20 && x.speed >= SLIP_MIN_KMH && x.rpm > rpmInGear(g, x.speed + SPEED_ROUND_KMH, set) * (1 + SPEED_LAG) ? x.dt : 0), 0) > SLIP_MS;
         const e: ShiftEvent = {
-          t: s.t, from: this.lastLocked.gear, to: g, kind: g > this.lastLocked.gear ? 'up' : 'down',
+          t: at, from: this.lastLocked.gear, to: g, kind: g > this.lastLocked.gear ? 'up' : 'down',
           rpmBefore: this.lastLocked.rpm, rpmAfter: u.rpm, expected, mismatchPct, slip,
           quality: slip || mismatchPct > 12 ? 'rough' : mismatchPct > 5 ? 'ok' : 'smooth',
-          durationMs: s.t - this.lastLocked.t,
+          durationMs: at - this.lastLocked.t,
           // S-Mode can stay on across ignition cycles and switch itself off temporarily, so only the live code counts
           assist: s.v.smode == null ? 'unknown' : s.v.smode >= 0.5 ? 'smode' : 'manual',
           throttleBefore: this.lastLocked.throttle,
         };
-        if (set.transmission === 'MT' && s.throttle < COAST_THROTTLE) this.unproven = e; else out = e;
+        if (set.transmission === 'MT' && s.throttle < COAST_THROTTLE) { this.unproven = e; this.unprovenAt = s.t; } else out = e;
       }
       if (!this.unproven) this.lock(s);
     }
@@ -266,26 +292,15 @@ export class BoostWatch {
 }
 
 /**
- * Wheel slip %. Best: rear vs front wheel speeds. Fallback: car speed (from the
- * ABS wheel sensors) vs GPS ground speed, which reacts slower and only works
- * with a good GPS fix.
+ * Wheel slip %: rear against front wheel speeds, or against GPS when the car answers only the rear ones. Without wheel
+ * speeds there is none: the car's speed against GPS reads 15-135 % on any brisk pull, because GPS trails by a second.
  */
-/** Slip comes from real wheel speeds (rear ws_rl/ws_rr, Drag mode), not the PID 0D vs GPS fallback. */
-export const wheelSpeedSlip = (v: Record<string, number>) => v.ws_rl != null && v.ws_rr != null;
-
-export function wheelSlip(v: Record<string, number>, speed: number, gpsSpeed: number | null, source: Settings['speedSource'] = 'rear'): number | null {
-  if (v.ws_rl != null && v.ws_rr != null) {
-    const rear = (v.ws_rl + v.ws_rr) / 2;
-    const front = v.ws_fl != null && v.ws_fr != null ? (v.ws_fl + v.ws_fr) / 2 : gpsSpeed;
-    if (front == null || front < 3) return rear > 5 ? 100 : null;
-    return Math.max(0, ((rear - front) / front) * 100);
-  }
-  // GPS speed lags and wanders at low speed (first drive: "47% slip" on a gentle launch, 135% max), so the GPS
-  // fallback only runs once both speeds are above 30 km/h. Launch slip needs real wheel speeds (Drag mode).
-  if (gpsSpeed == null || gpsSpeed < 30 || speed < 30) return null;
-  // PID 0D vs GPS. If 0D is the 4-wheel ABS average, the (non-driven) fronts dilute rear spin by half.
-  const k = source === 'abs4' ? 2 : 1;
-  return Math.max(0, ((speed - gpsSpeed) / gpsSpeed) * 100 * k);
+export function wheelSlip(v: Record<string, number>, gpsSpeed: number | null): number | null {
+  if (!wheelSpeedSlip(v)) return null;
+  const rear = (v.ws_rl + v.ws_rr) / 2;
+  const front = v.ws_fl != null && v.ws_fr != null ? (v.ws_fl + v.ws_fr) / 2 : gpsSpeed;
+  if (front == null || front < 3) return rear > 5 ? 100 : null;
+  return Math.max(0, ((rear - front) / front) * 100);
 }
 
 /** Tire temperature band. TPMS sensors read air temp inside the tire, which runs cooler than the tread. */

@@ -42,10 +42,10 @@ class ZLinkWearModule : Module() {
     }
     Function("stopMotion") { sensors?.stopMotion() }
     Function("startLocation") { intervalMs: Double ->
-      driveSensors().startLocation(intervalMs.toLong()) { l ->
+      driveSensors().startLocation(intervalMs.toLong()) { l, alt ->
         sendEvent("location", mapOf(
           "lat" to l.latitude, "lon" to l.longitude,
-          "alt" to if (l.hasAltitude()) l.altitude else null,
+          "alt" to alt.metres, "msl" to alt.seaLevel,
           "speed" to if (l.hasSpeed()) l.speed.toDouble() else null, // m/s
           "heading" to if (l.hasBearing()) l.bearing.toDouble() else null,
           "t" to l.time.toDouble(),

@@ -117,7 +117,7 @@ function demoScript() {
   d.brakeTo(0, 3).idle(4);
   d.launch(165, 3800, 6600); // clean: shifts on the light
   d.brakeTo(60, 3).cruise(20).brakeTo(0, 3).idle(6);
-  d.launch(125, 3800, 6790); // late: over-revs past the light before each upshift
+  d.launch(125, 3800, 6860); // late: past 6,800 before each upshift
   d.brakeTo(70, 3).shift(3).shift(4).shift(5).cruise(10);
   d.dropout(4200, true).cruise(10);
   d.dropout(2500, false).cruise(8);
@@ -190,7 +190,7 @@ export function demoMode22(t0: number): HexCapture {
 export function shiftLightVectors(): string {
   const d = new ScriptedDrive({ dtMs: 50, seed: 3, oilStartC: 92, coolantStartC: 88 });
   d.idle(2).launch(165, 3800, 6600).brakeTo(40, 4).idle(1);
-  d.launch(125, 3800, 6790).brakeTo(60, 4);
+  d.launch(125, 3800, 6860).brakeTo(60, 4);
   d.shift(3).wotPull(3, 3000, 6400, 'lift').cruise(2).brakeTo(0, 4).idle(1);
   d.upshifts(4, 4600, 70).cruise(2).brakeTo(0, 4).idle(1);
   const sl = new ShiftLight();

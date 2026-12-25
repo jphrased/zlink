@@ -6,9 +6,16 @@
 import type { Sample } from '../types';
 import { RECORDING_GAP_MS } from '../domain/trips/replay';
 import { FS6R31A, rpmAt } from '../gearRatio';
+import { asShiftMode, markerRpm, SHIFT_POINTS } from '../shiftPoints';
 
 /** The segmented strip is linear from 0 to this. Jay's mockup scale; the published max engine speed is 6,800. */
 export const RPM_SCALE_MAX = 7000;
+
+/** Drives before this ran builds that recorded one generic target, 6,600, in every mode (PR 64 went out then). */
+export const TABLE_SINCE = Date.UTC(2026, 11, 25, 0, 35);
+/** The shift point to mark in a replay: the one Coach showed at that moment, else the locked one for the trip's mode and gear. */
+export const replayShiftRpm = (s: Pick<Sample, 't' | 'gear' | 'v'>, mode: string): number =>
+  (s.t >= TABLE_SINCE ? s.v.shiftTgt : undefined) ?? markerRpm(asShiftMode(mode), s.gear, SHIFT_POINTS);
 
 export type StripSeg = { lit: boolean; zone: 'normal' | 'near' | 'over' };
 /** Linear RPM strip: segment i covers ((i)…(i+1)) × max/n. `near` = the last 600 rpm before the target, `over` = past it. */

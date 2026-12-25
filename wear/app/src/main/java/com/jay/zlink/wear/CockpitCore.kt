@@ -68,7 +68,7 @@ data class CriticalAlert(val label: String, val value: String)
  * Over-rev is its own state (OVER_REV), driven by the same verified rpm as the shift light.
  * Limits come from the phone's Garage settings in every frame (coolLimC / oilLimC, src/wear/watchCoach.ts
  * watchTempLimits), so the face turns red at the same reading as the phone banner. A frame without them (older
- * phone) or with a non-number uses the safe defaults (coolant 225 °F, oil 245 °F); values are clamped to the same
+ * phone) or with a non-number uses the safe defaults (coolant 226 °F, oil 245 °F); values are clamped to the same
  * ranges as the phone. Over the limit = strictly above it, like the phone; clears CLEAR_C below the limit.
  */
 class CriticalWatch {
@@ -92,7 +92,7 @@ class CriticalWatch {
     }
 
     companion object {
-        const val COOLANT_C = 107.2 // 225 °F, default when the phone sends no limit
+        const val COOLANT_C = 108.0 // 226 °F, default when the phone sends no limit
         const val OIL_C = 118.3 // 245 °F, default when the phone sends no limit
         /** same clamp ranges as TEMP_LIMIT_RANGE in src/wear/watchCoach.ts */
         const val COOL_MIN_C = 80.0

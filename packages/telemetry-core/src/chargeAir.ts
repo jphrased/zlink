@@ -13,6 +13,16 @@ export const chargeAirTemp = (v: V, loc?: IatLocation): number | null => v.cact 
 /** Intake-air temperature, or null. */
 export const intakeAirTemp = (v: V, loc?: IatLocation): number | null => (loc === 'postIc' ? null : v.iat) ?? v.iatSensor ?? null;
 
+/**
+ * The channel a live air tile shows. Only a verified charge-air sensor may be called charge air; else the intake air the car
+ * answers (0F, or 68 on the RZ34). `limit`: does the heat-soak limit apply to it? Not to PID 68, which isn't charge air.
+ */
+export function liveAir(v: V, cactVerified: boolean): { key: 'cact' | 'iat' | 'iatSensor'; charge: boolean; limit: boolean } {
+  if (v.cact != null && cactVerified) return { key: 'cact', charge: true, limit: true };
+  const key = v.iat == null && v.iatSensor != null ? 'iatSensor' : 'iat';
+  return { key, charge: false, limit: key === 'iat' };
+}
+
 /** What a whole recording can show: charge air if it was ever measured, else intake air, else null (neither). */
 export function airSourceOf(samples: { v: V }[], loc?: IatLocation): AirSource | null {
   let intake = false;

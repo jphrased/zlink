@@ -6,6 +6,9 @@ import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
+import android.location.Location
+import android.location.altitude.AltitudeConverter
+import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
 import com.google.android.gms.location.FusedLocationProviderClient
@@ -80,11 +83,12 @@ class DriveSensors(context: Context) {
 
   /** The caller has checked the location permission; a SecurityException comes back as false. */
   @SuppressLint("MissingPermission")
-  @Synchronized fun startLocation(intervalMs: Long, emit: (android.location.Location) -> Unit): Boolean {
+  @Synchronized fun startLocation(intervalMs: Long, emit: (Location, Altitude) -> Unit): Boolean {
     stopLocation()
     val client = LocationServices.getFusedLocationProviderClient(app)
+    val heights = Heights()
     val cb = object : LocationCallback() {
-      override fun onLocationResult(r: LocationResult) { r.lastLocation?.let(emit) }
+      override fun onLocationResult(r: LocationResult) { r.lastLocation?.let { emit(it, heights.of(it)) } }
     }
     val req = LocationRequest.Builder(Priority.PRIORITY_HIGH_ACCURACY, intervalMs)
       .setMinUpdateIntervalMillis(intervalMs)
@@ -104,7 +108,40 @@ class DriveSensors(context: Context) {
     releaseThread()
   }
 
+  class Altitude(val metres: Double?, val seaLevel: Boolean)
+
+  /**
+   * GPS height is above a smooth model of the earth, not above the sea; the two can be tens of
+   * metres apart. Android 14+ carries the map that converts it. The conversion reads files, which is fine on this thread.
+   * One drive never mixes the two (the jump would count as a climb): nothing is reported until the conversion works, and
+   * after MAX_TRIES failures the rest of the drive gets the plain GPS height, marked as such.
+   */
+  private inner class Heights {
+    private var failed = 0
+    private var works = false
+    private val converter = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) AltitudeConverter() else null
+
+    fun of(l: Location): Altitude {
+      if (!l.hasAltitude()) return NO_ALTITUDE
+      if (converter == null || (!works && failed >= MAX_TRIES)) return Altitude(l.altitude, false)
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+        try {
+          if (!l.hasMslAltitude()) converter.addMslAltitudeToLocation(app, l)
+          if (l.hasMslAltitude()) { works = true; return Altitude(l.mslAltitudeMeters, true) }
+        } catch (_: java.io.IOException) {
+        } catch (_: IllegalArgumentException) {
+        }
+      }
+      failed++
+      return NO_ALTITUDE
+    }
+  }
+
   fun stop() { stopMotion(); stopLocation() }
 
-  private companion object { const val PERIOD_US = 10_000 } // 100 Hz, under Android's 200 Hz permission limit
+  private companion object {
+    const val PERIOD_US = 10_000 // 100 Hz, under Android's 200 Hz permission limit
+    const val MAX_TRIES = 10
+    val NO_ALTITUDE = Altitude(null, false)
+  }
 }

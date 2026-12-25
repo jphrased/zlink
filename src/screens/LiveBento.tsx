@@ -3,6 +3,7 @@
  * 2-column bento cards. Data honesty: every reading is "--" unless the engine is live and that value was
  * measured; phone-only GPS speed and G stay visible with their source named; Demo Pull is labelled simulated.
  */
+import { liveAir } from '../../packages/telemetry-core/src/chargeAir';
 import React, { useEffect, useMemo, useState } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import Svg, { Circle, Defs, G, Line, LinearGradient, Path, Polyline, Stop, Text as SvgText } from 'react-native-svg';
@@ -167,7 +168,7 @@ export function PerfCard({ width, height, onPick }: { width: number; height: num
       <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginTop: 2 }}>
         <Pressable onPress={() => onPick?.('boost')}><MiniGauge size={g} label="BOOST" unit={fmt.boostUnit(u).toUpperCase()} value={p.boost == null ? '--' : fmt.boost(p.boost, u).toFixed(imp ? 1 : 2)} frac={p.boost == null ? null : (p.boost + 30) / 170} color={C.accent2} /></Pressable>
         <Pressable onPress={() => onPick?.('gLat')}><MiniGauge size={g} label="G-FORCE" unit={p.live && kind() === 'phone' ? 'g · IMU' : 'g'} value={p.g == null ? '--' : p.g.toFixed(2)} frac={p.g == null ? null : p.g / 1.3} /></Pressable>
-        <Pressable onPress={() => onPick?.('rpm')}><MiniGauge size={g} label="RPM" unit="×1000" value={p.rpm == null ? '--' : (p.rpm / 1000).toFixed(1)} frac={p.rpm == null ? null : p.rpm / 7000} warnFrom={(REDLINE - 300) / 7000} /></Pressable>
+        <Pressable onPress={() => onPick?.('rpm')}><MiniGauge size={g} label="RPM" unit="×1000" value={p.rpm == null ? '--' : (p.rpm / 1000).toFixed(1)} frac={p.rpm == null ? null : p.rpm / 7000} warnFrom={REDLINE / 7000} /></Pressable>
       </View>
       <View style={d.statRow}>
         <View style={{ flex: 1 }}>
@@ -198,7 +199,7 @@ export function TraceCard({ width, height }: { width: number; height: number }) 
   const tr = useEngineSel((e) => ({ live: isLive(e), obd: isLive(e) && kind() !== 'phone', hist: e.history, now: e.sample?.t ?? Date.now(), drag: e.drag, runs: e.runs, s: e.sample, peakG: e.peaks.gTot }), 250);
   // "Charge air" only for a verified charge-air sensor; otherwise it is the intake air the car measured.
   const last = tr.s?.v ?? {};
-  const airKey = last.cact != null && set.verifiedSensors.includes('cact') ? 'cact' : 'iat';
+  const airKey = liveAir(last, set.verifiedSensors.includes('cact')).key;
   const airName = airKey === 'cact' ? 'Charge air' : 'Intake air';
   const W = width - 24, H = Math.max(60, height - 112);
   const temp = (c: number | undefined | null) => (c == null ? '--' : `${Math.round(fmt.temp(c, u))}${fmt.tempUnit(u)}`);

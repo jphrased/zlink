@@ -14,6 +14,7 @@
  * Each region subscribes to only the engine slice it shows (useEngineSel), so the stage and the panel
  * don't re-render with every sample; shift cue state is read at full rate.
  */
+import { liveAir } from '../../packages/telemetry-core/src/chargeAir';
 import React, { useEffect, useState } from 'react';
 import { sound } from '../audio/sounds';
 import { DigitalTwin, twinAvailable, useViewerControl } from './DigitalTwin';
@@ -138,7 +139,7 @@ function Instruments({ accent }: { accent: string }) {
   const temp = (c: number | undefined) => (c == null ? '' : Math.round(fmt.temp(c, u)).toString());
   const gear = isPhone() || smp?.gear == null ? '—' : String(smp.gear);
   const target = sl.target ?? markerRpm(concreteMode(set.driveMode), smp?.gear);
-  const catKey = v.cact != null && set.verifiedSensors.includes('cact') ? 'cact' : 'iat';
+  const catKey = liveAir(v, set.verifiedSensors.includes('cact')).key;
   const cue = sl.stage === 'ready' ? { t: `${(sl.toShift ?? 0).toLocaleString()} RPM TO SHIFT`, c: SEM.warn } : sl.stage === 'shift' ? { t: shiftPrompt(sl.next) || 'SHIFT', c: SEM.crit } : sl.stage === 'overRev' ? { t: `OVER-REV ${shiftPrompt(sl.next)}`, c: SEM.crit } : sl.stage === 'approach' ? { t: `SHIFT AT ${target.toLocaleString()}`, c: SEM.approach } : null;
   const q = sl.last && Date.now() - sl.last.t < 2500 ? QUALITY[sl.last.quality] : null;
   return (
@@ -166,7 +167,7 @@ function Instruments({ accent }: { accent: string }) {
 
 function advisory(e: EngineState, set: ReturnType<typeof useSettings>, u: ReturnType<typeof useUnits>) {
   const smp = e.sample, v = smp?.v ?? {};
-  const alerts = liveAlerts({ v, rpm: smp?.rpm ?? null, speed: smp?.speed ?? null, warmupSec: e.warmupSec, cooldownSec: e.cooldownSec, knockRetard: e.knock.retard, soak: e.soak, opc: e.opc, reconnecting: e.reconnecting, now: Date.now(), mil: e.mil, dtcCount: e.dtcs?.length ?? 0, verified: isSim() ? undefined : set.verifiedSensors }, set, u);
+  const alerts = liveAlerts({ v, rpm: smp?.rpm ?? null, speed: smp?.speed ?? null, warmupSec: e.warmupSec, cooldownSec: e.cooldownSec, knockRetard: e.knock.estimated ? 0 : e.knock.retard, soak: e.soak, opc: e.opc, reconnecting: e.reconnecting, now: Date.now(), mil: e.mil, dtcCount: e.dtcs?.length ?? 0, verified: isSim() ? undefined : set.verifiedSensors }, set, u);
   const top = alerts[0];
   if (top) {
     const color = top.level === 'crit' ? SEM.crit : top.level === 'warn' || top.level === 'knock' ? SEM.warn : SEM.boost;
@@ -249,7 +250,7 @@ function Context({ accent, tab, setTab }: { accent: string; tab: Tab; setTab: (t
       <Row key="slip" label="CLUTCH SLIP" value="" tag="no verified signal" state="unavailable" />,
     ];
     if (tab === 'thermals') return [
-      ...(v.cact != null && set.verifiedSensors.includes('cact') ? [<Row key="i" label="INTAKE AIR" value={temp('iat')} unit={fmt.tempUnit(u)} tag={v.iatSensor != null ? 'OBD 0168 sensor 1' : 'OBD 0F'} state={st8(v.iat != null, age('iat'))} />] : []),
+      ...(v.cact != null && set.verifiedSensors.includes('cact') ? [<Row key="i" label="INTAKE AIR" value={temp(v.iat != null ? 'iat' : 'iatSensor')} unit={fmt.tempUnit(u)} tag={v.iat != null ? 'OBD 0F' : 'OBD 0168 sensor 1'} state={v.iat != null ? st8(true, age('iat')) : st8(v.iatSensor != null, age('iatSensor'))} />] : []),
       <Row key="i2" label="INTAKE SENSOR 2" value={temp('iatSensor2')} unit={fmt.tempUnit(u)} tag="0168 S2 · identity unverified" tagColor={SEM.warn} state={st8(v.iatSensor2 != null, age('iatSensor2'))} />,
       <Row key="t" label="TURBO SPEED" value={v.turboRpm != null ? `${Math.round(v.turboRpm / 1000)}k` : ''} unit="rpm" tag="OBD 74" state={st8(v.turboRpm != null, age('turboRpm'))} />,
       <Row key="cat" label="CAT B1" value={temp('catTemp1')} unit={fmt.tempUnit(u)} tag="OBD 3C" state={st8(v.catTemp1 != null, age('catTemp1'))} />,
@@ -258,7 +259,7 @@ function Context({ accent, tab, setTab }: { accent: string; tab: Tab; setTab: (t
       <Row key="pb" label="BOOST SOURCE" value="" tag="MAP 0B − baro 33 (gauge)" state="measured" detail />,
       <Row key="pp" label="PEDAL SOURCE" value="" tag={v.pedal != null ? 'PID 49, rescaled for the RZ34' : 'throttle plate PID 11'} state="measured" detail />,
       <Row key="pg" label="G SOURCE" value="" tag="car speed + phone gyro" state="measured" detail />,
-      <Row key="pt" label="TEMPS" value="" tag={`oil 5C · coolant 05 · intake ${v.iatSensor != null ? '0168 S1' : '0F'}`} state="measured" detail />,
+      <Row key="pt" label="TEMPS" value="" tag={`oil 5C · coolant 05 · intake ${v.iat != null ? '0F' : '0168 S1'}`} state="measured" detail />,
       <Row key="src" label="OBD RESPONSES" value={c.hz > 0 ? c.hz.toFixed(1) : ''} unit="Hz" tag={c.adapter || 'no adapter'} state={c.hz > 0 ? 'measured' : 'unavailable'} detail />,
       <Row key="pid" label="PIDS ANSWERED" value={c.supported ? String(c.supported) : ''} tag={`${c.drops} reconnect${c.drops === 1 ? '' : 's'} this session`} state={c.supported ? 'measured' : 'unavailable'} detail />,
       <Row key="dtc" label="STORED DTCS" value={c.dtcs == null ? '' : String(c.dtcs)} tag="Mode 03" state={c.dtcs == null ? 'unavailable' : 'measured'} detail />,

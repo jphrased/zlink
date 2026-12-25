@@ -11,7 +11,7 @@
  *    Bluetooth reconnect) are dropped. The watch's Kotlin CueGate mirrors this (contract-tested).
  */
 import T from '../shared/shift-light.json';
-import { ordinal, ShiftLightOut, ShiftQuality, shiftPrompt } from './shiftLight';
+import { ordinal, SHIFT_LIGHT, ShiftLightOut, ShiftQuality, shiftPrompt } from './shiftLight';
 
 export type CoachState = 'idle' | 'lost' | 'cruise' | 'ready' | 'shift' | 'overRev' | 'post' | 'down' | 'hot';
 export type CoachIn = {
@@ -44,7 +44,7 @@ export function coachView(i: CoachIn): CoachView {
       return { state: 'ready', gear, action: `${rpm} RPM TO SHIFT`, detail: sl.secToShift != null ? `≈ ${sl.secToShift.toFixed(1)} s` : sl.nextGear ? `NEXT ${ordinal(sl.nextGear)}` : '' };
     }
     case 'shift': return { state: 'shift', gear, action: shiftPrompt(sl.nextGear) || 'SHIFT', detail: 'SHIFT NOW' };
-    case 'overRev': return { state: 'overRev', gear, action: `OVER-REV ${shiftPrompt(sl.nextGear)}`.trim(), detail: sl.target ? `PAST ${sl.target.toLocaleString('en-US')}` : '' };
+    case 'overRev': return { state: 'overRev', gear, action: `OVER-REV ${shiftPrompt(sl.nextGear)}`.trim(), detail: `PAST ${SHIFT_LIGHT.overRevAtRpm.toLocaleString('en-US')}` };
     case 'post': return { state: 'post', gear, action: sl.quality ? QUALITY[sl.quality] : 'SHIFTED', detail: '' };
     default: return { state: 'cruise', gear, action: sl.target ? `SHIFT AT ${sl.target.toLocaleString('en-US')}` : 'CRUISE', detail: sl.stage === 'approach' && sl.rpmToShift != null ? `${sl.rpmToShift.toLocaleString('en-US')} TO GO` : '' };
   }

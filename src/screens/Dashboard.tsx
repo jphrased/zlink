@@ -1,3 +1,4 @@
+import { liveAir } from '../../packages/telemetry-core/src/chargeAir';
 import React, { useEffect, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View } from 'react-native';
 import Svg, { Path } from 'react-native-svg';
@@ -104,7 +105,7 @@ export function Dashboard({ goGarage, openCockpit, askCoach, openCoach, openTrip
   const oilState = oil == null ? null : oil < set.oilWarmC ? 'cold' : oil > set.oilHotC ? 'hot' : 'ok';
   const catHot = isHeatSoak(v, set);
   const LEVEL_COLOR = { crit: C.hot, knock: C.violet, warn: C.accent, info: C.accent2 } as const;
-  const alerts = liveAlerts({ v, rpm: s?.rpm ?? null, speed: s?.speed ?? null, warmupSec: st.warmupSec, cooldownSec: st.cooldownSec, knockRetard: st.knock.retard, soak: st.soak, opc: st.opc, reconnecting: st.reconnecting, now: Date.now(), mil: st.mil, dtcCount: st.dtcs?.length ?? 0, verified: engine.connectKind === 'sim' ? undefined : set.verifiedSensors }, set, u)
+  const alerts = liveAlerts({ v, rpm: s?.rpm ?? null, speed: s?.speed ?? null, warmupSec: st.warmupSec, cooldownSec: st.cooldownSec, knockRetard: st.knock.estimated ? 0 : st.knock.retard, soak: st.soak, opc: st.opc, reconnecting: st.reconnecting, now: Date.now(), mil: st.mil, dtcCount: st.dtcs?.length ?? 0, verified: engine.connectKind === 'sim' ? undefined : set.verifiedSensors }, set, u)
     .map((a) => ({ text: a.text, color: LEVEL_COLOR[a.level], kind: a.kind }));
   if (set.stealth) return <Stealth alerts={alerts} />;
   // one banner: the most serious alert (red > violet > amber > cyan); tap to see the next
@@ -275,8 +276,8 @@ export function Dashboard({ goGarage, openCockpit, askCoach, openCoach, openTrip
               case 'oil': return <Tile key={k} style={d.cell} icon="temp" label="Oil temp" onPress={() => setSheet('oil')} confColor={st.status === 'live' ? confColor('oil') : undefined} value={t('oil', (x) => fmt.temp(x, u))} unit={fmt.tempUnit(u)} warn={oilState === 'hot'}
                 color={oilState === 'cold' ? C.cold : undefined} sub={oilState === 'cold' ? 'WARMING UP' : pkT('oil', (x) => fmt.temp(x, u))} subColor={oilState === 'cold' ? C.warn : undefined} />;
               case 'coolant': return <Tile key={k} style={d.cell} icon="temp" label="Coolant" onPress={() => setSheet('coolant')} confColor={st.status === 'live' ? confColor('coolant') : undefined} value={t('coolant', (x) => fmt.temp(x, u))} unit={fmt.tempUnit(u)} warn={(cool ?? 0) > set.coolantHotC} sub={pkT('coolant', (x) => fmt.temp(x, u))} />;
-              case 'cat': { const cact = v.cact != null && set.verifiedSensors.includes('cact');
-                return <Tile key={k} style={d.cell} icon="boost" label={cact ? 'Charge air' : 'Intake air'} onPress={() => setSheet(cact ? 'cact' : 'iat')} confColor={st.status === 'live' ? confColor(cact ? 'cact' : 'iat') : undefined} value={t(cact ? 'cact' : 'iat', (x) => fmt.temp(x, u))} unit={fmt.tempUnit(u)} warn={catHot} sub={catHot ? 'HEAT SOAK' : pkT('iat', (x) => fmt.temp(x, u))} />; }
+              case 'cat': { const air = liveAir(v, set.verifiedSensors.includes('cact')), cact = air.charge;
+                return <Tile key={k} style={d.cell} icon="boost" label={cact ? 'Charge air' : 'Intake air'} onPress={() => setSheet(air.key)} confColor={st.status === 'live' ? confColor(air.key) : undefined} value={t(air.key, (x) => fmt.temp(x, u))} unit={fmt.tempUnit(u)} warn={catHot} sub={catHot ? 'HEAT SOAK' : pkT(air.key, (x) => fmt.temp(x, u))} />; }
               case 'timing': return <Tile key={k} style={d.cell} icon="speed" label="Ign. timing" onPress={() => setSheet('timing')} confColor={st.status === 'live' ? confColor('timing') : undefined} value={t('timing', (x) => x, 1)} unit="°" />;
               case 'battery': return <Tile key={k} style={d.cell} icon="rpm" label="Battery" onPress={() => setSheet('voltage')} confColor={st.status === 'live' ? confColor('voltage') : undefined} value={t('voltage', (x) => x, 1)} unit="V" warn={v.voltage != null && v.voltage < 12} />;
               case 'push': return <Tile key={k} style={d.cell} icon="g" label="Push score" onPress={() => setSheet('intensity')} confColor={st.status === 'live' ? confColor('intensity') : undefined} value={s && live ? Math.round(s.intensity * 100).toString() : '--'} unit="%" color={C.accent} />;

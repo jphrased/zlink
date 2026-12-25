@@ -80,7 +80,10 @@ describe('health check and parked adapter check', () => {
     expect(parkedVerdict(11.9, 0).verdict).toBe('low');
     expect(parkedVerdict(12.5, 0).verdict).toBe('ok');
     expect(parkedVerdict(14.1, 750)).toMatchObject({ engineOn: true, verdict: 'ok' });
-    expect(parkedVerdict(12.6, 750).verdict).toBe('low');
+    // Nissan's 2025 owner's manual: 11 to 15 V is normal with the engine running
+    expect(parkedVerdict(12.6, 750).verdict).toBe('ok');
+    expect(parkedVerdict(10.8, 750).verdict).toBe('low');
+    expect(parkedVerdict(15.3, 750).verdict).toBe('high');
     expect(parkedVerdict(null, null).verdict).toBe('unknown');
   });
 });

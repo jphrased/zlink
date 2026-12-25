@@ -67,7 +67,7 @@ adb install ZLink-Wear.apk
 
 ### Buzzes you'll feel without looking
 - **Oil warm-up**: a double tap, once per drive, when the oil passes 175 °F.
-- **Heat**: slow, heavy pulses if oil is over 245 °F, coolant over 225 °F or intake air over 135 °F (at most every 90 s).
+- **Heat**: slow, heavy pulses if oil is over 245 °F, coolant over 226 °F or intake air over 135 °F (at most every 90 s).
 - **Knock or wheelspin**: a sharp triple buzz.
 - **Turbo cool-down**: at a full stop after a hot or boosted run, the watch shows a 60-second countdown and buzzes gently when it's done.
 

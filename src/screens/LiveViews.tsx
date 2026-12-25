@@ -3,6 +3,7 @@
  * the glanceable Drive view and the Last Drive shortcut. Views are presentation only: they read the one engine
  * state and never start, stop or reset anything (rules in src/ui/liveView.ts).
  */
+import { liveAir } from '../../packages/telemetry-core/src/chargeAir';
 import React, { useEffect, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import Svg, { Path } from 'react-native-svg';
@@ -171,8 +172,7 @@ export function DriveView({ width, openCoach, onSheet }: { width: number; openCo
   const frac = rpmOk ? Math.max(0, Math.min(1, (sl.rpm ?? 0) / REDLINE)) : 0;
   const fill = sl.stage === 'shift' || sl.stage === 'overRev' ? SLATE.crimson : sl.stage === 'ready' ? SLATE.amber : C.accent;
   const temp = (k: string) => (current(k) && v[k] != null ? Math.round(fmt.temp(v[k], u)).toString() : '--');
-  const cact = v.cact != null && set.verifiedSensors.includes('cact');
-  const airKey = cact ? 'cact' : 'iat';
+  const air = liveAir(v, set.verifiedSensors.includes('cact')), airKey = air.key;
   const hit = (k: string) => flash && flash.k === k && Date.now() - flash.t < 900;
   const W = width;
   return (
@@ -215,7 +215,7 @@ export function DriveView({ width, openCoach, onSheet }: { width: number; openCo
       <View style={{ flexDirection: 'row', gap: 8, marginTop: 10 }}>
         <Vital label="OIL" value={temp('oil')} unit={fmt.tempUnit(u)} warn={current('oil') && v.oil != null && v.oil > set.oilHotC} cold={current('oil') && v.oil != null && v.oil < set.oilWarmC} onPress={() => onSheet('oil')} />
         <Vital label="COOLANT" value={temp('coolant')} unit={fmt.tempUnit(u)} warn={current('coolant') && v.coolant != null && v.coolant > set.coolantHotC} onPress={() => onSheet('coolant')} />
-        <Vital label={cact ? 'CHARGE AIR' : 'INTAKE AIR'} value={temp(airKey)} unit={fmt.tempUnit(u)} warn={current(airKey) && (v[airKey] ?? -99) > set.catHotC} onPress={() => onSheet(airKey)} />
+        <Vital label={air.charge ? 'CHARGE AIR' : 'INTAKE AIR'} value={temp(airKey)} unit={fmt.tempUnit(u)} warn={air.limit && current(airKey) && (v[airKey] ?? -99) > set.catHotC} onPress={() => onSheet(airKey)} />
       </View>
       <View style={{ flexDirection: 'row', gap: 8, marginTop: 10 }}>
         <Pressable onPress={() => { engine.bookmark(Date.now()); setFlash({ k: 'b', t: Date.now() }); }} style={[d.qa, hit('b') && { borderColor: C.accent }]} accessibilityLabel={n.recording ? 'Bookmark this moment' : 'Bookmark (needs a recording trip)'}>

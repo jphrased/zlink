@@ -19,7 +19,7 @@ export type TrendTrip = {
   ambientC?: number | null;
   boostRetention?: { ms: number }[];
   pullAB?: { catRise?: number | null; taperPct?: number | null; w3065?: number | null; w4065?: number | null; peakWhp?: number }[];
-  health?: { knockEvents?: number; heatSoakSec?: number };
+  health?: { knockMeasured?: boolean; knockEvents?: number; heatSoakSec?: number };
   shifts?: { quality?: string }[];
   /** who matched the revs (Driver DNA): shift grades only count when it was the driver */
   revMatchBy?: RevMatchBy;
@@ -66,7 +66,7 @@ export function trendRow(t: TrendTrip): TrendRow {
     boostRecoveryMs: med((t.boostRetention ?? []).map((b) => b.ms)),
     iatRiseC: r1(med((t.pullAB ?? []).map((p) => p.catRise))),
     boostTaperPct: r1(med((t.pullAB ?? []).map((p) => p.taperPct))),
-    knockEvents: t.health ? t.health.knockEvents ?? 0 : null,
+    knockEvents: t.health && t.health.knockMeasured !== false ? t.health.knockEvents ?? 0 : null,
     heatSoakSec: t.health ? t.health.heatSoakSec ?? 0 : null,
     roughShiftPct: canCoachRevMatch(t.revMatchBy) && sh.length >= 3 ? Math.round((sh.filter((s) => s.quality === 'rough').length / sh.length) * 100) : null,
   };

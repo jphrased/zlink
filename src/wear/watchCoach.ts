@@ -7,12 +7,11 @@
  */
 import type { WatchCueKind, WatchShiftMode } from './watchBridge';
 import { predictRpm, shiftLeadMs } from '../telemetry/gearRatio';
+import { COOLANT_HOT_C, OIL_HOT_C } from '../../packages/telemetry-core/src/domain/health/limits';
 import { CooldownTracker } from '../telemetry/cooldown';
 
 export const F_TO_C = (f: number) => ((f - 32) * 5) / 9;
 export const OIL_WARM_C = F_TO_C(175); // 79.4
-const OIL_HOT_C = F_TO_C(245); // 118.3
-const COOL_HOT_C = F_TO_C(225); // 107.2
 const IAT_HOT_C = F_TO_C(135); // 57.2
 
 /**
@@ -22,7 +21,7 @@ const IAT_HOT_C = F_TO_C(135); // 57.2
  * Mirrored in CockpitCore.kt CriticalWatch (contract-tested).
  */
 export type TempLimits = { coolC: number; oilC: number };
-export const TEMP_LIMIT_DEFAULTS: TempLimits = { coolC: COOL_HOT_C, oilC: OIL_HOT_C };
+export const TEMP_LIMIT_DEFAULTS: TempLimits = { coolC: COOLANT_HOT_C, oilC: OIL_HOT_C };
 export const TEMP_LIMIT_RANGE = { cool: [80, 125], oil: [90, 150] } as const;
 const clampLim = (v: unknown, [lo, hi]: readonly [number, number], dflt: number) =>
   (typeof v === 'number' && Number.isFinite(v) ? Math.round(Math.min(hi, Math.max(lo, v)) * 10) / 10 : dflt);
@@ -43,8 +42,6 @@ export function toCoachFrame(s: { t: number; rpm: number; speed: number; throttl
   return { t: s.t, rpm: s.rpm, kph: s.speed, throttle: s.throttle, boostKpa: s.boost, gear: s.gear, oilC: s.v.oil ?? null, coolC: s.v.coolant ?? null, iatC: s.v.cact ?? s.v.iat ?? null, knockDeg, slipPct };
 }
 
-export const SHIFT_POINTS = { street: 3200, spiritedPre: 5800, spirited: 6400, track: 6750 } as const;
-
 export type ShiftOut = { cues: WatchCueKind[]; eff: 'street' | 'spirited' | 'track' | null; target: number | null; pre: number | null };
 
 export class WatchShiftCues {
@@ -57,7 +54,7 @@ export class WatchShiftCues {
   /**
    * The phone's shift point for this frame (driving mode + gear, telemetry-core/shiftPoints.ts). When set, the watch mode
    * only picks how the cue feels, never the rpm (Dec 24: a watch left on Spirited or Track held every mode at 6,600).
-   * null = the built-in points above, which match the watch's own when it runs without the phone.
+   * Unset = no cue: there is no other set of shift points to fall back on.
    */
   shiftRpm: ((f: Frame) => number | null) | null = null;
 
@@ -71,17 +68,8 @@ export class WatchShiftCues {
       if (warm && demand) this.spiritedUntil = f.t + 20000;
       eff = warm && f.t < this.spiritedUntil ? 'spirited' : 'street';
     }
-    if (this.shiftRpm) {
-      const target = this.shiftRpm(f);
-      return { eff, target, pre: eff === 'spirited' && target != null ? target - 600 : null };
-    }
-    if (eff === 'street') {
-      // load-based: 3,200 at light throttle, up to 4,500 when you lean on it
-      const load = Math.min(1, Math.max(0, (f.throttle - 40) / 50));
-      return { eff, target: Math.round(SHIFT_POINTS.street + load * 1300), pre: null };
-    }
-    if (eff === 'spirited') return { eff, target: SHIFT_POINTS.spirited, pre: SHIFT_POINTS.spiritedPre };
-    return { eff, target: SHIFT_POINTS.track, pre: null };
+    const target = this.shiftRpm?.(f) ?? null;
+    return { eff, target, pre: eff === 'spirited' && target != null ? target - 600 : null };
   }
 
   feed(f: Frame, mode: WatchShiftMode): ShiftOut {

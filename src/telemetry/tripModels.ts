@@ -8,7 +8,7 @@ import type { TripBaseline } from './baseline';
 import type { BoostRetention, Pull, SpoolRamp } from './virtualDyno';
 
 export type ShiftLog = { idx: number; from: number; to: number; quality: 'smooth' | 'ok' | 'rough'; mismatchPct: number; slip: boolean; ms?: number; /** clutch-in time from the pedal switch, only when the car reports it */ clutchMs?: number; assist?: 'smode' | 'manual' | 'unknown' };
-export type Health = { knockEvents: number; maxKnock: number; minIcEff: number | null; heatSoakSec: number; maxWgdc: number | null; maxSlip: number | null };
+export type Health = { /** the car answered a knock code; without it the two knock numbers say nothing */ knockMeasured?: boolean; knockEvents: number; maxKnock: number; minIcEff: number | null; heatSoakSec: number; maxWgdc: number | null; maxSlip: number | null };
 
 export type TripEvent = { kind: 'topSpeed' | 'peakBoost' | 'hardBrake' | 'peakLateral' | 'hardPull'; label: string; idx: number; t: number; value: number };
 
@@ -63,6 +63,7 @@ export type TripSummary = {
   weather?: Weather | null; // Open-Meteo at trip start
   grip?: GripContext;
   // added in v0.7
+  numbersV?: number; // which version of the rules worked the numbers out (db/trips NUMBERS_VERSION)
   source?: 'obd' | 'phone' | 'sim' | 'watch'; // what recorded it (sim = demo drive)
   pullAB?: PullAB[]; // per-pull metrics for Setup A/B tests
   baseline?: TripBaseline; // per-trip inputs for My Z Baseline

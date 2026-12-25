@@ -1,4 +1,5 @@
 /** Portrait Drive only: adapts the existing live engine to the GPU HUD. */
+import { liveAir } from '../../packages/telemetry-core/src/chargeAir';
 import React, { useEffect, useState, useSyncExternalStore } from 'react';
 import { Switch, Text, View } from 'react-native';
 import { C, F } from '../ui/theme';
@@ -49,7 +50,7 @@ export function DriveView({ width, openCoach, onSheet, warning = false }: { widt
   const gear = gearLabel({ gear: s?.gear, known: rpm != null && speedKmh != null });
   const throttle = phone ? null : current('throttle', s?.throttle);
   const boostKpa = live && !phone ? measuredDriveBoost(current('boost', v.map), v.baro, engine.channelInfo('baro').ageMs) : null;
-  const airKey = v.cact != null && set.verifiedSensors.includes('cact') ? 'cact' : 'iat';
+  const airNow = liveAir(v, set.verifiedSensors.includes('cact')), airKey = airNow.key;
   const oil = current('oil', v.oil);
   const coolant = current('coolant', v.coolant);
   const air = current(airKey, v[airKey]);
@@ -60,11 +61,11 @@ export function DriveView({ width, openCoach, onSheet, warning = false }: { widt
     gLon: current('gLon', s?.gLon), gLat: current('gLat', s?.gLat), target: markerRpm(concreteMode(set.driveMode), s?.gear), activeTarget,
     stage: activeTarget == null ? 'off' : stage, shiftFill: activeTarget == null ? 0 : n.shiftFill,
     sim, phone, recording: n.recording, neutral: n.neutral && gear === 'N',
-    effects, warning: warning || cold || (oil != null && oil > set.oilHotC) || (coolant != null && coolant > set.coolantHotC) || (air != null && air > set.catHotC),
+    effects, warning: warning || cold || (oil != null && oil > set.oilHotC) || (coolant != null && coolant > set.coolantHotC) || (airNow.limit && air != null && air > set.catHotC),
     thermal: [
       { key: 'oil', label: 'OIL', c: oil, hot: set.oilHotC, cold },
       { key: 'coolant', label: 'COOLANT', c: coolant, hot: set.coolantHotC },
-      { key: airKey, label: airKey === 'cact' ? 'CHARGE AIR' : 'INTAKE AIR', c: air, hot: set.catHotC },
+      { key: airKey, label: airKey === 'cact' ? 'CHARGE AIR' : 'INTAKE AIR', c: air, hot: set.catHotC, noLimit: !airNow.limit },
     ],
   }} onSheet={onSheet} onCoach={openCoach}
     onBookmark={() => { engine.bookmark(Date.now()); setFlash('b'); }}
