@@ -7,6 +7,7 @@ import { pushScore } from '../../packages/telemetry-core/src/summary';
 import { bestRuns, findRuns } from './runs';
 import { findCorners } from './corners';
 import { ShiftTracker } from './derived';
+import { cleanRecorded, knockMeasured } from '../../packages/telemetry-core/src/recorded';
 import { withoutParkedG } from './gForce';
 import { buildPedalTrack, clutchInPerShift } from '../../packages/telemetry-core/src/pedals';
 import { boostRetention, densityAltitudeFt, findPulls, spoolRamp } from './virtualDyno';
@@ -58,7 +59,7 @@ export function bookmarkMoments(s: Sample[], times: number[]): Moment[] {
 }
 
 export function analyzeTrip(id: number, recorded: Sample[], mode: string, set: VehicleSetupSnapshot, fallbackAt: number): TripSummary {
-  const s = withoutParkedG(recorded);
+  const s = withoutParkedG(cleanRecorded(recorded));
   let dist = 0, boostT = 0, wotT = 0, totalT = 0, gain = 0, loss = 0;
   let altRef: number | null = null;
   const loc = set.iatLocation, airSource = airSourceOf(s, loc);
@@ -215,6 +216,6 @@ function health(s: Sample[], hot: number, loc?: IatLocation): Health {
     if (v.wgdc != null) maxW = Math.max(maxW ?? 0, v.wgdc);
     if (v.slip != null && s[i].speed < 60) maxSlip = Math.max(maxSlip ?? 0, v.slip);
   }
-  return { knockEvents, maxKnock, minIcEff: minIc, heatSoakSec: Math.round(soak), maxWgdc: maxW, maxSlip };
+  return { knockMeasured: s.some((x) => knockMeasured(x.v)), knockEvents, maxKnock, minIcEff: minIc, heatSoakSec: Math.round(soak), maxWgdc: maxW, maxSlip };
 }
 

@@ -109,7 +109,7 @@ class CockpitTest {
         val w = CriticalWatch()
         assertNull("normal temps", w.update(L.LIVE, frame()))
         assertEquals(CriticalAlert("COOLANT TEMP", "230°F"), w.update(L.LIVE, frame(coolC = 110.0)))
-        assertEquals("hysteresis: stays until 3 °C under", "COOLANT TEMP", w.update(L.LIVE, frame(coolC = 105.0))?.label)
+        assertEquals("hysteresis: stays until 3 °C under", "COOLANT TEMP", w.update(L.LIVE, frame(coolC = 105.5))?.label)
         assertNull(w.update(L.LIVE, frame(coolC = 103.0)))
         assertEquals("oil beats coolant", "OIL TEMP", CriticalWatch().update(L.LIVE, frame(coolC = 110.0, oilC = 120.0))?.label)
         assertEquals("metric", "120°C", CriticalWatch().update(L.LIVE, frame(oilC = 120.0, imperial = false))?.value)
@@ -122,9 +122,9 @@ class CockpitTest {
     @Test fun criticalFaceUsesTheGarageLimitsFromThePhone() {
         fun fr(coolC: Double? = 90.0, oilC: Double? = 100.0, coolLim: Double? = null, oilLim: Double? = null) =
             frame(coolC = coolC, oilC = oilC).copy(coolLimC = coolLim, oilLimC = oilLim)
-        // Garage coolant 100 °C: 102 °C is critical on the watch, as on the phone (the old fixed 107.2 °C missed it)
+        // Garage coolant 100 °C: 102 °C is critical on the watch, as on the phone (the fixed 108 °C would miss it)
         assertEquals("COOLANT TEMP", CriticalWatch().update(L.LIVE, fr(coolC = 102.0, coolLim = 100.0))?.label)
-        // Garage oil 130 °C (the phone default): 125 °C is not critical any more
+        // Garage oil raised to 130 °C: 125 °C is not critical
         assertNull(CriticalWatch().update(L.LIVE, fr(oilC = 125.0, oilLim = 130.0)))
         assertEquals("OIL TEMP", CriticalWatch().update(L.LIVE, fr(oilC = 131.0, oilLim = 130.0))?.label)
         // over = strictly above, like the phone banner

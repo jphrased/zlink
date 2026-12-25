@@ -19,8 +19,7 @@ object ShiftLightConfig {
     const val APPROACH_RPM = 1500.0
     const val READY_RPM = 300.0
     const val READY_EXIT_RPM = 200.0
-    const val OVER_REV_RPM = 150.0
-    const val OVER_REV_MIN_TARGET = 5500.0
+    const val OVER_REV_AT_RPM = 6800.0
     const val SHIFT_HOLD_MS = 600L
     const val LOCK_WAIT_MS = 1500L
     const val POST_SHIFT_MS = 1000L
@@ -134,7 +133,7 @@ class ShiftLightCore {
         if (target == null) { reset(); go(ShiftStage.OFF); return out(ShiftStage.OFF, 0.0, null, null) }
         lastTarget = target
 
-        if (target >= c.OVER_REV_MIN_TARGET && f.rpm >= target + c.OVER_REV_RPM) {
+        if (f.rpm >= c.OVER_REV_AT_RPM) {
             if (cueAt == null) cueAt = f.t
             go(ShiftStage.OVER_REV); return out(ShiftStage.OVER_REV, 1.0, jsRound(target - f.rpm), null)
         }

@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from 'react';
 import { Storage } from 'expo-sqlite/kv-store';
 import { ratioGear } from '../../packages/telemetry-core/src/gearRatio';
+import { COOLANT_HOT_C, OIL_HOT_C } from '../../packages/telemetry-core/src/domain/health/limits';
 import { DEFAULT_TIRES, migrateTires, TireSetup, WheelSetup } from './tires';
 
 export type DriveMode = 'daily' | 'backroad' | 'circuit' | 'drag';
@@ -42,7 +43,6 @@ export type Settings = {
   tireHotC: number; // above this = hot (orange); +15 = overheated (red)
   stealth: boolean; // dim, low-power Live screen
   // v0.5 · Garage → Advanced (verification flags + vehicle setup)
-  speedSource: 'rear' | 'abs4'; // what PID 0D speed is measured from (rear driven wheels, or the 4-wheel ABS average)
   iatLocation: 'postIc' | 'preTurbo'; // where PID 0F intake temp sits: after the intercooler (charge air) or before the turbos (ambient)
   opcDelete: boolean; // OPC solenoid deleted/blocked: skip the OPC step check and hide P06DA
   upgradedHx: boolean; // upgraded heat exchanger fitted (heat-soak predictor starts with a smaller per-pull rise)
@@ -114,6 +114,8 @@ export type Settings = {
   replayStage: 'wireframe' | 'map' | 'both';
   /** Design generation the saved settings were migrated to (2 = slate glass + ice cyan). */
   design?: number;
+  /** One-time heat limit update applied (migrateHeat). */
+  heatV?: number;
 };
 export type UpdateSettings = {
   auto: boolean; // check every time ZLink opens
@@ -134,8 +136,8 @@ export const DRIVE_DEFAULTS: DriveSyncSettings = { enabled: false, auto: true, u
 
 const DEFAULTS: Settings = {
   linkMode: 'auto', lastAdapter: null, voiceCallouts: 'noWatch', cabinDb: false, carAutoStart: true, units: 'imperial', theme: 'night', transmission: 'MT', tireCircM: 2.12, autoRecord: true, flipLateral: false,
-  driveMode: 'auto', oilWarmC: 79.4, oilHotC: 130, coolantHotC: 108, catHotC: 57.2, tireColdC: 25, tireHotC: 55, stealth: false,
-  speedSource: 'rear', iatLocation: 'postIc', opcDelete: false, upgradedHx: false, curbKg: 1604, driverKg: 80, cdA: 0.66, opcRpm: 3500,
+  driveMode: 'auto', oilWarmC: 79.4, oilHotC: OIL_HOT_C, coolantHotC: COOLANT_HOT_C, heatV: 1, catHotC: 57.2, tireColdC: 25, tireHotC: 55, stealth: false,
+  iatLocation: 'postIc', opcDelete: false, upgradedHx: false, curbKg: 1604, driverKg: 80, cdA: 0.66, opcRpm: 3500,
   haptics: true, voiceCues: false, soundProfile: 'motorsport', soundVolume: 'full', watch: false, liveFollowMotion: true, shiftLeadMs: 250, weather: true, ai: 'cloud', aiProvider: 'gemini',
   tires: DEFAULT_TIRES, smodeOverride: 'auto', blipMinKmh: 24.1,
   liveTiles: ['oil', 'coolant', 'cat', 'timing', 'battery', 'push'], serviceSchedule: 'normal', lastFuel: { aki: 93, ethanolPct: 0 }, obdCautionSeen: false, parkedCheck: true, verifiedSensors: [],
@@ -153,9 +155,15 @@ export function migrateDesign(s: Settings): Settings {
   return { ...s, accent: s.accent === 'zYellow' ? 'ice' : s.accent, design: 2 };
 }
 
+/** The old oil warning default (130 °C, 266 °F) becomes 245 °F once. Any other number was picked in Garage and stays. */
+export function migrateHeat<T extends { oilHotC?: number; heatV?: number }>(s: T): T {
+  if ((s.heatV ?? 0) >= 1) return s;
+  return { ...s, ...(s.oilHotC === 130 ? { oilHotC: OIL_HOT_C } : {}), heatV: 1 };
+}
+
 /** Saved settings → current: defaults fill new keys; one-time migrations run once each. Fresh installs start from DEFAULTS. */
 export function migrateSaved(saved: Partial<Settings> | null): Settings {
-  return migrateTires(migrateDesign({ ...DEFAULTS, ...(saved ?? {}) }));
+  return migrateTires(migrateDesign(migrateHeat({ ...DEFAULTS, heatV: saved ? 0 : 1, ...(saved ?? {}) })));
 }
 
 let current: Settings = DEFAULTS;

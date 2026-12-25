@@ -38,12 +38,12 @@ export class SimModel {
   dragDemo = false;
   /**
    * Demo shift point: follows the live shift-light target (the engine sets it), and every third full-throttle
-   * upshift goes ~190 rpm late, so Garage → Demo Drive shows every shift-light stage (approach, ready, shift,
+   * upshift goes late, just past 6,800, so Garage → Demo Drive shows every shift-light stage (approach, ready, shift,
    * over-rev, post-shift) on the phone strip and the watch ring.
    */
   shiftRpm = 6600;
   private wotShifts = 0;
-  private upshiftAt(throttle: number) { return throttle > 80 && this.wotShifts % 3 === 2 ? (this.shiftRpm < 5000 ? 6600 : Math.min(6790, this.shiftRpm + 190)) : this.shiftRpm; }
+  private upshiftAt(throttle: number) { return throttle > 80 && this.wotShifts % 3 === 2 ? (this.shiftRpm < 5000 ? 6600 : Math.max(REDLINE + 60, this.shiftRpm + 190)) : this.shiftRpm; }
   private dragPhase: 'stop' | 'run' | 'brake' = 'stop';
   private dragT = 0;
   private dragS = 0;

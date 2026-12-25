@@ -22,6 +22,9 @@ export const SHIFT_POINTS = {
 export const SHIFT_POINTS_ID = 'jay-2026-12-24';
 export const DAILY_LIGHT_GAS = 25, DAILY_FULL_GAS = 75; // % gas pedal: light up to 25, full from 75, a straight blend between
 
+/** AUTO trips are summarised as Daily (AUTO only moves the live shift point). */
+export const asShiftMode = (mode: string): ShiftMode => (mode === 'backroad' || mode === 'circuit' || mode === 'drag' ? mode : 'daily');
+
 export type ShiftRow = keyof typeof SHIFT_POINTS;
 export type ShiftTable = Record<ShiftRow, readonly number[]>;
 /**

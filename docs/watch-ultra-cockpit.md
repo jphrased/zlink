@@ -21,7 +21,7 @@ Issue, launch timer, modes, thermal, settings, Stop Demo).
 Link dot: green = fresh data the shift cues can use, amber = connected but rpm stale, red = link lost.
 
 The critical face comes only from verified RZ34 channels (coolant PID 05, oil temp PID 5C) with a reading younger
-than 15 s over its limit (coolant 225 °F, oil 245 °F, same as the phone's heat alert; clears 3 °C below).
+than 15 s over its limit (coolant 226 °F, oil 245 °F, same as the phone's heat alert; clears 3 °C below).
 Over-rev is its own state from the verified rpm. Oil pressure (not verified on the RZ34) and estimated knock still
 buzz but never take over the face. Older phone builds don't send reading ages, so they never show it.
 

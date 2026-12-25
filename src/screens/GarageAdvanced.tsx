@@ -27,10 +27,7 @@ export function VehicleSensorSection() {
     <>
       <SectionTitle>ADVANCED · VERIFY ON YOUR CAR</SectionTitle>
       <View style={g.card}>
-        <Text style={g.label}>PID 0D speed comes from</Text>
-        <Chips value={set.speedSource} options={[{ key: 'rear', label: 'Driven rear wheels' }, { key: 'abs4', label: '4-wheel ABS average' }]} onChange={(x) => setSettings({ speedSource: x })} />
-        <Text style={g.hint}>Used for wheel slip (PID 0D vs GPS) until the Mode 22 wheel-speed codes are found. Test: a gentle launch on gravel. If slip reads about half of what you feel, pick ABS average.</Text>
-        <Text style={[g.label, { marginTop: 14 }]}>PID 0F intake temp sensor sits</Text>
+        <Text style={g.label}>PID 0F intake temp sensor sits</Text>
         <Chips value={set.iatLocation} options={[{ key: 'postIc', label: 'After intercooler (CAT)' }, { key: 'preTurbo', label: 'Before turbos (ambient)' }]} onChange={(x) => setSettings({ iatLocation: x })} />
         <Text style={g.hint}>Test: after a hard pull, a post-intercooler sensor jumps 10°+ above ambient; a pre-turbo one barely moves. Intercooler efficiency and the heat-soak counter use this.</Text>
         <Row label="OPC solenoid delete / block-off fitted (hides P06DA, skips the Pressure Response Watchdog step check)">

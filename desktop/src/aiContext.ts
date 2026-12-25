@@ -21,7 +21,9 @@ export type StudioUnits = keyof typeof STUDIO_UNITS;
 
 export function trendTrip(b: TripBundle): TrendTrip {
   const s = (b.summary ?? {}) as Partial<TrendTrip>;
-  return { ...s, id: b.tripUuid, startedAt: b.trip.startedAt, mode: b.trip.mode, source: b.trip.source };
+  // summaries from before 2026-12-25 counted a guess from ignition timing as knock
+  const health = s.health && s.health.knockMeasured == null ? { ...s.health, knockMeasured: !!b.columns['v.knock']?.some((x) => x != null) } : s.health;
+  return { ...s, health, id: b.tripUuid, startedAt: b.trip.startedAt, mode: b.trip.mode, source: b.trip.source };
 }
 
 /** One compact line per sample, 1 s apart, from `from` to `to` seconds around time t. */
@@ -30,8 +32,8 @@ function window(tr: Trip, t: number, from = -2, to = 2): string {
   for (let d = from; d <= to; d++) {
     const x = tr.s[idxAt(tr, t + d * 1000)];
     if (!x) continue;
-    const iat = x.v.iat ?? x.v.cat;
-    out.push(`${clock((x.t - tr.t0) / 1000)} rpm ${Math.round(x.rpm)} boost ${r(x.boost)}kPa thr ${r(x.throttle)}% ${x.gear ? 'g' + x.gear : 'g-'} ${r(x.speed)}km/h${iat != null ? ` iat ${r(iat)}C` : ''}`);
+    const iat = x.v.iat ?? x.v.iatSensor;
+    out.push(`${clock((x.t - tr.t0) / 1000)} rpm ${Math.round(x.rpm)} boost ${r(x.boost)}kPa thr ${r(x.throttle)}% ${x.gear ? 'g' + x.gear : 'g-'} ${r(x.speed)}km/h${iat != null ? ` intake ${r(iat)}C` : ''}`);
   }
   return out.join(' | ');
 }

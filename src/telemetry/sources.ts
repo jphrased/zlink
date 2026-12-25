@@ -41,6 +41,7 @@ const D: Record<string, Def> = {
   oil: { label: 'Oil temp', obd: { origin: 'PID 5C engine oil temperature' }, staleS: 15 },
   coolant: { label: 'Coolant', obd: { origin: 'PID 05 coolant temperature' }, staleS: 15 },
   iat: { label: 'Charge air', obd: { origin: 'PID 0F intake air temperature (or Mode 22 slot cact)' }, staleS: 15 },
+  iatSensor: { label: 'Intake air', obd: { origin: 'PID 68 intake air temperature, sensor 1' }, staleS: 15 },
   cact: { label: 'Charge air temperature', obd: { origin: 'Verified Mode 22 charge air temperature slot' }, staleS: 15 },
   timing: { label: 'Ignition timing', obd: { origin: 'PID 0E timing advance' } },
   voltage: { label: 'Battery', obd: { origin: 'PID 42 control module voltage (or adapter ATRV)' }, staleS: 15 },

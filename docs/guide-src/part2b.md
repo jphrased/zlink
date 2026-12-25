@@ -211,7 +211,7 @@ The whole face is one shift light. A segmented rpm ring runs around the edge, th
 | Link lost | Dimmed, red dot, "LINK LOST" | Nothing; old cues are dropped |
 | Wrist down | Thin outline and gear only | Buzzes keep working |
 
-- **Critical takes over the face only for verified readings** (coolant 225 °F, oil temperature 245 °F) that are less than 15 s old. Oil pressure isn't verified on the RZ34, so it never takes over.
+- **Critical takes over the face only for verified readings** (coolant 226 °F, oil temperature 245 °F) that are less than 15 s old. Oil pressure isn't verified on the RZ34, so it never takes over.
 - **Tap the centre** for the drive menu: Mark Issue, launch timer, shift modes, thermal, settings.
 - **Bookmark:** tap the chip or double-press Back; a very light tap confirms it. If the link is down it shows "SAVED ON WATCH · PENDING SYNC" and is sent when the phone is back.
 - **Mark Issue:** triple-press Back. It goes to the drive black box.

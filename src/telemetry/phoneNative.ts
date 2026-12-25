@@ -2,7 +2,7 @@
 import { requireOptionalNativeModule } from 'expo';
 import { PermissionsAndroid, Platform } from 'react-native';
 
-export type NativeFix = { lat: number; lon: number; alt: number | null; speed: number | null; heading: number | null; t: number };
+export type NativeFix = { lat: number; lon: number; alt: number | null; speed: number | null; heading: number | null; t: number; /** alt is above mean sea level (older builds and phones: plain GPS height) */ msl?: boolean };
 type N = {
   startSoundMeter?(): boolean; stopSoundMeter?(): void; getSoundLevel?(): number | null;
   listBondedDevices?(): { name: string; address: string }[];

@@ -8,6 +8,7 @@ import { analyzeTripHealth, HEALTH_VERSION, type TripHealth } from '@core/domain
 import type { PrecipFlag, WeatherIn } from '@core/domain/health/environment';
 import { STOCK_TAG, type PairEval, type Verdict } from '@core/domain/health/evaluate';
 import { METRICS, type MetricDef } from '@core/domain/health/metrics';
+import { COOLANT_HOT_C, cToF } from '@core/domain/health/limits';
 import type { Regime } from '@core/domain/health/regime';
 
 /** Null for demo, phone-only and watch trips: they say nothing about the engine. */
@@ -24,7 +25,7 @@ export function healthOf(b: TripBundle): TripHealth | null {
     trip_id: b.tripUuid, source: 'obd', short: b.summary.short === true, weather: b.weather as WeatherIn | null,
     // the newest mod logged before the drive, named the way the phone names it
     mod_tag: b.trip.setupTags[0] ? `Post-${b.trip.setupTags[0]}` : STOCK_TAG,
-    iatLocation: b.summary.iatLocation as IatLocation | undefined, coolantLimitF: 226.4, oilPressureVerified: false,
+    iatLocation: b.summary.iatLocation as IatLocation | undefined, coolantLimitF: cToF(COOLANT_HOT_C), oilPressureVerified: false,
   });
 }
 

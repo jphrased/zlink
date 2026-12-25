@@ -3,6 +3,7 @@
  * 2-column bento cards. Data honesty: every reading is "--" unless the engine is live and that value was
  * measured; phone-only GPS speed and G stay visible with their source named; Demo Pull is labelled simulated.
  */
+import { liveAir } from '../../packages/telemetry-core/src/chargeAir';
 import React, { useEffect, useMemo, useState } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import Svg, { Circle, Defs, G, Line, LinearGradient, Path, Polyline, Stop, Text as SvgText } from 'react-native-svg';
@@ -71,13 +72,13 @@ export function SpeedDial({ size, onPress }: { size: number; onPress?: () => voi
         </Defs>
         <Circle cx={cx} cy={cy} r={r + 7} fill="rgba(11,17,30,0.72)" stroke={SLATE.border} strokeWidth={1} />
         <Path d={arc(cx, cy, r, A0, A1)} stroke="rgba(148,163,184,0.16)" strokeWidth={6} fill="none" strokeLinecap="round" />
-        <Path d={arc(cx, cy, r, at(REDLINE - 300), A1)} stroke={SLATE.crimson} strokeOpacity={0.75} strokeWidth={6} fill="none" />
+        <Path d={arc(cx, cy, r, at(REDLINE), A1)} stroke={SLATE.crimson} strokeOpacity={0.75} strokeWidth={6} fill="none" />
         {rpmOk && (t.rpm ?? 0) > 30 && <Path d={arc(cx, cy, r, A0, at(t.rpm!))} stroke="url(#dialFill)" strokeWidth={6} fill="none" strokeLinecap="round" />}
         {Array.from({ length: 8 }, (_, i) => {
           const a = at(i * 1000), p0 = polar(cx, cy, r - 6, a), p1 = polar(cx, cy, r - 11, a), pl = polar(cx, cy, r - 19, a);
           return (
             <G key={i}>
-              <Line x1={p0.x} y1={p0.y} x2={p1.x} y2={p1.y} stroke={i * 1000 >= REDLINE - 300 ? SLATE.crimson : C.dim} strokeWidth={1.5} />
+              <Line x1={p0.x} y1={p0.y} x2={p1.x} y2={p1.y} stroke={i * 1000 >= REDLINE ? SLATE.crimson : C.dim} strokeWidth={1.5} />
               <SvgText x={pl.x} y={pl.y + 3} fill={C.faint} fontSize={size * 0.062} textAnchor="middle" fontFamily={F.monoMed}>{i}</SvgText>
             </G>
           );
@@ -258,7 +259,7 @@ export function PerfCard({ width, height, onPick }: { width: number; height: num
       <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginTop: 2 }}>
         <Pressable onPress={() => onPick?.('boost')}><MiniGauge size={g} label="BOOST" unit={fmt.boostUnit(u).toUpperCase()} value={p.boost == null ? '--' : fmt.boost(p.boost, u).toFixed(imp ? 1 : 2)} frac={p.boost == null ? null : (p.boost + 30) / 170} color={C.accent2} /></Pressable>
         <Pressable onPress={() => onPick?.('gLat')}><MiniGauge size={g} label="G-FORCE" unit={p.live && kind() === 'phone' ? 'g · IMU' : 'g'} value={p.g == null ? '--' : p.g.toFixed(2)} frac={p.g == null ? null : p.g / 1.3} /></Pressable>
-        <Pressable onPress={() => onPick?.('rpm')}><MiniGauge size={g} label="RPM" unit="×1000" value={p.rpm == null ? '--' : (p.rpm / 1000).toFixed(1)} frac={p.rpm == null ? null : p.rpm / 7000} warnFrom={(REDLINE - 300) / 7000} /></Pressable>
+        <Pressable onPress={() => onPick?.('rpm')}><MiniGauge size={g} label="RPM" unit="×1000" value={p.rpm == null ? '--' : (p.rpm / 1000).toFixed(1)} frac={p.rpm == null ? null : p.rpm / 7000} warnFrom={REDLINE / 7000} /></Pressable>
       </View>
       <View style={d.statRow}>
         <View style={{ flex: 1 }}>
@@ -289,7 +290,7 @@ export function TraceCard({ width, height }: { width: number; height: number }) 
   const tr = useEngineSel((e) => ({ live: isLive(e), obd: isLive(e) && kind() !== 'phone', hist: e.history, now: e.sample?.t ?? Date.now(), drag: e.drag, runs: e.runs, s: e.sample, peakG: e.peaks.gTot }), 250);
   // "Charge air" only for a verified charge-air sensor; otherwise it is the intake air the car measured.
   const last = tr.s?.v ?? {};
-  const airKey = last.cact != null && set.verifiedSensors.includes('cact') ? 'cact' : 'iat';
+  const airKey = liveAir(last, set.verifiedSensors.includes('cact')).key;
   const airName = airKey === 'cact' ? 'Charge air' : 'Intake air';
   const W = width - 24, H = Math.max(60, height - 112);
   const temp = (c: number | undefined | null) => (c == null ? '--' : `${Math.round(fmt.temp(c, u))}${fmt.tempUnit(u)}`);

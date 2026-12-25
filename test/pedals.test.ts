@@ -87,8 +87,8 @@ test('a rev-match blip and pulling away from rest are not overlap', () => {
 test('late clutching nudges amber; over-rev is red', () => {
   const late = play([...pull(), { ms: 900, rpm: 6100 }]);
   expect(late.some((x) => x.clutchTone === 'warn' && x.note === 'LATE')).toBe(true);
-  expect(play([{ ms: 200, rpm: 6850, gas: 90 }]).some((x) => x.gasTone === 'clash')).toBe(false);
-  expect(play([{ ms: 200, rpm: 6950, gas: 90 }]).some((x) => x.note === 'OVER-REV')).toBe(true);
+  expect(play([{ ms: 200, rpm: 6780, gas: 90 }]).some((x) => x.gasTone === 'clash')).toBe(false);
+  expect(play([{ ms: 200, rpm: 6800, gas: 90 }]).some((x) => x.note === 'OVER-REV')).toBe(true);
 });
 
 test('no clutch switch: clutch stays null, nothing clutch-related is claimed, gas still coached', () => {

@@ -41,7 +41,8 @@ export type DebriefInput = {
     /** only when the driver, not the car, matched the revs (Driver DNA) */
     grades?: { smooth: number; ok: number; rough: number; worst: { from: number; to: number; mismatchPct: number }[] } };
   corners: { count: number; best: { n: number; dir: string; apexKmh: number; apexG: number }[]; slowestExitKmh: number | null };
-  knockEvents: number; maxKnockDeg: number;
+  /** null = the car answers no knock code, so nothing was measured */
+  knockEvents: number | null; maxKnockDeg: number | null;
   pulls: { gear: number; peakWhp: number; peakTq: number; rpmFrom: number; rpmTo: number; quality: number }[];
   boostRetentionMs: { shift: string; ms: number }[];
   thermal: { maxOilC: number | null; maxCoolantC: number | null; maxCatC: number | null; airSource: 'charge' | 'intake' | 'unknown'; heatSoakSec: number; minIcEffPct: number | null; ambientC: number | null };
@@ -55,6 +56,9 @@ export type DebriefInput = {
   /** v0.10: this drive vs the median of up to 10 recent comparable drives (telemetry-core/trends) */
   trends?: { trips: number; changes: string[]; metrics: { key: string; current: number | null; typical: number | null; verdict: string }[] };
 };
+
+/** Measured knock events; null when the car answers no knock code (a guess from ignition timing is not knock). */
+const knockCount = (t: TripSummary) => (t.health?.knockMeasured === false ? null : t.health?.knockEvents ?? 0);
 
 export function buildDebriefInput(t: TripSummary, recent: TripSummary[] = []): DebriefInput {
   const sh = t.shifts ?? [];
@@ -74,7 +78,7 @@ export function buildDebriefInput(t: TripSummary, recent: TripSummary[] = []): D
       best: [...(t.corners ?? [])].sort((a, b) => b.apexG - a.apexG).slice(0, 3).map((c) => ({ n: c.n, dir: c.dir, apexKmh: Math.round(c.apexKmh), apexG: r1(c.apexG)! })),
       slowestExitKmh: t.corners?.length ? Math.round(Math.min(...t.corners.map((c) => c.exitKmh))) : null,
     },
-    knockEvents: t.health?.knockEvents ?? 0, maxKnockDeg: r1(t.health?.maxKnock) ?? 0,
+    knockEvents: knockCount(t), maxKnockDeg: knockCount(t) == null ? null : r1(t.health?.maxKnock) ?? 0,
     pulls: (t.pulls ?? []).map((p) => ({ gear: p.gear, peakWhp: p.peakWhp, peakTq: p.peakTq, rpmFrom: p.rpmFrom, rpmTo: p.rpmTo, quality: p.quality })),
     boostRetentionMs: (t.boostRetention ?? []).map((b) => ({ shift: `${b.from}→${b.to}`, ms: b.ms })),
     thermal: {
@@ -119,7 +123,7 @@ export function rulesDebrief(i: DebriefInput): string {
   const imp = settings().units === 'imperial';
   const T = (c: number) => (imp ? `${Math.round(c * 9 / 5 + 32)}°F` : `${Math.round(c)}°C`);
   const out: string[] = [];
-  if (i.knockEvents > 0) out.push(`Knock Guard caught ${i.knockEvents} timing pull${i.knockEvents > 1 ? 's' : ''} (worst ${i.maxKnockDeg}°), so check your fuel and give the car a cool-down before pushing again.`);
+  if (i.knockEvents) out.push(`Knock Guard caught ${i.knockEvents} timing pull${i.knockEvents > 1 ? 's' : ''} (worst ${i.maxKnockDeg}°), so check your fuel and give the car a cool-down before pushing again.`);
   else if (i.thermal.heatSoakSec > 30) out.push(`Charge air sat above the heat-soak line for ${Math.round(i.thermal.heatSoakSec)} s${i.thermal.maxCatC != null ? `, peaking at ${T(i.thermal.maxCatC)}` : ''}; space your pulls out with a minute of cruising.`);
   const s = i.shiftScores;
   if (s.total && !s.grades) {
@@ -291,11 +295,13 @@ export function analyzeDrift(trips: TripSummary[], mods: ModEntry[], now = Date.
   if (fuels.length) {
     const byFuel = new Map<string, { k: number; min: number; n: number }>();
     for (const t of win) {
+      const knocks = knockCount(t);
+      if (knocks == null) continue; // not measured says nothing about the fuel
       const f = [...fuels].reverse().find((m) => m.at <= t.startedAt);
       if (!f?.octane) continue;
       const boostMin = (((t.endedAt ?? t.startedAt) - t.startedAt) / 60000) * (t.pctBoost / 100);
       const e = byFuel.get(f.octane) ?? { k: 0, min: 0, n: 0 };
-      e.k += t.health?.knockEvents ?? 0; e.min += boostMin; e.n++;
+      e.k += knocks; e.min += boostMin; e.n++;
       byFuel.set(f.octane, e);
     }
     const rates = [...byFuel.entries()].filter(([, e]) => e.min > 3).map(([fuel, e]) => ({ fuel, rate: e.k / e.min, n: e.n }));
@@ -362,7 +368,7 @@ export async function explainDrift(flags: DriftFlag[]): Promise<string | null> {
 const tripRow = (t: TripSummary) => ({
   id: t.id, date: new Date(t.startedAt).toISOString().slice(0, 16), mode: t.mode, km: r1(t.distanceKm), minutes: Math.round(((t.endedAt ?? t.startedAt) - t.startedAt) / 60000),
   pushScore: t.hardScore, maxKmh: Math.round(t.maxSpeed), maxBoostKpa: Math.round(t.maxBoost), maxLatG: r1(t.maxLatG), maxCatC: r1(t.maxCat), airSource: t.airSource ?? 'unknown', maxOilC: r1(t.maxOil),
-  knockEvents: t.health?.knockEvents ?? 0, densityAltFt: t.densityAltFt ?? null, ambientC: t.ambientC ?? null,
+  knockEvents: knockCount(t), densityAltFt: t.densityAltFt ?? null, ambientC: t.ambientC ?? null,
 });
 
 /** Read-only tools over the local database. Results stay small and contain no coordinates. */

@@ -6,6 +6,7 @@ import { bitsetDecode, bundleSamples, distanceKm, type TripBundle } from '@core/
 import { boostRetention, findPulls, saeCorrection, type BoostRetention, type Pull } from '@core/dyno';
 import { pullMetrics, type PullAB } from '@core/abtest';
 import type { Sample } from '@core/types';
+import { cleanRecorded } from '@core/recorded';
 import { isRecordingIntervalGap } from '@core/domain/trips/replay';
 
 export type Trip = {
@@ -27,10 +28,19 @@ export type Trip = {
 const median = (xs: number[]) => { const v = xs.filter(Number.isFinite).sort((a, b) => a - b); return v.length ? v[v.length >> 1] : null; };
 const cache = new WeakMap<TripBundle, Trip>();
 
+/** The bundle with cleanRecorded's changes in its columns, which the charts and readouts draw from. The file stays as it is. */
+function withCleaned(b: TripBundle, raw: Sample[], s: Sample[]): TripBundle {
+  if (raw === s) return b;
+  const columns = { ...b.columns };
+  for (const k of ['gLat', 'gLon', 'gTot', 'intensity'] as const) if (columns[k]) columns[k] = columns[k].map((v, i) => (raw[i] === s[i] ? v : s[i][k]));
+  for (const k of ['slip', 'knockRet', 'fuel']) if (columns[`v.${k}`]) columns[`v.${k}`] = s.map((x) => x.v[k] ?? null);
+  return { ...b, columns };
+}
+
 export function analyze(b: TripBundle): Trip {
   const hit = cache.get(b);
   if (hit) return hit;
-  const s = bundleSamples(b);
+  const raw = bundleSamples(b), s = cleanRecorded(raw);
   const t = s.map((x) => x.t);
   const t0 = t[0] ?? b.trip.startedAt;
   const fresh: Record<string, boolean[]> = {};
@@ -51,7 +61,7 @@ export function analyze(b: TripBundle): Trip {
   const pullsAdj = baroKpa != null && ambientC != null ? findPulls(s, car, baroKpa, ambientC, dewC) : [];
   const pullAB = pullsRaw.map((p) => pullMetrics(0, s, p, ambientC));
   const out: Trip = {
-    b, s, t0, sec: t.map((x) => (x - t0) / 1000), km: distanceKm(t, s.map((x) => x.speed)), fresh, gaps,
+    b: withCleaned(b, raw, s), s, t0, sec: t.map((x) => (x - t0) / 1000), km: distanceKm(t, s.map((x) => x.speed)), fresh, gaps,
     atmos: { baroKpa, ambientC, dewC, from }, pullsRaw, pullsAdj, pullAB, boost: boostRetention(s),
     sae: baroKpa != null && ambientC != null ? saeCorrection(baroKpa, ambientC, dewC) : null,
   };

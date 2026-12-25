@@ -14,6 +14,7 @@ export type HealthAssessmentInput = {
   v: Record<string, number | undefined>;
   rpm: number | null; speed: number | null;
   cooldownSec: number;
+  /** degrees of measured knock retard (a knock code the car answers); 0 when there is only the timing guess */
   knockRetard: number;
   soak: { delta: number; pullsLeft: number; cruiseSecPerPull: number } | null;
   opc: OpcEvent | null;

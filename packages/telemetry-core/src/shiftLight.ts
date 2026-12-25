@@ -6,7 +6,7 @@
  *   off → approach (green segments fill over the last 1,500 rpm)
  *       → ready    (≤ 300 rpm to the target, predicted with the gear's lead; single tap)
  *       → shift    (predicted rpm reaches the target: red/white flash + "↑ 4TH"; double tap)
- *       → overRev  (rpm past the target by 150; only for performance targets ≥ 5,500; urgent buzz)
+ *       → overRev  (6,800 rpm, Nissan's published maximum, in every mode; urgent buzz)
  *       → post     (new, higher gear locked: 1 s confirmation tinted by shift quality)
  *
  * The rpm target comes from the locked table per driving mode and gear (shiftPoints.ts), so the light and the buzz
@@ -100,9 +100,8 @@ export class ShiftLight {
     if (target == null) { this.reset(); go('off'); return out('off', 0, null, null); }
     this.lastTarget = target;
 
-    // 2) over-rev: performance targets only (a street target of 3,200 is advice, not a ceiling)
-    const overLimit = target >= T.overRevMinTarget && f.rpm >= target + T.overRevRpm;
-    if (overLimit) { if (this.cueAt == null) this.cueAt = f.t; go('overRev'); return out('overRev', 1, Math.round(target - f.rpm), null); }
+    // 2) over-rev: the engine's own limit. Past the shift point but under it stays "shift now" (approved 2026-12-25)
+    if (f.rpm >= T.overRevAtRpm) { if (this.cueAt == null) this.cueAt = f.t; go('overRev'); return out('overRev', 1, Math.round(target - f.rpm), null); }
 
     // (an over-rev is a cue too: lifting to shift from it keeps the light armed, so a late shift is still graded)
     // 3) clutch in mid-shift: hold the flash until the new gear locks (or give up)

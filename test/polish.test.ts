@@ -1,3 +1,4 @@
+import { shiftPointFor } from '../packages/telemetry-core/src/shiftPoints';
 import { describe, expect, test } from '@jest/globals';
 /**
  * Jay's 2026-12-20 polish batch: Coach lag + fill motion, phone-guided watch calibration, auto-connect to the saved
@@ -390,6 +391,7 @@ function replay() {
     const s = { t, rpm, speed: 15 + gear * 12, throttle, boost: throttle > 60 ? 80 : 0, gear, v: { oil: 95 } };
     const armed = stage === 'ready' || stage === 'shift' || stage === 'overRev';
     const a = auto.feed({ t, kph: s.speed, throttle, boostKpa: s.boost, coolC: 90, oilC: 95, armed });
+    cues.shiftRpm = (x) => shiftPointFor(a.eff === 'backroad' ? 'backroad' : 'daily', x.gear, x.throttle);
     const sh = cues.feed(toCoachFrame(s, null, null), a.eff === 'backroad' ? 'spirited' : 'street');
     const target = hold.feed({ t, target: sh.target, gear, mode: a.eff, armed });
     const o = sl.feed({ t, rpm, gear, throttle, kph: s.speed, target, ageMs: 50 });
@@ -403,11 +405,11 @@ function replay() {
   for (const p0 of [25_000, 40_000]) {
     for (; t < p0; t += 100) frame(t, 2600, 30, 3);
     for (; t < p0 + 4000; t += 100) frame(t, Math.min(6900, 3000 + (t - p0) * 0.95), 95, 3);
-    for (let k = 0; k < 10; k++, t += 100) frame(t, 6900 - k * 250, 60, 4); // upshift: rpm falls
+    for (let k = 0; k < 10; k++, t += 100) frame(t, 6900 - k * 350, 60, 4); // upshift: rpm falls
   }
   for (; t < 60_000; t += 100) frame(t, 3000, 30, 4);
-  // jitter: rpm wobbling ±40 around the Get Ready threshold of the Spirited 6,400 target
-  const ready = 6400 - 300;
+  // jitter: rpm wobbling ±40 around the Get Ready threshold of the Backroad 3rd gear target
+  const ready = 5650 - 300;
   for (let k = 0; k < 40; k++, t += 100) frame(t, ready + (k % 2 ? 40 : -40), 85, 3);
   for (; t < 70_000; t += 100) frame(t, 3000, 20, 4);
   return out;

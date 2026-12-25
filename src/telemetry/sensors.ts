@@ -13,7 +13,7 @@ const unit = (a: V3) => { const n = norm(a) || 1; return mul(a, 1 / n); };
 
 /** A position source. Phone GPS today; an external 10-25 Hz receiver (RaceBox etc.) can implement this later. */
 export interface GpsSource {
-  start(cb: (fix: { lat: number; lon: number; alt: number | null; speed: number | null; heading: number | null; t: number }) => void): Promise<void>;
+  start(cb: (fix: { lat: number; lon: number; alt: number | null; speed: number | null; heading: number | null; t: number; msl?: boolean }) => void): Promise<void>;
   stop(): void;
 }
 

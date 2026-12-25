@@ -2,6 +2,7 @@
  * DATA tab overview: 2-column slate-glass sensor cards (engine thermals, boost & intake, timing, battery) with thin ice-cyan bars. Shown connected or not: every reading is "--" until the car reports it,
  * and a temperature is called "Charge air" only when a verified charge-air sensor is the source.
  */
+import { liveAir } from '../../packages/telemetry-core/src/chargeAir';
 import React from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { C, F, RADIUS, SLATE, themed } from '../ui/theme';
@@ -21,8 +22,7 @@ export function SensorCards({ width }: { width: number }) {
   const v = r.live ? r.s?.v ?? {} : {};
   const T = (c: number | undefined, lo = 0, hi = 140): Item['f'] => (c == null ? null : clamp01((c - lo) / (hi - lo)));
   const tv = (c: number | undefined) => (c == null ? '--' : Math.round(fmt.temp(c, u)).toString());
-  const cact = v.cact != null && set.verifiedSensors.includes('cact');
-  const air = cact ? v.cact : v.iat;
+  const { key: airKey, charge: cact } = liveAir(v, set.verifiedSensors.includes('cact')), air = v[airKey];
   const boost = r.live && r.s && v.map != null ? r.s.boost : null;
   const cards: { title: string; items: Item[] }[] = [
     { title: 'ENGINE THERMALS', items: [

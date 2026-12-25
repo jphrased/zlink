@@ -15,8 +15,7 @@ import Svg, { Defs, G, Line, Path, Pattern, Rect } from 'react-native-svg';
 import { ReplayCursor, RATES } from '../replay/playback';
 import { listTrips, TripSummary } from '../db/trips';
 import { Sample } from '../telemetry/types';
-import { markerRpm, SHIFT_POINTS } from '../../packages/telemetry-core/src/shiftPoints';
-import { asShiftMode } from '../telemetry/derived';
+import { replayShiftRpm } from '../../packages/telemetry-core/src/cockpit/replayModel';
 import { setSettings, useSettings } from '../telemetry/settings';
 import { fmt, useUnits } from '../ui/units';
 import { F } from '../ui/theme';
@@ -38,7 +37,7 @@ const RAIL_H = 34, BAR_H = 54;
 const fmtClock = (ms: number) => { const sec = Math.max(0, ms / 1000); return `${Math.floor(sec / 60)}:${(sec % 60).toFixed(1).padStart(4, '0')}`; };
 
 /** the shift point Coach showed at that moment, else the locked one for the trip's mode and gear */
-const shiftAt = (s: Sample, mode: string) => s.v.shiftTgt ?? markerRpm(asShiftMode(mode), s.gear, SHIFT_POINTS);
+const shiftAt = (s: Sample, mode: string) => replayShiftRpm(s, mode);
 
 function useSnap(c: ReplayCursor) { return useSyncExternalStore(c.subscribe, c.get); }
 
@@ -217,7 +216,7 @@ function Readouts({ cursor, samples, windows, gearKnown, accent, demo, mode }: {
   const g = gearView(t, smp, windows, gearKnown);
   const age = Math.max(0, t - smp.t);
   const stale = snap.inGap || age > 1500;
-  const v = smp.v;
+  const v = smp.v, intake = v.iat == null && v.iatSensor != null ? 'iatSensor' : 'iat';
   // every tile carries its own GAP label inside a recording gap (held values are never shown as live)
   const st = (k: string, derived = false) => replayTileState(samples, snap.idx, k, { t, inGap: snap.inGap, derived, demo });
   const temp = (k: string) => (v[k] == null ? '' : Math.round(fmt.temp(v[k], u)).toString());
@@ -240,7 +239,7 @@ function Readouts({ cursor, samples, windows, gearKnown, accent, demo, mode }: {
       <View style={{ flexDirection: 'row', gap: 4 }}>
         <Tile label="OIL" value={temp('oil')} unit={fmt.tempUnit(u)} state={st('oil')} note={v.oil == null ? undefined : 'OBD 5C'} />
         <Tile label="COOLANT" value={temp('coolant')} unit={fmt.tempUnit(u)} state={st('coolant')} note={v.coolant == null ? undefined : 'OBD 05'} />
-        <Tile label="INTAKE" value={temp('iat')} unit={fmt.tempUnit(u)} state={st('iat')} note={v.iat == null ? undefined : '0168 S1'} />
+        <Tile label="INTAKE" value={temp(intake)} unit={fmt.tempUnit(u)} state={st(intake)} note={v[intake] == null ? undefined : intake === 'iat' ? 'OBD 0F' : '0168 S1'} />
       </View>
     </View>
   );

@@ -7,7 +7,8 @@ import { simTransport } from '../obd/sim';
 import { Transport } from '../obd/transport';
 import { PedalPos, SimModel } from './simModel';
 import { MAX_PLAUSIBLE_G, PhoneGps, PhoneImu } from './sensors';
-import { SpeedAcceleration, Standstill, safeFallbackG } from './gForce';
+import { plausibleCarG, SpeedAcceleration, Standstill, safeFallbackG } from './gForce';
+import { FuelLevel, HandledPhone } from '../../packages/telemetry-core/src/recorded';
 import { DownCue, DownshiftAdvisor } from '../../packages/telemetry-core/src/downshift';
 import { autoStartText, missedStart, bookmarkBelongs, failureAfterPause, failureIsKeyOff, fresh, GPS_RESTART_AFTER_MS, GPS_STALE_MS, IMU_RESTART_AFTER_MS, IMU_STALE_MS, pauseNote, RuntimeState, runtimeText, serviceRunning, shouldCloseForEngineOff, shouldRestartSensor } from './sessionGuard';
 import { Sample, intensityOf } from './types';
@@ -17,7 +18,7 @@ import { CustomChannel, customChannels, evalFormula } from './custom';
 import { RecordThin } from './recordThin';
 import { periodics, PriorityPlan, tiers } from '../obd/priority';
 import type { CanFrame } from '../../packages/telemetry-core/src/canDiff';
-import { BoostWatch, HeatSoakPredictor, icEfficiency, isWheelSlot, KnockGuard, PedalScale, ShiftEvent, ShiftHud, ShiftTracker, turboCooldownSec, warmupEta, wheelSlip, wheelSpeedSlip } from './derived';
+import { BoostWatch, HeatSoakPredictor, icEfficiency, isWheelSlot, KnockGuard, PedalScale, ShiftEvent, ShiftHud, ShiftTracker, turboCooldownSec, warmupEta, wheelSlip } from './derived';
 import { getSamples, listDtcCases, recordDtcScan } from '../db/trips';
 import { notifyCaution } from './phoneNative';
 import { ParkedCheck, parkedVerdict } from './parked';
@@ -45,6 +46,7 @@ import { GearTracker } from './gearRatio';
 import { CRITICAL_LABEL, type CriticalEvent, type CriticalKind, CriticalMonitor } from '../../packages/telemetry-core/src/domain/health/critical';
 import { healthText } from '../../packages/telemetry-core/src/domain/health/schema';
 import { backfillDna, processDna, setDnaBusy } from './driverDna';
+import { recheckTrips, setRecheckBusy } from './recheckTrips';
 import { backfill, processTrip, setHealthBusy, stampHealth } from './healthLog';
 import { learnTireCirc, nextTireCirc } from '../../packages/telemetry-core/src/gearRatio';
 import { selectGear } from './gearSelect';
@@ -153,7 +155,7 @@ const initial: EngineState = {
   shiftLight: { stage: 'off', fill: 0, rpmToShift: null, secToShift: null, nextGear: null, event: null, quality: null, log: null, target: null }, lastShiftLight: null, downshift: null, pedals: null, auto: null, autoConnect: { phase: 'off', attempt: 0, nextAt: null, lastError: null }, lastTrip: null,
 };
 
-const PEAK_KEYS = ['rpm', 'speed', 'boost', 'throttle', 'gTot', 'gLat', 'gLon', 'oil', 'coolant', 'iat'] as const;
+const PEAK_KEYS = ['rpm', 'speed', 'boost', 'throttle', 'oil', 'coolant', 'iat', 'iatSensor', 'cact'] as const;
 
 /** "STN1155 v4.3.2, 6-PID batching" / "ELM327 v1.5": the chip's own answer, not a guess from the Bluetooth name. */
 function adapterLabel(e: { isStn: boolean; chip: string; batch: number }) {
@@ -194,7 +196,9 @@ class TelemetryEngine {
   private simTimer: ReturnType<typeof setInterval> | null = null;
   private imu = new PhoneImu();
   private gps = new PhoneGps();
-  private fix: { lat: number; lon: number; alt: number | null; heading: number | null; speed: number | null; t: number } | null = null;
+  private fix: { lat: number; lon: number; alt: number | null; heading: number | null; speed: number | null; t: number; msl?: boolean } | null = null;
+  /** the phone's height is above sea level; false = plain GPS height, which can be tens of metres off */
+  get altIsSeaLevel() { return this.sim != null || this.fix?.msl === true; }
   /** when the last GPS fix arrived (phone clock); a fix older than GPS_STALE_MS is not stamped into samples */
   private fixAt: number | null = null;
   private onFix = (f: NonNullable<TelemetryEngine['fix']>) => { this.fix = f; this.fixAt = Date.now(); };
@@ -279,6 +283,8 @@ class TelemetryEngine {
   private codeScan = { at: Infinity, fails: 0 };
   private weatherTry = { at: 0, n: 0 };
   private speedAcceleration = new SpeedAcceleration();
+  private handled = new HandledPhone();
+  private tank = new FuelLevel();
   private standstill = new Standstill();
   private gLonObd = 0;
   private zeroRpmSince: number | null = null;
@@ -451,6 +457,7 @@ class TelemetryEngine {
     this.imu.onLon = null;
     stopSoundMeter();
     this.gps.stop();
+    this.handled = new HandledPhone(); this.tank = new FuelLevel();
     this.fix = null; this.fixAt = null; this.ecuSilentSince = null;
     await this.elm?.close().catch(() => undefined);
     this.elm = null;
@@ -824,6 +831,10 @@ class TelemetryEngine {
         if (shouldRestartSensor(this.fixAt, now, GPS_RESTART_AFTER_MS, this.lastGpsRestart, speed > 10)) this.restartSensors('gps', `no GPS fix for 15 s while moving (${runtimeText({ appState: AppState.currentState, screenOn: screenOn() })})`).catch(() => undefined);
       }
     }
+    // the raw reading decides, also when the lines above already refused it. While the phone is handled: speed change only.
+    const imuLive = !this.sim && fresh(this.imu.lastAt, Date.now(), IMU_STALE_MS), aimed = this.imu.learned > 0.5;
+    const held = this.handled.feed(t, gLat, gLon, !imuLive ? 0 : aimed ? Math.hypot(this.imu.gLat, this.imu.gLon) : Math.abs(((speed / 3.6) * this.imu.yawRate) / 9.81));
+    if (held.handled) { gLat = 0; gLon = plausibleCarG(this.gLonObd) ? this.gLonObd : 0; }
     const gTot = Math.hypot(gLat, gLon);
     if (this.sim) this.mark(v, t);
     this.mark({ _imu: 1 }, t);
@@ -840,7 +851,8 @@ class TelemetryEngine {
     // Derived channels (recorded with the trip so playback and summaries can use them)
     const gpsSpeed = this.sim ? this.sim.st.speed : this.fix && fresh(this.fixAt, Date.now(), 2000) ? this.fix.speed : null;
     const set = settings();
-    const slip = wheelSlip(v, speed, gpsSpeed, set.speedSource);
+    if (v.fuel != null) s.v.fuel = this.tank.feed(t, v.fuel);
+    const slip = wheelSlip(v, gpsSpeed);
     if (slip != null) s.v.slip = slip;
     const hr = currentHr(t);
     if (hr != null) s.v.hr = hr;
@@ -850,7 +862,8 @@ class TelemetryEngine {
     if (ic) s.v.icEff = ic.eff;
     const knock = this.knockG.feed(s);
     // measured knock (a Mode 22 knock channel) is recorded as knockRet; the timing-based guess as knockEst, so trip
-    // stats never count a guess as a knock event
+    // stats never count a guess as a knock event. Only measured knock may warn, sound or buzz the watch.
+    const realKnock = this.knockG.estimated ? 0 : knock;
     if (knock >= 0.5) s.v[this.knockG.estimated ? 'knockEst' : 'knockRet'] = knock;
     const taper = this.boostW.feed(s);
     const dm = concreteMode(set.driveMode); // AUTO runs everything as Daily except the shift point (feedWatch)
@@ -865,12 +878,10 @@ class TelemetryEngine {
     const hud = { ...this.shiftT.hud, upshift: coach.active };
     this.cues.update({
       shiftDaily: coach.cue === 'shiftDaily', shiftSport: coach.cue === 'shiftSport', shiftRace: coach.cue === 'shiftRace', revMatch: !!hud.revMatch && !hud.revMatch.inWindow, revMatchHit: !!hud.revMatch?.inWindow,
-      knock: knock >= 2, oilPressure: !!opc && opc.kind !== 'lag' && (this.kind === 'sim' || set.verifiedSensors.includes('oilPress')), heatSoak: !!soak && soak.pullsLeft === 0 && soak.delta > 15,
+      knock: realKnock >= 2, oilPressure: !!opc && opc.kind !== 'lag' && (this.kind === 'sim' || set.verifiedSensors.includes('oilPress')), heatSoak: !!soak && soak.pullsLeft === 0 && soak.delta > 15,
       reconnect: this.state.reconnecting,
     }, t);
-    // wrist wheelspin buzz only from real wheel speeds: PID 0D vs GPS reads 15-20% "slip" on any brisk pull because
-    // GPS speed lags ~1 s (Dec 18 drive: every watch "knock" buzz was one of these; real knock was 0)
-    this.feedWatch(s, v, knock, wheelSpeedSlip(v) ? slip : null, set, aim);
+    this.feedWatch(s, v, realKnock, slip, set, aim);
     for (const e of this.critical.feed({
       t, rpm, voltage: v.voltage ?? null, coolantF: v.coolant != null ? v.coolant * 1.8 + 32 : null, oilTempF: v.oil != null ? v.oil * 1.8 + 32 : null,
       oilPsi: v.oilPress != null && set.verifiedSensors.includes('oilPress') ? v.oilPress * 0.1450377 : null, coolantLimitF: set.coolantHotC * 1.8 + 32,
@@ -892,6 +903,8 @@ class TelemetryEngine {
 
     // peaks
     const peaks = { ...this.state.peaks };
+    // a G peak counts once nothing impossible followed it: a phone being picked up climbs through believable numbers first
+    for (const g of held.settled) for (const [k, x] of [['gLat', Math.abs(g.gLat)], ['gLon', Math.abs(g.gLon)], ['gTot', Math.hypot(g.gLat, g.gLon)]] as const) peaks[k] = Math.max(peaks[k] ?? 0, x);
     for (const k of PEAK_KEYS) {
       const val = k in s ? Math.abs((s as any)[k]) : v[k];
       if (val != null && (peaks[k] == null || val > peaks[k])) peaks[k] = val;
@@ -1060,7 +1073,7 @@ class TelemetryEngine {
     const run = (async () => {
       await recoverOpenTrips(() => this.rec.ownedTrips()).catch(() => undefined);
       await catchUpDrive().catch(() => undefined);
-      setTimeout(() => void backfill().then(backfillDna), 5000); // Engine Health and Driver DNA learn from earlier drives, out of the way of app start
+      setTimeout(() => void backfill().then(backfillDna).then(recheckTrips).then((n) => (n ? catchUpDrive() : undefined)).catch(() => undefined), 5000); // earlier drives: Engine Health, Driver DNA, corrected numbers; out of the way of app start
     })();
     this.recovery = run;
     void run.finally(() => { if (this.recovery === run) this.recovery = null; });
@@ -1218,7 +1231,7 @@ class TelemetryEngine {
     if (cue && set.shiftHaptics !== 'phone') shiftLightCue(cue.stage, sh.eff, cue.next, sl.quality, cue);
     if (al.cooldownSec) cooldownPrompt(al.cooldownSec);
     sendFrame({
-      rpm: v.rpm ?? null, gear: s.gear, kph: v.speed ?? null, oilC: v.oil ?? null, coolC: v.coolant ?? null, iatC: v.iat ?? null,
+      rpm: v.rpm ?? null, gear: s.gear, kph: v.speed ?? null, oilC: v.oil ?? null, coolC: v.coolant ?? null, iatC: v.iat ?? v.iatSensor ?? null,
       boostKpa: v.map != null ? s.boost : null, peakBoostKpa: v.map != null ? this.peakBoost : null,
       target, pre: target != null ? target - SHIFT_LIGHT.readyRpm : null, eff: sh.eff, mode, drive: auto ? `auto-${auto.eff}` : set.driveMode, push: Math.round(s.intensity * 100), imp: set.units === 'imperial', topo: this.topology(s.t), sim: this.sim != null,
       // Watch 1.1: RPM STALE vs LINK LOST, and the age of the verified temperature channels (critical face needs a fresh reading)
@@ -1382,7 +1395,7 @@ class TelemetryEngine {
     const L = this.launch; if (!L) return;
     if (!L.hit60 && s.speed >= 96.56 && s.t > L.goAt) { L.hit60 = true; watchBuzz('hit60'); }
     const r060 = newRuns.find((r) => r.kind === '0-60 mph' && r.t >= L.goAt - 3000);
-    const shift12 = L.shift12Ms ?? (this.state.shifts.find((x: any) => x.from === 1 && x.to === 2 && (x.t ?? 0) > L.goAt) as any)?.ms ?? null;
+    const shift12 = L.shift12Ms ?? (this.state.shifts.find((x) => x.from === 1 && x.to === 2 && (x.t ?? 0) > L.goAt))?.durationMs ?? null;
     if (r060 || s.t > L.until) {
       const res = { reactionMs: L.reactionMs, peakG: Math.round(L.peakG * 100) / 100, shift12Ms: shift12, t060: r060 ? Math.round(r060.seconds * 100) / 100 : null };
       sendToWatch('/zlink/launch_result', res);
@@ -1530,6 +1543,7 @@ export const engine = new TelemetryEngine();
 setCarForSounds(() => engine.carNow());
 setHealthBusy(() => engine.state.recording || engine.state.status === 'live' || engine.state.status === 'connecting');
 
+setRecheckBusy(() => engine.state.recording || engine.state.status === 'live' || engine.state.status === 'connecting');
 setDnaBusy(() => engine.state.recording || engine.state.status === 'live' || engine.state.status === 'connecting');
 
 // Watch hub: always listening; opening the watch app turns the watch link on by itself.

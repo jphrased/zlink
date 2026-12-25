@@ -29,7 +29,8 @@ object DirectShiftLight {
     private var lastRpm = 0.0
     private val ratios = doubleArrayOf(3.794, 2.324, 1.624, 1.271, 1.0, 0.794)
     private const val FINAL = 3.538
-    private const val TIRE_CIRC_M = 2.12
+    /** measured on this car (5th and 6th gear cruising, Dec 20 drives), as the phone uses; the sidewall size says 2.12 */
+    const val TIRE_CIRC_M = 2.07
 
     fun gearFor(rpm: Double, kph: Double): Int? {
         if (kph < 4 || rpm < 1000) return null

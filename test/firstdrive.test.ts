@@ -66,13 +66,13 @@ describe('knock guess ignores the ECU pulling timing on purpose', () => {
   });
 });
 
-describe('GPS slip only above 30 km/h', () => {
-  test('launch speeds give no GPS slip', () => {
-    expect(wheelSlip({}, 20, 12, 'rear')).toBeNull();
-    expect(wheelSlip({}, 60, 58, 'rear')).toBeCloseTo(3.4, 1);
+describe('wheel slip only from real wheel speeds', () => {
+  test('the car speed against GPS is not slip at any speed', () => {
+    expect(wheelSlip({}, 12)).toBeNull();
+    expect(wheelSlip({}, 58)).toBeNull();
   });
   test('real wheel speeds still work at launch', () => {
-    expect(wheelSlip({ ws_rl: 24, ws_rr: 24, ws_fl: 20, ws_fr: 20 }, 22, null)).toBeCloseTo(20, 5);
+    expect(wheelSlip({ ws_rl: 24, ws_rr: 24, ws_fl: 20, ws_fr: 20 }, null)).toBeCloseTo(20, 5);
   });
 });
 

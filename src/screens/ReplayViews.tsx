@@ -10,6 +10,7 @@ import { Sample } from '../telemetry/types';
 import { BarMeter, GCircle, GearBadge, Icon } from '../ui/components';
 import { Channel, MultiChart } from '../ui/MultiChart';
 import { C, F, heat, RADIUS, themed } from '../ui/theme';
+import { REDLINE } from '../telemetry/simModel';
 import { fmt, useUnits } from '../ui/units';
 
 // one frozen snapshot: useSyncExternalStore needs get() to return the same object, or it re-renders forever
@@ -62,7 +63,7 @@ export function ReplayGauges({ cursor, samples, width, peakG, unknownGear, nearE
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 6 }}>
             <GearBadge gear={cur.gear} size={54} unknown={unknownGear} />
             <View style={{ flex: 1 }}>
-              <Text style={[x.big, { color: cur.rpm > 6500 ? C.hot : C.accent }]}>{Math.round(cur.rpm).toLocaleString()}</Text>
+              <Text style={[x.big, { color: cur.rpm >= REDLINE ? C.hot : C.accent }]}>{Math.round(cur.rpm).toLocaleString()}</Text>
               <Text style={x.gLbl}>RPM</Text>
               <Text style={x.big}>{fmt.speed(cur.speed, u).toFixed(0)}</Text>
               <Text style={x.gLbl}>{fmt.speedUnit(u).toUpperCase()}</Text>
