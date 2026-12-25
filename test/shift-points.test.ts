@@ -1,5 +1,5 @@
 /**
- * LOCKED SHIFT POINTS, approved by Jay 2026-12-25. Jay's rule: Coach's shift points never change without Jay's explicit permission.
+ * LOCKED SHIFT POINTS, approved by Jay 2026-12-24. Jay's rule: Coach's shift points never change without Jay's explicit permission.
  * If this file fails, put the numbers back. Don't edit the numbers here to make it pass unless Jay has approved the new
  * ones in their own words; then change the table, this file and the date together.
  */

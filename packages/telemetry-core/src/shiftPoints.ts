@@ -4,7 +4,7 @@
  * Jay's rule, 2026-12-24: these numbers never change without Jay's explicit permission. That covers this table, and any
  * setting, learned value or default that would override it. test/shift-points.test.ts pins every number.
  *
- * The table is Jay's own, approved 2026-12-25 with one change they agreed to: Drag is 6,500 in 1st, where revs climb fastest,
+ * The table is Jay's own, approved 2026-12-24 with one change they agreed to: Drag is 6,500 in 1st, where revs climb fastest,
  * and 6,700 after it. Lower gears wind out a little further because their ratios are further apart.
  * Nissan's figures behind it: 400 hp at 6,400 rpm, 6,800 maximum, ratios 3.795 / 2.325 / 1.625 / 1.272 / 1.000 / 0.795.
  */

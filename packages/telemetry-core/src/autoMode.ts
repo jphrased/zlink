@@ -1,5 +1,5 @@
 /**
- * AUTO driving mode, Jay's rules of 2026-12-25. It picks between two sets of shift points (shiftPoints.ts):
+ * AUTO driving mode, Jay's rules of 2026-12-24. It picks between two sets of shift points (shiftPoints.ts):
  *   AUTO · DAILY     Daily, blended by the gas pedal
  *   AUTO · BACKROAD  Backroad
  * Circuit and Drag are only ever picked by hand. Every other feature (downshift advice, drag timers, trip filing) behaves

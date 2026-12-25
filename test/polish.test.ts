@@ -70,7 +70,7 @@ const gas = (from: number, ms: number) => (t: number) => (t >= from && t < from 
 const upshift = (at: number, rpm: number | 'down') => (t: number) => (t === at ? { shift: rpm } : {});
 const warmed = () => { const a = new AutoMode(); run(a, 0, 12_000); return a; };
 
-describe("AUTO drive mode: Jay's rules, 2026-12-25", () => {
+describe("AUTO drive mode: Jay's rules, 2026-12-24", () => {
   test('the numbers', () => {
     expect(AUTO_MODE).toMatchObject({ gas: 70, gasMs: 1000, upshiftRpm: 4800, upshifts: 2, calmGas: 40, calmMs: 45_000 });
     expect(AUTO_MODE.coolantWarmC * 1.8 + 32).toBeCloseTo(170);
