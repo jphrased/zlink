@@ -96,21 +96,21 @@ describe("AUTO drive mode: Jay's rules, 2026-12-24", () => {
     expect(two(4900, 3000, 4900)).toBe('daily');
     expect(two(4900, 'down', 4900)).toBe('daily');
   });
-  test('warm-up lock: coolant under 170 °F, oil under 175 °F, or no coolant reading', () => {
+  test('coolant under 170 °F (or no reading) locks light gas; oil under 175 °F only holds back Backroad', () => {
     const push = (o: Partial<In>) => run(new AutoMode(), 0, 30_000, (t) => ({ ...o, ...gas(20_000, 5000)(t), ...upshift(26_000, 5000)(t), ...upshift(28_000, 5000)(t) }));
     expect(push({ coolC: 76 })).toMatchObject({ eff: 'daily', cold: true });
-    expect(push({ oilC: 79 })).toMatchObject({ eff: 'daily', cold: true });
+    expect(push({ oilC: 79 })).toMatchObject({ eff: 'daily', cold: false });
     expect(push({ coolC: null })).toMatchObject({ eff: 'daily', cold: true });
     expect(push({ coolC: 77, oilC: 80 })).toMatchObject({ eff: 'backroad', cold: false });
-    expect(push({ oilC: null })).toMatchObject({ eff: 'daily', cold: true }); // no reading yet
+    expect(push({ oilC: null })).toMatchObject({ eff: 'daily', cold: false }); // no reading yet
     expect(run(new AutoMode(), 0, 70_000, (t) => ({ oilC: null, ...gas(62_000, 5000)(t) }))).toMatchObject({ eff: 'backroad', cold: false }); // the car doesn't report oil
   });
   test("the previous drive's oil reading at the start doesn't count, and an oil dip later doesn't lock again", () => {
     const a = new AutoMode();
-    expect(run(a, 0, 8000, (t) => ({ oilC: t < 5000 ? 85 : 40 })).cold).toBe(true);
+    expect(run(a, 0, 8000, (t) => ({ oilC: t < 5000 ? 85 : 40, throttle: 90 })).eff).toBe('daily');
     const b = warmed();
-    expect(run(b, 12_100, 30_000, () => ({ oilC: 78 })).cold).toBe(false);
-    expect(run(b, 30_100, 31_000, () => ({ coolC: 70 })).cold).toBe(true);
+    expect(run(b, 12_100, 30_000, (t) => ({ oilC: 78, ...gas(20_000, 2000)(t) })).eff).toBe('backroad');
+    expect(run(b, 30_100, 31_000, () => ({ coolC: 70 }))).toMatchObject({ eff: 'daily', cold: true });
   });
   test('back to Daily only after 45 s in a row under 40 % gas without a boost spike', () => {
     const go = () => { const a = warmed(); expect(run(a, 12_100, 14_000, () => ({ throttle: 90 })).eff).toBe('backroad'); return a; };
