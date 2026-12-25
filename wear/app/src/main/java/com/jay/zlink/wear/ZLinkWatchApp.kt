@@ -81,6 +81,10 @@ fun ZLinkWatchApp(vm: ZLinkWatchViewModel, enableDirectObd: () -> Unit = {}) {
         val showApp = !s.ambient || s.calib.active || s.openCalib > 0L
         // the phone (or the "Calibrate shifter" notification) asked for calibration
         androidx.compose.runtime.LaunchedEffect(s.openCalib) { if (s.openCalib > 0L) { vm.calibOpened(); nav.navigate("calib") { launchSingleTop = true } } }
+        // ended on the phone, or driving: back to the cockpit instead of sitting on "Calibrate Shifter"
+        androidx.compose.runtime.LaunchedEffect(s.closeCalib) {
+            if (s.closeCalib > 0L && nav.currentDestination?.route == "calib") { SessionLog.add("screen", "calibration closed: back to the cockpit"); nav.popBackStack("home", false) }
+        }
         // leaving the wizard (swipe / back) mid-calibration cancels it: the previous profile stays
         androidx.compose.runtime.DisposableEffect(nav) {
             var last: String? = null

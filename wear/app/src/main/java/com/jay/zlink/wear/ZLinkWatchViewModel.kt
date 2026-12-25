@@ -66,6 +66,8 @@ data class WatchUi(
     val keepScreenOn: Boolean = true,
     /** the phone (or the notification) asked to open Calibrate Shifter */
     val openCalib: Long = 0L,
+    /** calibration ended from the phone, or the car drove off: leave the wizard so the cockpit shows again */
+    val closeCalib: Long = 0L,
     /** last lines of the watch session log (Settings → Session log) */
     val log: List<LogLine> = emptyList(),
     val lastCueIn: String? = null,
@@ -112,7 +114,7 @@ val SHIFT_MODES = listOf(
  * on the phone (it has the data) with a safety net in HapticEngine.
  */
 class ZLinkWatchViewModel(app: Application) : AndroidViewModel(app) {
-    private companion object { const val CALIB_IDLE_MS = 10 * 60_000L }
+    private companion object { const val CALIB_IDLE_MS = 10 * 60_000L; const val DRIVE_OFF_KPH = 8.0 }
     private val link = PhoneLink(app)
     private val bio = DriverBiometricsManager(app) { link.sendHeartRate(it) }
     private val _ui = MutableStateFlow(WatchUi())
@@ -175,7 +177,8 @@ class ZLinkWatchViewModel(app: Application) : AndroidViewModel(app) {
     fun setKeepScreenOn(v: Boolean) { WatchPrefs.setKeepScreenOn(v); refresh() }
     private var openCalibAt = 0L
     private var lastFresh = false
-    fun requestCalibration() { openCalibAt = System.currentTimeMillis(); refresh() }
+    private var closeCalibAt = 0L
+    fun requestCalibration() { closeCalibAt = 0L; openCalibAt = System.currentTimeMillis(); refresh() }
     /** The screen opened Calibrate Shifter for that request (a recreated screen must not open it again). */
     fun calibOpened() { openCalibAt = 0L; calibIntro() }
 
@@ -469,11 +472,14 @@ class ZLinkWatchViewModel(app: Application) : AndroidViewModel(app) {
             "retry" -> if (calib.phase == "failed" || calib.phase == "capturing") { capture = null; calibRetry() }
             "skip" -> calibSkip()
             "redo" -> calibRedoFlagged()
-            "save" -> calibSave()
-            "cancel" -> calibCancel()
+            // the wizard on the wrist has nothing left to show: Dec 25, it stayed up over the cockpit for the drive
+            "save" -> { val saved = pending?.profile != null; calibSave(); if (saved) closeWizard() }
+            "cancel" -> { calibCancel(); closeWizard() }
             "ping" -> { lastSentKey = null; refresh() }
         }
     }
+
+    private fun closeWizard() { closeCalibAt = System.currentTimeMillis(); refresh() }
 
     private fun doneSteps(): List<String> = draft.flatMap { (k, l) -> l.indices.map { "$k:${it + 1}" } }
 
@@ -500,6 +506,10 @@ class ZLinkWatchViewModel(app: Application) : AndroidViewModel(app) {
         // walked away: don't hold the screen on for ever
         if (calib != seenCalib) { seenCalib = calib; seenCalibAt = now }
         if (calib.active && now - seenCalibAt > CALIB_IDLE_MS) { SessionLog.add("calib", "nothing pressed for 10 min: cancelled"); calibCancel(); return }
+        // driving off ends it: the drive cockpit matters more than an open wizard (also the intro page, which holds nothing)
+        if (calib.phase != "idle" && (LiveState.frame.value?.takeIf { now - it.receivedAt < 3_000 }?.kph ?: 0.0) > DRIVE_OFF_KPH) {
+            SessionLog.add("calib", "the car is driving: calibration closed"); calibCancel(); closeWizard(); return
+        }
         val sid = guidedSid ?: return
         if (calib.phase == "idle") return
         val key = listOf(calib.phase, calib.step?.key, calib.step?.pass, calib.index, calib.captureStage, calib.message, calib.issues.size, calib.canSave).joinToString("|")
@@ -594,7 +604,7 @@ class ZLinkWatchViewModel(app: Application) : AndroidViewModel(app) {
             ringBrightness = WatchPrefs.ringBrightness(),
             hapticPreset = WatchPrefs.hapticPreset(),
             keepScreenOn = WatchPrefs.keepScreenOn(),
-            openCalib = openCalibAt,
+            openCalib = openCalibAt, closeCalib = closeCalibAt,
             log = SessionLog.recent(12),
             lastCueIn = SessionLog.lastCueReceived,
             lastCueOut = SessionLog.lastCuePlayed,

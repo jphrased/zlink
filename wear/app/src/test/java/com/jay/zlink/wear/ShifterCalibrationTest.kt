@@ -132,6 +132,25 @@ class ShifterCalibrationTest {
         assertTrue("orientation drove it", c.stats.orientationEvents > 50)
     }
 
+    /**
+     * Jay's drive, 2026-12-25 18:21: 18 holds in a row failed "moved" after ~0.4 s with the wrist nearly still (gyro 0.02-0.1
+     * rad/s). The watch's "linear" acceleration read 10-11 m/s² at rest: gravity was still in it, and the hold took that for a jolt.
+     */
+    @Test fun gravityInTheAccelerationReadingDoesNotFailTheHold() {
+        for (needsMove in listOf(false, true)) {
+            val c = HoldCapture(needsMove, pose["N"], 0)
+            var t = 0L; var i = 0; var r: CaptureResult = CaptureResult.Running
+            fun feed(gyro: Double, q: FloatArray) { t += 20; i++; r = c.feed(t, gyro, 10.3 + 0.5 * sin(i * 1.1), null); if (r is CaptureResult.Running) r = c.feed(t + 7, gyro, 10.3, jitter(q, i, 0.2)) }
+            if (needsMove) {
+                repeat(25) { feed(0.05, pose.getValue("N")) }
+                assertEquals("gravity isn't the shift out of Neutral", HoldCapture.Phase.WAIT_MOVE, c.phase)
+                repeat(12) { feed(2.2, pose.getValue("3")) }
+            }
+            while (r is CaptureResult.Running && t < 13_000) feed(0.05, pose.getValue("3"))
+            assertTrue("needsMove=$needsMove: $r · ${c.stats.line()}", r is CaptureResult.Done)
+        }
+    }
+
     @Test fun movingTheShifterDuringTheHoldStillResetsIt() {
         val q = pose.getValue("N")
         // hold starts ~0.5 s in; at 0.9 s the hand moves the lever: 1.5 rad/s for 150 ms and the wrist turns 12°

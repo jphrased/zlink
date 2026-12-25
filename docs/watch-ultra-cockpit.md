@@ -79,6 +79,11 @@ Needs a watch app from after build 262; the phone says so when the watch is olde
 Gears are compared by how the wrist is tilted, not by compass direction, because the car turns after calibrating. Gears
 that differ only sideways can therefore come out as look-alikes; those stay Unknown while driving.
 
+The hold is judged by the wrist's orientation, never by acceleration: this watch leaves gravity in its "linear"
+acceleration (10-11 m/s² at rest, drive of 2026-12-25). `HandAccel.kt` takes it out for shift detection, and the drive log
+gets one `[watch sensors]` line saying what the sensor really gives. Ending calibration on the phone, or driving off,
+brings the cockpit back on the watch.
+
 ### Calibration acceptance test
 
 1. Complete a calibration; on one gear move your hand during the hold and RETRY it.

@@ -50,16 +50,17 @@ class WristKinematicsCore(
     fun gyro(mag: Float) { gyroMag = mag }
     fun orientation(q: FloatArray) { System.arraycopy(q, 0, quat, 0, 4); haveQuat = true }
 
-    /** Linear-acceleration magnitude at time t (ms); drives the state machine. */
-    fun accel(t: Long, mag: Float) {
+    /** Hand acceleration (HandAccel) at time t (ms); drives the state machine. sharp = before the vibration average, for the jerk. */
+    fun accel(t: Long, mag: Float, sharp: Float = mag) {
         // The watch rides in the car, so braking or cornering at 0.25 g looked like a hand on the move, and anything over
         // 0.1 g was never "calm": no shift could start. What is left after the car's share is the least the hand can be doing.
         accMag = (mag - carAccel().toFloat()).coerceAtLeast(0f)
+        val jerkMag = (sharp - carAccel().toFloat()).coerceAtLeast(0f)
         if (prevAccT > 0 && t > prevAccT) {
-            val jerk = abs(accMag - prevAccMag) / ((t - prevAccT) / 1000f)
+            val jerk = abs(jerkMag - prevAccMag) / ((t - prevAccT) / 1000f)
             if (moving && jerk > peakJerk) peakJerk = jerk
         }
-        prevAccMag = accMag; prevAccT = t
+        prevAccMag = jerkMag; prevAccT = t
         step(t)
     }
 
