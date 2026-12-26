@@ -10,7 +10,7 @@ import { useEngineSel } from './useEngine';
 import { fixImpossibleG } from '../telemetry/recheckTrips';
 import { MAX_REAL_G } from '../../packages/telemetry-core/src/recorded';
 
-export function Trips({ open }: { open: (t: TripSummary, moment?: DriveMoment) => void }) {
+export function Trips({ open, askCoach }: { open: (t: TripSummary, moment?: DriveMoment) => void; askCoach: () => void }) {
   const u = useUnits();
   const st = useEngineSel((e) => ({ recording: e.recording }));
   const t = useS();
@@ -33,6 +33,13 @@ export function Trips({ open }: { open: (t: TripSummary, moment?: DriveMoment) =
     <ScrollView style={{ flex: 1, backgroundColor: C.bg }} contentContainerStyle={{ padding: 16, paddingBottom: 60 }}
       refreshControl={<RefreshControl refreshing={loading} onRefresh={load} tintColor={C.accent} />}>
       <ScreenHeader title="TRIPS" sub={`${trips.length} DRIVE${trips.length === 1 ? '' : 'S'} · ${fmt.dist(total, u).toFixed(0)} ${fmt.distUnit(u).toUpperCase()}`} />
+      <Pressable onPress={askCoach} style={({ pressed }) => [t.card, t.ask, pressed && { opacity: 0.7 }]} accessibilityRole="button" accessibilityLabel="Ask AI Coach about all your drives">
+        <View style={{ flex: 1 }}>
+          <Text style={t.date}>ASK AI COACH</Text>
+          <Text style={t.time}>Compare drives or ask about any of them</Text>
+        </View>
+        <Text style={{ color: C.accent, fontFamily: F.head, fontSize: 18 }}>›</Text>
+      </Pressable>
       <View style={[t.card, t.summary]}>
         <Sum v={trips.length ? fmt.speed(Math.max(...trips.map((x) => x.maxSpeed)), u).toFixed(0) : '--'} l={`TOP ${fmt.speedUnit(u).toUpperCase()}`} />
         <Sum v={peakG != null ? peakG.toFixed(2) : '--'} l="PEAK G" c={C.accent2} />
@@ -137,6 +144,7 @@ const useS = themed(() => StyleSheet.create({
   p: { color: C.dim, fontSize: 13, fontFamily: F.label, marginBottom: 8 },
   card: { backgroundColor: C.panel, borderRadius: RADIUS, padding: 14, borderWidth: 1, borderColor: C.line, borderTopColor: C.highlight, marginTop: 10 },
   summary: { flexDirection: 'row', paddingVertical: 12, marginBottom: 6 },
+  ask: { flexDirection: 'row', alignItems: 'center', borderColor: 'rgba(56,189,248,0.35)' },
   sil: { width: 88, height: 72, borderRadius: 12, backgroundColor: 'rgba(8,13,24,0.75)', borderWidth: 1, borderColor: C.line, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' },
   gridV: { position: 'absolute', top: 0, bottom: 0, width: 1, backgroundColor: 'rgba(148,163,184,0.08)' },
   gridH: { position: 'absolute', left: 0, right: 0, height: 1, backgroundColor: 'rgba(148,163,184,0.08)' },

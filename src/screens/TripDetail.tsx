@@ -40,7 +40,7 @@ const REASON: Record<string, string> = {
   park_timeout: 'parked 5 minutes', bt_disconnect: "car's Bluetooth disconnected (90 s)", disconnect: 'adapter or app disconnected', crash_recovery: 'closed after an app crash',
 };
 
-export function TripDetail({ trip, back, landscape, setLandscape, openTrip, ask, moment }: { trip: TripSummary; back: () => void; landscape?: boolean; setLandscape?: (on: boolean) => void; openTrip?: (t: TripSummary) => void; ask?: { q?: string } | null; moment?: DriveMoment | null }) {
+export function TripDetail({ trip, back, landscape, setLandscape, openTrip, moment }: { trip: TripSummary; back: () => void; landscape?: boolean; setLandscape?: (on: boolean) => void; openTrip?: (t: TripSummary) => void; moment?: DriveMoment | null }) {
   const u = useUnits();
   const set = useSettings();
   const theme = set.theme;
@@ -56,8 +56,8 @@ export function TripDetail({ trip, back, landscape, setLandscape, openTrip, ask,
   const stageY = useRef(0);
   const [focus, setFocus] = useState<{ channels: string[]; range: [number, number] } | null>(null);
   const [hist, setHist] = useState<MetricKey | null>(null);
-  const [page, setPage] = useState<'overview' | 'replay' | 'analysis'>(moment ? 'replay' : ask ? 'analysis' : 'overview');
-  const [tab, setTab] = useState<'engineer' | 'engine' | 'data' | 'analyze'>(ask ? 'engineer' : 'analyze');
+  const [page, setPage] = useState<'overview' | 'replay' | 'analysis'>(moment ? 'replay' : 'overview');
+  const [tab, setTab] = useState<'engineer' | 'engine' | 'data' | 'analyze'>('analyze');
 
   useEffect(() => { void loader.open(trip.id); return () => loader.dispose(); }, [loader, trip.id]);
   // one playback clock for charts, gauges, event markers and the map (src/replay/playback.ts)
@@ -211,7 +211,7 @@ export function TripDetail({ trip, back, landscape, setLandscape, openTrip, ask,
       {page === 'analysis' && tab === 'engineer' && (set.ai === 'off' || trip.short) && <Text style={[x.fine, { marginHorizontal: 16 }]}>Race Engineer is unavailable for this trip. Use the other Analysis tabs for recorded data.</Text>}
       {/* Keep debrief/chat mounted so jumping to a cited replay moment preserves the conversation. */}
       <View style={page === 'analysis' && tab === 'engineer' ? { paddingHorizontal: 16 } : { display: 'none' }} importantForAccessibility={page === 'analysis' && tab === 'engineer' ? 'auto' : 'no-hide-descendants'}>
-        <DebriefCard trip={trip} onShowMoment={showMoment} max={3} ask={ask ?? undefined} />
+        <DebriefCard trip={trip} onShowMoment={showMoment} max={3} />
       </View>
 
       {page === 'replay' && <>

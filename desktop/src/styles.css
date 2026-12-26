@@ -586,6 +586,10 @@ button.mk.k-issue i { width: 6px; height: 6px; left: 3px; top: 8px; transform: r
 .coachdock .diagwrap { max-height: none; flex: 1; }
 .coachdock .askwrap { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .coachdock .askwrap[hidden] { display: none; }
+.askall-wrap { flex: 1; min-height: 0; display: flex; justify-content: center; }
+.askall-wrap[hidden] { display: none; }
+.ask.askall { width: 100%; max-width: 860px; border-left: 0; padding: 16px 20px; font-size: 14px; line-height: 1.5; }
+.ask.askall .chat { gap: 12px; }
 .insp-empty { padding: 12px; }
 .moments { flex: 1; min-height: 0; overflow: auto; padding: 4px 8px 10px; }
 .moments h5 { margin: 10px 4px 4px; font-size: 10px; letter-spacing: .12em; color: var(--ink2); }

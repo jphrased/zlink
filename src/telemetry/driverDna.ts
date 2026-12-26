@@ -78,6 +78,12 @@ export function useDna(): DnaView {
   return v;
 }
 
+/** Clean upshifts per drive, for the AI Coach's comparison. A drive that hasn't been read yet is simply absent. */
+export async function upshiftsByTrip(): Promise<Map<number, DriveDna['shifts']>> {
+  const rows = await (await rawDb()).getAllAsync<{ trip_id: number; record: string }>('SELECT trip_id, record FROM driver_dna_trips').catch(() => []);
+  return new Map(rows.map((r) => [r.trip_id, JSON.parse(r.record) as DriveDna] as const).filter(([, d]) => d.v === DNA_VERSION).map(([id, d]) => [id, d.shifts.filter((x) => x.to === x.from + 1)]));
+}
+
 /**
  * For the AI texts: who matched the revs on this drive and on the drives it is compared with. The drive itself is read
  * now if it has no record yet; the others count as unknown until they have been.

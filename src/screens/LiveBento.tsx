@@ -15,9 +15,11 @@ import { engine } from '../telemetry/engine';
 import { useSettings } from '../telemetry/settings';
 import { REDLINE } from '../telemetry/simModel';
 import { useEngineSel } from './useEngine';
-import { getDebrief, listMods, listTrips } from '../db/trips';
-import { askYourZ } from '../ai/raceEngineer';
-import type { ChatTurn } from '../../packages/telemetry-core/src/llm';
+import { listTrips, type TripSummary } from '../db/trips';
+import { askCoach, useCoachChat } from '../ai/coachChat';
+import { driveLabel } from './AskCoach';
+import { parseDriveTags } from '../../packages/telemetry-core/src/askAll';
+import { clock } from '../../packages/telemetry-core/src/askZ';
 import type { Sample } from '../telemetry/types';
 import { traceSeries } from '../ui/trace';
 import { measuredDriveBoost } from '../ui/driveCluster';
@@ -287,55 +289,31 @@ export function TraceCard({ width, height }: { width: number; height: number }) 
 // ---------------------------------------------------------------------------------------------- AI coach
 
 /**
- * Docked AI Coach: tap the box, type any question, get the answer right here (no canned prompts). The model sees your
- * latest drive (stats, debrief, moments, trends; never GPS) plus, while connected, a one-line snapshot of the car now.
+ * Docked AI Coach: tap the box, type any question about any drive, get the answer right here (no canned prompts). Same
+ * conversation as the full screen. While connected, a one-line snapshot of the car now goes with the question.
  */
-export function CoachCard({ width, height, ask }: { width: number; height: number; ask?: (q?: string) => void }) {
+export function CoachCard({ width, height, openChat }: { width: number; height: number; openChat?: () => void }) {
   const set = useSettings();
   const d = useS();
   const lastTrip = useEngineSel((e) => e.lastTrip, 2000);
-  const [line, setLine] = useState<string | null>(null);
-  const [has, setHas] = useState<boolean | null>(null);
+  const { turns, busy, err, failed } = useCoachChat();
+  const [trips, setTrips] = useState<TripSummary[] | null>(null);
   const [q, setQ] = useState('');
-  const [turns, setTurns] = useState<ChatTurn[]>([]);
-  const [busy, setBusy] = useState(false);
-  const [err, setErr] = useState<string | null>(null);
-  useEffect(() => {
-    let off = false;
-    (async () => {
-      const trips = await listTrips(false);
-      if (off) return;
-      setHas(trips.length > 0);
-      if (!trips.length) return;
-      const db = lastTrip?.debrief ? { text: lastTrip.debrief } : await getDebrief(trips[0].id);
-      if (!off) setLine(db?.text ? db.text.split(/(?<=[.!?])\s/)[0] : null);
-    })().catch(() => setHas(false));
-    return () => { off = true; };
-  }, [lastTrip?.id]);
-  useEffect(() => { setTurns([]); setErr(null); }, [lastTrip?.id]);
+  useEffect(() => { listTrips().then(setTrips).catch(() => setTrips([])); }, [lastTrip?.id, turns.length]);
+  useEffect(() => { if (failed) setQ((cur) => cur || failed); }, [failed]);
+  const has = trips == null ? null : trips.some((t) => t.source !== 'sim' && !t.short);
   const enabled = set.ai !== 'off' && has === true;
-  const send = async () => {
+  const send = () => {
     const text = q.trim();
     if (!text || busy || !enabled) return;
-    const shown: ChatTurn[] = [...turns, { role: 'user', text }];
-    setTurns(shown); setQ(''); setBusy(true); setErr(null);
-    try {
-      const [recent, mods] = await Promise.all([listTrips(false), listMods()]);
-      const trip = recent[0];
-      if (!trip) throw new Error('Record a drive first.');
-      const debrief = lastTrip?.id === trip.id && lastTrip.debrief ? lastTrip.debrief : (await getDebrief(trip.id))?.text ?? null;
-      const st = engine.getSnapshot();
-      const now = liveSnapshotLine(st.status === 'live' ? st.sample : null, set.units === 'imperial');
-      // the snapshot rides on the latest question only; the chat shows what you typed
-      const sent = shown.map((t, i) => (i === shown.length - 1 && now ? { ...t, text: `${t.text}\n\n(${now})` } : t));
-      const r = await askYourZ(trip, sent, { recent, debrief, mods });
-      setTurns([...shown, { role: 'assistant', text: r.text }]);
-    } catch (e) {
-      setErr(e instanceof Error ? e.message : String(e));
-    } finally { setBusy(false); }
+    const st = engine.getSnapshot();
+    setQ('');
+    void askCoach(text, liveSnapshotLine(st.status === 'live' ? st.sample : null, set.units === 'imperial'));
   };
   const last = [...turns].reverse().find((t) => t.role === 'assistant');
   const lastQ = [...turns].reverse().find((t) => t.role === 'user');
+  const plain = (text: string) => parseDriveTags(text, (r) => !!trips?.some((t) => String(t.id) === r))
+    .map((p) => ('text' in p ? p.text : `${driveLabel(trips!.find((t) => String(t.id) === p.ref)!)}${p.sec != null ? ` at ${clock(p.sec)}` : ''}`)).join('');
   return (
     <Card title="AI Coach" right={<View style={[d.dot, { backgroundColor: enabled ? C.good : C.faint }]} />} style={{ width, height }}>
       <ScrollView style={{ flex: 1 }} contentContainerStyle={{ gap: 6 }} nestedScrollEnabled>
@@ -344,10 +322,10 @@ export function CoachCard({ width, height, ask }: { width: number; height: numbe
           {busy ? <ActivityIndicator color={C.accent} /> : (
             <Text style={d.bubbleT}>
               {set.ai === 'off' ? 'AI Race Engineer is off. Turn it on in Garage.'
-                : has === false ? 'Record a drive, then ask me anything about it here.'
+                : has === false ? 'Record a real drive, then ask me anything about it here.'
                 : err ? err
-                : last ? last.text.replace(/\[(\d+:\d{2})\]/g, '$1')
-                : line ?? 'Ask me anything about your last drive or the car right now.'}
+                : last ? plain(last.text)
+                : 'Ask me about any of your drives, how they compare, or the car right now.'}
             </Text>
           )}
         </View>
@@ -359,7 +337,7 @@ export function CoachCard({ width, height, ask }: { width: number; height: numbe
           <Svg width={18} height={18} viewBox="0 0 24 24"><Path d="M3 11l18-8-8 18-2-8z" fill={q.trim() ? C.accent : C.faint} /></Svg>
         </Pressable>
       </View>
-      {turns.length > 0 && ask && <Text style={d.legendDim} onPress={() => ask()}>Open the full chat on that drive ›</Text>}
+      <Text style={[d.legendDim, { marginTop: 6 }]} onPress={openChat} accessibilityRole="button">Open the full chat ›</Text>
     </Card>
   );
 }

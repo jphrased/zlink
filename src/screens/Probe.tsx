@@ -129,7 +129,7 @@ function ScreenProbe({ screen }: { screen: ProbeScreen }) {
   );
   if (screen.startsWith('data-') || screen === 'trips-history') return (
     <SafeAreaProvider><SafeAreaView style={{ flex: 1, backgroundColor: '#0B111E' }} edges={['top', 'bottom']}>
-      {screen === 'trips-history' ? <Trips open={() => undefined} /> : <AllData initialPage={screen === 'data-sensors-demo' ? 'sensors' : screen === 'data-diagnostics-offline' ? 'diagnostics' : 'overview'} />}
+      {screen === 'trips-history' ? <Trips askCoach={() => undefined} open={() => undefined} /> : <AllData initialPage={screen === 'data-sensors-demo' ? 'sensors' : screen === 'data-diagnostics-offline' ? 'diagnostics' : 'overview'} />}
       <DriveProbeTabs tab={screen === 'trips-history' ? 'trips' : 'data'} onTab={() => undefined}/>
     </SafeAreaView></SafeAreaProvider>
   );

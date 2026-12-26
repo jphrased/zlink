@@ -17,7 +17,8 @@ import { Garage, type GaragePage } from './src/screens/Garage';
 import { Cockpit } from './src/screens/Cockpit';
 import { useLandscapeLock } from './src/screens/LandscapeReplay';
 import { Coach } from './src/screens/Coach';
-import { listTrips, TripSummary } from './src/db/trips';
+import { AskCoach } from './src/screens/AskCoach';
+import type { TripSummary } from './src/db/trips';
 import type { DriveMoment } from './src/telemetry/lastDrive';
 import { applyTheme, C, F, themed } from './src/ui/theme';
 import { useSettings } from './src/telemetry/settings';
@@ -70,10 +71,7 @@ function Shell({ theme }: { theme: 'night' | 'day' }) {
   const [moment, setMoment] = useState<DriveMoment | null>(null); // Trips → Last Drive: seek here once the trip loads
   const [cockpit, setCockpit] = useState(false);
   const [landscape, setLandscape] = useState(false); // trip replay in the landscape cockpit layout
-  const [ask, setAsk] = useState<{ q?: string } | null>(null); // Live → "Ask AI Coach" on the latest drive
-  const askCoach = (q?: string) => {
-    listTrips(false).then((t) => { if (t[0]) { setAsk({ q }); setLandscape(false); setTrip(t[0]); } }).catch(() => undefined);
-  };
+  const [coachChat, setCoachChat] = useState(false); // AI Coach across all drives; a trip it opens comes back to it
   useEffect(() => { startUpdater(AppState); }, []);
   useLandscapeLock(landscape && !!trip && !cockpit); // checks GitHub now and whenever ZLink comes back to the front
   if (cockpit) return <Cockpit exit={() => setCockpit(false)} openCoach={() => { setCockpit(false); setTrip(null); setTab('coach'); }} />;
@@ -86,24 +84,26 @@ function Shell({ theme }: { theme: 'night' | 'day' }) {
         {/* Edge-to-edge Android: the window no longer resizes for the keyboard, so composers pad up themselves. */}
         <KeyboardAvoidingView style={{ flex: 1 }} behavior="padding">
           {trip ? (
-            <TripDetail key={trip.id} trip={trip} moment={moment} back={() => { setLandscape(false); setTrip(null); setAsk(null); setMoment(null); }} landscape={landscape} setLandscape={setLandscape} openTrip={(t) => { setAsk(null); setMoment(null); setTrip(t); }} ask={ask} />
+            <TripDetail key={trip.id} trip={trip} moment={moment} back={() => { setLandscape(false); setTrip(null); setMoment(null); }} landscape={landscape} setLandscape={setLandscape} openTrip={(t) => { setMoment(null); setTrip(t); }} />
+          ) : coachChat ? (
+            <AskCoach back={() => setCoachChat(false)} openTrip={(t, m) => { setMoment(m ?? null); setTrip(t); }} />
           ) : tab === 'live' ? (
-            <Dashboard goGarage={() => { setGarageEntry('connections'); setTab('garage'); }} openCockpit={() => setCockpit(true)} askCoach={askCoach} openCoach={() => setTab('coach')} openTrips={() => setTab('trips')} />
+            <Dashboard goGarage={() => { setGarageEntry('connections'); setTab('garage'); }} openCockpit={() => setCockpit(true)} askCoach={() => setCoachChat(true)} openCoach={() => setTab('coach')} openTrips={() => setTab('trips')} />
           ) : tab === 'coach' ? (
             <Coach />
           ) : tab === 'data' ? (
             <AllData />
           ) : tab === 'trips' ? (
-            <Trips open={(t, m) => { setMoment(m ?? null); setTrip(t); }} />
+            <Trips askCoach={() => setCoachChat(true)} open={(t, m) => { setMoment(m ?? null); setTrip(t); }} />
           ) : (
             <Garage key={garageEntry} initialPage={garageEntry} onConnected={() => setTab('live')} />
           )}
         </KeyboardAvoidingView>
         <View style={st.bar}>
           {TABS.map((t) => {
-            const on = tab === t.key && !trip;
+            const on = tab === t.key && !trip && !coachChat;
             return (
-              <Pressable key={t.key} style={st.tab} onPress={() => { sound('precision'); setTrip(null); setAsk(null); setMoment(null); if (t.key === 'garage') setGarageEntry('home'); setTab(t.key); }} accessibilityRole="tab" accessibilityState={{ selected: on }}>
+              <Pressable key={t.key} style={st.tab} onPress={() => { sound('precision'); setTrip(null); setCoachChat(false); setMoment(null); if (t.key === 'garage') setGarageEntry('home'); setTab(t.key); }} accessibilityRole="tab" accessibilityState={{ selected: on }}>
                 {on && <View style={st.glow} />}
                 <Svg width={24} height={24} viewBox="0 0 24 24">
                   <Path d={t.icon} stroke={on ? C.accent : C.faint} strokeWidth={1.8} fill="none" strokeLinecap="round" strokeLinejoin="round" />

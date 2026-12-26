@@ -4,29 +4,16 @@
  * Answers cite [m:ss] times; clicking one moves the trace cursor there. "Copy prompt for ChatGPT" puts the
  * same instructions + context on the clipboard for any chat app. No GPS is ever in the context.
  */
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { askSystem, contextBlock, parseCitations, promptForChatApp } from '@core/askZ';
-import { geminiRequest, openaiRequest, looksLikeOpenAiKey, LlmError, type ChatTurn } from '@core/llm';
+import { LlmError, type ChatTurn } from '@core/llm';
 import type { TripBundle } from '@core/bundle';
 import type { Trip } from '../analysis';
-import { momentContext, STUDIO_UNITS, studioPrompt, studioSections, type CoachMoment, type StudioUnits } from '../aiContext';
+import { momentContext, readShifts, STUDIO_UNITS, studioPrompt, studioSections, type CoachMoment, type StudioUnits } from '../aiContext';
 import { fmtClock } from '../playback';
-import { prefs } from '../platform';
+import { aiChat, AiSetup, copyText, useAi } from './aiKey';
 
-type Provider = 'gemini' | 'openai';
-const SECRET = 'zlink.studio.secret.';
-const secret = {
-  get: (p: Provider) => { try { return localStorage.getItem(SECRET + p); } catch { return null; } },
-  set: (p: Provider, v: string | null) => { try { v ? localStorage.setItem(SECRET + p, v) : localStorage.removeItem(SECRET + p); } catch { /* blocked */ } },
-};
 const SUGGEST = ['What should I fix first?', 'Was my boost recovery better than usual?', 'Which upshift cost me the most boost?'];
-
-async function copyText(text: string) {
-  try { await navigator.clipboard.writeText(text); return; } catch { /* fall back */ }
-  const ta = document.createElement('textarea');
-  ta.value = text; document.body.appendChild(ta); ta.select();
-  document.execCommand('copy'); ta.remove();
-}
 
 /** What the chat shows for each turn: the question as typed plus the moment it was captured at. */
 type TurnMeta = { display: string; at?: string; atMs?: number };
@@ -38,7 +25,7 @@ export function AskTrip({ A, B, library, onJump, moment, tripName, units }: {
   /** Studio's one units setting (Measurements) */
   units: StudioUnits;
 }) {
-  const [provider, setProvider] = useState<Provider>(prefs.get('aiProvider', 'gemini'));
+  const ai = useAi();
   const [turns, setTurns] = useState<ChatTurn[]>([]);
   const [meta, setMeta] = useState<TurnMeta[]>([]);
   const [q, setQ] = useState('');
@@ -46,17 +33,13 @@ export function AskTrip({ A, B, library, onJump, moment, tripName, units }: {
   const [err, setErr] = useState<string | null>(null);
   const [model, setModel] = useState<string | null>(null);
   const [setup, setSetup] = useState(false);
-  const [keyDraft, setKeyDraft] = useState('');
-  const [hasKey, setHasKey] = useState({ gemini: !!secret.get('gemini'), openai: !!secret.get('openai') });
   const [note, setNote] = useState<string | null>(null);
   const endRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => { setTurns([]); setMeta([]); setErr(null); }, [A.b.tripUuid]);
-  useEffect(() => { prefs.set('aiProvider', provider); }, [provider]);
   useEffect(() => { endRef.current?.scrollIntoView({ block: 'end' }); }, [turns, busy]);
 
-  const prompt = useMemo(() => studioPrompt({ A, B, library }, units), [A, B, library, units]);
-  const ready = hasKey[provider];
+  const { ready } = ai;
 
   async function ask(text: string) {
     const t = text.trim();
@@ -68,9 +51,8 @@ export function AskTrip({ A, B, library, onJump, moment, tripName, units }: {
     const nextMeta: TurnMeta[] = [...meta, { display: t, at: ctx?.label, atMs: moment ? (moment.range ? moment.range[0] : moment.cursorMs) : undefined }];
     setTurns(next); setMeta(nextMeta); setQ(''); setBusy(true); setErr(null);
     try {
-      const key = secret.get(provider);
-      const req = provider === 'gemini' ? geminiRequest : openaiRequest;
-      const res = await req(key, prompt.system, next, { maxTokens: 2500, timeoutMs: 60_000 });
+      await readShifts(library);
+      const res = await aiChat(studioPrompt({ A, B, library }, units).system, next);
       setModel(res.model);
       setTurns([...next, { role: 'assistant', text: res.text }]);
       setMeta([...nextMeta, { display: res.text }]);
@@ -82,18 +64,8 @@ export function AskTrip({ A, B, library, onJump, moment, tripName, units }: {
     } finally { setBusy(false); }
   }
 
-  function saveKey() {
-    const k = keyDraft.trim();
-    if (!k) return;
-    if (provider === 'openai' && !looksLikeOpenAiKey(k)) { setNote('That does not look like an OpenAI key (sk-…). Saved anyway.'); }
-    else setNote(null);
-    secret.set(provider, k);
-    setHasKey({ ...hasKey, [provider]: true });
-    setKeyDraft(''); setSetup(false);
-  }
-  function removeKey() { secret.set(provider, null); setHasKey({ ...hasKey, [provider]: false }); }
-
   async function copyPrompt() {
+    await readShifts(library);
     const sys = askSystem(STUDIO_UNITS[units], 'studio');
     const lastQ = q.trim() || undefined;
     await copyText(promptForChatApp(sys, contextBlock(studioSections({ A, B, library })), lastQ));
@@ -103,21 +75,11 @@ export function AskTrip({ A, B, library, onJump, moment, tripName, units }: {
 
   return (
     <section className="ask">
-      <h4>ASK ABOUT THIS TRIP <span className="muted">{ready ? (model ?? (provider === 'gemini' ? 'Gemini (free key)' : 'OpenAI')) : 'needs a key'}</span>
+      <h4>ASK ABOUT THIS TRIP <span className="muted">{ready ? (model ?? ai.name) : 'needs a key'}</span>
         <button className="link" onClick={() => setSetup(!setup)}>{setup ? 'close' : 'settings'}</button>
       </h4>
       {setup ? (
-        <div className="asksetup">
-          <div className="seg">
-            {(['gemini', 'openai'] as Provider[]).map((p) => <button key={p} className={provider === p ? 'on' : ''} onClick={() => setProvider(p)}>{p === 'gemini' ? 'Gemini (free)' : 'OpenAI (paid key)'}{hasKey[p] ? ' ✓' : ''}</button>)}
-          </div>
-          <div className="row2">
-            <input type="password" placeholder={provider === 'gemini' ? 'Paste your Google AI Studio key (AIza…)' : 'Paste your OpenAI key (sk-…)'} value={keyDraft} onChange={(e) => setKeyDraft(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && saveKey()} />
-            <button onClick={saveKey} disabled={!keyDraft.trim()}>Save</button>
-            {hasKey[provider] && <button onClick={removeKey}>Remove</button>}
-          </div>
-          <p className="muted small">The key stays in Studio's settings on this PC. It is never written to trip files or exports. Get a free Gemini key at aistudio.google.com → Get API key. Only trip stats and short sample windows are sent, never GPS.</p>
-        </div>
+        <AiSetup onSaved={(n) => { setNote(n); setSetup(false); }} />
       ) : (
         <div className="chat">
           {!turns.length && (
@@ -143,7 +105,7 @@ export function AskTrip({ A, B, library, onJump, moment, tripName, units }: {
         </div>
       )}
       <div className="askbar">
-        <input placeholder={ready ? 'Ask about this drive…' : 'Add a free Gemini key in settings to ask here'} value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && ask(q)} disabled={busy} />
+        <input placeholder={ready ? 'Ask about this drive or compare it…' : 'Add a free Gemini key in settings to ask here'} value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && ask(q)} disabled={busy} />
         <button className="primary" onClick={() => ask(q)} disabled={busy || !q.trim()}>Ask</button>
         <button onClick={copyPrompt} title="Copies instructions + this trip's context (no GPS) for ChatGPT, Gemini or Claude">Copy prompt for ChatGPT</button>
         {!!turns.length && <button onClick={() => { setTurns([]); setMeta([]); setErr(null); }}>Clear</button>}
