@@ -10,7 +10,7 @@
  */
 import { covValue, type Guardrail, type TripHealth } from './analyze';
 import { CRITICAL_LABEL, type CriticalEvent } from './critical';
-import { BOOST_BUILD_ID, COV_LABEL, COV_SCALE, covsFor, METRIC_BY_ID, type Cov, type MetricDef } from './metrics';
+import { BOOST_BUILD_ID, COV_LABEL, COV_SCALE, covsFor, METRIC_BY_ID, OIL_WARMUP_ID, PULL_COOLDOWN_ID, type Cov, type MetricDef } from './metrics';
 import { REGIME_LABEL, REGIMES, type Regime } from './regime';
 import { healthText, type HealthUnit } from './schema';
 import { expectAt, matched, pushMatched, type MatchedStat } from './welford';
@@ -231,6 +231,13 @@ export const becauseText = (c: Cov | null) => (c ? `adjusted for ${COV_LABEL[c]}
 /** The lines a debrief shows: oil pressure has none until the car reports it. */
 export const shownGuardrails = (g: Guardrail[]) => g.filter((x) => !(x.id === 'oil_pressure_hot_idle' && x.state === 'not_measured'));
 export const guardrailName = (id: Guardrail['id']) => (id === 'coolant_cruise' ? 'Coolant under 220°F cruising' : 'Oil pressure 15+ psi at hot idle');
+/** The drive's warm-up and cool-down times; a drive that didn't show one has no line for it. */
+export function heatLines(t: TripHealth): { id: string; label: string; text: string }[] {
+  return ([[OIL_WARMUP_ID, 'COLD_START'], [PULL_COOLDOWN_ID, 'WOT_BOOST']] as const).flatMap(([id, reg]) => {
+    const x = t.stats[id]?.[reg], m = METRIC_BY_ID.get(id)!;
+    return x ? [{ id, label: m.label, text: healthText(x.mean, m.unit, true) }] : [];
+  });
+}
 /** A metric's value in the user's units: differences get a sign and no 32° offset. */
 export function metricText(metric: string | null, unit: HealthUnit, v: number | null | undefined, imperial: boolean): string {
   const kind = metric ? METRIC_BY_ID.get(metric)?.kind : 'raw';

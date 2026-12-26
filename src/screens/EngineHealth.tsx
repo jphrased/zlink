@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { currentTag, editTrip, HealthView, setCurrentTag, useHealth } from '../telemetry/healthLog';
 import { type Guardrail, type TripHealth } from '../../packages/telemetry-core/src/domain/health/analyze';
-import { alertRegimes, becauseText, GUARD_STATE, guardrailName, type HealthAlert, type HealthLevel, LEARN_TRIPS, learningText, LEVEL_LABEL, levelCounts, metricText, type PairEval, RULES, shownGuardrails, sigmaText, TREND_ARROW, type Verdict } from '../../packages/telemetry-core/src/domain/health/evaluate';
+import { alertRegimes, becauseText, GUARD_STATE, guardrailName, heatLines, type HealthAlert, type HealthLevel, LEARN_TRIPS, learningText, LEVEL_LABEL, levelCounts, metricText, type PairEval, RULES, shownGuardrails, sigmaText, TREND_ARROW, type Verdict } from '../../packages/telemetry-core/src/domain/health/evaluate';
 import { METRIC_BY_ID } from '../../packages/telemetry-core/src/domain/health/metrics';
 import { REGIME_LABEL, REGIMES, type Regime } from '../../packages/telemetry-core/src/domain/health/regime';
 import { CHANNEL_IDS, CHANNELS, healthText } from '../../packages/telemetry-core/src/domain/health/schema';
@@ -94,6 +94,7 @@ function Debrief({ t, v, imp, newest }: { t: TripHealth; v: Verdict; imp: boolea
       {v.alerts.map((a) => <AlertCard key={a.id} a={a} imp={imp} />)}
       <View style={g.box}>
         {shownGuardrails(t.guardrails).map((x) => <Guard key={x.id} x={x} imp={imp} />)}
+        {heatLines(t).map((x) => <Line key={x.id} k={x.label} v={x.text} />)}
         <Line k="Trouble codes" v={t.dtc ? (t.dtc.active.length + t.dtc.pending.length ? [...t.dtc.active, ...t.dtc.pending.map((c) => `${c} (pending)`)].join(', ') : 'None') : 'Not scanned on this trip'} color={t.dtc && t.dtc.active.length + t.dtc.pending.length ? C.hot : undefined} />
       </View>
       <Text style={g.note}>{conditionsText(t, imp)}</Text>
