@@ -21,6 +21,8 @@ import { withUnits, type Units } from './units';
 import { eventMarkers, momentGroups, ordinal, fullscreenToggle, layoutFor, SHORTCUTS, shortcutFor, stepFrame, stepMarker, ZOOM_SPANS, type Marker } from './workspace';
 import { ReportView } from './components/ReportView';
 import { PlaybackBar } from './components/PlaybackBar';
+import { HighlightBar, HighlightList } from './components/Highlights';
+import { findHighlights, noHighlights, reelStep } from './highlights';
 import { Inspector } from './components/Inspector';
 import { RouteMap } from './components/RouteMap';
 import { Workbench, type RpmRange, type View } from './components/Workbench';
@@ -111,6 +113,9 @@ export function App() {
   const setTl = useCallback((t: TimelineState) => { setTlState(t); setWinPref(t.win); }, [setWinPref]);
   const [demoPull, setDemoPull] = useState(false);
   const [help, setHelp] = useState(false);
+  // highlight replay: which clip is playing, for which trip. Its switch is in the inspector's Moments tab.
+  const [hlOn, setHlOn] = usePref('highlights', true);
+  const [reel, setReel] = useState<{ trip: string; i: number; done: boolean } | null>(null);
   const layout = layoutFor(width, sideOpen, coachOpen);
 
   const say = useCallback((m: string) => { setToast(m); setTimeout(() => setToast((t) => (t === m ? null : t)), 6000); }, []);
@@ -175,7 +180,7 @@ export function App() {
   // playhead: the 3D twin, map marker and readouts all come from this one value.
   const elapsed = clockTrip.current === aId ? cs.elapsed : 0;
   const cursor = A ? indexAt(A.b.columns.t as number[], A.t0, elapsed) : null;
-  const seekMs = useCallback((ms: number) => { setDemoPull(false); act((c) => c.seek(ms)); }, [act]);
+  const seekMs = useCallback((ms: number) => { setDemoPull(false); setReel(null); act((c) => c.seek(ms)); }, [act]);
   const seekIdx = useCallback((i: number | null) => { if (i == null || !A) return; seekMs(A.s[i].t - A.t0); }, [A, seekMs]);
   const setCursor = seekIdx;
   /** report stamps are mm:ss from trip.startedAt */
@@ -185,7 +190,7 @@ export function App() {
   const markers = useMemo(() => (A ? eventMarkers(A, shifts, durMs) : []), [A, shifts, durMs]);
   const stepFrames = useCallback((n: number) => {
     if (!A) return;
-    setDemoPull(false);
+    setDemoPull(false); setReel(null);
     act((c) => { c.pause(); c.seek(stepFrame(A.b.columns.t as number[], A.t0, c.elapsed(), n)); });
   }, [A, act]);
   const pickShift = useCallback((w: StudioShift) => { setPinnedK(w.k); seekIdx(w.idx); }, [seekIdx]);
@@ -199,7 +204,22 @@ export function App() {
     seekMs(m.ms);
   }, [seekMs]);
 
-  const togglePlay = useCallback(() => { setDemoPull(false); act((c) => (c.ended && !c.loop ? (c.seek(0), c.play()) : c.toggle())); }, [act]);
+  const highlights = useMemo(() => (A && hlOn ? findHighlights(A, shifts, units) : []), [A, shifts, units, hlOn]);
+  const reelOn = reel && reel.trip === aId && clockTrip.current === aId && highlights[reel.i] ? reel : null;
+  const playClip = useCallback((i: number) => {
+    if (!aId || !highlights[i]) return;
+    setDemoPull(false); setTab('replay'); setReel({ trip: aId, i, done: false });
+    act((c) => { c.seek(highlights[i].from); c.play(); });
+  }, [aId, highlights, act]);
+  useEffect(() => {
+    if (!reelOn || reelOn.done) return;
+    const next = reelStep(highlights, reelOn.i, cs.elapsed);
+    if (next === 'done') { act((c) => c.pause()); setReel({ ...reelOn, done: true }); }
+    else if (next !== reelOn.i) playClip(next);
+  }, [reelOn, highlights, cs.elapsed, act, playClip]);
+
+  // any other use of the clock (scrub, step, a moment, play after the last clip) goes back to the ordinary replay
+  const togglePlay = useCallback(() => { setDemoPull(false); setReel((r) => (r?.done ? null : r)); act((c) => (c.ended && !c.loop ? (c.seek(0), c.play()) : c.toggle())); }, [act]);
   const toggleFull = useCallback(() => { const f = fullscreenToggle(topCollapsed, timelineOpen); setTopCollapsed(f.topCollapsed); setTimelineOpen(f.timelineOpen); }, [topCollapsed, timelineOpen, setTopCollapsed, setTimelineOpen]);
 
   // global keyboard map (workspace.ts): chords anywhere, single keys never while typing
@@ -388,6 +408,7 @@ export function App() {
                 ))}
               </div>
               {inspTab === 'moments' && <div className="inspector-moments">
+                <HighlightList clips={highlights} none={noHighlights(A)} on={hlOn} setOn={(on) => { setHlOn(on); setReel(null); }} playing={reelOn && !reelOn.done ? reelOn.i : null} onPlay={playClip} />
                 <MomentsList markers={markers} elapsed={elapsed} onGo={(m) => { if (tab !== 'replay') setTab('replay'); goMarker(m); }} demo={!!eA && isDemo(eA)} />
                 <details className="inspector-findings"><summary>Detailed shift grades &amp; engineer findings</summary><Findings tr={A} onJump={jump} /></details>
               </div>}
@@ -413,12 +434,14 @@ export function App() {
         <div className="bottomdock">
           <TelemetryStrip tr={A} idx={cursor ?? 0} elapsedMs={elapsed} shifts={shifts} units={units} accent={accentColor}
             dimmed={demoPull ? 'Demo Pull is running in the 3D pane; these are the trip values at the playhead.' : null} />
+          {reelOn && <HighlightBar clips={highlights} i={reelOn.i} done={reelOn.done} onPlay={playClip} onClose={() => { act((c) => c.pause()); setReel(null); }} />}
           <PlaybackBar cs={{ ...cs, elapsed }} gaps={A.gaps.map((g) => ({ from: g.fromT - A.t0, to: g.toT - A.t0 }))} markers={markers}
-            toggle={togglePlay} replay={() => { setDemoPull(false); act((c) => { c.seek(0); c.play(); }); }} seek={seekMs}
+            highlights={hlOn ? { on: !!reelOn, clips: reelOn ? highlights : [], play: () => (highlights.length ? playClip(0) : say(noHighlights(A))) } : null}
+            toggle={togglePlay} replay={() => { setDemoPull(false); setReel(null); act((c) => { c.seek(0); c.play(); }); }} seek={seekMs}
             setRate={(r) => act((c) => c.setRate(r))} setLoop={(on) => act((c) => c.setLoop(on))}
             stepFrames={stepFrames} onMarker={goMarker}
             label={`${new Date(eA.bundle.trip.startedAt).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })} · ${eA.bundle.trip.mode} · ${eA.bundle.tripUuid.slice(0, 8)}`} demo={isDemo(eA)}
-            demoPull={demoPull} toggleDemoPull={tab === 'replay' && stageView !== 'map' ? () => { if (!demoPull) act((c) => c.pause()); setDemoPull(!demoPull); } : null}
+            demoPull={demoPull} toggleDemoPull={tab === 'replay' && stageView !== 'map' ? () => { if (!demoPull) act((c) => c.pause()); setReel(null); setDemoPull(!demoPull); } : null}
             zoomOpen={zoomOpen} setZoomOpen={setZoomOpen} zoomSpan={zoomSpan} setZoomSpan={setZoomSpan} mac={isMac} />
         </div>
       )}

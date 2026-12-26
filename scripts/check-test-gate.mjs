@@ -37,6 +37,7 @@ const REQUIRED_JEST = [
   'test/coach.test.ts', // Coach view, stale rpm, one cue per transition, CueGate TS == Kotlin, wrist gear cross-check
   'test/cockpit.test.ts', // landscape cockpit/replay: one gear answer per timestamp, linear RPM strip, honest shift analysis
   'test/showroom.test.ts', // studio stage: hero layout, shipped studio bundle, trace gaps, accent migration
+  'test/studio-highlights.test.ts', // Studio highlight replay: only recorded moments, no corners from wrong G, clips in order
   'test/studio-map.test.ts', // Studio street map: MapLibre/WebGL start-up failure falls back, never throws
   'test/studio-replay.test.ts', // Studio Replay shifts: same gear answer / rev-match / boost recovery as the phone
   'test/downshift.test.ts', // Coach downshift advice (lugging / braking, never a money shift) + charge-up bar rules
