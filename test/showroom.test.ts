@@ -76,6 +76,7 @@ describe('studio bundle shipped in the app', () => {
     for (const f of files.filter((x) => x.endsWith('.js')))
       for (const m of readFileSync(dir + f, 'utf8').matchAll(/^\s*(?:import|export)[^'";]*from\s*['"]\.\/([^'"]+)['"]/gm)) expect(files).toContain(m[1]);
     expect(readFileSync(dir + 'viewer.js', 'utf8')).toContain("from './studio.js'");
+    for (const f of ['viewer.js', 'studio.js', 'drive.js', 'ghost.js']) execFileSync('node', ['--input-type=module', '--check'], { input: readFileSync(dir + f) }); // throws on a syntax error
     expect(readFileSync(dir + 'zlink_nissan_z.glb').equals(readFileSync('shared/showroom/model.glb'))).toBe(true);
     expect(readFileSync(dir + 'xray.glb').equals(readFileSync('shared/showroom/xray.glb'))).toBe(true);
     for (const f of ['plugins/withViewer.js', 'desktop/vite.config.ts']) expect(readFileSync(f, 'utf8')).toContain('shared/showroom/release.mjs');

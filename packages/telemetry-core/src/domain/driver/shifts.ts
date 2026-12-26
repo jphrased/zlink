@@ -1,13 +1,16 @@
 /**
  * Driver DNA: what a finished drive says about the driver's upshifts, and who matched the revs on downshifts.
+ * Braking and corners are read in handling.ts and added up here.
  * Read-only over the recorded samples. The gear is worked out again from raw rpm and road speed: the recorded gear
  * and drive mode of older trips are not reliable. Checked on 8 real drives (Dec 13-20, 2026).
  */
 import { FS6R31A } from '../../gearRatio';
+import { trustedG } from '../../trends';
 import type { Sample } from '../../types';
+import { findBraking, findDnaCorners, type DnaBrake, type DnaCorner } from './handling';
 
 /** Bump when a rule below changes: every stored drive is then read again. */
-export const DNA_VERSION = 1;
+export const DNA_VERSION = 2;
 
 /**
  * The car reports speed in 2 km/h steps, rounded down: the true speed is about 0.955 km/h higher, with an effective
@@ -20,13 +23,13 @@ const BASE_MS = 140, FAST_MS = 85;
 /** Below this the plate moves for idle control, so a rev-match can't be told apart. */
 const REV_MATCH_KMH = 25;
 
-export type DnaSample = Pick<Sample, 't' | 'speed' | 'rpm' | 'v'>;
+export type DnaSample = Pick<Sample, 't' | 'speed' | 'rpm' | 'gLat' | 'v'>;
 /** Who raised the revs on a downshift: the car (throttle plate opened, foot off the gas), the driver's foot, nobody, or no plate reading. */
 export type RevMatcher = 'car' | 'foot' | 'none' | 'unknown';
 /** Per drive. 'driver' only when the driver's own blips are all there is: then, and only then, rev-matching can be coached. */
 export type RevMatchBy = 'car' | 'driver' | 'unknown';
 export type DnaShift = { at: number; from: number; to: number; ms: number; by?: RevMatcher };
-export type DriveDna = { v: number; at: number; revMatchBy: RevMatchBy; shifts: DnaShift[] };
+export type DriveDna = { v: number; at: number; revMatchBy: RevMatchBy; shifts: DnaShift[]; brakes: DnaBrake[]; /** null = recorded before cornering G was right */ corners: DnaCorner[] | null };
 
 export function matchGear(kmh: number, rpm: number): number | null {
   if (kmh < 10 || rpm < 1000) return null;
@@ -91,7 +94,11 @@ export function analyzeDriveDna(samples: DnaSample[]): DriveDna {
     shifts.push(x);
   }
   const by = (b: RevMatcher) => shifts.some((x) => x.by === b);
-  return { v: DNA_VERSION, at: samples[0]?.t ?? 0, revMatchBy: by('car') ? 'car' : by('foot') ? 'driver' : 'unknown', shifts };
+  const at = samples[0]?.t ?? 0;
+  return {
+    v: DNA_VERSION, at, revMatchBy: by('car') ? 'car' : by('foot') ? 'driver' : 'unknown', shifts,
+    brakes: findBraking(samples), corners: trustedG({ startedAt: at }) ? findDnaCorners(samples) : null,
+  };
 }
 
 // ---- across drives ----
@@ -103,11 +110,18 @@ export type UpshiftStat = {
   /** ms, null while learning. low..high is the middle half of the shifts; sure is the ± on typical (90 %). */
   typical: number | null; low: number | null; high: number | null; sure: number | null;
 };
+/** Braking and corners also need this many drives: 20 corners from one road only describe that road. */
+export const DNA_MIN_DRIVES = 3;
+/** in g, null while learning. low..high is the middle half; sure is the ± on typical (90 %). */
+export type HandlingStat = { n: number; drives: number; level: DnaLevel; typical: number | null; low: number | null; high: number | null; sure: number | null };
+export type BrakeStat = HandlingStat & { /** typical share of the slowing done in its second half, and its ± */ tail: number | null; tailSure: number | null };
+export type CornerStat = HandlingStat & { /** taken in one steady arc */ steady: number; /** drives whose cornering G can be used */ usable: number };
 export type DriverDna = {
   drives: number; drivesWithUpshifts: number; firstAt: number | null; lastAt: number | null;
   upshifts: number; gears: UpshiftStat[];
   /** clean downshifts at 25 km/h or more, by who raised the revs */
   revMatch: Record<RevMatcher, number>;
+  braking: BrakeStat; corners: CornerStat;
 };
 
 const at = (sorted: number[], q: number) => {
@@ -115,21 +129,35 @@ const at = (sorted: number[], q: number) => {
   return sorted[i] + (sorted[Math.min(i + 1, sorted.length - 1)] - sorted[i]) * (p - i);
 };
 
+/** Typical value, middle half and the 90 % range of the median, read off the sorted values themselves. */
+function spread(xs: number[]) {
+  const v = [...xs].sort((a, b) => a - b), w = 0.8225 / Math.sqrt(v.length);
+  return { typical: at(v, 0.5), low: at(v, 0.25), high: at(v, 0.75), sure: (at(v, 0.5 + w) - at(v, 0.5 - w)) / 2 };
+}
+function handling(perDrive: { peak: number }[][]): HandlingStat {
+  const all = perDrive.flat(), drives = perDrive.filter((d) => d.length).length;
+  const level = drives < DNA_MIN_DRIVES ? 'learning' : dnaLevel(all.length);
+  return { n: all.length, drives, level, ...(level === 'learning' ? { typical: null, low: null, high: null, sure: null } : spread(all.map((x) => x.peak))) };
+}
+
 export function summarizeDna(drives: DriveDna[]): DriverDna {
   const ups = drives.map((d) => d.shifts.filter((x) => x.to === x.from + 1));
   const gears = [1, 2, 3, 4, 5].map((from): UpshiftStat => {
-    const ms = ups.flat().filter((x) => x.from === from).map((x) => x.ms).sort((a, b) => a - b), n = ms.length, level = dnaLevel(n);
+    const ms = ups.flat().filter((x) => x.from === from).map((x) => x.ms), n = ms.length, level = dnaLevel(n);
     const base = { from, n, drives: ups.filter((d) => d.some((x) => x.from === from)).length, level };
     if (level === 'learning') return { ...base, typical: null, low: null, high: null, sure: null };
-    const w = 0.8225 / Math.sqrt(n); // 90 % range of a median, read off the sorted shifts themselves
-    return { ...base, typical: at(ms, 0.5), low: at(ms, 0.25), high: at(ms, 0.75), sure: (at(ms, 0.5 + w) - at(ms, 0.5 - w)) / 2 };
+    return { ...base, ...spread(ms) };
   });
   const revMatch: DriverDna['revMatch'] = { car: 0, foot: 0, none: 0, unknown: 0 };
   for (const d of drives) for (const x of d.shifts) if (x.by) revMatch[x.by]++;
+  const braking = handling(drives.map((d) => d.brakes)), tail = braking.level === 'learning' ? null : spread(drives.flatMap((d) => d.brakes.map((b) => b.tail)));
+  const cornered = drives.flatMap((d) => (d.corners ? [d.corners] : []));
   const ats = drives.map((d) => d.at);
   return {
     drives: drives.length, drivesWithUpshifts: ups.filter((d) => d.length).length,
     firstAt: ats.length ? Math.min(...ats) : null, lastAt: ats.length ? Math.max(...ats) : null,
     upshifts: ups.flat().length, gears, revMatch,
+    braking: { ...braking, tail: tail?.typical ?? null, tailSure: tail?.sure ?? null },
+    corners: { ...handling(cornered), steady: cornered.flat().filter((c) => c.arcs === 1).length, usable: cornered.length },
   };
 }

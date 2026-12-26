@@ -9,6 +9,7 @@
  * Shift durations and rev-match grades are left out on purpose: the log times a shift from as little as one frame, and
  * the car's S-Mode often matches the revs itself.
  */
+import { hardBrakes, hardPulls, PULL_BOOST_KPA, stretches } from '@core/moments';
 import { bestRuns, findRuns } from '@core/runs';
 import { roadSpeed, type Sample } from '@core/types';
 import type { Trip } from './analysis';
@@ -34,23 +35,8 @@ export function cornersTrusted(b: { app: { version: string }; trip: { source: st
   return Number(/build (\d+)/.exec(b.app.version)?.[1] ?? 0) >= G_FIXED_BUILD;
 }
 
-const G = 9.80665;
-const PULL = { pedal: 60, boostKpa: 35, liftMs: 1200, minMs: 2000, gainKmh: 25 };
-const BRAKE = { g: 0.35, dropKmh: 30 };
 const CORNER = { g: 0.4, minMs: 1000, kmh: 40 };
 const UPSHIFT_RPM = 4500;
-
-/** Stretches where `on` holds, bridging breaks up to `bridgeMs` (a shift inside a pull). First and last sample index. */
-function stretches(s: Sample[], on: (i: number) => boolean, bridgeMs: number): [number, number][] {
-  const out: [number, number][] = [];
-  for (let i = 0; i < s.length; i++) {
-    if (!on(i)) continue;
-    const last = out[out.length - 1];
-    if (last && s[i].t - s[last[1]].t <= Math.max(bridgeMs, i - last[1] === 1 ? 1000 : 0)) last[1] = i;
-    else out.push([i, i]);
-  }
-  return out;
-}
 
 export function findHighlights(tr: Trip, shifts: StudioShift[], units: Units): Highlight[] {
   const s = tr.s;
@@ -62,8 +48,6 @@ export function findHighlights(tr: Trip, shifts: StudioShift[], units: Units): H
   const range = (a: number, b: number) => `${speed(a)} to ${speed(b)} ${unitOf(units, 'speed')}`;
   const rpmText = (r: number) => Math.round(r).toLocaleString('en-US');
   const max = (a: number, b: number, f: (x: Sample) => number) => { let m = -Infinity; for (let i = a; i <= b; i++) m = Math.max(m, f(s[i])); return m; };
-  /** a jump between the car's speed and GPS speed is not the car speeding up or braking */
-  const sameSpeedSource = (a: number, b: number) => { for (let i = a + 1; i <= b; i++) if ((s[i].v.spdGps ?? 0) !== (s[a].v.spdGps ?? 0)) return false; return true; };
 
   const found: Candidate[] = [];
   /** t0..t1 = the moment itself, epoch ms. A recording gap inside it means it wasn't really seen; one beside it cuts the lead-in or tail. */
@@ -82,18 +66,15 @@ export function findHighlights(tr: Trip, shifts: StudioShift[], units: Units): H
 
   // Hard pulls: on the gas or in boost, through the shifts, until the driver lifts for good.
   const ups = shifts.filter((w) => w.to === w.from + 1);
-  for (const [a, last] of stretches(s, (i) => (s[i].v.pedal ?? s[i].throttle) >= PULL.pedal || s[i].boost >= PULL.boostKpa, PULL.liftMs)) {
-    const b = at(times[last] + 300); // the car's speed trails the engine by up to a quarter second
-    const ms = times[last] - times[a], gain = kmh[b] - kmh[a], boost = max(a, last, (x) => x.boost);
-    if (ms < PULL.minMs || gain < PULL.gainKmh || !sameSpeedSource(a, b)) continue;
+  for (const { a, b: last, ms, fromKmh, toKmh, boostKpa: boost, rpm } of hardPulls(s)) {
     const gears = ups.filter((w) => w.tLock >= times[a] && w.tLock <= times[last] + 500);
     // a shift the log missed would make the list wrong, so it needs the gear the pull began in, and no hole after that
     const first = s.slice(a, at(times[a] + 600) + 1).find((x) => x.gear != null)?.gear;
     const chain = gears.length && first === gears[0].from && gears.every((w, i) => !i || w.from === gears[i - 1].to) ? [gears[0].from, ...gears.map((w) => w.to)].join('→') : null;
-    add('pull', times[a], times[last], gain + Math.max(0, boost) / 2, 'Hard pull', [
-      `${range(kmh[a], kmh[b])} in ${(ms / 1000).toFixed(1)} s`,
-      ...(boost >= PULL.boostKpa ? [`${fmtU(units, 'boost', boost)} boost`] : []),
-      `${rpmText(max(a, last, (x) => x.rpm))} rpm`,
+    add('pull', times[a], times[last], toKmh - fromKmh + Math.max(0, boost) / 2, 'Hard pull', [
+      `${range(fromKmh, toKmh)} in ${(ms / 1000).toFixed(1)} s`,
+      ...(boost >= PULL_BOOST_KPA ? [`${fmtU(units, 'boost', boost)} boost`] : []),
+      `${rpmText(rpm)} rpm`,
       ...(chain ? [`gears ${chain}`] : []),
     ]);
   }
@@ -110,16 +91,8 @@ export function findHighlights(tr: Trip, shifts: StudioShift[], units: Units): H
     add('upshift', w.tStart, w.tLock, rpm / 100, 'High-rpm upshift', [`${w.from}→${w.to} at ${rpmText(rpm)} rpm`]);
   }
 
-  // Hard braking: how fast road speed falls over 1.5 s (long enough that the car's 2 km/h speed steps don't matter).
-  const decel = s.map((x, i) => {
-    const a = at(x.t - 750), b = at(x.t + 750), dt = (times[b] - times[a]) / 1000;
-    return dt >= 1 && dt <= 2 && b > i && a < i && sameSpeedSource(a, b) ? (kmh[a] - kmh[b]) / 3.6 / dt / G : 0;
-  });
-  for (const [i, j] of stretches(s, (k) => decel[k] >= BRAKE.g, 300)) {
-    const a = at(times[i] - 750), b = at(times[j] + 750), drop = kmh[a] - kmh[b];
-    if (drop < BRAKE.dropKmh) continue;
-    let g = 0; for (let k = i; k <= j; k++) g = Math.max(g, decel[k]);
-    add('brake', times[a], times[b], 40 + g * 60, 'Hard braking', [range(kmh[a], kmh[b]), `${g.toFixed(2)} g from the speed drop`]);
+  for (const { a, b, fromKmh, toKmh, g } of hardBrakes(s)) {
+    add('brake', times[a], times[b], 40 + g * 60, 'Hard braking', [range(fromKmh, toKmh), `${g.toFixed(2)} g from the speed drop`]);
   }
 
   if (cornersTrusted(tr.b)) {

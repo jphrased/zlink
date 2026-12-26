@@ -11,7 +11,7 @@ import { askCoach, clearCoachChat, useCoachChat } from '../ai/coachChat';
 import { cloudReady, modelBadge, PROVIDER_LABEL } from '../ai/llm';
 import { allDrivesChatPrompt } from '../ai/raceEngineer';
 import { listMods, listTrips, type TripSummary } from '../db/trips';
-import type { DriveMoment } from '../telemetry/lastDrive';
+import { coachDriveMoment, type DriveMoment } from '../telemetry/lastDrive';
 import { useSettings } from '../telemetry/settings';
 import { ScreenHeader } from '../ui/components';
 import { C, F, RADIUS, themed } from '../ui/theme';
@@ -36,8 +36,6 @@ export function AskCoach({ back, openTrip }: { back: () => void; openTrip: (t: T
   const byRef = new Map((trips ?? []).map((t) => [String(t.id), t]));
   const real = (trips ?? []).filter((t) => t.source !== 'sim' && !t.short).length;
   const send = () => { const text = q.trim(); if (!text || chat.busy || !ready) return; setQ(''); void askCoach(text); };
-  const open = (t: TripSummary, sec: number | null) => openTrip(t, sec == null ? undefined
-    : { id: `coach-${t.id}-${sec}`, kind: 'bookmark', label: `Coach: moment at ${clock(sec)}`, t: t.startedAt + sec * 1000 });
   const share = async () => {
     try {
       const prompt = await allDrivesChatPrompt(await listTrips(), await listMods(), q);
@@ -63,10 +61,10 @@ export function AskCoach({ back, openTrip }: { back: () => void; openTrip: (t: T
             {t.role === 'user' ? <View style={x.me}><Text style={[x.body, { fontSize: 14 }]}>{t.text}</Text></View> : (
               <View style={x.bot}>
                 <Text style={x.body}>
-                  {parseDriveTags(t.text, (r) => byRef.has(r)).map((p, k) => {
+                  {parseDriveTags(t.text, (r) => byRef.has(r), (r) => chat.moments[r]).map((p, k) => {
                     if ('text' in p) return <Text key={k}>{p.text}</Text>;
                     const trip = byRef.get(p.ref)!;
-                    return <Text key={k} style={x.tag} accessibilityRole="link" onPress={() => open(trip, p.sec)}>{driveLabel(trip)}{p.sec != null ? ` at ${clock(p.sec)}` : ''}</Text>;
+                    return <Text key={k} style={x.tag} accessibilityRole="link" accessibilityHint={p.moment ? `Opens the replay at: ${p.moment.label}` : 'Opens the drive'} onPress={() => openTrip(trip, p.moment && coachDriveMoment(trip.id, p.moment))}>{driveLabel(trip)}{p.sec != null ? ` at ${clock(p.sec)}` : ''}</Text>;
                   })}
                 </Text>
               </View>

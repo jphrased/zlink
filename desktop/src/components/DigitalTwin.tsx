@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react';
 import { viewerPacket } from '@core/viewer';
 
-type Packet = ReturnType<typeof viewerPacket> & { /** units of the X-Ray readings */ metric?: boolean };
+type Packet = ReturnType<typeof viewerPacket> & { ghost?: { aheadM: number } | null; /** units of the X-Ray readings */ metric?: boolean };
 type Viewer = Window & { updateZLinkTelemetry?: (packet: Packet) => void };
 
 /**

@@ -21,6 +21,7 @@ import { driveLabel } from './AskCoach';
 import { parseDriveTags } from '../../packages/telemetry-core/src/askAll';
 import { clock } from '../../packages/telemetry-core/src/askZ';
 import type { Sample } from '../telemetry/types';
+import { coachDriveMoment, type DriveMoment } from '../telemetry/lastDrive';
 import { traceSeries } from '../ui/trace';
 import { measuredDriveBoost } from '../ui/driveCluster';
 
@@ -292,11 +293,11 @@ export function TraceCard({ width, height }: { width: number; height: number }) 
  * Docked AI Coach: tap the box, type any question about any drive, get the answer right here (no canned prompts). Same
  * conversation as the full screen. While connected, a one-line snapshot of the car now goes with the question.
  */
-export function CoachCard({ width, height, openChat }: { width: number; height: number; openChat?: () => void }) {
+export function CoachCard({ width, height, openChat, openTrip }: { width: number; height: number; openChat?: () => void; openTrip?: (t: TripSummary, m?: DriveMoment) => void }) {
   const set = useSettings();
   const d = useS();
   const lastTrip = useEngineSel((e) => e.lastTrip, 2000);
-  const { turns, busy, err, failed } = useCoachChat();
+  const { turns, busy, err, failed, moments } = useCoachChat();
   const [trips, setTrips] = useState<TripSummary[] | null>(null);
   const [q, setQ] = useState('');
   useEffect(() => { listTrips().then(setTrips).catch(() => setTrips([])); }, [lastTrip?.id, turns.length]);
@@ -312,8 +313,11 @@ export function CoachCard({ width, height, openChat }: { width: number; height: 
   };
   const last = [...turns].reverse().find((t) => t.role === 'assistant');
   const lastQ = [...turns].reverse().find((t) => t.role === 'user');
-  const plain = (text: string) => parseDriveTags(text, (r) => !!trips?.some((t) => String(t.id) === r))
-    .map((p) => ('text' in p ? p.text : `${driveLabel(trips!.find((t) => String(t.id) === p.ref)!)}${p.sec != null ? ` at ${clock(p.sec)}` : ''}`)).join('');
+  const reply = (text: string) => parseDriveTags(text, (r) => !!trips?.some((t) => String(t.id) === r), (r) => moments[r]).map((p, k) => {
+    if ('text' in p) return p.text;
+    const trip = trips!.find((t) => String(t.id) === p.ref)!;
+    return <Text key={k} style={openTrip && d.tag} accessibilityRole="link" onPress={openTrip && (() => openTrip(trip, p.moment && coachDriveMoment(trip.id, p.moment)))}>{driveLabel(trip)}{p.sec != null ? ` at ${clock(p.sec)}` : ''}</Text>;
+  });
   return (
     <Card title="AI Coach" right={<View style={[d.dot, { backgroundColor: enabled ? C.good : C.faint }]} />} style={{ width, height }}>
       <ScrollView style={{ flex: 1 }} contentContainerStyle={{ gap: 6 }} nestedScrollEnabled>
@@ -324,7 +328,7 @@ export function CoachCard({ width, height, openChat }: { width: number; height: 
               {set.ai === 'off' ? 'AI Race Engineer is off. Turn it on in Garage.'
                 : has === false ? 'Record a real drive, then ask me anything about it here.'
                 : err ? err
-                : last ? plain(last.text)
+                : last ? reply(last.text)
                 : 'Ask me about any of your drives, how they compare, or the car right now.'}
             </Text>
           )}
@@ -387,6 +391,7 @@ const useS = themed(() => StyleSheet.create({
   optT: { color: C.text, fontFamily: F.label, fontSize: 12 },
   dot: { width: 8, height: 8, borderRadius: 4 },
   bubble: { backgroundColor: 'rgba(30,41,64,0.85)', borderRadius: 12, borderTopLeftRadius: 4, padding: 9 },
+  tag: { color: C.accent, textDecorationLine: 'underline' },
   bubbleT: { color: C.text, fontFamily: F.label, fontSize: 12, lineHeight: 16 },
   userBubble: { alignSelf: 'flex-end', maxWidth: '100%', backgroundColor: 'rgba(56,189,248,0.22)', borderWidth: 1, borderColor: 'rgba(56,189,248,0.45)', borderRadius: 12, borderBottomRightRadius: 4, paddingHorizontal: 9, paddingVertical: 5 },
   userT: { color: C.text, fontFamily: F.label, fontSize: 11 },

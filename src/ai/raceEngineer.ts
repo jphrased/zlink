@@ -18,12 +18,13 @@ import { ToolImpl } from './claude';
 import { cloudReady, llmChat, llmComplete, llmCompleteJson, PROVIDER_LABEL, provider } from './llm';
 import { computeTrends, measuredOnly, Trends, trustedG, trustedMoments } from '../../packages/telemetry-core/src/trends';
 import { askAllSystem, askFleet, comparable, fleetPrompt, fleetSections, type FleetTrip, localStamp } from '../../packages/telemetry-core/src/askAll';
+import { coachMoments, momentLines, type DriveMoments } from '../../packages/telemetry-core/src/moments';
 import { roadLines } from '../../packages/telemetry-core/src/roads';
-import { askSystem, clock, contextBlock, promptForChatApp, stripGps } from '../../packages/telemetry-core/src/askZ';
+import { askSystem, contextBlock, promptForChatApp, stripGps } from '../../packages/telemetry-core/src/askZ';
 import { canCoachRevMatch, revMatchRule, scrubRevMatch, withoutShiftGrades } from '../../packages/telemetry-core/src/domain/driver/revMatch';
 import type { RevMatchBy } from '../../packages/telemetry-core/src/domain/driver/shifts';
 import type { ChatTurn } from '../../packages/telemetry-core/src/llm';
-import { EngineerInsight, getDebrief, getInsights, listDynoRuns, listMods, ModEntry, Moment, selectRows, setDebrief, setInsights, TripSummary } from '../db/trips';
+import { EngineerInsight, getDebrief, getInsights, getSamples, getTripEvents, listDynoRuns, listMods, ModEntry, Moment, selectRows, setDebrief, setInsights, TripSummary } from '../db/trips';
 import { upshiftsByTrip, withRevMatch } from '../telemetry/driverDna';
 import { roadsOf } from '../telemetry/sameRoad';
 import { settings } from '../telemetry/settings';
@@ -424,13 +425,19 @@ export function zTools(getTrips: () => Promise<TripSummary[]>): ToolImpl[] {
 
 const unitsLabel = () => (settings().units === 'imperial' ? 'mph, °F, psi, lb-ft' : 'km/h, °C, kPa, Nm');
 
+/** The moments of one drive Coach may point at, read from the recording. */
+async function momentsOf(t: TripSummary): Promise<DriveMoments> {
+  const [samples, events] = await Promise.all([getSamples(t.id), getTripEvents(t.id)]);
+  return { t0: samples[0]?.t ?? t.startedAt, list: coachMoments({ samples, moments: trustedMoments(aiMoments(t), t), peaks: t.events, events, imperial: settings().units === 'imperial' }) };
+}
+
 /** One drive in detail: stats, debrief, moments with [m:ss] times and every shift. No GPS, and no G the recording got wrong. */
-function driveDetail(t: TripSummary, recent: TripSummary[], debrief: string | null): Record<string, unknown> {
+function driveDetail(t: TripSummary, recent: TripSummary[], debrief: string | null, m: DriveMoments, ref?: string): Record<string, unknown> {
   const graded = canCoachRevMatch(t.revMatchBy);
   return {
     'This drive (metric JSON)': { date: localStamp(t.startedAt), source: t.source ?? null, ...measuredOnly(buildDebriefInput(t, recent), t), unified: undefined },
     'Post-drive debrief': debrief && !graded ? scrubRevMatch(debrief) : debrief,
-    'Moments (time from trip start)': trustedMoments(aiMoments(t), t).map((m) => ({ at: clock((m.startTimeMs - t.startedAt) / 1000), category: m.category, label: m.label })),
+    'Moments (time from trip start)': momentLines(m.list, m.t0, ref),
     'Shifts in order': (t.shifts ?? []).slice(0, 60).map((x) => ({ from: x.from, to: x.to, ...(graded ? { quality: x.quality, mismatchPct: Math.round(x.mismatchPct) } : {}), slip: !!x.slip, ms: x.ms ?? null })),
   };
 }
@@ -441,27 +448,29 @@ const fleet = (trips: TripSummary[], ups: Awaited<ReturnType<typeof upshiftsByTr
 const ROAD_DRIVES = 5;
 
 /** Everything the chat knows about one trip, and the table of all drives to compare it with. No GPS. */
-export async function askContext(trip: TripSummary, trips: TripSummary[], debrief: string | null, mods: ModEntry[] = []): Promise<string> {
+export const askContext = async (trip: TripSummary, trips: TripSummary[], debrief: string | null, mods: ModEntry[] = []): Promise<string> => (await tripContext(trip, trips, debrief, mods)).context;
+
+async function tripContext(trip: TripSummary, trips: TripSummary[], debrief: string | null, mods: ModEntry[]): Promise<{ context: string; moments: DriveMoments }> {
   const [t, recent] = await withRevMatch(trip, trips);
-  const tr: Trends = computeTrends(t, recent);
-  return contextBlock({
-    ...driveDetail(t, recent, debrief),
+  const tr: Trends = computeTrends(t, recent), moments = await momentsOf(t);
+  const context = contextBlock({
+    ...driveDetail(t, recent, debrief, moments),
     'Trend vs recent drives': tr.trips ? { comparedWith: tr.trips, changes: tr.lines, metrics: tr.metrics.filter((m) => m.key !== 'roughShiftPct' || m.current != null).map((m) => ({ metric: m.label, unit: m.unit, now: m.current, typical: m.baseline, verdict: m.verdict })) } : 'No earlier comparable drives yet.',
     ...fleetSections(fleet(recent, await upshiftsByTrip()), { mods, current: String(t.id), roads: roadLines(await roadsOf([t.id]), (r) => (r.id === t.id ? 'THIS DRIVE' : localStamp(r.at))) }),
   });
+  return { context, moments };
 }
 
 /**
  * Ask Your Z: multi-turn questions about one trip with whichever provider is set (free Gemini by default).
  * `turns` is the whole conversation so far, ending with the new question.
  */
-export async function askYourZ(trip: TripSummary, turns: ChatTurn[], ctx: { recent: TripSummary[]; debrief: string | null; mods?: ModEntry[] }): Promise<{ text: string; model: string }> {
+export async function askYourZ(trip: TripSummary, turns: ChatTurn[], ctx: { recent: TripSummary[]; debrief: string | null; mods?: ModEntry[] }): Promise<{ text: string; model: string; moments: DriveMoments }> {
   if (settings().ai !== 'cloud' || !(await cloudReady())) throw new Error(`Ask Your Z needs Cloud AI with a ${PROVIDER_LABEL[provider()]} key (Garage → Advanced & Privacy → AI Race Engineer). The free Gemini key works.`);
   const [t] = await withRevMatch(trip);
-  const system = `${askSystem(unitsLabel(), 'phone', t.revMatchBy)}
-
-${await askContext(t, ctx.recent, ctx.debrief, ctx.mods ?? [])}`;
-  return llmChat(system, turns, provider() === 'claude' ? zTools(async () => ctx.recent) : undefined);
+  const { context, moments } = await tripContext(t, ctx.recent, ctx.debrief, ctx.mods ?? []);
+  const system = `${askSystem(unitsLabel(), 'phone', t.revMatchBy)}\n\n${context}`;
+  return { ...await llmChat(system, turns, provider() === 'claude' ? zTools(async () => ctx.recent) : undefined), moments };
 }
 
 /** Same context as Ask Your Z, as one message for the ChatGPT / Gemini / Claude app (Send to AI App). */
@@ -473,7 +482,7 @@ export async function chatAppPrompt(trip: TripSummary, recent: TripSummary[], de
 const needsKey = () => new Error(`AI Coach needs Cloud AI with a ${PROVIDER_LABEL[provider()]} key (Garage → Advanced & Privacy → AI Race Engineer). The free Gemini key works.`);
 
 /** The all-drives prompt with the named drives in detail. */
-async function allDrivesPrompt(trips: TripSummary[], mods: ModEntry[], detail: string[], o: { tags: boolean; final?: boolean }): Promise<string> {
+async function allDrivesPrompt(trips: TripSummary[], mods: ModEntry[], detail: string[], o: { tags: boolean; final?: boolean }, moments: Record<string, DriveMoments> = {}): Promise<string> {
   const newest = comparable(trips).slice(-ROAD_DRIVES).map((t) => t.id);
   const roads = roadLines(await roadsOf(newest), (r) => (o.tags ? `#${r.id}` : localStamp(r.at)));
   const sections = fleetSections(fleet((await withRevMatch(trips[0], trips))[1], await upshiftsByTrip()), { mods, refs: o.tags, roads });
@@ -481,7 +490,7 @@ async function allDrivesPrompt(trips: TripSummary[], mods: ModEntry[], detail: s
     const trip = trips.find((x) => String(x.id) === ref);
     if (!trip) continue;
     const [[t, recent], d] = await Promise.all([withRevMatch(trip, trips), getDebrief(trip.id)]);
-    for (const [k, v] of Object.entries(driveDetail(t, recent, d?.text ?? null))) sections[`Details of ${o.tags ? `#${ref}` : localStamp(t.startedAt)}: ${k}`] = v;
+    for (const [k, v] of Object.entries(driveDetail(t, recent, d?.text ?? null, moments[ref] ??= await momentsOf(t), o.tags ? ref : undefined))) sections[`Details of ${o.tags ? `#${ref}` : localStamp(t.startedAt)}: ${k}`] = v;
     if (revMatchRule(t.revMatchBy)) sections[`Details of ${o.tags ? `#${ref}` : localStamp(t.startedAt)}: rule`] = revMatchRule(t.revMatchBy);
   }
   return fleetPrompt(askAllSystem(unitsLabel(), o), sections);
@@ -494,8 +503,10 @@ export async function askAllDrives(turns: ChatTurn[], ctx: { trips: TripSummary[
   if (!(await cloudReady())) throw needsKey();
   const latest = latestRef(ctx.trips), known = new Set(ctx.trips.map((t) => String(t.id)));
   if (!latest) throw new Error('No real drives recorded yet. Record one, then ask me anything about it.');
-  return askFleet({ turns, latest, detail: ctx.detail, known: (r) => known.has(r), chat: (system, t) => llmChat(system, t),
-    prompt: (detail, final) => allDrivesPrompt(ctx.trips, ctx.mods, detail, { tags: true, final }) });
+  const moments: Record<string, DriveMoments> = {};
+  const r = await askFleet({ turns, latest, detail: ctx.detail, known: (r) => known.has(r), chat: (system, t) => llmChat(system, t),
+    prompt: (detail, final) => allDrivesPrompt(ctx.trips, ctx.mods, detail, { tags: true, final }, moments) });
+  return { ...r, moments };
 }
 
 /** The same context as one message for the owner's ChatGPT, Gemini or Claude app (no key needed). */

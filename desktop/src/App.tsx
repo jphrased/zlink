@@ -11,7 +11,9 @@ import { AskTrip } from './components/AskTrip';
 import { AskCoach } from './components/AskCoach';
 import { Sidebar, SideRail, ago } from './components/Sidebar';
 import { focusShiftTimeline, Replay, type StageView, type TimelineState, type Win } from './components/Replay';
+import { findGhost, type Ghost } from './ghost';
 import { studioShifts, type StudioShift } from './shifts';
+import type { CoachMoment } from '@core/moments';
 import { focusRange } from '@core/cockpit/replayModel';
 import { inGap } from './playback';
 import { ACCENTS, LiveDiagnostics, type DiagSection } from './components/readouts';
@@ -218,6 +220,19 @@ export function App() {
     else if (next !== reelOn.i) playClip(next);
   }, [reelOn, highlights, cs.elapsed, act, playClip]);
 
+  // ghost Z: trip B if it took the same road, else the last time this road was driven
+  const [ghostOn, setGhostOn] = usePref('ghost', false);
+  const [ghost, setGhost] = useState<{ of: TripBundle; g: Ghost } | null>(null);
+  useEffect(() => {
+    if (!eA || !A || isDemo(eA)) { setGhost(null); return; }
+    let live = true;
+    const rest = lib.entries.filter((e) => !e.conflict && !isDemo(e)).map((e) => e.bundle);
+    findGhost(eA.bundle, A.s, eB && !isDemo(eB) ? eB.bundle : null, rest, (b) => analyze(b).s, () => new Promise((r) => setTimeout(r, 0)))
+      .then((g) => { if (live) setGhost(g && { of: eA.bundle, g }); }, () => { if (live) setGhost(null); });
+    return () => { live = false; };
+  }, [eA, eB, A, lib.entries]);
+  const ghostHere = ghost && ghost.of === eA?.bundle ? ghost.g : null;
+
   // any other use of the clock (scrub, step, a moment, play after the last clip) goes back to the ordinary replay
   const togglePlay = useCallback(() => { setDemoPull(false); setReel((r) => (r?.done ? null : r)); act((c) => (c.ended && !c.loop ? (c.seek(0), c.play()) : c.toggle())); }, [act]);
   const toggleFull = useCallback(() => { const f = fullscreenToggle(topCollapsed, timelineOpen); setTopCollapsed(f.topCollapsed); setTimelineOpen(f.timelineOpen); }, [topCollapsed, timelineOpen, setTopCollapsed, setTimelineOpen]);
@@ -287,11 +302,13 @@ export function App() {
   const syncText = !isTauri() ? 'Browser preview' : lib.syncing ? 'Syncing…' : lib.lastSync ? `${lib.lastSync.text} · ${ago(lib.lastSync.at)}` : 'Not synced yet';
   const syncTone = lib.syncing ? 'busy' : lib.lastSync?.tone ?? 'none';
   const pickTrip = (id: string) => { setA(id); if (id === bId) setB(null); };
-  const openFromCoach = (b: TripBundle, sec: number | null) => {
+  const openFromCoach = (b: TripBundle, m?: CoachMoment) => {
     const e = lib.entries.find((x) => x.bundle === b);
     if (!e) return;
-    if (e.id === aId) { if (sec != null) seekMs(Math.min(sec * 1000, durMs)); }
-    else { openAt.current = sec == null ? null : { id: e.id, ms: sec * 1000 }; pickTrip(e.id); }
+    const ms = m ? m.at - analyze(b).t0 : null;
+    if (e.id === aId) { if (ms != null) { act((c) => c.pause()); seekMs(Math.min(ms, durMs)); } }
+    else { openAt.current = ms == null ? null : { id: e.id, ms }; pickTrip(e.id); }
+    if (m) say(m.label);
     setTab('replay');
   };
   const coachVisible = !!A && !WHOLE_LIBRARY.includes(tab) && (layout.coach === 'docked' || (layout.coach === 'drawer' && coachDrawer));
@@ -358,7 +375,8 @@ export function App() {
           <div className="askall-wrap" hidden={tab !== 'coach'}><AskCoach library={library} units={units} openTrip={openFromCoach} /></div>
           {tab === 'coach' ? null : tab === 'health' ? <EngineHealth entries={lib.entries} units={units} openTrip={(id) => { pickTrip(id); setTab('replay'); }} /> : !A ? <NoTrip libraryOpen={layout.sidebar === 'open' || sideOverlay} onOpenTrips={openTrips} /> : tab === 'replay' ? (
             <Replay tr={A} units={units} idx={cursor ?? 0} elapsedMs={elapsed} playing={cs.playing} seekIdx={seekIdx} shifts={shifts} pinnedK={pinnedK} onPickShift={pickShift}
-              view={stageView} setView={setStageView} timelineOpen={timelineOpen} tl={tl} setTl={setTl} accent={accent} setAccent={setAccent} demoPull={demoPull} setDemoPull={setDemoPull} />
+              view={stageView} setView={setStageView} timelineOpen={timelineOpen} tl={tl} setTl={setTl} accent={accent} setAccent={setAccent} demoPull={demoPull} setDemoPull={setDemoPull}
+              ghost={ghostHere} ghostOn={ghostOn} setGhostOn={setGhostOn} seekMs={seekMs} />
           ) : tab === 'report' ? (
             <ReportView b={A.b} comp={eA ? lib.companions[eA.id] : undefined} durationS={(durMs + (A.t0 - A.b.trip.startedAt)) / 1000} onSeek={seekReport} />
           ) : tab === 'workbench' ? (
@@ -437,6 +455,7 @@ export function App() {
           {reelOn && <HighlightBar clips={highlights} i={reelOn.i} done={reelOn.done} onPlay={playClip} onClose={() => { act((c) => c.pause()); setReel(null); }} />}
           <PlaybackBar cs={{ ...cs, elapsed }} gaps={A.gaps.map((g) => ({ from: g.fromT - A.t0, to: g.toT - A.t0 }))} markers={markers}
             highlights={hlOn ? { on: !!reelOn, clips: reelOn ? highlights : [], play: () => (highlights.length ? playClip(0) : say(noHighlights(A))) } : null}
+            ghostSpan={ghostOn && tab === 'replay' && ghostHere ? ghostHere : null}
             toggle={togglePlay} replay={() => { setDemoPull(false); setReel(null); act((c) => { c.seek(0); c.play(); }); }} seek={seekMs}
             setRate={(r) => act((c) => c.setRate(r))} setLoop={(on) => act((c) => c.setLoop(on))}
             stepFrames={stepFrames} onMarker={goMarker}

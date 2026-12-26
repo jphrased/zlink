@@ -76,6 +76,10 @@ suspension, wheels, driveshaft) can't be tapped, and a reading that is missing i
 Packet options from the host: `hud` (readouts and the number on the road), `metric`, `fx: false` (motion only), `follow` (the camera goes
 behind the car once it moves, unless the person picked a view). `Demo Pull` is `demoDrive()`: scripted, and every number fits the others.
 
+`ghost.mjs` draws ZLink Studio's ghost: `packet.ghost = { aheadM }` puts a see-through Z in the next lane (+ = in front) and widens the outside
+views to fit it. It is to scale when the cars are close and stops at the edge of the view when they are not; the host prints the real gap. It
+is only built when a host first asks for it, and the phone app doesn't.
+
 ## In the apps
 
 The phone app and ZLink Studio (desktop) ship this studio since 2026-12-23. `release.mjs` combines shared/viewer, the studio modules and the

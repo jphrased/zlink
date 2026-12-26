@@ -6,13 +6,14 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { askFleet, comparable, parseDriveTags } from '@core/askAll';
 import { clock } from '@core/askZ';
 import type { TripBundle } from '@core/bundle';
+import type { CoachMoment, DriveMoments } from '@core/moments';
 import { LlmError, type ChatTurn } from '@core/llm';
 import { driveRef, fleetTrips, readShifts, studioFleetPrompt, type StudioUnits } from '../aiContext';
 import { aiChat, AiSetup, copyText, useAi } from './aiKey';
 
 const label = (b: TripBundle) => new Date(b.trip.startedAt).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
 
-export function AskCoach({ library, units, openTrip }: { library: TripBundle[]; units: StudioUnits; openTrip: (b: TripBundle, sec: number | null) => void }) {
+export function AskCoach({ library, units, openTrip }: { library: TripBundle[]; units: StudioUnits; openTrip: (b: TripBundle, moment?: CoachMoment) => void }) {
   const ai = useAi();
   const [turns, setTurns] = useState<ChatTurn[]>([]);
   const [detail, setDetail] = useState<string[]>([]);
@@ -21,6 +22,8 @@ export function AskCoach({ library, units, openTrip }: { library: TripBundle[]; 
   const [err, setErr] = useState<string | null>(null);
   const [setup, setSetup] = useState(false);
   const [note, setNote] = useState<string | null>(null);
+  /** the moments Coach was given, by drive: only these times become links */
+  const [moments, setMoments] = useState<Record<string, DriveMoments>>({});
   const run = useRef(0), end = useRef<HTMLDivElement>(null);
   const byRef = useMemo(() => new Map(library.map((b) => [driveRef(b), b])), [library]);
   const real = useMemo(() => comparable(fleetTrips(library)), [library]);
@@ -35,10 +38,11 @@ export function AskCoach({ library, units, openTrip }: { library: TripBundle[]; 
     setTurns(next); setQ(''); setBusy(true); setErr(null); setSetup(false);
     try {
       await readShifts(library);
+      const given: Record<string, DriveMoments> = {};
       const r = await askFleet({ turns: next, latest, detail, known: (x) => byRef.has(x), chat: aiChat,
-        prompt: (d, final) => studioFleetPrompt(library, units, d, { tags: true, final }) });
+        prompt: (d, final) => studioFleetPrompt(library, units, d, { tags: true, final }, given) });
       if (id !== run.current) return; // cleared meanwhile
-      setDetail(r.detail); setTurns([...next, { role: 'assistant', text: r.text }]);
+      setMoments((m) => ({ ...m, ...given })); setDetail(r.detail); setTurns([...next, { role: 'assistant', text: r.text }]);
     } catch (e) {
       if (id !== run.current) return;
       setErr(e instanceof LlmError ? e.message : String(e)); setTurns(before);
@@ -64,10 +68,10 @@ export function AskCoach({ library, units, openTrip }: { library: TripBundle[]; 
             : 'No real drives in the library yet. They appear here once they sync from the phone. Demo trips are not compared.'}</p>}
           {turns.map((t, i) => (
             <p key={i} className={t.role === 'user' ? 'me' : 'eng'}>
-              {t.role === 'user' ? t.text : parseDriveTags(t.text, (r) => byRef.has(r)).map((p, k) => {
+              {t.role === 'user' ? t.text : parseDriveTags(t.text, (r) => byRef.has(r), (r) => moments[r]).map((p, k) => {
                 if ('text' in p) return <span key={k}>{p.text}</span>;
                 const b = byRef.get(p.ref)!;
-                return <button key={k} className="cite" title="Open this drive in Replay" onClick={() => openTrip(b, p.sec)}>{label(b)}{p.sec != null ? ` at ${clock(p.sec)}` : ''}</button>;
+                return <button key={k} className="cite" title={p.moment ? `Open the replay at: ${p.moment.label}` : 'Open this drive in Replay'} onClick={() => openTrip(b, p.moment)}>{label(b)}{p.sec != null ? ` at ${clock(p.sec)}` : ''}</button>;
               })}
             </p>
           ))}

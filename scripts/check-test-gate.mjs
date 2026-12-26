@@ -22,12 +22,14 @@ const REQUIRED_JEST = [
   'test/askz.test.ts', // no GPS reaches Gemini/OpenAI/share prompt; trends; multi-turn roles
   'test/studioask.test.ts', // Studio chat context has no GPS; citations land on the trace
   'test/askall.test.ts', // Coach across all drives: blanks not zeros, old G left out, drive tags, detail look-up, no GPS
+  'test/coach-moments.test.ts', // Coach links open only recorded moments: made-up times never link, late/early only from a saved cue
   'test/same-road.test.ts', // a road driven before: same direction, a mile or more, no weak matches, no position in AI texts
   'test/diagnostics.test.ts', // drive black box: report + bundle have no GPS; Drive gets <trip>-report.md
   'test/engine-health.test.ts', // regimes, Welford + weather matching, no false alarms over 120 normal drives, guardrails, 2σ×3 / 3σ rules
   'test/engine-health-phone.test.ts', // silent trip log, re-learning, code scans, elevation only with the GPS opt-in
   'test/engine-health-studio.test.ts',
   'test/driver-dna.test.ts', // gear from rpm/speed, clean shifts, Coach-rate thinning, Learning/Early/Solid, who matched the revs
+  'test/driver-dna-handling.test.ts', // braking from speed, corners only with trusted G, no number before 20 of them and 3 drives
   'test/driver-dna-phone.test.ts', // demo drives never count, trips untouched, no rev-match critique in AI texts when the car did it
   'test/firstdrive.test.ts', // first real RZ34 drive: pedal scaling, PID 68, knock guess, engine-off NO DATA
   'test/studio-sync.test.ts', // Studio: one trip per UUID across sync/import, companions, bad files don't block
@@ -39,6 +41,7 @@ const REQUIRED_JEST = [
   'test/cockpit.test.ts', // landscape cockpit/replay: one gear answer per timestamp, linear RPM strip, honest shift analysis
   'test/showroom.test.ts', // studio stage: hero layout, shipped studio bundle, trace gaps, accent migration
   'test/studio-highlights.test.ts', // Studio highlight replay: only recorded moments, no corners from wrong G, clips in order
+  'test/studio-ghost.test.ts', // Studio ghost Z: same road only, stops don't count, gap right in time and metres, true to scale close up
   'test/studio-map.test.ts', // Studio street map: MapLibre/WebGL start-up failure falls back, never throws
   'test/studio-replay.test.ts', // Studio Replay shifts: same gear answer / rev-match / boost recovery as the phone
   'test/downshift.test.ts', // Coach downshift advice (lugging / braking, never a money shift) + charge-up bar rules
