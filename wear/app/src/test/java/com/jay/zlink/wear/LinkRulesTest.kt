@@ -7,8 +7,8 @@ import org.junit.Test
 
 class LinkRulesTest {
     private val start = 1_000_000L
-    private fun input(now: Long, ackAt: Long? = null, topo: String? = null, frameAt: Long? = null, ended: Long = 0, mode: String = "auto", solo: Boolean = false, obdAt: Long = 0) =
-        LinkRules.Input(now, ackAt, topo, frameAt, ended, start, mode, solo, obdAt)
+    private fun input(now: Long, ackAt: Long? = null, topo: String? = null, frameAt: Long? = null, ended: Long = 0, mode: String = "auto", solo: Boolean = false) =
+        LinkRules.Input(now, ackAt, topo, frameAt, ended, start, mode, solo)
 
     @Test fun startsOnTheGateWhileProbing() {
         val d = LinkRules.decide(input(start + 1_000))
@@ -61,10 +61,9 @@ class LinkRulesTest {
         assertEquals(Topology.WATCH_STANDALONE, d.topology)
     }
 
-    @Test fun soloWithLiveBleObdIsDirectObd() {
+    @Test fun soloAlreadyRecordingStaysSolo() {
         val now = start + 100_000
-        assertEquals(Topology.WATCH_DIRECT_OBD, LinkRules.decide(input(now, solo = true, obdAt = now - 500)).topology)
-        assertEquals(Topology.WATCH_STANDALONE, LinkRules.decide(input(now, solo = true, obdAt = now - 5_000)).topology)
+        assertEquals(Topology.WATCH_STANDALONE, LinkRules.decide(input(now, solo = true)).topology)
         assertFalse("already recording solo: don't start again", LinkRules.decide(input(now, solo = true)).startSolo)
     }
 

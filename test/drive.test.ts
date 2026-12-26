@@ -116,7 +116,7 @@ describe('alerts and cues', () => {
     });
   });
 
-  test('heat-soak warning appears exactly when charge air is above 135 °F, and the wrist alert fires once', () => {
+  test('heat-soak warning appears exactly when charge air is above 135 °F, and never buzzes the wrist (that alert watches oil and coolant)', () => {
     const set = settings();
     let on = 0;
     S.forEach((x, i) => {
@@ -127,8 +127,7 @@ describe('alerts and cues', () => {
     expect(on).toBeGreaterThan(5); // the three back-to-back pulls do heat-soak it
     const wa = new WatchAlerts();
     const heat = S.map((x) => wa.feed(toCoachFrame(x, null, null))).filter((o) => o.cues.includes('heat'));
-    expect(heat).toHaveLength(1);
-    expect(heat[0].heatReason).toBe('intake air');
+    expect(heat).toHaveLength(0);
     // boundary
     const at = (iat: number) => liveAlerts({ ...alertInput(0), v: { iat } }, set, 'imperial').some((a) => a.id === 'heatSoak');
     expect(at(F_TO_C(134.5))).toBe(false);

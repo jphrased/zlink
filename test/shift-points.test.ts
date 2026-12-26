@@ -53,7 +53,7 @@ describe('every output uses the same number', () => {
   });
   test('the watch mode changes the feel, never the rpm (Dec 24: 6,600 in every mode)', () => {
     const w = new WatchShiftCues();
-    const f: Frame = { t: 0, rpm: 2000, kph: 60, throttle: 20, boostKpa: 0, gear: 3, oilC: 90, coolC: 90, iatC: 30, knockDeg: 0, slipPct: 0 };
+    const f: Frame = { t: 0, rpm: 2000, kph: 60, throttle: 20, boostKpa: 0, gear: 3, oilC: 90, coolC: 90, knockDeg: 0, slipPct: 0 };
     w.shiftRpm = (x) => shiftPointFor('daily', x.gear, x.throttle);
     for (const m of ['street', 'spirited', 'track'] as const) expect(w.resolve(f, m)).toMatchObject({ eff: m, target: 2850 });
     expect(w.resolve(f, 'stealth').target).toBeNull();
@@ -64,7 +64,6 @@ describe('every output uses the same number', () => {
     expect({ light: row('DAILY_LIGHT'), full: row('DAILY_FULL'), backroad: row('BACKROAD'), circuit: row('CIRCUIT') })
       .toEqual({ light: SHIFT_POINTS.dailyLight, full: SHIFT_POINTS.dailyFull, backroad: SHIFT_POINTS.backroad, circuit: SHIFT_POINTS.circuit });
     expect(kt).toMatch(/LIGHT_GAS = 25\.0/); expect(kt).toMatch(/FULL_GAS = 75\.0/); expect(kt).toMatch(/\(170 - 32\) \/ 1\.8/);
-    for (const f of ['ShiftLightRuntime', 'DirectObd']) expect(fs.readFileSync(`wear/app/src/main/java/com/jay/zlink/wear/${f}.kt`, 'utf8')).not.toMatch(/3200|4500\.0|5800|6400|6750/);
   });
   test('the engine wires the driving mode, not the watch mode, to the target', () => {
     const src = fs.readFileSync('src/telemetry/engine.ts', 'utf8');

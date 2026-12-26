@@ -72,7 +72,7 @@ private const val ARC_START = 135f
 private const val ARC_SWEEP = 270f
 
 @Composable
-fun ZLinkWatchApp(vm: ZLinkWatchViewModel, enableDirectObd: () -> Unit = {}) {
+fun ZLinkWatchApp(vm: ZLinkWatchViewModel) {
     val s by vm.ui.collectAsStateWithLifecycle()
     Box(Modifier.fillMaxSize().background(Black)) {
         val nav = rememberSwipeDismissableNavController()
@@ -96,30 +96,28 @@ fun ZLinkWatchApp(vm: ZLinkWatchViewModel, enableDirectObd: () -> Unit = {}) {
             onDispose { nav.removeOnDestinationChangedListener(l) }
         }
         when {
-            showApp -> AppScreens(s, vm, nav, enableDirectObd)
+            showApp -> AppScreens(s, vm, nav)
             s.cockpit -> CockpitFace(s, ambient = true, onCenter = {}, onBookmark = {})
             else -> AmbientParked(s)
         }
         if (s.cooldownLeftSec > 0 && !s.ambient) CooldownOverlay(s) { vm.dismissCooldown() }
-        // direct OBD on the solo screen keeps the plain shift-light ring; the cockpit draws its own
-        if (!s.cockpit && s.directObd) ShiftLightOverlay(s.ambient)
     }
 }
 
 @Composable
-private fun AppScreens(s: WatchUi, vm: ZLinkWatchViewModel, nav: androidx.navigation.NavHostController, enableDirectObd: () -> Unit) {
+private fun AppScreens(s: WatchUi, vm: ZLinkWatchViewModel, nav: androidx.navigation.NavHostController) {
     SwipeDismissableNavHost(navController = nav, startDestination = "home") {
         composable("home") {
             when {
                 s.cockpit -> CockpitFace(s, ambient = false, onCenter = { nav.navigate("drive") }, onBookmark = { vm.bookmark() })
-                s.topology == Topology.WATCH_STANDALONE || s.topology == Topology.WATCH_DIRECT_OBD -> SoloScreen(s, vm) { nav.navigate("settings") }
+                s.topology == Topology.WATCH_STANDALONE -> SoloScreen(s, vm) { nav.navigate("settings") }
                 else -> ParkedScreen(s, vm, { vm.calibIntro(); nav.navigate("calib") }, { nav.navigate("haptics") }, { nav.navigate("settings") }, { nav.navigate("modes") })
             }
         }
         composable("drive") { DriveMenu(s, vm, { nav.navigate("thermal") }, { nav.navigate("settings") }, { nav.navigate("modes") }) }
         composable("thermal") { ThermalScreen(s) }
         composable("modes") { ShiftModeScreen(s, vm) { nav.popBackStack() } }
-        composable("settings") { SettingsScreen(s, vm, enableDirectObd, { nav.navigate("log") }) }
+        composable("settings") { SettingsScreen(s, vm, { nav.navigate("log") }) }
         composable("haptics") { TestHapticsScreen(s, vm) }
         composable("calib") { CalibrationScreen(s, vm, { nav.navigate("profile") }) { nav.popBackStack() } }
         composable("profile") { ProfileScreen(s, vm, { nav.navigate("calib") }) }
@@ -312,7 +310,7 @@ private fun TestHapticsScreen(s: WatchUi, vm: ZLinkWatchViewModel) {
 }
 
 @Composable
-private fun SettingsScreen(s: WatchUi, vm: ZLinkWatchViewModel, enableDirectObd: () -> Unit, openLog: () -> Unit) {
+private fun SettingsScreen(s: WatchUi, vm: ZLinkWatchViewModel, openLog: () -> Unit) {
     val list = rememberScalingLazyListState()
     Scaffold(positionIndicator = { PositionIndicator(scalingLazyListState = list) }) {
         ScalingLazyColumn(state = list, modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -330,10 +328,6 @@ private fun SettingsScreen(s: WatchUi, vm: ZLinkWatchViewModel, enableDirectObd:
             item { BigButton("SESSION LOG", s.lastCueOut?.let { "last cue played: $it" } ?: "activity, service, link, cues, wrist", Cyan, openLog) }
             item { StatusLine("Ring brightness", Dim) }
             items(3) { i -> val v = listOf("auto", "full", "night")[i]; ModeCard(when (v) { "auto" -> "AUTO NIGHT-DIM"; "full" -> "FULL BRIGHT"; else -> "NIGHT" }, s.ringBrightness == v) { vm.setRingBrightness(v) } }
-            item { StatusLine("Direct OBD-II (experimental)", Dim) }
-            item { ModeCard(if (s.directObd) "DIRECT OBD: ON" else "DIRECT OBD: OFF", s.directObd) { if (s.directObd) vm.setDirectObd(false) else enableDirectObd() } }
-            item { Text("Solo drives only. BLE adapters (Vgate, Veepeak BLE, vLinker BLE mode). Not the OBDLink MX+ (Classic Bluetooth). The phone must not be connected to the adapter at the same time.", color = Dim, fontSize = 9.sp, textAlign = TextAlign.Center) }
-            s.obdStatus?.let { st -> item { StatusLine(st, Dim) } }
         }
     }
 }
@@ -487,13 +481,9 @@ private fun SoloScreen(s: WatchUi, vm: ZLinkWatchViewModel, openSettings: () -> 
                     )
                     s.wrist.let { w -> val tot = w.shifterMs + w.wheelMs + w.otherMs; if (tot > 60_000) Text("✋ shifter ${w.shifterMs / 1000}s (${w.shifterMs * 100 / tot}%) · wheel ${w.wheelMs / 1000}s (${w.wheelMs * 100 / tot}%)", color = Dim, fontSize = 9.sp, fontFamily = Mono) }
                     Text("♥ ${s.heartRate ?: "--"}   0-60 ${so.last060?.let { "%.1fs".format(it) } ?: "--"} (best ${so.best060?.let { "%.1f".format(it) } ?: "--"})", color = Dim, fontSize = 10.sp, fontFamily = Mono)
-                    if (s.directObd) Text(
-                        if (s.obdRpm != null) "OBD ${s.obdRpm.roundToInt()} RPM · ${s.obdKph?.let { (it * 0.621371).roundToInt() } ?: "--"} MPH" else s.obdStatus ?: "Direct OBD: starting…",
-                        color = if (s.obdRpm != null) Green else Dim, fontSize = 9.sp, fontFamily = Mono, textAlign = TextAlign.Center,
-                    )
                 }
             }
-            if (showLaunch(s, s.obdKph ?: so.kph) || (so.gpsFix && (s.obdKph ?: so.kph ?: 9.0) < 2)) item { LaunchCard(s, vm) }
+            if (showLaunch(s, so.kph) || (so.gpsFix && (so.kph ?: 9.0) < 2)) item { LaunchCard(s, vm) }
             item { BigButton("BOOKMARK", if (so.bookmarks > 0) "${so.bookmarks} this trip · or double-press Back" else "or double-press Back", Color.White) { vm.bookmark() } }
             item { BigButton("RETRY PHONE LINK", s.syncNote ?: if (s.pendingSync > 0) "${s.pendingSync} trip(s) waiting to sync" else "phone out of range", Cyan) { vm.ping() } }
             if (so.recording) item { BigButton("END TRIP", "saves it; syncs when the phone is back", Red) { vm.endSolo() } }

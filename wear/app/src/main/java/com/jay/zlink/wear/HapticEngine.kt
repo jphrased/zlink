@@ -73,7 +73,7 @@ object HapticEngine {
 
     fun play(context: Context, kind: String) { WAVES[kind]?.let { play(context, kind, it) } }
 
-    /** A shift-light cue made on the watch (direct OBD, preview, haptic test): the preset applies. */
+    /** A shift-light cue made on the watch (preview, haptic test): the preset applies. */
     fun playShift(context: Context, kind: String) = play(context, HapticWaves.forPreset(kind, WatchPrefs.hapticPreset()))
 
     /** Parked Test Haptics sample (READY / SHIFT NOW / URGENT) with the current preset. */

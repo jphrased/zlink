@@ -57,10 +57,6 @@ data class WatchUi(
     val critical: CriticalAlert? = null,
     val recap: DriveRecap? = null,
     val moving: Boolean = false,
-    val directObd: Boolean = false,
-    val obdStatus: String? = null,
-    val obdRpm: Double? = null,
-    val obdKph: Double? = null,
     /** v0.9 shift-light ring brightness: auto | full | night */
     val ringBrightness: String = "auto",
     /** v1.0: shift buzz preset (standard | strong | triple) and keep-screen-on in the cockpit */
@@ -197,7 +193,7 @@ class ZLinkWatchViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** Manual mode: start solo on demand. */
-    fun startSolo() { if (locationAllowed || WatchPrefs.directObd()) WearBackgroundSessionService.start(getApplication()) }
+    fun startSolo() { if (locationAllowed) WearBackgroundSessionService.start(getApplication()) }
     fun endSolo() = WearBackgroundSessionService.stop(getApplication(), "you ended solo mode")
 
     /** Local only: plays the selected mode's pattern so you can check strength and Do Not Disturb. */
@@ -236,13 +232,6 @@ class ZLinkWatchViewModel(app: Application) : AndroidViewModel(app) {
         else link.armLaunch()
     }
     fun clearLaunch() { LiveState.launch.value = LaunchState() }
-
-    fun setDirectObd(on: Boolean) {
-        WatchPrefs.setDirectObd(on)
-        // restart the solo service so it picks the adapter up (or lets go of it)
-        if (WearBackgroundSessionService.solo) { WearBackgroundSessionService.stop(getApplication(), "direct OBD switched"); lastSoloTry = 0L }
-        refresh()
-    }
 
     // ---- Calibrate Shifter (parked, two passes, schema-2 profile) ----
     private var calibEngine: RightWristKinematicsEngine? = null
@@ -539,19 +528,18 @@ class ZLinkWatchViewModel(app: Application) : AndroidViewModel(app) {
             now = now, ackAt = ack?.at, ackTopology = ack?.topology,
             frameReceivedAt = f?.receivedAt, sessionEndedAt = LiveState.sessionEndedAt.value,
             probeStartedAt = probeStartedAt, mode = mode,
-            soloRunning = WearBackgroundSessionService.solo, obdAt = LiveState.obdAt.value,
+            soloRunning = WearBackgroundSessionService.solo,
         ))
         val fresh = d.unlocked
         val linked = d.linked
         val probing = d.probing
-        val obdLive = d.obdLive
         val topology = d.topology
         val demo = DemoDrive.running
         val cl = LiveState.link(now)
         if (fresh != lastFresh && !demo) { SessionLog.add("link", if (fresh) "drive live: phone frames arriving" else if (cl == CockpitRules.Link.LOST) "LINK LOST: no fresh phone frames" else "no fresh phone frames (gate)"); lastFresh = fresh }
         DriveSession.check(now)
         // phone unreachable for 5 s in auto mode: record on the watch instead of waiting on the gate
-        if (!demo && d.startSolo && (locationAllowed || WatchPrefs.directObd()) && now - lastSoloTry > 15_000) {
+        if (!demo && d.startSolo && locationAllowed && now - lastSoloTry > 15_000) {
             lastSoloTry = now
             WearBackgroundSessionService.start(getApplication())
         }
@@ -605,10 +593,6 @@ class ZLinkWatchViewModel(app: Application) : AndroidViewModel(app) {
             critical = LiveState.criticalWatch.update(cl, f),
             recap = LiveState.recap.value,
             moving = (f?.kph ?: 0.0) > 3.0 && fresh,
-            directObd = WatchPrefs.directObd(),
-            obdStatus = LiveState.obdStatus.value,
-            obdRpm = if (obdLive) LiveState.obdFrame.value?.first else null,
-            obdKph = if (obdLive) LiveState.obdFrame.value?.second else null,
             ringBrightness = WatchPrefs.ringBrightness(),
             hapticPreset = WatchPrefs.hapticPreset(),
             keepScreenOn = WatchPrefs.keepScreenOn(),
