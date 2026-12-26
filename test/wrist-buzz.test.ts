@@ -22,3 +22,7 @@ test('a hand resting on the shifter and the cool-down do not buzz', () => {
   expect(wear('CooldownAlarm.kt')).not.toContain('HapticEngine');
   expect(wear('ZLinkWearListenerService.kt')).toMatch(/cooldown_prompt" -> \{(?:(?!HapticEngine)[\s\S])*?CooldownAlarm\.schedule/);
 });
+
+test('no "drive started" notification while ZLink is already open on the watch', () => {
+  expect(wear('WakeNotice.kt')).toMatch(/fun show\(c: Context\) \{\n\s+if \(LiveState\.onScreen\.value\) return/);
+});

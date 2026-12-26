@@ -14,6 +14,7 @@ import android.os.Build
  */
 object WakeNotice {
     fun show(c: Context) {
+        if (LiveState.onScreen.value) return // already open: this notification would only buzz (once for every connect)
         val nm = c.getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(NotificationChannel("wake", "Drive started", NotificationManager.IMPORTANCE_HIGH))
         val pi = PendingIntent.getActivity(c, 3, Intent(c, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), PendingIntent.FLAG_IMMUTABLE)
