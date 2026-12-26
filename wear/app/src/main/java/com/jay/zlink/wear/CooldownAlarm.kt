@@ -8,7 +8,7 @@ import android.content.Intent
 import android.os.Build
 import android.os.SystemClock
 
-/** Fires the gentle "cool-down done" buzz when the countdown ends, even if the watch app is closed. */
+/** Clears the cool-down countdown when it ends, even if the watch app is closed. Silent: the wrist is for shifts and danger. */
 object CooldownAlarm {
     private fun pi(context: Context) = PendingIntent.getBroadcast(
         context, 7, Intent(context, CooldownReceiver::class.java), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
@@ -30,7 +30,6 @@ object CooldownAlarm {
 
 class CooldownReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        HapticEngine.play(context, "cooldownDone")
         LiveState.cooldownUntil.value = 0L
     }
 }

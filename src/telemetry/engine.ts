@@ -38,7 +38,7 @@ import { filterDtcs, OpcEvent, OpcWatchdog } from './virtualDyno';
 import { cue, CueEdges } from './cues';
 import { cooldownPrompt, currentHr, shiftLightCue, getWatchShiftMode, initWatch, initWatchHub, onWatchBookmark, onWatchMessage, sendFrame, setHrTrip, setWatchSession, startHeartRate, watchBuzz } from '../wear/watchBridge';
 import { syncDriveMode } from '../wear/driveModeSync';
-import { toCoachFrame, WatchAlerts, WatchShiftCues, watchTempLimits } from '../wear/watchCoach';
+import { toCoachFrame, WatchAlerts, WatchShiftCues, watchTempLimits, wristAlert } from '../wear/watchCoach';
 import { catchUpDrive, onTripFinished } from '../sync/driveSync';
 import { SHIFT_LIGHT, ShiftLight, ShiftLightLog, ShiftLightOut } from '../../packages/telemetry-core/src/shiftLight';
 import { AutoEff, AutoMode, AutoModeOut } from '../../packages/telemetry-core/src/autoMode';
@@ -1396,7 +1396,8 @@ class TelemetryEngine {
     if (!set.watch) return;
     // safety first: a knock/heat buzz goes out before a shift cue in the same frame. The shift cue is still sent
     // (the watch ring updates; the watch's haptic policy decides whether its buzz plays over the alert)
-    if (al.cues.length) watchBuzz(al.cues[0]);
+    const danger = wristAlert(al.cues);
+    if (danger) watchBuzz(danger);
     if (cue && set.shiftHaptics !== 'phone') shiftLightCue(cue.stage, sh.eff, cue.next, sl.quality, cue);
     if (al.cooldownSec) cooldownPrompt(al.cooldownSec);
     sendFrame({

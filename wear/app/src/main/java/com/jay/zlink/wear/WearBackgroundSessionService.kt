@@ -209,8 +209,8 @@ class WearBackgroundSessionService : Service(), LocationListener, SensorEventLis
         else file?.let { SoloTripStore.append(it, JSONObject().put("t", t).put("dw", org.json.JSONArray(d.toList()))) }
     }
 
+    /** Hand resting on the shifter: logged for the trip, no buzz (it would repeat every 30 s once calibrated). */
     private fun onRest(t: Long) {
-        HapticEngine.play(this, "shifterRest")
         LiveState.wrist.value = LiveState.wrist.value.let { it.copy(rests = it.rests + 1) }
         if (mode == MODE_LINKED) link.habit("shifterRest", t)
         else file?.let { SoloTripStore.append(it, JSONObject().put("t", t).put("rest", 1)) }
