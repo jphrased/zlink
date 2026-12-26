@@ -5,6 +5,7 @@
  * Moment priority: explicit marks first (driver bookmarks, then Mark Issue), then notable shifts (rough before ok),
  * then confirmed capture gaps (OBD link lost). Each moment keeps its own trip timestamp and identity.
  */
+import type { CoachMoment } from '../../packages/telemetry-core/src/moments';
 import type { Moment, TripSummary } from '../db/trips';
 
 export type TripEventRow = { id: number; t: number; kind: string; ms: number | null; score: number | null };
@@ -19,6 +20,10 @@ export type DriveMoment = {
   /** optional window around it (the moment's own start/end), for zooming the chart */
   window?: [number, number];
 };
+
+/** A moment AI Coach pointed at, as the replay opens it. */
+export const coachDriveMoment = (tripId: number, m: CoachMoment): DriveMoment =>
+  ({ id: `coach-${tripId}-${m.at}`, kind: m.kind === 'shift' ? 'shift' : 'bookmark', label: m.label, t: m.at, window: [Math.min(m.from, m.at - 2000), Math.max(m.to, m.at + 2000)] });
 
 /** Most recent finished trip that isn't the demo drive. listTrips() returns newest first, but don't rely on it. */
 export function pickLastDrive(trips: TripSummary[]): TripSummary | null {

@@ -4,19 +4,19 @@
  * Answers cite [m:ss] times; clicking one moves the trace cursor there. "Copy prompt for ChatGPT" puts the
  * same instructions + context on the clipboard for any chat app. No GPS is ever in the context.
  */
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { askSystem, contextBlock, parseCitations, promptForChatApp } from '@core/askZ';
 import { LlmError, type ChatTurn } from '@core/llm';
 import type { TripBundle } from '@core/bundle';
 import type { Trip } from '../analysis';
-import { momentContext, readShifts, STUDIO_UNITS, studioPrompt, studioSections, type CoachMoment, type StudioUnits } from '../aiContext';
+import { momentContext, readShifts, STUDIO_UNITS, studioPrompt, studioSections, tripChatMoments, type CoachMoment, type StudioUnits } from '../aiContext';
 import { fmtClock } from '../playback';
 import { aiChat, AiSetup, copyText, useAi } from './aiKey';
 
 const SUGGEST = ['What should I fix first?', 'Was my boost recovery better than usual?', 'Which upshift cost me the most boost?'];
 
 /** What the chat shows for each turn: the question as typed plus the moment it was captured at. */
-type TurnMeta = { display: string; at?: string; atMs?: number };
+type TurnMeta = { display: string; at?: string; atMs?: number; toMs?: number };
 
 export function AskTrip({ A, B, library, onJump, moment, tripName, units }: {
   A: Trip; B: Trip | null; library: TripBundle[]; onJump: (t: number, spanS?: number) => void;
@@ -39,6 +39,9 @@ export function AskTrip({ A, B, library, onJump, moment, tripName, units }: {
   useEffect(() => { setTurns([]); setMeta([]); setErr(null); }, [A.b.tripUuid]);
   useEffect(() => { endRef.current?.scrollIntoView({ block: 'end' }); }, [turns, busy]);
 
+  // only a time that is a moment of this drive becomes a link
+  const known = useMemo(() => (turns.length ? tripChatMoments(A, units, meta.flatMap((m): [number, number][] => (m.atMs != null ? [[m.atMs, m.toMs ?? m.atMs]] : []))) : undefined), [A, units, meta, turns.length]);
+
   const { ready } = ai;
 
   async function ask(text: string) {
@@ -48,7 +51,7 @@ export function AskTrip({ A, B, library, onJump, moment, tripName, units }: {
     // capture the moment now: later playback never changes what this question was about
     const ctx = moment ? momentContext(A, moment) : null;
     const next: ChatTurn[] = [...turns, { role: 'user', text: ctx ? `${t}\n\n(${ctx.text})` : t }];
-    const nextMeta: TurnMeta[] = [...meta, { display: t, at: ctx?.label, atMs: moment ? (moment.range ? moment.range[0] : moment.cursorMs) : undefined }];
+    const nextMeta: TurnMeta[] = [...meta, { display: t, at: ctx?.label, atMs: moment ? (moment.range ? Math.min(...moment.range) : moment.cursorMs) : undefined, toMs: moment ? (moment.range ? Math.max(...moment.range) : moment.cursorMs) : undefined }];
     setTurns(next); setMeta(nextMeta); setQ(''); setBusy(true); setErr(null);
     try {
       await readShifts(library);
@@ -68,7 +71,7 @@ export function AskTrip({ A, B, library, onJump, moment, tripName, units }: {
     await readShifts(library);
     const sys = askSystem(STUDIO_UNITS[units], 'studio');
     const lastQ = q.trim() || undefined;
-    await copyText(promptForChatApp(sys, contextBlock(studioSections({ A, B, library })), lastQ));
+    await copyText(promptForChatApp(sys, contextBlock(studioSections({ A, B, library }, units)), lastQ));
     setNote('Prompt copied. Paste it into ChatGPT, Gemini or Claude.');
     setTimeout(() => setNote(null), 5000);
   }
@@ -87,8 +90,8 @@ export function AskTrip({ A, B, library, onJump, moment, tripName, units }: {
           )}
           {turns.map((t, i) => (
             <p key={i} className={t.role === 'user' ? 'me' : 'eng'}>
-              {t.role === 'user' ? <>{meta[i]?.display ?? t.text}{meta[i]?.at && <button className="cite atctx" title="Where the playhead was when you asked: jump there" onClick={() => onJump(A.t0 + (meta[i].atMs ?? 0), 8)}>{meta[i].at}</button>}</> : parseCitations(t.text).map((p, k) => ('cite' in p
-                ? <button key={k} className="cite" title="Jump the cursor here" onClick={() => onJump(A.t0 + p.cite * 1000, 8)}>{p.label}</button>
+              {t.role === 'user' ? <>{meta[i]?.display ?? t.text}{meta[i]?.at && <button className="cite atctx" title="Where the playhead was when you asked: jump there" onClick={() => onJump(A.t0 + (meta[i].atMs ?? 0), 8)}>{meta[i].at}</button>}</> : parseCitations(t.text, known).map((p, k) => ('cite' in p
+                ? <button key={k} className="cite" title={`Jump to: ${p.moment!.label}`} onClick={() => onJump(p.moment!.at, 8)}>{p.label}</button>
                 : <span key={k}>{p.text}</span>))}
             </p>
           ))}

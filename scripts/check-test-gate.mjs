@@ -22,6 +22,7 @@ const REQUIRED_JEST = [
   'test/askz.test.ts', // no GPS reaches Gemini/OpenAI/share prompt; trends; multi-turn roles
   'test/studioask.test.ts', // Studio chat context has no GPS; citations land on the trace
   'test/askall.test.ts', // Coach across all drives: blanks not zeros, old G left out, drive tags, detail look-up, no GPS
+  'test/coach-moments.test.ts', // Coach links open only recorded moments: made-up times never link, late/early only from a saved cue
   'test/same-road.test.ts', // a road driven before: same direction, a mile or more, no weak matches, no position in AI texts
   'test/diagnostics.test.ts', // drive black box: report + bundle have no GPS; Drive gets <trip>-report.md
   'test/engine-health.test.ts', // regimes, Welford + weather matching, no false alarms over 120 normal drives, guardrails, 2σ×3 / 3σ rules

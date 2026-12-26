@@ -88,7 +88,7 @@ function Shell({ theme }: { theme: 'night' | 'day' }) {
           ) : coachChat ? (
             <AskCoach back={() => setCoachChat(false)} openTrip={(t, m) => { setMoment(m ?? null); setTrip(t); }} />
           ) : tab === 'live' ? (
-            <Dashboard goGarage={() => { setGarageEntry('connections'); setTab('garage'); }} openCockpit={() => setCockpit(true)} askCoach={() => setCoachChat(true)} openCoach={() => setTab('coach')} openTrips={() => setTab('trips')} />
+            <Dashboard goGarage={() => { setGarageEntry('connections'); setTab('garage'); }} openCockpit={() => setCockpit(true)} askCoach={() => setCoachChat(true)} openCoach={() => setTab('coach')} openTrips={() => setTab('trips')} openTrip={(t, m) => { setMoment(m ?? null); setTrip(t); }} />
           ) : tab === 'coach' ? (
             <Coach />
           ) : tab === 'data' ? (

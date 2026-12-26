@@ -6,6 +6,7 @@ import { EngineerInsight, getPastedDebrief, listMods, listTrips, setPastedDebrie
 import { askYourZ, debriefTrip } from '../ai/raceEngineer';
 import { cloudReady } from '../ai/llm';
 import { parseCitations } from '../../packages/telemetry-core/src/askZ';
+import type { CoachMoment, DriveMoments } from '../../packages/telemetry-core/src/moments';
 import type { ChatTurn } from '../../packages/telemetry-core/src/llm';
 import { modelBadge, PROVIDER_LABEL } from '../ai/llm';
 import { buildSharePrompt } from '../ai/sharePrompt';
@@ -66,7 +67,7 @@ const SUGGEST = ['Which upshift cost me the most boost?', 'Am I getting better t
 function AskZCard({ trip, debrief, onShowMoment }: { trip: TripSummary; debrief: string | null; onShowMoment?: (i: EngineerInsight) => void }) {
   const x = useS();
   const set = useSettings();
-  const [turns, setTurns] = useState<(ChatTurn & { model?: string })[]>([]);
+  const [turns, setTurns] = useState<(ChatTurn & { model?: string; moments?: DriveMoments })[]>([]);
   const [q, setQ] = useState('');
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
@@ -82,19 +83,15 @@ function AskZCard({ trip, debrief, onShowMoment }: { trip: TripSummary; debrief:
     try {
       const [recent, mods] = await Promise.all([listTrips(false), listMods()]);
       const r = await askYourZ(trip, next, { recent, debrief, mods });
-      setTurns([...next, { role: 'assistant', text: r.text, model: r.model }]);
+      setTurns([...next, { role: 'assistant', text: r.text, model: r.model, moments: r.moments }]);
     } catch (e) {
       setErr(e instanceof Error ? e.message : String(e));
     } finally { setBusy(false); }
   };
-  const jump = (sec: number) => {
-    if (!onShowMoment) return;
-    const t = trip.startedAt + sec * 1000;
-    const m = (trip.moments ?? []).reduce<NonNullable<TripSummary['moments']>[number] | null>((a, b) => (Math.abs(b.startTimeMs - t) < Math.abs((a?.startTimeMs ?? Infinity) - t) ? b : a), null);
-    const near = m && Math.abs(m.startTimeMs - t) <= 5000 ? m : null;
-    onShowMoment({ id: `ask-${sec}`, category: near?.category ?? 'bookmark', summary: near?.label ?? `Moment at ${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`,
-      startTimeMs: near?.startTimeMs ?? t - 4000, endTimeMs: near?.endTimeMs ?? t + 4000, focusChannels: near?.focusChannels ?? ['rpm', 'boost', 'speed'], momentId: near?.id });
-  };
+  const jump = (m: CoachMoment) => onShowMoment?.({
+    id: `ask-${m.at}`, category: m.kind === 'shift' ? 'shift' : 'bookmark', summary: m.label, startTimeMs: m.from, endTimeMs: m.to,
+    focusChannels: m.kind === 'shift' ? ['rpm', 'throttle', 'speed'] : ['rpm', 'boost', 'speed'],
+  });
 
   return (
     <View style={[x.card, { marginTop: 8 }]}>
@@ -104,9 +101,9 @@ function AskZCard({ trip, debrief, onShowMoment }: { trip: TripSummary; debrief:
         <View key={i} style={{ marginTop: 10 }}>
           {t.role === 'user' ? <View style={x.userB}><Text style={[x.body, { fontSize: 14 }]}>{t.text}</Text></View> : (
             <Text style={[x.body, x.botB]}>
-              {parseCitations(t.text).map((p, k) => ('cite' in p
-                ? <Text key={k} style={{ color: C.accent, textDecorationLine: onShowMoment ? 'underline' : 'none' }} onPress={() => jump(p.cite)}>{p.label}</Text>
-                : <Text key={k}>{p.text}</Text>))}
+              {parseCitations(t.text, t.moments).map((p, k) => ('cite' in p && p.moment
+                ? <Text key={k} style={{ color: C.accent, textDecorationLine: onShowMoment ? 'underline' : 'none' }} accessibilityRole="link" accessibilityHint={`Shows the replay at: ${p.moment.label}`} onPress={() => jump(p.moment!)}>{p.label}</Text>
+                : <Text key={k}>{'cite' in p ? p.label : p.text}</Text>))}
             </Text>
           )}
           {t.role === 'assistant' && t.model ? <Text style={x.meta}>{modelBadge(t.model)}</Text> : null}
