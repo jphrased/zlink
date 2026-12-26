@@ -69,6 +69,10 @@ rolled the wheels backwards. Every effect needs a reading behind it and fades ou
 | X-Ray: points in the intake, charge and exhaust pipes, warm turbos | rpm x manifold pressure | illustration of measured inputs |
 | X-Ray: points along the driveline | torque and gear; they run backwards when the engine is holding the car back | illustration of measured inputs |
 
+In X-Ray, the engine, turbos, air boxes, exhaust and gearbox can be tapped. The part lights up and its readings replace the caption in the
+bottom bar; tapping it again or beside it closes them. `parts.mjs` lists the readings. Parts the car sends nothing for (charge coolers, brakes,
+suspension, wheels, driveshaft) can't be tapped, and a reading that is missing is left out. This needs V2; the first cutaway has no tapping.
+
 Packet options from the host: `hud` (readouts and the number on the road), `metric`, `fx: false` (motion only), `follow` (the camera goes
 behind the car once it moves, unless the person picked a view). `Demo Pull` is `demoDrive()`: scripted, and every number fits the others.
 

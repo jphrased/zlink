@@ -250,7 +250,7 @@ export function createDrive(scene, camera, shadow) {
     demo: (seconds, now) => {
       const p = demoDrive(seconds);
       motion.read(p, now);
-      const { t: _t, shiftRpm: _s, catC: _c, torquePct: _q, turnG: _g, ...shown } = p;
+      const { t: _t, shiftRpm: _s, catC: _c, torquePct: _q, turnG: _g, loadPct: _l, timingDeg: _i, turboRpm: _r, intakeC: _a, lambda: _m, ...shown } = p;
       return shown;
     },
     bind(root) {

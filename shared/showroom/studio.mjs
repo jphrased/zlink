@@ -2,6 +2,8 @@ import { cabinCamera, pace } from "./cabin-view.mjs";
 import { detail } from "./details.mjs";
 import { createDrive } from "./drive.mjs";
 import { createHud } from "./hud.mjs";
+import { demoDrive } from "./motion.mjs";
+import { partReadings } from "./parts.mjs";
 import { anchors as v2Anchors, xrayModel } from "./xray.mjs";
 
 // false brings the first X-Ray back in the phone app and ZLink Studio. Nothing else has to change.
@@ -220,14 +222,17 @@ export function createStudio(
   document.body.appendChild(bar);
   const caption = document.createElement("div");
   const options = {
-    all: ["All", XRAY_V2 ? "Drivetrain and chassis · fitted model, not factory CAD" : "Illustrative components · colors identify systems"],
+    all: ["All", XRAY_V2 ? "Drivetrain and chassis · fitted model, not factory CAD" : "Illustrative components · colors identify systems", "Tap a part for its readings · fitted model, not factory CAD"],
     engine: ["Engine", XRAY_V2 ? "VR30DDTT · vehicle left / right" : "VR30DDTT · schematic · vehicle left / right"],
     drive: ["Driveline", "Clutch · 6MT · prop shaft · differential · axles"],
     chassis: ["Chassis", "Control arms · springs · dampers · anti-roll bars"],
   };
   // Project the centers of the actual model parts. Pins have no telemetry semantics.
   let anchors = null,
-    chosen = "Turbos";
+    chosen = "Turbos",
+    part = null, // the tapped X-Ray part
+    pinned = true, // L and R mark the chosen pair, not another tapped part
+    packet = null;
   const picker = document.createElement("div");
   const pins = ["L", "R"].map((side) => {
     const pin = document.createElement("span");
@@ -245,24 +250,100 @@ export function createStudio(
       "font:12px system-ui;color:#bdd9ed;background:none;border:0;padding:6px;cursor:pointer";
     button.onclick = () => {
       chosen = name;
-      syncPicker();
-      v2?.show(xrayOn, filter, chosen);
-      wake();
+      pick(v2?.ready ? v2.partOf(name) : null);
     };
     picker.append(button);
   }
   function syncPicker() {
+    pinned = !part || v2?.pairOf(part) === chosen;
     picker.hidden = !(xrayOn && filter === "engine" && anchors);
     for (const p of pins) p.hidden = true;
     for (const b of picker.children) {
-      b.setAttribute("aria-pressed", String(b.textContent === chosen));
-      b.style.color = b.textContent === chosen ? "#6fe0ff" : "#adc1cf";
-      b.style.fontWeight = b.textContent === chosen ? "700" : "400";
+      const on = pinned && b.textContent === chosen;
+      b.setAttribute("aria-pressed", String(on));
+      b.style.color = on ? "#6fe0ff" : "#adc1cf";
+      b.style.fontWeight = on ? "700" : "400";
     }
   }
+  // Tap a part: its readings take the place of the caption, so nothing new covers the car. Tap it again, or beside it, to close.
+  const card = document.createElement("div");
+  card.hidden = true;
+  let cardText = "",
+    cardAt = 0;
+  function pick(name) {
+    part = name;
+    if (part) chosen = v2.pairOf(part) ?? chosen;
+    syncPicker();
+    v2?.show(xrayOn, filter, chosen, part);
+    writeCard(true);
+    wake();
+  }
+  function element(tag, text, css) {
+    const e = document.createElement(tag);
+    e.textContent = text;
+    e.style.cssText = css;
+    return e;
+  }
+  function writeCard(now) {
+    card.hidden = !part;
+    caption.hidden = Boolean(part);
+    if (!part || (!now && performance.now() - cardAt < 200)) return;
+    cardAt = performance.now();
+    const { title, rows } = partReadings(part, packet, drive.options.metric);
+    const named = !picker.hidden && pinned; // the highlighted button above already names the part
+    const text = JSON.stringify([title, rows, named]);
+    if (text === cardText) return;
+    cardText = text;
+    const grid = element("div", "", "display:flex;justify-content:center;gap:9px");
+    for (const [label, value, unit] of rows) {
+      const cell = element("div", "", `min-width:${rows.length > 3 ? 42 : 76}px`);
+      const number = element("div", value, "white-space:nowrap;font:600 14px/18px system-ui;color:#eaf4fb;font-variant-numeric:tabular-nums");
+      if (unit) number.append(element("span", /^[°%]/.test(unit) ? unit : " " + unit, "font-size:10px;line-height:1;font-weight:400;color:#8fa9bb"));
+      cell.append(number, element("div", label, "font-size:10px;white-space:nowrap;color:#8fa9bb"));
+      grid.append(cell);
+    }
+    if (!rows.length) grid.append(element("div", "No reading right now", ""));
+    card.setAttribute("aria-label", title);
+    card.replaceChildren(...(named ? [] : [element("div", title, "font-weight:700;color:#6fe0ff;margin-bottom:3px")]), grid);
+  }
+  const ray = new T.Raycaster(),
+    pointer = new T.Vector2();
+  /**
+   * A finger is wider than a turbo: look at the point itself and at small rings around it. The turbos are the smallest part and sit
+   * against the engine and exhaust, so close to them they win; otherwise the hit nearest the point does.
+   */
+  function partAt(x, y) {
+    const rect = renderer.domElement.getBoundingClientRect();
+    camera.updateMatrixWorld();
+    let found = null;
+    for (const reach of [0, 9, 18]) {
+      for (let k = 0; k < (reach ? 6 : 1); k++) {
+        const a = (k * Math.PI) / 3;
+        pointer.set(((x + Math.cos(a) * reach - rect.left) / rect.width) * 2 - 1, 1 - ((y + Math.sin(a) * reach - rect.top) / rect.height) * 2);
+        ray.setFromCamera(pointer, camera);
+        const name = v2.hit(ray);
+        if (name === "Turbos") return name;
+        found ??= name;
+      }
+      if (found && reach) return found;
+    }
+    return null;
+  }
+  let press0 = null;
+  renderer.domElement.addEventListener("pointerdown", (e) => {
+    press0 = e.isPrimary && xrayOn && v2?.ready ? [e.clientX, e.clientY, performance.now()] : null;
+  });
+  renderer.domElement.addEventListener("pointerup", (e) => {
+    const from = press0;
+    press0 = null;
+    // a drag turns the car, only a short still touch is a tap
+    if (!from || !e.isPrimary || Math.hypot(e.clientX - from[0], e.clientY - from[1]) > 9 || performance.now() - from[2] > 500) return;
+    const name = partAt(e.clientX, e.clientY);
+    if (name || part) pick(name === part ? null : name);
+  });
   const projected = new T.Vector3();
   function projectParts() {
-    if (picker.hidden) return;
+    if (picker.hidden || !pinned) return;
     camera.updateMatrixWorld();
     const rect = renderer.domElement.getBoundingClientRect();
     anchors[chosen].forEach((point, i) => {
@@ -277,13 +358,14 @@ export function createStudio(
   const buttons = [];
   function select(id) {
     filter = id;
+    if (part && !v2.has(filter, part)) part = null;
     syncPicker();
+    writeCard(true);
     for (const button of buttons) {
       const on = button.value === id;
       button.setAttribute("aria-pressed", String(on));
       button.style.background = on ? "#1c5871" : "#152333";
     }
-    caption.textContent = options[id][1];
     showParts();
     wake();
   }
@@ -291,7 +373,8 @@ export function createStudio(
   function showParts() {
     const ready = Boolean(v2?.ready);
     kit?.set(xrayOn, filter, cameraMode, ready);
-    v2?.show(xrayOn, filter, chosen);
+    v2?.show(xrayOn, filter, chosen, part);
+    caption.textContent = (ready && options[filter][2]) || options[filter][1];
     if (heatCore)
       heatCore.visible = xrayOn && !ready && ["all", "engine"].includes(filter);
     contacts.forEach(
@@ -322,11 +405,14 @@ export function createStudio(
   }
   bar.appendChild(picker);
   bar.appendChild(caption);
+  bar.appendChild(card);
   bar.hidden = true;
   select("all");
   function xray(enabled) {
     bar.hidden = !enabled || !kit;
     xrayOn = enabled;
+    if (!enabled) part = null;
+    writeCard(true);
     wake();
     syncPicker();
     if (enabled && kit)
@@ -526,9 +612,16 @@ export function createStudio(
     update(s) {
       kit?.update(s);
       v2?.update(s, drive.state);
+      writeCard(false);
     },
-    packet: (p) => drive.packet(p, performance.now()),
-    demo: (seconds) => drive.demo(seconds, performance.now()),
+    packet(p) {
+      packet = p;
+      drive.packet(p, performance.now());
+    },
+    demo(seconds) {
+      packet = demoDrive(seconds);
+      return drive.demo(seconds, performance.now());
+    },
     chase,
     /** Runs after the viewer has posed the car, right before drawing. */
     pose(mats, state, dt, now) {
