@@ -65,6 +65,8 @@ object LiveState {
     val phoneChecked = MutableStateFlow(false)
     val ack = MutableStateFlow<Ack?>(null)
     val shiftMode = MutableStateFlow("auto")
+    /** driving mode picked on the phone (DriveMode.base); null = not heard yet */
+    val driveMode = MutableStateFlow<String?>(null)
     /** Epoch ms when the turbo cool-down countdown ends (0 = none). */
     val cooldownUntil = MutableStateFlow(0L)
     val cooldownSec = MutableStateFlow(60)
@@ -139,6 +141,14 @@ object LiveState {
     }
 
     fun heard() { lastHeard.value = System.currentTimeMillis() }
+
+    /** The phone's driving mode, from /zlink/drive_mode or a live frame. Kept for the next time the app opens. */
+    fun onDriveMode(drive: String?) {
+        val m = DriveMode.base(drive) ?: return
+        if (m == driveMode.value) return
+        driveMode.value = m
+        WatchPrefs.setDriveMode(m)
+    }
 
     fun onAck(json: String) {
         val o = try { JSONObject(json) } catch (_: Exception) { return }

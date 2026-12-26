@@ -175,6 +175,8 @@ private fun CockpitFace(s: WatchUi, ambient: Boolean, onCenter: () -> Unit, onBo
         Row(Modifier.align(Alignment.TopCenter).padding(top = 20.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.size(7.dp).clip(CircleShape).background(tone(v.linkTone).copy(alpha = if (ambient) 0.6f else 1f)))
             v.badge?.let { Text("  $it", color = ZYellow, fontSize = 11.sp, fontWeight = FontWeight.Bold, fontFamily = Mono, letterSpacing = 2.sp) }
+            // the driving mode picked on the phone
+            if (!ambient) DriveMode.label(s.driveMode)?.let { Text("  $it", color = Dim, fontSize = 10.sp, fontWeight = FontWeight.Bold, fontFamily = Mono, maxLines = 1) }
         }
         Column(Modifier.clickable(enabled = !ambient, onClick = onCenter).padding(horizontal = 24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             Text(v.label ?: " ", color = tone(v.labelTone).copy(alpha = if (ambient) 0.7f else 1f), fontSize = if ((v.label?.length ?: 0) > 18) 9.sp else 12.sp, fontWeight = FontWeight.Bold, fontFamily = Mono, letterSpacing = 1.sp, maxLines = 1)
@@ -203,7 +205,7 @@ private fun DriveMenu(s: WatchUi, vm: ZLinkWatchViewModel, openThermal: () -> Un
             item { BigButton("BOOKMARK", if (s.bookmarks > 0) "${s.bookmarks} this drive · or double-press Back" else "or double-press Back", ZYellow) { vm.bookmark() } }
             item { BigButton("MARK ISSUE", "logs rpm · gear · boost · or triple-press Back", Red) { vm.markIssue() } }
             if (showLaunch(s, s.frame?.kph)) item { LaunchCard(s, vm) }
-            item { BigButton("SHIFT MODE", modeLabel(s.shiftMode), Amber, openModes) }
+            item { ModeButton(s, openModes) }
             item { BigButton("THERMAL & BOOST", "oil · coolant · IAT · boost", Cyan, openThermal) }
             item { BigButton("SETTINGS", "${s.linkMode.uppercase()} · haptics ${s.intensity}", Dim, openSettings) }
             s.frame?.let { f -> item { Text("${speedText(f)}   ♥ ${s.heartRate ?: "--"}   ${Topology.label(s.topology)}", color = Dim, fontSize = 10.sp, style = Tnum, textAlign = TextAlign.Center) } }
@@ -211,12 +213,26 @@ private fun DriveMenu(s: WatchUi, vm: ZLinkWatchViewModel, openThermal: () -> Un
     }
 }
 
-/** One mode picker shared by parked and drive menus. No change to cue logic. */
+/** With the phone: its driving mode. Without it: the watch's own shift mode. */
+@Composable
+private fun ModeButton(s: WatchUi, openModes: () -> Unit) {
+    if (phoneLeads(s)) BigButton("DRIVE MODE", "${DriveMode.label(s.driveMode) ?: "follows phone"}${if (s.shiftMode == "stealth") " · buzzes muted" else " · set on phone"}", Amber, openModes)
+    else BigButton("SHIFT MODE", modeLabel(s.shiftMode), Amber, openModes)
+}
+
+/** One mode picker shared by parked and drive menus. The phone's driving mode is shown, never changed, here. */
 @Composable
 private fun ShiftModeScreen(s: WatchUi, vm: ZLinkWatchViewModel, close: () -> Unit) {
     val list = rememberScalingLazyListState()
     Scaffold(positionIndicator = { PositionIndicator(scalingLazyListState = list) }) {
         ScalingLazyColumn(state = list, modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            if (phoneLeads(s)) {
+                item { Text("DRIVE MODE", color = ZYellow, fontSize = 14.sp, fontWeight = FontWeight.Bold, fontFamily = Mono) }
+                DriveMode.label(s.driveMode)?.let { m -> item { Text(m, color = Ink, fontSize = 18.sp, fontWeight = FontWeight.Bold, fontFamily = Mono) } }
+                item { Text("Change it on your phone and the watch follows.", color = Dim, fontSize = 10.sp, textAlign = TextAlign.Center) }
+                items(LINKED_MODES.size) { i -> val (id, label) = LINKED_MODES[i]; ModeCard(label, (id == "stealth") == (s.shiftMode == "stealth")) { vm.selectMode(id); close() } }
+                return@ScalingLazyColumn
+            }
             item { Text("SHIFT MODE", color = ZYellow, fontSize = 14.sp, fontWeight = FontWeight.Bold, fontFamily = Mono) }
             items(SHIFT_MODES.size) { i -> val (id, label) = SHIFT_MODES[i]; ModeCard(label, id == s.shiftMode) { vm.selectMode(id); close() } }
         }
@@ -251,7 +267,7 @@ private fun ParkedScreen(s: WatchUi, vm: ZLinkWatchViewModel, openCalib: () -> U
             s.calibNote?.let { n -> item { StatusLine(n, Green) } }
             item { BigButton("PING PHONE", s.lastHeard?.let { "last heard ${ago(s.now - it)}" } ?: "wake phone / sync trips", Cyan) { vm.ping() } }
             if (s.linkMode == "manual") item { BigButton("START SOLO", if (s.locationAllowed) "record on the watch only" else "needs location permission", Ink) { vm.startSolo() } }
-            item { BigButton("SHIFT MODE", modeLabel(s.shiftMode), Amber, openModes) }
+            item { ModeButton(s, openModes) }
             item { BigButton("SETTINGS", "${s.linkMode.uppercase()} · other buzzes ${s.intensity}", Dim, openSettings) }
             if (s.heartRate != null) item { Text("♥ ${s.heartRate}", color = Red, fontSize = 13.sp, style = Tnum) }
         }
@@ -443,7 +459,7 @@ private fun AmbientParked(s: WatchUi) {
     Box(Modifier.fillMaxSize().background(Color.Black), contentAlignment = Alignment.Center) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             Text("ZLINK", color = Dim, fontSize = 12.sp, fontFamily = Mono, letterSpacing = 3.sp)
-            Text(modeLabel(s.shiftMode).substringBefore(" /"), color = Faint, fontSize = 11.sp, fontFamily = Mono)
+            Text((if (phoneLeads(s) && s.shiftMode != "stealth") DriveMode.label(s.driveMode) else null) ?: modeLabel(s.shiftMode).substringBefore(" /"), color = Faint, fontSize = 11.sp, fontFamily = Mono)
             if (s.cooldownLeftSec > 0) Text("COOL-DOWN ${s.cooldownLeftSec}s", color = Ink, fontSize = 11.sp, style = Tnum)
         }
     }
@@ -572,10 +588,11 @@ private fun showLaunch(s: WatchUi, kph: Double?): Boolean {
     val l = s.launch
     if (l.phase == "armed") return true
     if ((l.phase == "result" || l.phase == "error") && s.now - l.at < 90_000) return true
-    return s.shiftMode == "track" && (kph ?: 0.0) < 2
+    val launchMode = (if (phoneLeads(s)) DriveMode.launches(s.driveMode) else null) ?: (s.shiftMode == "track")
+    return launchMode && (kph ?: 0.0) < 2
 }
 
-/** Track mode at a stop: ARM LAUNCH → 3-stage countdown → reaction, peak G, 1→2, 0–60. */
+/** Circuit or Drag on the phone (Track on a watch-only trip) at a stop: ARM LAUNCH → 3-stage countdown → reaction, peak G, 1→2, 0–60. */
 @Composable
 private fun LaunchCard(s: WatchUi, vm: ZLinkWatchViewModel) {
     val l = s.launch
@@ -635,6 +652,8 @@ private fun ModeCard(label: String, selected: Boolean, onClick: () -> Unit) {
     }
 }
 
+/** A phone running ZLink is linked: its driving mode is the one that counts. */
+private fun phoneLeads(s: WatchUi) = s.phoneName != null && s.phoneHasApp != false
 private fun modeLabel(id: String) = SHIFT_MODES.firstOrNull { it.first == id }?.second ?: id.uppercase()
 private fun shortName(n: String?) = n?.split(' ')?.lastOrNull()?.uppercase()?.take(8) ?: "PHONE"
 private fun speedText(f: TelemetryFrame) = f.kph?.let { if (f.imperial) "${(it * 0.621371).roundToInt()} MPH" else "${it.roundToInt()} KM/H" } ?: "-- MPH"

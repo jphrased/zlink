@@ -37,6 +37,7 @@ import { fetchWeather } from './weather';
 import { filterDtcs, OpcEvent, OpcWatchdog } from './virtualDyno';
 import { cue, CueEdges } from './cues';
 import { cooldownPrompt, currentHr, shiftLightCue, getWatchShiftMode, initWatch, initWatchHub, onWatchBookmark, onWatchMessage, sendFrame, setHrTrip, setWatchSession, startHeartRate, watchBuzz } from '../wear/watchBridge';
+import { syncDriveMode } from '../wear/driveModeSync';
 import { toCoachFrame, WatchAlerts, WatchShiftCues, watchTempLimits } from '../wear/watchCoach';
 import { catchUpDrive, onTripFinished } from '../sync/driveSync';
 import { SHIFT_LIGHT, ShiftLight, ShiftLightLog, ShiftLightOut } from '../../packages/telemetry-core/src/shiftLight';
@@ -1299,7 +1300,7 @@ class TelemetryEngine {
   private aimShift(s: Sample, v: Record<string, number>, set: ReturnType<typeof settings>, shift: ShiftEvent | null): Aim {
     // AUTO drive mode: picks the Daily or Backroad shift points (rules: telemetry-core autoMode). It never switches
     // while a cue is armed. The rpm comes from the driving mode and gear alone (shiftPoints.ts);
-    // the watch mode picks the buzz pattern: 'auto' follows the driving mode, an explicit one is kept, Stealth is silent.
+    // the watch follows the driving mode, and Stealth silences its shift buzzes.
     const armed = this.slStage === 'ready' || this.slStage === 'shift' || this.slStage === 'overRev'; // Get Ready cue given
     const auto = set.driveMode === 'auto' ? this.autoMode.feed({
       t: s.t, kph: s.speed, throttle: s.throttle, boostKpa: s.boost, coolC: v.coolant ?? null, oilC: v.oil ?? null,
@@ -1335,7 +1336,8 @@ class TelemetryEngine {
     if (!this.sim && tempLost(f.oilC, this.ageOf('oil', s.t))) f.oilC = null;
     if (!this.sim && tempLost(f.coolC, this.ageOf('coolant', s.t))) f.coolC = null;
     this.wShift.shiftRpm = () => aim.target;
-    const cueMode = mode !== 'auto' ? mode : drive === 'daily' ? 'street' : drive === 'backroad' ? 'spirited' : 'track';
+    // Daily keeps the firm Get Ready / Shift Now buzzes: the old Street tick (35 ms) is too faint to feel while driving
+    const cueMode = mode === 'stealth' ? mode : drive === 'daily' || drive === 'backroad' ? 'spirited' : 'track';
     const sh = this.wShift.feed(f, cueMode); // the pattern; its own buzzes are replaced by the shift light's
     const lim = watchTempLimits(set); // Garage limits: same numbers for the phone banner, watch buzz and watch face
     const al = this.wAlerts.feed(f, lim);
@@ -1741,6 +1743,7 @@ setDnaBusy(() => engine.state.recording || engine.state.status === 'live' || eng
 
 // Watch hub: always listening; opening the watch app turns the watch link on by itself.
 initWatchHub();
+syncDriveMode();
 onWatchBookmark((t) => engine.bookmark(t));
 AppState.addEventListener('change', (st) => {
   engine.onAppState(st);

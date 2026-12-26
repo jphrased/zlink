@@ -19,6 +19,8 @@ class ZLinkWearListenerService : WearableListenerService() {
         when (e.path) {
             // shift / alert cue: CueGate (once, not stale) → ring + buzz, all inside playJson
             "/zlink/cue" -> HapticEngine.playJson(this, json)
+            // driving mode picked on the phone: the watch shows and follows the same one
+            "/zlink/drive_mode" -> LiveState.onDriveMode(try { JSONObject(json).optString("drive") } catch (_: Exception) { null })
             "/zlink/haptic_preset" -> WatchPrefs.setHapticPreset(try { JSONObject(json).optString("preset", "strong") } catch (_: Exception) { "strong" })
             // parked Test on Watch from the phone: Get Ready then Shift Now with that preset
             "/zlink/haptic_test" -> { HapticEngine.testPreset(this, (try { JSONObject(json).optString("preset") } catch (_: Exception) { "" }).ifEmpty { WatchPrefs.hapticPreset() }) }

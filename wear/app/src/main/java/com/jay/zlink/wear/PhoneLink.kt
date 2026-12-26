@@ -207,6 +207,7 @@ class PhoneLink(private val context: Context) {
                 DriveSession.onFrame(it)
                 LiveState.onFrameShiftLight(it)
                 if (it.mode != LiveState.shiftMode.value) LiveState.shiftMode.value = it.mode
+                LiveState.onDriveMode(it.drive)
             }
         }
     }

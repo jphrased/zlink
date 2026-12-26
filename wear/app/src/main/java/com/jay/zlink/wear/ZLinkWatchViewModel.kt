@@ -29,6 +29,8 @@ data class WatchUi(
     val lastHeard: Long? = null,
     val heartRate: Int? = null,
     val shiftMode: String = "auto",
+    /** driving mode picked on the phone; "auto-backroad" while a drive is live */
+    val driveMode: String? = null,
     val cue: Pair<String, Long>? = null,
     val cooldownLeftSec: Int = 0,
     val cooldownTotalSec: Int = 60,
@@ -101,6 +103,7 @@ data class CalibUi(
     val active get() = phase != "idle" && phase != "intro"
 }
 
+/** The watch on its own: it needs a mode, because there is no phone to follow. */
 val SHIFT_MODES = listOf(
     "street" to "STREET / CRUISE",
     "spirited" to "SPIRITED / CANYON",
@@ -108,6 +111,9 @@ val SHIFT_MODES = listOf(
     "auto" to "AUTO-SMART",
     "stealth" to "STEALTH / MUTE",
 )
+
+/** With the phone the driving mode is the phone's; the watch only chooses whether its shift buzzes play. */
+val LINKED_MODES = listOf("auto" to "BUZZES ON", "stealth" to "STEALTH / MUTE")
 
 /**
  * Gate vs. unlocked state machine and every watch → phone command. Debouncing of alerts lives
@@ -130,6 +136,7 @@ class ZLinkWatchViewModel(app: Application) : AndroidViewModel(app) {
 
     fun onStart(heartRateAllowed: Boolean) {
         WatchPrefs.init(getApplication())
+        if (LiveState.driveMode.value == null) LiveState.driveMode.value = WatchPrefs.driveMode()
         // a calibration saved on the watch reaches the phone even if the phone was away when it was saved
         GateCalibration.profile()?.let { p -> viewModelScope.launch { delay(4000); link.sendGateProfile(p) } }
         DriveSession.loadRecap()
@@ -574,6 +581,7 @@ class ZLinkWatchViewModel(app: Application) : AndroidViewModel(app) {
             lastHeard = LiveState.lastHeard.value,
             heartRate = LiveState.heartRate.value,
             shiftMode = LiveState.shiftMode.value,
+            driveMode = (if (fresh) f?.drive?.takeIf { DriveMode.base(it) != null } else null) ?: LiveState.driveMode.value,
             cue = LiveState.cue.value,
             cooldownLeftSec = if (cdUntil > now) ((cdUntil - now + 999) / 1000).toInt() else 0,
             cooldownTotalSec = LiveState.cooldownSec.value,
