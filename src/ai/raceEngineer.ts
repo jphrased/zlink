@@ -16,13 +16,14 @@
  */
 import { ToolImpl } from './claude';
 import { cloudReady, llmChat, llmComplete, llmCompleteJson, PROVIDER_LABEL, provider } from './llm';
-import { computeTrends, Trends } from '../../packages/telemetry-core/src/trends';
-import { askSystem, clock, contextBlock, promptForChatApp } from '../../packages/telemetry-core/src/askZ';
+import { computeTrends, measuredOnly, Trends, trustedG, trustedMoments } from '../../packages/telemetry-core/src/trends';
+import { askAllSystem, askFleet, comparable, fleetPrompt, fleetSections, type FleetTrip, localStamp } from '../../packages/telemetry-core/src/askAll';
+import { askSystem, clock, contextBlock, promptForChatApp, stripGps } from '../../packages/telemetry-core/src/askZ';
 import { canCoachRevMatch, revMatchRule, scrubRevMatch, withoutShiftGrades } from '../../packages/telemetry-core/src/domain/driver/revMatch';
 import type { RevMatchBy } from '../../packages/telemetry-core/src/domain/driver/shifts';
 import type { ChatTurn } from '../../packages/telemetry-core/src/llm';
 import { EngineerInsight, getDebrief, getInsights, listDynoRuns, listMods, ModEntry, Moment, selectRows, setDebrief, setInsights, TripSummary } from '../db/trips';
-import { withRevMatch } from '../telemetry/driverDna';
+import { upshiftsByTrip, withRevMatch } from '../telemetry/driverDna';
 import { settings } from '../telemetry/settings';
 import { LOG_SLOTS, SLOTS } from '../telemetry/derived';
 import { spoolDrift, SpoolRamp } from '../telemetry/virtualDyno';
@@ -366,10 +367,13 @@ export async function explainDrift(flags: DriftFlag[]): Promise<string | null> {
 // =================================================================== 3. Ask Your Z
 
 const tripRow = (t: TripSummary) => ({
-  id: t.id, date: new Date(t.startedAt).toISOString().slice(0, 16), mode: t.mode, km: r1(t.distanceKm), minutes: Math.round(((t.endedAt ?? t.startedAt) - t.startedAt) / 60000),
-  pushScore: t.hardScore, maxKmh: Math.round(t.maxSpeed), maxBoostKpa: Math.round(t.maxBoost), maxLatG: r1(t.maxLatG), maxCatC: r1(t.maxCat), airSource: t.airSource ?? 'unknown', maxOilC: r1(t.maxOil),
+  id: t.id, date: localStamp(t.startedAt), mode: t.mode, km: r1(t.distanceKm), minutes: Math.round(((t.endedAt ?? t.startedAt) - t.startedAt) / 60000),
+  pushScore: trustedG(t) ? t.hardScore : null, maxKmh: Math.round(t.maxSpeed), maxBoostKpa: Math.round(t.maxBoost), maxLatG: trustedG(t) ? r1(t.maxLatG) : null, maxCatC: r1(t.maxCat), airSource: t.airSource ?? 'unknown', maxOilC: r1(t.maxOil),
   knockEvents: knockCount(t), densityAltFt: t.densityAltFt ?? null, ambientC: t.ambientC ?? null,
 });
+
+/** A stored JSON column as data, so the route inside a trip summary is stripped with the rest. */
+const unpack = (v: unknown) => { if (typeof v !== 'string' || !/^\s*[{[]/.test(v)) return v; try { return JSON.parse(v) as unknown; } catch { return v; } };
 
 /** Read-only tools over the local database. Results stay small and contain no coordinates. */
 export function zTools(getTrips: () => Promise<TripSummary[]>): ToolImpl[] {
@@ -409,8 +413,8 @@ export function zTools(getTrips: () => Promise<TripSummary[]>): ToolImpl[] {
       def: { name: 'sql_select', description: 'Advanced: one read-only SELECT on the local SQLite database. Tables: trips(id, started_at ms, ended_at, mode, short, summary JSON, ai_debrief, density_altitude), mods_log(id, at, kind, title, octane, notes), dyno_runs(id, trip_id, at, gear, label, peak_whp, peak_whp_rpm, peak_tq, peak_tq_rpm, density_altitude), biometrics(trip_id, t, hr). Never select lat/lon from telemetry_frames.',
         input_schema: { type: 'object', properties: { sql: { type: 'string' } }, required: ['sql'] } },
       run: async (q: { sql: string }) => {
-        if (/\b(lat|lon)\b/i.test(q.sql)) throw new Error('Location columns are not available to this tool.');
-        return (await selectRows(q.sql)).slice(0, 200);
+        if (/\b(lat|lon|shape)\b/i.test(q.sql)) throw new Error('Location columns are not available to this tool.');
+        return (await selectRows(q.sql)).slice(0, 200).map((r) => stripGps(Object.fromEntries(Object.entries(r).map(([k, v]) => [k, unpack(v)]))));
       },
     },
   ];
@@ -418,20 +422,27 @@ export function zTools(getTrips: () => Promise<TripSummary[]>): ToolImpl[] {
 
 const unitsLabel = () => (settings().units === 'imperial' ? 'mph, °F, psi, lb-ft' : 'km/h, °C, kPa, Nm');
 
-/** Everything the chat knows about one trip: stats, debrief, moments with [m:ss] times, trends, mods. No GPS. */
+/** One drive in detail: stats, debrief, moments with [m:ss] times and every shift. No GPS, and no G the recording got wrong. */
+function driveDetail(t: TripSummary, recent: TripSummary[], debrief: string | null): Record<string, unknown> {
+  const graded = canCoachRevMatch(t.revMatchBy);
+  return {
+    'This drive (metric JSON)': { date: localStamp(t.startedAt), source: t.source ?? null, ...measuredOnly(buildDebriefInput(t, recent), t), unified: undefined },
+    'Post-drive debrief': debrief && !graded ? scrubRevMatch(debrief) : debrief,
+    'Moments (time from trip start)': trustedMoments(aiMoments(t), t).map((m) => ({ at: clock((m.startTimeMs - t.startedAt) / 1000), category: m.category, label: m.label })),
+    'Shifts in order': (t.shifts ?? []).slice(0, 60).map((x) => ({ from: x.from, to: x.to, ...(graded ? { quality: x.quality, mismatchPct: Math.round(x.mismatchPct) } : {}), slip: !!x.slip, ms: x.ms ?? null })),
+  };
+}
+
+const fleet = (trips: TripSummary[], ups: Awaited<ReturnType<typeof upshiftsByTrip>>): FleetTrip[] => trips.map((t) => ({ ...t, ref: String(t.id), upshifts: ups.get(t.id) }));
+
+/** Everything the chat knows about one trip, and the table of all drives to compare it with. No GPS. */
 export async function askContext(trip: TripSummary, trips: TripSummary[], debrief: string | null, mods: ModEntry[] = []): Promise<string> {
   const [t, recent] = await withRevMatch(trip, trips);
-  const graded = canCoachRevMatch(t.revMatchBy);
-  const input = buildDebriefInput(t, recent);
   const tr: Trends = computeTrends(t, recent);
   return contextBlock({
-    'This drive (metric JSON)': { date: new Date(t.startedAt).toISOString().slice(0, 16), source: t.source ?? null, ...input, unified: undefined },
-    'Post-drive debrief': debrief && !graded ? scrubRevMatch(debrief) : debrief,
-    'Moments (time from trip start)': aiMoments(t).map((m) => ({ at: clock((m.startTimeMs - t.startedAt) / 1000), category: m.category, label: m.label })),
-    'Shifts in order': (t.shifts ?? []).slice(0, 60).map((x) => ({ from: x.from, to: x.to, ...(graded ? { quality: x.quality, mismatchPct: Math.round(x.mismatchPct) } : {}), slip: !!x.slip, ms: x.ms ?? null })),
+    ...driveDetail(t, recent, debrief),
     'Trend vs recent drives': tr.trips ? { comparedWith: tr.trips, changes: tr.lines, metrics: tr.metrics.filter((m) => m.key !== 'roughShiftPct' || m.current != null).map((m) => ({ metric: m.label, unit: m.unit, now: m.current, typical: m.baseline, verdict: m.verdict })) } : 'No earlier comparable drives yet.',
-    'Recent drives (oldest first)': tr.rows,
-    'Mods and fuel log (newest first)': mods.slice(0, 15).map((m) => ({ date: new Date(m.at).toISOString().slice(0, 10), kind: m.kind, title: m.title })),
+    ...fleetSections(fleet(recent, await upshiftsByTrip()), { mods, current: String(t.id) }),
   });
 }
 
@@ -452,6 +463,39 @@ ${await askContext(t, ctx.recent, ctx.debrief, ctx.mods ?? [])}`;
 export async function chatAppPrompt(trip: TripSummary, recent: TripSummary[], debrief: string | null, mods: ModEntry[] = []): Promise<string> {
   const [t] = await withRevMatch(trip);
   return promptForChatApp(askSystem(unitsLabel(), 'phone', t.revMatchBy), await askContext(t, recent, debrief, mods));
+}
+
+const needsKey = () => new Error(`AI Coach needs Cloud AI with a ${PROVIDER_LABEL[provider()]} key (Garage → Advanced & Privacy → AI Race Engineer). The free Gemini key works.`);
+
+/** The all-drives prompt with the named drives in detail. */
+async function allDrivesPrompt(trips: TripSummary[], mods: ModEntry[], detail: string[], o: { tags: boolean; final?: boolean }): Promise<string> {
+  const sections = fleetSections(fleet((await withRevMatch(trips[0], trips))[1], await upshiftsByTrip()), { mods, refs: o.tags });
+  for (const ref of detail) {
+    const trip = trips.find((x) => String(x.id) === ref);
+    if (!trip) continue;
+    const [[t, recent], d] = await Promise.all([withRevMatch(trip, trips), getDebrief(trip.id)]);
+    for (const [k, v] of Object.entries(driveDetail(t, recent, d?.text ?? null))) sections[`Details of ${o.tags ? `#${ref}` : localStamp(t.startedAt)}: ${k}`] = v;
+    if (revMatchRule(t.revMatchBy)) sections[`Details of ${o.tags ? `#${ref}` : localStamp(t.startedAt)}: rule`] = revMatchRule(t.revMatchBy);
+  }
+  return fleetPrompt(askAllSystem(unitsLabel(), o), sections);
+}
+
+const latestRef = (trips: TripSummary[]) => { const real = comparable(trips); return real.length ? String(real[real.length - 1].id) : null; };
+
+/** AI Coach without a drive open: questions across every drive, with any provider. `trips` = listTrips(), errands and demos included. */
+export async function askAllDrives(turns: ChatTurn[], ctx: { trips: TripSummary[]; mods: ModEntry[]; detail: string[] }) {
+  if (!(await cloudReady())) throw needsKey();
+  const latest = latestRef(ctx.trips), known = new Set(ctx.trips.map((t) => String(t.id)));
+  if (!latest) throw new Error('No real drives recorded yet. Record one, then ask me anything about it.');
+  return askFleet({ turns, latest, detail: ctx.detail, known: (r) => known.has(r), chat: (system, t) => llmChat(system, t),
+    prompt: (detail, final) => allDrivesPrompt(ctx.trips, ctx.mods, detail, { tags: true, final }) });
+}
+
+/** The same context as one message for the owner's ChatGPT, Gemini or Claude app (no key needed). */
+export async function allDrivesChatPrompt(trips: TripSummary[], mods: ModEntry[], question?: string): Promise<string> {
+  const latest = latestRef(trips);
+  if (!latest) throw new Error('No real drives recorded yet.');
+  return `${await allDrivesPrompt(trips, mods, [latest], { tags: false })}\n\n${question?.trim() ? `My question: ${question.trim()}` : 'Start with what stands out across my drives, then ask me what I want to dig into.'}`;
 }
 
 // =================================================================== 4. Mode 22 hex decoder

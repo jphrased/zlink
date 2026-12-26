@@ -7,12 +7,14 @@
  */
 import { askSystem, clock, contextBlock, stripGps } from '@core/askZ';
 import { compareSetups, guessKind } from '@core/abtest';
-import { canCoachRevMatch, scrubDebrief, ungradedLabel, withoutShiftGrades } from '@core/domain/driver/revMatch';
-import { analyzeDriveDna } from '@core/domain/driver/shifts';
+import { canCoachRevMatch, revMatchRule, scrubDebrief, ungradedLabel, withoutShiftGrades } from '@core/domain/driver/revMatch';
+import { analyzeDriveDna, type DriveDna } from '@core/domain/driver/shifts';
 import { correlateHex } from '@core/mode22';
-import { computeTrends, type TrendTrip } from '@core/trends';
-import type { TripBundle } from '@core/bundle';
-import { idxAt, type Trip } from './analysis';
+import { computeTrends, measuredOnly, trustedG, trustedMoments, type TrendTrip } from '@core/trends';
+import { askAllSystem, fleetPrompt, fleetSections, localStamp, type FleetMod, type FleetTrip } from '@core/askAll';
+import { cleanRecorded } from '@core/recorded';
+import { bundleSamples, type TripBundle } from '@core/bundle';
+import { analyze, idxAt, type Trip } from './analysis';
 
 const r = (x: number | null | undefined, d = 0) => (x == null || !Number.isFinite(x) ? null : Math.round(x * 10 ** d) / 10 ** d);
 
@@ -24,6 +26,33 @@ export function trendTrip(b: TripBundle): TrendTrip {
   // summaries from before 2026-12-25 counted a guess from ignition timing as knock
   const health = s.health && s.health.knockMeasured == null ? { ...s.health, knockMeasured: !!b.columns['v.knock']?.some((x) => x != null) } : s.health;
   return { ...s, health, id: b.tripUuid, startedAt: b.trip.startedAt, mode: b.trip.mode, source: b.trip.source };
+}
+
+const dna = new WeakMap<TripBundle, DriveDna>();
+/** Reads the clean shifts of every real drive once, giving the window air between drives. Call before building a prompt. */
+export async function readShifts(library: TripBundle[]) {
+  for (const b of library) {
+    if (dna.has(b) || b.trip.source === 'sim') continue;
+    dna.set(b, analyzeDriveDna(cleanRecorded(bundleSamples(b))));
+    await new Promise((done) => setTimeout(done, 0));
+  }
+}
+
+/** A drive's name in the all-drives chat. */
+export const driveRef = (b: TripBundle) => b.tripUuid.replace(/-/g, '').slice(0, 8).toLowerCase();
+
+export function fleetTrips(library: TripBundle[]): FleetTrip[] {
+  return library.map((b) => {
+    const t = trendTrip(b) as FleetTrip, d = dna.get(b), w = b.weather as FleetTrip['weather'];
+    return { ...t, ref: driveRef(b), endedAt: t.endedAt ?? b.trip.endedAt, weather: t.weather ?? w, revMatchBy: d?.revMatchBy, upshifts: d?.shifts.filter((x) => x.to === x.from + 1) };
+  });
+}
+
+/** Studio has no mods log, but every drive carries its setup: the first drive with each entry stands in for its date. */
+function setupChanges(library: TripBundle[]): FleetMod[] {
+  const first = new Map<string, number>();
+  for (const b of library) if (b.trip.source !== 'sim') for (const t of b.trip.setupTags) first.set(t, Math.min(first.get(t) ?? Infinity, b.trip.startedAt));
+  return [...first].map(([title, at]) => ({ at, kind: 'first drive with', title })).sort((a, b) => b.at - a.at);
 }
 
 /** One compact line per sample, 1 s apart, from `from` to `to` seconds around time t. */
@@ -54,6 +83,17 @@ function tidy(x: unknown, t0: number): unknown {
 export type AskInputs = { A: Trip; B: Trip | null; library: TripBundle[] };
 
 export function studioSections({ A, B, library }: AskInputs): Record<string, unknown> {
+  const b = A.b, by = analyzeDriveDna(A.s).revMatchBy;
+  const trends = computeTrends({ ...trendTrip(b), revMatchBy: by }, library.filter((x) => x.tripUuid !== b.tripUuid).map(trendTrip));
+  return {
+    ...driveSections(A, B),
+    'Trend vs recent drives': trends.trips ? trends.lines.join('\n') : 'No earlier comparable trips in the Studio library.',
+    ...fleetSections(fleetTrips(library), { mods: setupChanges(library), current: driveRef(b) }),
+  };
+}
+
+/** One drive in detail. */
+function driveSections(A: Trip, B: Trip | null): Record<string, unknown> {
   const b = A.b;
   const at = (t: number) => clock((t - A.t0) / 1000);
   const ev = b.events;
@@ -90,10 +130,11 @@ export function studioSections({ A, B, library }: AskInputs): Record<string, unk
     header: c.header, did: '0x' + c.did.toString(16).toUpperCase(), frames: c.frames.length,
     candidates: correlateHex(c).filter((x) => x.changing).slice(0, 4).map((x) => ({ bytes: x.bytes, formula: x.formula, tracks: x.matches, r: r(x.r, 3) })),
   }));
-  const others = library.filter((x) => x.tripUuid !== b.tripUuid);
-  const trends = computeTrends({ ...trendTrip(b), revMatchBy: by }, others.map(trendTrip));
   const summary = (b.summary ?? {}) as Parameters<typeof withoutShiftGrades>[0];
-  const { shifts, ...rest } = (canGrade ? summary : withoutShiftGrades(summary)) as Record<string, unknown>;
+  const honest = { startedAt: b.trip.startedAt, source: b.trip.source, airSource: (summary as FleetTrip).airSource };
+  const { shifts, ...rest } = measuredOnly(canGrade ? summary : withoutShiftGrades(summary), honest) as Record<string, unknown>;
+  if (Array.isArray(rest.moments)) rest.moments = trustedMoments(rest.moments as { category: string; label: string }[], honest);
+  if (!trustedG(honest) && Array.isArray(rest.events)) rest.events = (rest.events as { kind: string }[]).filter((e) => e.kind === 'topSpeed' || e.kind === 'peakBoost');
   const debrief = b.ai?.debrief ?? null;
 
   return {
@@ -110,14 +151,26 @@ export function studioSections({ A, B, library }: AskInputs): Record<string, unk
     'Virtual dyno (SAE corrected)': dyno,
     'Setup A/B against trip B': ab,
     'Mode 22 findings': mode22,
-    'Trend vs recent drives': trends.trips ? trends.lines.join('\n') : 'No earlier comparable trips in the Studio library.',
-    'Recent drives (oldest first)': trends.rows,
   };
 }
 
 export function studioPrompt(inp: AskInputs, units: StudioUnits) {
   const context = contextBlock(studioSections(inp));
   return { system: askSystem(STUDIO_UNITS[units], 'studio', analyzeDriveDna(inp.A.s).revMatchBy) + '\n\n' + context, context };
+}
+
+/** Ask Coach without a trip: every drive in the library, and the named ones in detail. */
+export function studioFleetPrompt(library: TripBundle[], units: StudioUnits, detail: string[], o: { tags: boolean; final?: boolean }): string {
+  const sections = fleetSections(fleetTrips(library), { mods: setupChanges(library), refs: o.tags });
+  for (const ref of detail) {
+    const b = library.find((x) => driveRef(x) === ref);
+    if (!b) continue;
+    const A = analyze(b), name = `Details of ${o.tags ? `#${ref}` : localStamp(b.trip.startedAt)}: `;
+    for (const [k, v] of Object.entries(driveSections(A, null))) if (k !== 'Mode 22 findings') sections[name + k] = v;
+    const rule = revMatchRule(analyzeDriveDna(A.s).revMatchBy);
+    if (rule) sections[`${name}rule`] = rule;
+  }
+  return fleetPrompt(askAllSystem(STUDIO_UNITS[units], o), sections);
 }
 
 /**

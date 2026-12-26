@@ -121,6 +121,6 @@ describe('Trip replay (portrait) and Live AI Coach', () => {
     const l = read('src/screens/LiveBento.tsx');
     expect(l).not.toMatch(/const QUICK = /);
     expect(l).toMatch(/<TextInput[^>]*placeholder="Tap to ask AI Coach…"/s);
-    expect(l).toMatch(/askYourZ\(trip, sent/);
+    expect(l).toMatch(/void askCoach\(text, liveSnapshotLine\(/); // every drive plus the car right now
   });
 });

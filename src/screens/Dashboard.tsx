@@ -63,7 +63,7 @@ function RecButton() {
   );
 }
 
-export function Dashboard({ goGarage, openCockpit, askCoach, openCoach, openTrips, probeDrive }: { goGarage: () => void; openCockpit?: () => void; askCoach?: (q?: string) => void; openCoach?: () => void; openTrips?: () => void; /** Explicit Drive-only CI fixture. */ probeDrive?: ClusterReadings }) {
+export function Dashboard({ goGarage, openCockpit, askCoach, openCoach, openTrips, probeDrive }: { goGarage: () => void; openCockpit?: () => void; askCoach?: () => void; openCoach?: () => void; openTrips?: () => void; /** Explicit Drive-only CI fixture. */ probeDrive?: ClusterReadings }) {
   const st = useEngineSel((e) => e, 200); // numbers and tiles at ~5 Hz; tach + shift lights subscribe on their own
   const u = useUnits();
   const set = useSettings();
@@ -268,7 +268,7 @@ export function Dashboard({ goGarage, openCockpit, askCoach, openCoach, openTrip
       <View style={{ width: W - 28, marginTop: 10 }}>
         <TraceCard width={W - 28} height={262} />
         <Button title={telemetryChat ? 'HIDE LIVE ENGINEER CHAT' : 'ASK ENGINEER · LIVE CONTEXT'} kind="ghost" onPress={() => setTelemetryChat(x => !x)} style={{ marginTop: 10 }} />
-        <View style={{ display: telemetryChat ? 'flex' : 'none', marginTop: 8 }}><CoachCard width={W - 28} height={262} ask={askCoach} /></View>
+        <View style={{ display: telemetryChat ? 'flex' : 'none', marginTop: 8 }}><CoachCard width={W - 28} height={262} openChat={askCoach} /></View>
       </View>
       {set.driveMode !== 'drag' && (
         <View style={[d.grid, { width: W - 28 }]}>

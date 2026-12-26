@@ -2,11 +2,13 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { analyze, idxAt, type Trip } from './analysis';
 import { lanesIn, PRESETS, type Preset, type XMode } from './channels';
 import { importFiles, isDemo, startLibrary, syncNow, useLibrary } from './library';
+import type { TripBundle } from '@core/bundle';
 import { isTauri, onDropFiles, prefs } from './platform';
 import { PlaybackClock, indexAt, type ClockState } from './playback';
 import { ABDyno } from './components/ABDyno';
 import { Findings } from './components/Findings';
 import { AskTrip } from './components/AskTrip';
+import { AskCoach } from './components/AskCoach';
 import { Sidebar, SideRail, ago } from './components/Sidebar';
 import { focusShiftTimeline, Replay, type StageView, type TimelineState, type Win } from './components/Replay';
 import { studioShifts, type StudioShift } from './shifts';
@@ -25,8 +27,10 @@ import { Workbench, type RpmRange, type View } from './components/Workbench';
 import { Updates } from './components/Updates';
 import { EngineHealth } from './components/EngineHealth';
 
-type Tab = 'replay' | 'report' | 'workbench' | 'health' | 'ab';
+type Tab = 'replay' | 'report' | 'workbench' | 'health' | 'ab' | 'coach';
 const PLAYBACK_TABS: Tab[] = ['replay', 'report', 'workbench'];
+/** About every drive, not the open one: no trip needed, no trip inspector. */
+const WHOLE_LIBRARY: Tab[] = ['health', 'coach'];
 
 /** The one replay clock; publish at 15 Hz so heavyweight panes leave time for input. */
 function usePlayback() {
@@ -73,7 +77,7 @@ function usePref<T>(key: string, init: T): [T, (v: T) => void] {
   return [v, setV];
 }
 
-const TABS: [Tab, string, (p: { size?: number }) => ReactNode][] = [['replay', 'Replay', Icon.replay], ['report', 'Engineer Report', Icon.report], ['workbench', 'Workbench', Icon.workbench], ['health', 'Engine Health', Icon.health], ['ab', 'Setup A/B · Dyno', Icon.compare]];
+const TABS: [Tab, string, (p: { size?: number }) => ReactNode][] = [['replay', 'Replay', Icon.replay], ['report', 'Engineer Report', Icon.report], ['workbench', 'Workbench', Icon.workbench], ['health', 'Engine Health', Icon.health], ['ab', 'Setup A/B · Dyno', Icon.compare], ['coach', 'Ask Coach', Icon.coach]];
 
 export function App() {
   const lib = useLibrary();
@@ -157,10 +161,13 @@ export function App() {
   // playback clock: a different trip resets it; a new revision of the same trip keeps the position
   const durMs = A ? Math.max(0, (A.s[A.s.length - 1]?.t ?? A.t0) - A.t0) : 0;
   const clockTrip = useRef<string | null>(null);
+  const openAt = useRef<{ id: string; ms: number } | null>(null); // Ask Coach named a moment in a trip that isn't loaded yet
   useEffect(() => {
     if (clockTrip.current === aId) { act((c) => { c.duration = durMs; if (c.elapsed() > durMs) c.seek(durMs); }); return; }
     clockTrip.current = aId;
-    act((c) => c.load(durMs, 0));
+    const at = openAt.current?.id === aId ? openAt.current.ms : 0;
+    openAt.current = null;
+    act((c) => { c.load(durMs, 0); if (at) c.seek(Math.min(at, durMs)); });
     // a new trip starts clean: no pinned shift, no selection, no demo animation over its 3D twin
     setPinnedK(null); setTlState((t) => ({ win: t.win, custom: null, focused: null })); setDemoPull(false);
   }, [aId, durMs, act]);
@@ -260,7 +267,14 @@ export function App() {
   const syncText = !isTauri() ? 'Browser preview' : lib.syncing ? 'Syncing…' : lib.lastSync ? `${lib.lastSync.text} · ${ago(lib.lastSync.at)}` : 'Not synced yet';
   const syncTone = lib.syncing ? 'busy' : lib.lastSync?.tone ?? 'none';
   const pickTrip = (id: string) => { setA(id); if (id === bId) setB(null); };
-  const coachVisible = !!A && tab !== 'health' && (layout.coach === 'docked' || (layout.coach === 'drawer' && coachDrawer));
+  const openFromCoach = (b: TripBundle, sec: number | null) => {
+    const e = lib.entries.find((x) => x.bundle === b);
+    if (!e) return;
+    if (e.id === aId) { if (sec != null) seekMs(Math.min(sec * 1000, durMs)); }
+    else { openAt.current = sec == null ? null : { id: e.id, ms: sec * 1000 }; pickTrip(e.id); }
+    setTab('replay');
+  };
+  const coachVisible = !!A && !WHOLE_LIBRARY.includes(tab) && (layout.coach === 'docked' || (layout.coach === 'drawer' && coachDrawer));
   const openCoach = () => { if (!coachOpen) setCoachOpen(true); if (layoutFor(width, sideOpen, true).coach === 'drawer') setCoachDrawer(!coachDrawer); };
   const openTrips = () => { if (layoutFor(width, true, coachOpen).sidebar === 'open') setSideOpen(true); else setSideOverlay(!sideOverlay); };
 
@@ -300,7 +314,7 @@ export function App() {
         {isTauri() && <button className="navbtn" disabled={lib.syncing} onClick={() => syncNow()} title="Check Drive folder and Google Drive">{lib.syncing ? 'Syncing…' : '⟳ Sync Now'}</button>}
         {tab === 'replay' && A && <button className={`navbtn ${timelineOpen ? 'on' : ''}`} onClick={() => setTimelineOpen(!timelineOpen)} title={`Telemetry timeline (${MOD}+Shift+T)`} aria-pressed={timelineOpen}>Timeline <kbd>{MOD}⇧T</kbd></button>}
         <button className={`navbtn ${topCollapsed && !timelineOpen ? 'on' : ''}`} onClick={toggleFull} title={`Full view: hide the Trip & Sync bar and the timeline (F or ${MOD}+Shift+F)`} aria-pressed={topCollapsed && !timelineOpen}><Icon.expand />Full view <kbd>F</kbd></button>
-        {A && tab !== 'health' && <button className={`navbtn ${coachVisible ? 'on' : ''}`} onClick={() => (layout.coach === 'docked' ? setCoachOpen(false) : openCoach())} title={layout.coach === 'docked' ? 'Hide inspector' : 'Show inspector (Moments, Measurements, Channels, Ask Coach)'} aria-pressed={coachVisible}><Icon.coach />Inspector</button>}
+        {A && !WHOLE_LIBRARY.includes(tab) && <button className={`navbtn ${coachVisible ? 'on' : ''}`} onClick={() => (layout.coach === 'docked' ? setCoachOpen(false) : openCoach())} title={layout.coach === 'docked' ? 'Hide inspector' : 'Show inspector (Moments, Measurements, Channels, Ask Coach)'} aria-pressed={coachVisible}><Icon.coach />Inspector</button>}
         <div className="helpwrap">
           <button className={`navbtn ${help ? 'on' : ''}`} onClick={() => setHelp(!help)} title="Keyboard shortcuts (?)" aria-expanded={help}><Icon.keyboard /><span className="sr">Shortcuts</span></button>
           {help && (
@@ -320,7 +334,9 @@ export function App() {
             {sideOverlay && <><div className="scrim" onClick={() => setSideOverlay(false)} /><Sidebar overlay a={aId} b={bId} pickA={(id) => { pickTrip(id); setSideOverlay(false); }} pickB={setB} onImported={(id) => { if (id) { setA(id); setTab('replay'); setSideOverlay(false); } }} onCollapse={() => setSideOverlay(false)} /></>}
           </>}
         <section className="center">
-          {tab === 'health' ? <EngineHealth entries={lib.entries} units={units} openTrip={(id) => { pickTrip(id); setTab('replay'); }} /> : !A ? <NoTrip libraryOpen={layout.sidebar === 'open' || sideOverlay} onOpenTrips={openTrips} /> : tab === 'replay' ? (
+          {/* kept mounted so a conversation survives switching tabs */}
+          <div className="askall-wrap" hidden={tab !== 'coach'}><AskCoach library={library} units={units} openTrip={openFromCoach} /></div>
+          {tab === 'coach' ? null : tab === 'health' ? <EngineHealth entries={lib.entries} units={units} openTrip={(id) => { pickTrip(id); setTab('replay'); }} /> : !A ? <NoTrip libraryOpen={layout.sidebar === 'open' || sideOverlay} onOpenTrips={openTrips} /> : tab === 'replay' ? (
             <Replay tr={A} units={units} idx={cursor ?? 0} elapsedMs={elapsed} playing={cs.playing} seekIdx={seekIdx} shifts={shifts} pinnedK={pinnedK} onPickShift={pickShift}
               view={stageView} setView={setStageView} timelineOpen={timelineOpen} tl={tl} setTl={setTl} accent={accent} setAccent={setAccent} demoPull={demoPull} setDemoPull={setDemoPull} />
           ) : tab === 'report' ? (

@@ -20,7 +20,7 @@ export type TrendTrip = {
   boostRetention?: { ms: number }[];
   pullAB?: { catRise?: number | null; taperPct?: number | null; w3065?: number | null; w4065?: number | null; peakWhp?: number }[];
   health?: { knockMeasured?: boolean; knockEvents?: number; heatSoakSec?: number };
-  shifts?: { quality?: string }[];
+  shifts?: { quality?: string; slip?: boolean }[];
   /** who matched the revs (Driver DNA): shift grades only count when it was the driver */
   revMatchBy?: RevMatchBy;
 };
@@ -50,6 +50,29 @@ export type TrendMetric = {
 };
 export type Trends = { trips: number; metrics: TrendMetric[]; lines: string[]; rows: TrendRow[] };
 
+/**
+ * When the G fix (PR 72) reached the phone, as build 300. Until then G collapsed to about a third mid-drive (9 of 11
+ * drives checked) and cornering G read about half, so what is built on it is not comparable: G, corners, Push Score.
+ */
+export const G_FIXED_AT = Date.UTC(2026, 11, 25, 13, 20);
+/** Watch-alone drives measure the wrist, not the car. */
+export const trustedG = (t: { startedAt: number; source?: string | null }) => t.source === 'sim' || (t.source !== 'watch' && t.startedAt >= G_FIXED_AT);
+
+const G_KEY = /[a-z]G$|^(hardScore|pushScore|avgPushScore|corners)$/;
+/** A drive's data for an AI text, without the numbers its recording got wrong (G) or never measured (heat soak without a charge-air sensor). */
+export function measuredOnly<T>(x: T, t: { startedAt: number; source?: string | null; airSource?: string | null }): T {
+  const g = trustedG(t), soak = t.airSource === 'charge' || t.source === 'sim';
+  const walk = (v: unknown): unknown => {
+    if (Array.isArray(v)) return v.map(walk);
+    if (!v || typeof v !== 'object') return v;
+    return Object.fromEntries(Object.entries(v).filter(([k]) => (g || !G_KEY.test(k)) && (soak || k !== 'heatSoakSec')).map(([k, y]) => [k, walk(y)]));
+  };
+  return g && soak ? x : walk(x) as T;
+}
+/** The same for time-stamped moments: cornering and braking moments go, a bookmark only loses its G reading. */
+export const trustedMoments = <M extends { category: string; label: string }>(ms: M[], t: { startedAt: number; source?: string | null }): M[] =>
+  trustedG(t) ? ms : ms.filter((m) => m.category !== 'corner').map((m) => ({ ...m, label: m.label.replace(/,? *\d+(\.\d+)? g\b/, '') }));
+
 const med = (xs: (number | null | undefined)[]): number | null => {
   const v = xs.filter((x): x is number => x != null && Number.isFinite(x)).sort((a, b) => a - b);
   if (!v.length) return null;
@@ -62,7 +85,7 @@ export function trendRow(t: TrendTrip): TrendRow {
   return {
     date: new Date(t.startedAt).toISOString().slice(0, 10),
     mode: t.mode ?? null,
-    pushScore: t.hardScore ?? null,
+    pushScore: trustedG(t) ? t.hardScore ?? null : null,
     boostRecoveryMs: med((t.boostRetention ?? []).map((b) => b.ms)),
     iatRiseC: r1(med((t.pullAB ?? []).map((p) => p.catRise))),
     boostTaperPct: r1(med((t.pullAB ?? []).map((p) => p.taperPct))),

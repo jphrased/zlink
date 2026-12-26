@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { ActivityIndicator, Alert, Pressable, Share, StyleSheet, Text, TextInput, View } from 'react-native';
 import * as Clipboard from 'expo-clipboard';
 import Svg, { Path, Line, Text as SvgText } from 'react-native-svg';
@@ -17,7 +17,7 @@ import { C, F, RADIUS, themed } from '../ui/theme';
 /** Race-engineer debrief (cached in trips.ai_debrief; generated on first open if missing). */
 const CAT_COLOR: Record<EngineerInsight['category'], string> = { knock: '#8B5CF6', thermal: '#FF7A1A', shift: '#F5B800', boost: '#00E5FF', corner: '#10B981', bookmark: '#F5F5F5' };
 
-export function DebriefCard({ trip, onShowMoment, max = 3, ask, onAskLayout }: { trip: TripSummary; onShowMoment?: (i: EngineerInsight) => void; max?: number; ask?: { q?: string }; onAskLayout?: (y: number) => void }) {
+export function DebriefCard({ trip, onShowMoment, max = 3 }: { trip: TripSummary; onShowMoment?: (i: EngineerInsight) => void; max?: number }) {
   const set = useSettings();
   const x = useS();
   const [d, setD] = useState<{ text: string; insights: EngineerInsight[]; model: string; error?: string } | null>(null);
@@ -39,9 +39,7 @@ export function DebriefCard({ trip, onShowMoment, max = 3, ask, onAskLayout }: {
         </View>
         {d?.error ? <Text style={x.hint}>{d.error}</Text> : null}
       </View>
-      <View onLayout={(e) => onAskLayout?.(e.nativeEvent.layout.y)}>
-        <AskZCard trip={trip} debrief={d?.text ?? null} onShowMoment={onShowMoment} initial={ask} />
-      </View>
+      <AskZCard trip={trip} debrief={d?.text ?? null} onShowMoment={onShowMoment} />
       <AiAppCard trip={trip} debrief={d?.text ?? null} />
       {(d?.insights ?? []).slice(0, max).map((ins) => (
         <View key={ins.id} style={[x.ins, { borderLeftColor: CAT_COLOR[ins.category] }]}>
@@ -62,10 +60,10 @@ const SUGGEST = ['Which upshift cost me the most boost?', 'Am I getting better t
 
 /**
  * Ask Your Z: follow-up questions about this drive with the chosen provider (free Gemini key by default).
- * The model sees the trip stats, the debrief, time-stamped moments and trends; never GPS. Times it cites
+ * The model sees the trip stats, the debrief, time-stamped moments, trends and the table of all drives; never GPS. Times it cites
  * ([12:34]) are tappable and jump the replay to that moment.
  */
-function AskZCard({ trip, debrief, onShowMoment, initial }: { trip: TripSummary; debrief: string | null; onShowMoment?: (i: EngineerInsight) => void; initial?: { q?: string } }) {
+function AskZCard({ trip, debrief, onShowMoment }: { trip: TripSummary; debrief: string | null; onShowMoment?: (i: EngineerInsight) => void }) {
   const x = useS();
   const set = useSettings();
   const [turns, setTurns] = useState<(ChatTurn & { model?: string })[]>([]);
@@ -89,13 +87,6 @@ function AskZCard({ trip, debrief, onShowMoment, initial }: { trip: TripSummary;
       setErr(e instanceof Error ? e.message : String(e));
     } finally { setBusy(false); }
   };
-  // opened from Live's AI Coach card: send its quick prompt once the provider is ready, or focus the composer
-  const asked = useRef(false);
-  useEffect(() => {
-    if (!initial || asked.current || ready !== true) return;
-    asked.current = true;
-    if (initial.q) ask(initial.q);
-  }, [ready, initial]);
   const jump = (sec: number) => {
     if (!onShowMoment) return;
     const t = trip.startedAt + sec * 1000;
@@ -130,12 +121,12 @@ function AskZCard({ trip, debrief, onShowMoment, initial }: { trip: TripSummary;
       )}
       {ready && (
         <View style={{ flexDirection: 'row', gap: 8, marginTop: 10, alignItems: 'flex-end' }}>
-          <TextInput value={q} onChangeText={setQ} placeholder="Ask about this drive…" placeholderTextColor={C.faint} style={[x.input, { flex: 1, marginTop: 0 }]} multiline onSubmitEditing={() => ask(q)} autoFocus={!!initial && !initial.q} />
+          <TextInput value={q} onChangeText={setQ} placeholder="Ask about this drive or compare it…" placeholderTextColor={C.faint} style={[x.input, { flex: 1, marginTop: 0 }]} multiline onSubmitEditing={() => ask(q)} />
           <Pressable onPress={() => ask(q)} style={[x.pill, { marginTop: 0 }]} hitSlop={6}><Text style={x.pillT}>{busy ? '…' : 'ASK'}</Text></Pressable>
         </View>
       )}
       {turns.length > 0 && <Text style={[x.link, { marginTop: 8, color: C.dim }]} onPress={() => { setTurns([]); setErr(null); }}>CLEAR CHAT</Text>}
-      <Text style={x.hint}>Sends this drive's stats, debrief, moments and trends to {PROVIDER_LABEL[set.aiProvider ?? 'gemini']}. Never GPS.</Text>
+      <Text style={x.hint}>Sends this drive's stats, debrief and moments, and a table of your other drives, to {PROVIDER_LABEL[set.aiProvider ?? 'gemini']}. Never GPS.</Text>
     </View>
   );
 }
