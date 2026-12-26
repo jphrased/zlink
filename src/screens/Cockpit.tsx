@@ -242,13 +242,12 @@ function Context({ accent, tab, setTab }: { accent: string; tab: Tab; setTab: (t
       <Row key="p" label="PEDAL" value={v.pedal != null ? Math.round(smp!.throttle).toString() : smp ? Math.round(smp.throttle).toString() : ''} unit="%" tag={v.pedal != null ? 'PID 49, RZ34 scaled' : 'throttle plate'} state={st8(!!smp && !isPhone(), age('pedal'), true)} bar={smp ? smp.throttle / 100 : null} accent={accent} meter />,
       <Row key="lg" label="LONG G" value={smp ? (smp.gLon >= 0 ? '+' : '') + smp.gLon.toFixed(2) : ''} unit="g" tag="from car speed" state={st8(!!smp, null, true)} bar={smp ? Math.abs(smp.gLon) / 1.2 : null} accent={accent} meter />,
       <Row key="la" label="LAT G" value={smp ? Math.abs(smp.gLat).toFixed(2) : ''} unit="g" tag="phone IMU" state={st8(!!smp, null, true)} bar={smp ? Math.abs(smp.gLat) / 1.2 : null} accent={accent} meter />,
-      <Row key="k" label="KNOCK RETARD" value={c.knock.estimated ? '' : c.knock.retard.toFixed(1)} unit="°" tag={c.knock.estimated ? 'not measured on this car' : 'measured'} state={c.knock.estimated ? 'unavailable' : 'measured'} />,
+      ...(c.knock.estimated ? [] : [<Row key="k" label="KNOCK RETARD" value={c.knock.retard.toFixed(1)} unit="°" tag="measured" state="measured" />]),
     ];
     if (tab === 'shifts') return [
       <Row key="last" label="LAST SHIFT" value={c.last ? `${c.last.from}→${c.last.to}` : ''} tag={c.last ? `${c.last.cueToLockMs != null ? `cue→lock ${c.last.cueToLockMs} ms · ` : ''}${c.last.quality}` : 'none yet'} state={c.last ? 'derived' : 'unavailable'} detail />,
       <Row key="rm" label={c.rev ? `REV-MATCH → ${c.rev.gear}` : 'REV-MATCH'} value={c.rev ? Math.round(c.rev.rpm).toLocaleString() : ''} unit="rpm" tag={c.rev ? (c.rev.inWindow ? 'in the window' : `blip to ${Math.round(c.rev.lo).toLocaleString()}–${Math.round(c.rev.hi).toLocaleString()}`) : 'shown while braking for a downshift'} state={c.rev ? 'derived' : 'unavailable'} detail />,
       <Row key="peak" label="PEAK RPM" value={c.last ? c.last.peakRpm.toLocaleString() : ''} tag="before last shift" state={c.last ? 'measured' : 'unavailable'} detail />,
-      <Row key="slip" label="CLUTCH SLIP" value="" tag="no verified signal" state="unavailable" />,
     ];
     if (tab === 'thermals') return [
       ...(v.cact != null && set.verifiedSensors.includes('cact') ? [<Row key="i" label="INTAKE AIR" value={temp(v.iat != null ? 'iat' : 'iatSensor')} unit={fmt.tempUnit(u)} tag={v.iat != null ? 'OBD 0F' : 'OBD 0168 sensor 1'} state={v.iat != null ? st8(true, age('iat')) : st8(v.iatSensor != null, age('iatSensor'))} />] : []),

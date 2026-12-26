@@ -74,6 +74,7 @@ export function ABDyno({ A, B }: { A: Trip; B: Trip | null }) {
     }
     return { label: `${name} pull ${k + 1}`, color, dash, points: pts };
   });
+  const rises = [...rise(A, pullsA(false), 'A', A_COL), ...rise(B, pullsB(false), 'B', B_COL, [7, 4])];
   const boostDots = (tr: Trip, color: string, off: number): XYSeries => ({
     label: tr === A ? 'A' : 'B', color, dots: true,
     points: tr.boost.map((r, k) => [r.from + off + (k % 3) * 0.04, r.ms] as [number, number]),
@@ -99,7 +100,7 @@ export function ABDyno({ A, B }: { A: Trip; B: Trip | null }) {
       <table className="abtable">
         <thead><tr><th>Metric</th><th>A median</th><th>B median</th><th>Better</th><th>A range</th><th>B range</th></tr></thead>
         <tbody>
-          {[...power.rows.slice(1), ...cooling.rows].map((r) => (
+          {[...power.rows.slice(1), ...cooling.rows].filter((r) => r.a || r.b).map((r) => (
             <tr key={r.key}><td>{r.label}</td><td className="mono">{f(r.a?.median, dg(r.unit))} {r.unit}</td><td className="mono">{f(r.b?.median, dg(r.unit))} {r.unit}</td><td>{r.better === 'lower' ? 'lower' : 'higher'}</td>
               <td className="mono muted">{r.a ? `${f(r.a.min, dg(r.unit))}–${f(r.a.max, dg(r.unit))}` : '—'}</td><td className="mono muted">{r.b ? `${f(r.b.min, dg(r.unit))}–${f(r.b.max, dg(r.unit))}` : '—'}</td></tr>
           ))}
@@ -116,10 +117,11 @@ export function ABDyno({ A, B }: { A: Trip; B: Trip | null }) {
           {noAdj ? <p className="muted">No barometric pressure / ambient temperature in {!A.pullsAdj.length ? 'A' : 'B'}, so there is no weather-adjusted curve. The raw chart is still valid for same-day comparisons.</p>
             : <XYChart series={dyno(true)} xLabel="rpm" yLabel="whp (corrected)" />}
         </div>
-        <div className="panel">
+        {/* needs a charge-air sensor reading; without one there is no chart */}
+        {rises.some((r) => r.points.some((p) => p[1] != null)) && <div className="panel">
           <h4>CHARGE-AIR (IAT) RISE <span className="muted">°C above the pull's start, 30 s from the start of each pull</span></h4>
-          <XYChart series={[...rise(A, pullsA(false), 'A', A_COL), ...rise(B, pullsB(false), 'B', B_COL, [7, 4])]} xLabel="s" yLabel="Δ °C" xFmt={(x) => x.toFixed(0)} zeroLine />
-        </div>
+          <XYChart series={rises} xLabel="s" yLabel="Δ °C" xFmt={(x) => x.toFixed(0)} zeroLine />
+        </div>}
         <div className="panel">
           <h4>POST-SHIFT BOOST RECOVERY <span className="muted">ms from lift until boost is back to 90 %</span></h4>
           {A.boost.length + B.boost.length ? <XYChart series={[boostDots(A, A_COL, -0.15), boostDots(B, B_COL, 0.15)]} xLabel="upshift" yLabel="ms" xFmt={(x) => { const g = Math.round(x); return g >= 1 && g <= 5 ? `${g}→${g + 1}` : ''; }} yFmt={(y) => String(Math.round(y))} />

@@ -429,7 +429,7 @@ function Inspector({ trip, samples, windows, pinned, accent, onShift, onSeekT, t
             <Fact l="SHIFT DURATION" v={w.ms != null ? `${(w.ms / 1000).toFixed(2)} s` : '—'} s="clutch-in to gear lock" />
             <Fact l="BOOST RECOVERY" v={br?.state === 'ok' ? `${(br.ms / 1000).toFixed(1)} s` : br?.state === 'notReached' ? 'Target not reached' : br?.state === 'gap' ? 'Gap' : '—'} s={br?.state === 'ok' || br?.state === 'notReached' ? `to ${fmt.boost(br.threshold, u).toFixed(1)} ${fmt.boostUnit(u)} (90 %)` : br?.state === 'noBoost' ? 'not in boost before' : 'recording gap'} />
             <Fact l="SPEED" v={`${Math.round(fmt.speed(roadSpeed(samples[w.idx]), u))} ${fmt.speedUnit(u)}`} s="OBD 0D at lock" />
-            <Fact l="CLUTCH SLIP" v={w.slip ? 'Flagged' : '—'} s={w.slip ? 'derived from rpm vs speed' : 'no verified signal'} />
+            {w.slip && <Fact l="CLUTCH SLIP" v="Flagged" s="derived from rpm vs speed" />}
           </View>
           <Text style={P.note}>Pinned at {fmtClock(w.tLock - t0)}. Live readouts follow the cursor.</Text>
         </View>

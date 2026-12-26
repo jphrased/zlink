@@ -294,7 +294,7 @@ export function Dashboard({ goGarage, openCockpit, askCoach, openCoach, openTrip
           })}
         </View>
       )}
-      {set.driveMode !== 'drag' && <Text style={d.note}>Select a reading for its source; engine health and tires are in Data.</Text>}
+      {set.driveMode !== 'drag' && <Text style={d.note}>Select a reading for its source; engine health is in Data.</Text>}
         </>
       )}
     </ScrollView>
@@ -388,7 +388,8 @@ function DragPanel({ width }: { width: number }) {
     <View style={{ width }}>
       <View style={[d.preflight, { borderColor: pf.ready ? C.good : C.line }]}>
         <Text style={[d.dragStatus, { color: pf.ready ? C.good : C.dim, marginBottom: 4 }]}>PRE-FLIGHT {pf.ready ? '· READY' : ''}</Text>
-        {pf.checks.map((c) => (
+        {/* the steering check waits for a steering angle reading; oil and slope say why they are unknown */}
+        {pf.checks.filter((c) => c.id !== 'steer' || c.state !== 'unknown').map((c) => (
           <Text key={c.id} style={d.gSub}><Text style={{ color: pc(c.state) }}>{c.state === 'ok' ? '✓' : c.state === 'fail' ? '✕' : '?'}</Text> {c.label}: {c.detail}</Text>
         ))}
       </View>
@@ -399,9 +400,9 @@ function DragPanel({ width }: { width: number }) {
         <Text style={d.gSub}>{fmt.dist(st.drag.distM / 1000, u) < 1 && u === 'imperial' ? `${(st.drag.distM * 3.28084).toFixed(0)} ft` : `${st.drag.distM.toFixed(0)} m`}</Text>
         <View style={{ flexDirection: 'row', gap: 18, marginTop: 10 }}>
           <Text style={d.gSub}>RPM <Text style={{ color: C.accent }}>{Math.round(st.sample?.rpm ?? 0).toLocaleString()}</Text></Text>
-          <Text style={d.gSub}>WHEEL SLIP <Text style={{ color: (st.sample?.v.slip ?? 0) > 15 ? C.hot : C.good }}>{st.sample?.v.slip != null ? `${st.sample.v.slip.toFixed(0)}%` : '--'}</Text></Text>
+          {v.slip != null && <Text style={d.gSub}>WHEEL SLIP <Text style={{ color: v.slip > 15 ? C.hot : C.good }}>{`${v.slip.toFixed(0)}%`}</Text></Text>}
         </View>
-        <Text style={[d.gSub, { marginTop: 8 }]}>Factory 6MT Launch Control: <Text style={{ color: lc === 'active' ? C.good : C.dim }}>{lc === 'active' ? 'ACTIVE' : lc === 'off' ? 'OFF' : lc === 'n/a' ? 'not on 9AT setup' : 'unknown (code not mapped)'}</Text></Text>
+        {(lc === 'active' || lc === 'off') && <Text style={[d.gSub, { marginTop: 8 }]}>Factory 6MT Launch Control: <Text style={{ color: lc === 'active' ? C.good : C.dim }}>{lc === 'active' ? 'ACTIVE' : 'OFF'}</Text></Text>}
       </View>
       <SectionTitle>RESULTS THIS SESSION</SectionTitle>
       {!recent.length && <Text style={d.note}>Times for 0-30, 0-60, 0-100 mph, 60 ft, 1/8 and 1/4 mile (with trap speed and launch RPM), plus rolling 30-70 and 40-80, appear here automatically. Only time runs where it's legal and safe.</Text>}

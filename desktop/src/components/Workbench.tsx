@@ -47,7 +47,15 @@ function searchMono(arr: number[], x: number) {
 
 function fmt(v: number | null | undefined, d = 0) { return v == null || !Number.isFinite(v) ? '—' : v.toFixed(d); }
 
-export function Workbench(p: Props) {
+/** Drops a lane's channels no loaded trip recorded, unless that would empty the lane (it then says "not in trip"). */
+const recordedLanes = (lanes: Lane[], trips: Trip[]) => lanes.map((ln) => {
+  const keys = ln.keys.filter((k) => trips.some((t) => t.b.columns[k.col]?.some((v) => v != null)));
+  return keys.length && keys.length < ln.keys.length ? { ...ln, keys } : ln;
+});
+
+export function Workbench(props: Props) {
+  const lanes = useMemo(() => recordedLanes(props.lanes, props.trips), [props.lanes, props.trips]);
+  const p = { ...props, lanes };
   const ref = useRef<HTMLCanvasElement>(null);
   const overlay = useRef<HTMLCanvasElement>(null);
   const wrap = useRef<HTMLDivElement>(null);

@@ -59,7 +59,6 @@ export class SimModel {
   pedalPos: PedalPos | null = null;
   /** tests: read the clutch through the simulated CAN frame like on the car, instead of the direct value */
   realCan = false;
-  private tireT = [24, 24, 24, 24];
   st: SimState;
   constructor(private lat0 = 34.0522, private lon0 = -118.2437) {
     const N = 900, R = 1400;
@@ -183,9 +182,6 @@ export class SimModel {
     st.voltage = 14.2 + (Math.random() - 0.5) * 0.1;
     st.runTime += dt;
     st.alt = 120 + 25 * Math.sin(this.s / 900) + 10 * Math.sin(this.s / 230);
-    // tire air temps: warm with cornering and braking load, fronts work harder
-    const work = Math.abs(st.gLat) + Math.max(0, -st.gLon) * 0.8 + (this.v > 2 ? 0.08 : 0);
-    this.tireT = this.tireT.map((t, i) => t + ((22 + work * (i < 2 ? 70 : 55)) - t) * dt * 0.01);
   }
 
   private opcHighSince: number | null = null;
@@ -220,7 +216,6 @@ export class SimModel {
   extras(): Record<string, number> {
     const st = this.st, v = st.speed;
     const launch = this.dragDemo && this.dragPhase === 'run' && this.v < 14 ? Math.max(0, 0.14 - this.v * 0.01) : 0;
-    const cold = 230; // kPa cold (33 psi)
     const out: Record<string, number> = {
       smode: 0,
       ...(this.realCan ? {} : { clutchSw: this.pedal() === 'up' ? 0 : 1 }),
@@ -228,10 +223,6 @@ export class SimModel {
       wgdc: Math.max(0, Math.min(100, (st.map - 100) * 0.55 + (st.rpm > 5500 ? 8 : 0))),
       ws_fl: v, ws_fr: v, ws_rl: v * (1 + launch), ws_rr: v * (1 + launch * 1.05),
     };
-    ['fl', 'fr', 'rl', 'rr'].forEach((k, i) => {
-      out[`tt_${k}`] = this.tireT[i];
-      out[`tp_${k}`] = cold * ((this.tireT[i] + 273) / (22 + 273));
-    });
     return out;
   }
 }
