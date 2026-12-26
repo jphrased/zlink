@@ -56,12 +56,8 @@ adb install ZLink-Wear.apk
 ### The cockpit
 - **RPM ring** around the edge: green, then amber near the shift point, red past it. The white tick is the shift point, the amber tick the pre-shift warning.
 - **Centre**: gear, RPM, mode and shift point, speed and heart rate.
-- **Turn the bezel** (or scroll) to the five shift modes. Tap one to switch, and you feel its pattern:
-  - **Street / Cruise**: one soft tick at about 3,200 rpm (later when you're heavy on the throttle).
-  - **Spirited / Canyon**: double-tap warning at 5,800, firm pulse at 6,400.
-  - **Track / Redline**: urgent triple pulse at 6,750, before fuel cut.
-  - **Auto-Smart**: Street until the oil reaches 175 °F, Spirited when you push. Silent when stopped.
-  - **Stealth / Mute**: no shift buzzes. Heat, knock and oil-pressure alerts stay on.
+- **Drive mode**: the watch follows the one you pick on the phone (Auto, Daily, Backroad, Circuit, Drag) and shows its name at the top. In Auto it also shows which shift points are in use. Tap the centre → DRIVE MODE to mute the shift buzzes (**Stealth**; heat and knock alerts stay on).
+- **Without the phone** the watch has its own SHIFT MODE list (Street, Spirited, Track, Auto-Smart, Stealth).
 - **Thermal & Boost**: oil (COLD / READY / HOT), coolant, intake air, and boost with peak hold. Swipe right to go back.
 - **Bookmark**: double-press the **Back** button (or tap BOOKMARK). It marks that moment in the trip with a light tick, and the drive debrief comments on it.
 
@@ -83,7 +79,7 @@ Lower your wrist and the watch switches to a dim, low-power view. Buzzes keep wo
 - Always-On shows a thin outline only. Settings → ring brightness: Auto (night from 7 pm to 7 am), Full, Night (dimmer, red instead of white flash).
 - Settings → **SHIFT LIGHT PREVIEW** runs a 14 s demo pull on the watch alone. On the phone, Garage → Demo Drive
   drives every stage with the watch linked.
-- Stealth mode: no ring, no buzz. Street mode: no "get ready" tap.
+- Stealth mode: no ring, no buzz. Street mode (watch without the phone): no "get ready" tap.
 
 ## What's new in watch 0.4 / phone Passes 1–3
 

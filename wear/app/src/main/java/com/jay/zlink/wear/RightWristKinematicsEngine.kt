@@ -38,10 +38,14 @@ class RightWristKinematicsEngine(
     private val core = WristKinematicsCore({ GateCalibration.gates() }, { speedKmh() }, onShift, onRest, { carAccel() })
     val quat: FloatArray get() = core.quat
     private val q = FloatArray(4)
+    private var haveQ = false
+    private val hand = HandAccel()
+    private var startedAt = 0L
+    private var checked = false
 
     // calibration capture
     private var capture: MutableList<FloatArray>? = null
-    /** Raw samples for the calibration wizard: time, gyro |ω| rad/s, linear acceleration |a| m/s², orientation (rotation events only). */
+    /** Samples for the calibration wizard: time, gyro |ω| rad/s, hand acceleration (HandAccel) m/s², orientation (rotation events only). */
     var sampleSink: ((t: Long, gyro: Double, acc: Double, q: FloatArray?) -> Unit)? = null
     private var lastGyro = 0.0
     private var lastAcc = 0.0
@@ -61,10 +65,20 @@ class RightWristKinematicsEngine(
         val t = System.currentTimeMillis()
         val v = e.values
         when (e.sensor.type) {
-            Sensor.TYPE_LINEAR_ACCELERATION -> { val m = sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]); lastAcc = m.toDouble(); core.accel(t, m); sampleSink?.invoke(t, lastGyro, lastAcc, null) }
+            Sensor.TYPE_LINEAR_ACCELERATION -> {
+                if (!haveQ) return // gravity can't be told from the hand until the orientation is in
+                hand.feed(t, v, q)
+                lastAcc = hand.mag.toDouble()
+                core.accel(t, hand.mag, hand.sharp)
+                // once per start, a moment in and with the wrist still: says in the drive log what this watch's sensor really gives
+                if (startedAt == 0L) startedAt = t
+                if (!checked && t - startedAt > 1_000 && lastGyro < 0.2) { checked = true; SessionLog.add("sensors", HandAccel.check(v, q)) }
+                sampleSink?.invoke(t, lastGyro, lastAcc, null)
+            }
             Sensor.TYPE_GYROSCOPE -> { val m = sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]); lastGyro = m.toDouble(); core.gyro(m); sampleSink?.invoke(t, lastGyro, lastAcc, null) }
             Sensor.TYPE_ROTATION_VECTOR -> {
                 SensorManager.getQuaternionFromVector(q, v)
+                haveQ = true
                 core.orientation(q)
                 capture?.add(q.copyOf())
                 sampleSink?.invoke(t, lastGyro, lastAcc, q.copyOf())

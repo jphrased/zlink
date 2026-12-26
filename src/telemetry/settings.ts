@@ -185,6 +185,8 @@ export function setSettings(p: Partial<Settings>) {
   try { Storage.setItemSync('settings', JSON.stringify(current)); } catch {}
   ls.forEach((l) => l());
 }
+/** Runs after every settings change, outside React. */
+export const onSettings = (fn: () => void) => { ls.add(fn); return () => { ls.delete(fn); }; };
 export const useSettings = () => useSyncExternalStore((l) => { ls.add(l); return () => ls.delete(l); }, () => current);
 
 /** Gear from engine vs wheel speed. null = clutch in / neutral / coasting between gears. (Shared: telemetry-core ratioGear.) */

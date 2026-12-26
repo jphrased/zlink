@@ -77,7 +77,10 @@ data class CaptureStats(
  * forever. What the profile stores is the wrist ORIENTATION, so that decides: when the rotation vector shows the
  * wrist within 1.5° over the last 300 ms, acceleration/gyro buzz is vibration and is ignored. Without orientation data
  * the old magnitude rule still applies. A real movement still resets the hold: rotation above 0.8 rad/s held for
- * 40 ms, the wrist turning 5° away from where the hold began, or a hard jolt (> 3 m/s² for 40 ms).
+ * 40 ms, the wrist turning 5° away from where the hold began, or (only without orientation data) a hard jolt.
+ *
+ * Dec 25: with orientation data, acceleration decides nothing. This watch leaves gravity in its "linear" acceleration
+ * (10-11 m/s² at rest), so the jolt rule failed all 18 holds of the drive after 40 ms each, wrist still.
  */
 class HoldCapture(private val needsMove: Boolean, private val neutral: FloatArray?, private val startedAt: Long) {
     enum class Phase { WAIT_MOVE, MOVING, SETTLE, HOLD, DONE }
@@ -88,6 +91,8 @@ class HoldCapture(private val needsMove: Boolean, private val neutral: FloatArra
     private var calmSince: Long? = null
     private var holdStart = 0L
     private var holdRef: FloatArray? = null
+    /** wrist pose when a gear step began (in Neutral): turning away from it is the shift */
+    private var restRef: FloatArray? = null
     private var throwMs: Long? = null
     private var restarts = 0
     private val qs = ArrayList<FloatArray>()
@@ -124,8 +129,9 @@ class HoldCapture(private val needsMove: Boolean, private val neutral: FloatArra
         gyroS = if (gyroS < 0) gyro else gyroS + (gyro - gyroS) * SMOOTH
         accS = if (accS < 0) acc else accS + (acc - accS) * SMOOTH
         gyroHighSince = if (gyro > MOVE_GYRO) (gyroHighSince ?: t) else null
-        accHighSince = if (acc > JOLT_ACC) (accHighSince ?: t) else null
         val steady = orientationSteady(t)
+        val seesPose = steady != null
+        accHighSince = if (acc > JOLT_ACC && !seesPose) (accHighSince ?: t) else null
         val magnitudeCalm = gyroS < CALM_GYRO && accS < CALM_ACC
         val calm = when (steady) {
             true -> gyroS < CALM_GYRO_STEADY // orientation proves the wrist is still: buzz is vibration
@@ -134,7 +140,9 @@ class HoldCapture(private val needsMove: Boolean, private val neutral: FloatArra
         }
         if (calm && !magnitudeCalm) stats.vibrationIgnored++
         // the WAIT_MOVE trigger stays instant on the raw reading (a gear throw is 2-6 rad/s)
-        val moving = gyro > MOVE_GYRO || acc > MOVE_ACC
+        if (phase == Phase.WAIT_MOVE && q != null && restRef == null) restRef = q.copyOf()
+        val left = q != null && restRef?.let { WristKinematicsCore.angleDeg(it, q) > MOVE_DRIFT_DEG } == true
+        val moving = gyro > MOVE_GYRO || left || (acc > MOVE_ACC && restRef == null && t - startedAt > STEADY_WINDOW_MS) // no orientation by now: go by the acceleration
         // during the hold: a SUSTAINED movement (not a vibration spike), or the wrist turning away from the hold pose
         val drift = if (phase == Phase.HOLD && q != null && holdRef != null) WristKinematicsCore.angleDeg(holdRef!!, q) else 0.0
         if (phase == Phase.HOLD) stats.maxDriftDeg = max(stats.maxDriftDeg, drift)

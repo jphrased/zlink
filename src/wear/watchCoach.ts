@@ -5,7 +5,7 @@
  *    and the post-run turbo cool-down prompt, each with its own debounce.
  * Pure logic: feed it one frame at a time, it returns which wrist cues to fire.
  */
-import type { WatchCueKind, WatchShiftMode } from './watchBridge';
+import type { WatchCueKind } from './watchBridge';
 import { predictRpm, shiftLeadMs } from '../telemetry/gearRatio';
 import { COOLANT_HOT_C, OIL_HOT_C } from '../../packages/telemetry-core/src/domain/health/limits';
 import { CooldownTracker } from '../telemetry/cooldown';
@@ -31,6 +31,8 @@ export function watchTempLimits(set: { coolantHotC?: number | null; oilHotC?: nu
     oilC: clampLim(set?.oilHotC, TEMP_LIMIT_RANGE.oil, TEMP_LIMIT_DEFAULTS.oilC),
   };
 }
+
+export type CuePattern = 'street' | 'spirited' | 'track' | 'auto' | 'stealth';
 
 export type Frame = {
   t: number; rpm: number; kph: number; throttle: number; boostKpa: number; gear: number | null;
@@ -59,7 +61,7 @@ export class WatchShiftCues {
   shiftRpm: ((f: Frame) => number | null) | null = null;
 
   /** Effective mode and thresholds for this frame. */
-  resolve(f: Frame, mode: WatchShiftMode): Omit<ShiftOut, 'cues'> {
+  resolve(f: Frame, mode: CuePattern): Omit<ShiftOut, 'cues'> {
     if (mode === 'stealth') return { eff: null, target: null, pre: null };
     let eff: 'street' | 'spirited' | 'track' = mode === 'auto' ? 'street' : mode;
     if (mode === 'auto') {
@@ -72,7 +74,7 @@ export class WatchShiftCues {
     return { eff, target, pre: eff === 'spirited' && target != null ? target - 600 : null };
   }
 
-  feed(f: Frame, mode: WatchShiftMode): ShiftOut {
+  feed(f: Frame, mode: CuePattern): ShiftOut {
     const r = this.resolve(f, mode);
     const cues: WatchCueKind[] = [];
     // dRPM/dt for predictive lead (OBD polling + Bluetooth make a cue late, worst in 1st/2nd)

@@ -18,6 +18,7 @@ import org.json.JSONObject
  *                  /zlink/cue {kind,timings,amplitudes}
  *                  /zlink/cooldown_prompt {sec}
  *                  DataItem /zlink/shift_state {mode,t}
+ *                  /zlink/drive_mode {drive,t}  the driving mode picked on the phone (sent from JS)
  *   watch → phone  channel /zlink/solo_trip/<id>  (a watch-only trip, JSON lines) → saved to
  *                  files/solo_inbox/<id>.jsonl, imported by JS, acked with /zlink/solo_trip_ack {id}
  *   phone → watch  channel /zlink/update_apk/<build>  (ZLink-Wear.apk from the GitHub release; the watch

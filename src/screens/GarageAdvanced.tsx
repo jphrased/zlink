@@ -146,13 +146,13 @@ export function WatchConnectionSection() {
         )}
         {set.watch && (
           <>
-            <Text style={[g.hint, { color: C.text, marginTop: 10 }]}>Watch shift cues (also selectable on the watch)</Text>
+            <Text style={[g.hint, { color: C.text, marginTop: 10 }]}>Watch shift buzzes</Text>
             <Chips value={wMode} options={WATCH_MODES.map((m) => ({ key: m.id, label: m.label }))} onChange={(m) => setWatchShiftMode(m)} />
             <Text style={g.hint}>{WATCH_MODES.find((m) => m.id === wMode)?.detail}</Text>
           </>
         )}
         {set.watch && (
-          <Button small kind="ghost" title="TEST WATCH BUZZ" onPress={async () => { const r = await testWatch(wMode); setWatchOk(r.ok); setWatchMsg(r.msg); }} style={{ marginTop: 6 }} />
+          <Button small kind="ghost" title="TEST WATCH BUZZ" onPress={async () => { const r = await testWatch(); setWatchOk(r.ok); setWatchMsg(r.msg); }} style={{ marginTop: 6 }} />
         )}
         {set.watch && watchMsg && <Text style={[g.hint, { color: watchOk ? C.text : C.hot }]}>{watchMsg}</Text>}
         <Text style={g.hint}>Needs the ZLink watch app (ZLink-Wear.apk) installed on the watch. Opening ZLink on the watch turns this on by itself. The test plays the selected mode's shift buzz on your wrist.</Text>

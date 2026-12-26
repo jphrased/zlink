@@ -31,6 +31,10 @@ object WatchPrefs {
     fun setRingBrightness(v: String) = prefs?.edit()?.putString("ringBrightness", v)?.apply()
 
     /** Shift buzz preset: standard (2 taps / 1 firm pulse), strong (double pulse / long pulse, default), triple. */
+    /** Driving mode last picked on the phone (DriveMode); null = never heard. */
+    fun driveMode(): String? = prefs?.getString("driveMode", null)
+    fun setDriveMode(v: String) = prefs?.edit()?.putString("driveMode", v)?.apply()
+
     fun hapticPreset(): String = prefs?.getString("hapticPreset", "strong") ?: "strong"
     fun setHapticPreset(v: String) { if (v in HapticWaves.PRESETS) prefs?.edit()?.putString("hapticPreset", v)?.apply() }
 

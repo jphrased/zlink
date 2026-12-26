@@ -29,6 +29,8 @@ data class WatchUi(
     val lastHeard: Long? = null,
     val heartRate: Int? = null,
     val shiftMode: String = "auto",
+    /** driving mode picked on the phone; "auto-backroad" while a drive is live */
+    val driveMode: String? = null,
     val cue: Pair<String, Long>? = null,
     val cooldownLeftSec: Int = 0,
     val cooldownTotalSec: Int = 60,
@@ -66,6 +68,8 @@ data class WatchUi(
     val keepScreenOn: Boolean = true,
     /** the phone (or the notification) asked to open Calibrate Shifter */
     val openCalib: Long = 0L,
+    /** calibration ended from the phone, or the car drove off: leave the wizard so the cockpit shows again */
+    val closeCalib: Long = 0L,
     /** last lines of the watch session log (Settings → Session log) */
     val log: List<LogLine> = emptyList(),
     val lastCueIn: String? = null,
@@ -99,6 +103,7 @@ data class CalibUi(
     val active get() = phase != "idle" && phase != "intro"
 }
 
+/** The watch on its own: it needs a mode, because there is no phone to follow. */
 val SHIFT_MODES = listOf(
     "street" to "STREET / CRUISE",
     "spirited" to "SPIRITED / CANYON",
@@ -107,12 +112,15 @@ val SHIFT_MODES = listOf(
     "stealth" to "STEALTH / MUTE",
 )
 
+/** With the phone the driving mode is the phone's; the watch only chooses whether its shift buzzes play. */
+val LINKED_MODES = listOf("auto" to "BUZZES ON", "stealth" to "STEALTH / MUTE")
+
 /**
  * Gate vs. unlocked state machine and every watch → phone command. Debouncing of alerts lives
  * on the phone (it has the data) with a safety net in HapticEngine.
  */
 class ZLinkWatchViewModel(app: Application) : AndroidViewModel(app) {
-    private companion object { const val CALIB_IDLE_MS = 10 * 60_000L }
+    private companion object { const val CALIB_IDLE_MS = 10 * 60_000L; const val DRIVE_OFF_KPH = 8.0 }
     private val link = PhoneLink(app)
     private val bio = DriverBiometricsManager(app) { link.sendHeartRate(it) }
     private val _ui = MutableStateFlow(WatchUi())
@@ -128,6 +136,7 @@ class ZLinkWatchViewModel(app: Application) : AndroidViewModel(app) {
 
     fun onStart(heartRateAllowed: Boolean) {
         WatchPrefs.init(getApplication())
+        if (LiveState.driveMode.value == null) LiveState.driveMode.value = WatchPrefs.driveMode()
         // a calibration saved on the watch reaches the phone even if the phone was away when it was saved
         GateCalibration.profile()?.let { p -> viewModelScope.launch { delay(4000); link.sendGateProfile(p) } }
         DriveSession.loadRecap()
@@ -175,7 +184,8 @@ class ZLinkWatchViewModel(app: Application) : AndroidViewModel(app) {
     fun setKeepScreenOn(v: Boolean) { WatchPrefs.setKeepScreenOn(v); refresh() }
     private var openCalibAt = 0L
     private var lastFresh = false
-    fun requestCalibration() { openCalibAt = System.currentTimeMillis(); refresh() }
+    private var closeCalibAt = 0L
+    fun requestCalibration() { closeCalibAt = 0L; openCalibAt = System.currentTimeMillis(); refresh() }
     /** The screen opened Calibrate Shifter for that request (a recreated screen must not open it again). */
     fun calibOpened() { openCalibAt = 0L; calibIntro() }
 
@@ -469,11 +479,14 @@ class ZLinkWatchViewModel(app: Application) : AndroidViewModel(app) {
             "retry" -> if (calib.phase == "failed" || calib.phase == "capturing") { capture = null; calibRetry() }
             "skip" -> calibSkip()
             "redo" -> calibRedoFlagged()
-            "save" -> calibSave()
-            "cancel" -> calibCancel()
+            // the wizard on the wrist has nothing left to show: Dec 25, it stayed up over the cockpit for the drive
+            "save" -> { val saved = pending?.profile != null; calibSave(); if (saved) closeWizard() }
+            "cancel" -> { calibCancel(); closeWizard() }
             "ping" -> { lastSentKey = null; refresh() }
         }
     }
+
+    private fun closeWizard() { closeCalibAt = System.currentTimeMillis(); refresh() }
 
     private fun doneSteps(): List<String> = draft.flatMap { (k, l) -> l.indices.map { "$k:${it + 1}" } }
 
@@ -500,6 +513,10 @@ class ZLinkWatchViewModel(app: Application) : AndroidViewModel(app) {
         // walked away: don't hold the screen on for ever
         if (calib != seenCalib) { seenCalib = calib; seenCalibAt = now }
         if (calib.active && now - seenCalibAt > CALIB_IDLE_MS) { SessionLog.add("calib", "nothing pressed for 10 min: cancelled"); calibCancel(); return }
+        // driving off ends it: the drive cockpit matters more than an open wizard (also the intro page, which holds nothing)
+        if (calib.phase != "idle" && (LiveState.frame.value?.takeIf { now - it.receivedAt < 3_000 }?.kph ?: 0.0) > DRIVE_OFF_KPH) {
+            SessionLog.add("calib", "the car is driving: calibration closed"); calibCancel(); closeWizard(); return
+        }
         val sid = guidedSid ?: return
         if (calib.phase == "idle") return
         val key = listOf(calib.phase, calib.step?.key, calib.step?.pass, calib.index, calib.captureStage, calib.message, calib.issues.size, calib.canSave).joinToString("|")
@@ -564,6 +581,7 @@ class ZLinkWatchViewModel(app: Application) : AndroidViewModel(app) {
             lastHeard = LiveState.lastHeard.value,
             heartRate = LiveState.heartRate.value,
             shiftMode = LiveState.shiftMode.value,
+            driveMode = (if (fresh) f?.drive?.takeIf { DriveMode.base(it) != null } else null) ?: LiveState.driveMode.value,
             cue = LiveState.cue.value,
             cooldownLeftSec = if (cdUntil > now) ((cdUntil - now + 999) / 1000).toInt() else 0,
             cooldownTotalSec = LiveState.cooldownSec.value,
@@ -594,7 +612,7 @@ class ZLinkWatchViewModel(app: Application) : AndroidViewModel(app) {
             ringBrightness = WatchPrefs.ringBrightness(),
             hapticPreset = WatchPrefs.hapticPreset(),
             keepScreenOn = WatchPrefs.keepScreenOn(),
-            openCalib = openCalibAt,
+            openCalib = openCalibAt, closeCalib = closeCalibAt,
             log = SessionLog.recent(12),
             lastCueIn = SessionLog.lastCueReceived,
             lastCueOut = SessionLog.lastCuePlayed,

@@ -37,6 +37,36 @@ class WristKinematicsTest {
         return floatArrayOf(c * q[0] - s * q[3], c * q[1] - s * q[2], c * q[2] + s * q[1], c * q[3] + s * q[0])
     }
 
+    /** What the watch feels, through the same filter the engine uses: hand motion (world frame) + gravity + engine buzz + the car. */
+    private fun feedRaw(gravity: Double, buzz: Double, car: Double = 0.0): Pair<List<Long>, List<Float>> {
+        val shifts = mutableListOf<Long>(); val calmMag = mutableListOf<Float>()
+        val core = WristKinematicsCore({ emptyMap() }, { 60.0 }, { _, ms, _ -> shifts += ms }, {})
+        val f = HandAccel()
+        for (i in 0 until 300) {
+            val t = 1_000_000L + i * 20; val ms = i * 20
+            val inThrow = ms in 3_000 until 3_300
+            val x = (ms - 3_000) / 300.0
+            val push = if (inThrow) 9.0 * sin(2 * PI * x) else 0.0 // speeds up, then slows down
+            val q = quat(if (ms < 3_000) 20.0 else if (inThrow) 20.0 - 30.0 * x else -10.0)
+            val b = buzz * sin(2 * PI * 37.5 * ms / 1000.0 + 0.4)
+            val v = HandAccel.toDevice(q, doubleArrayOf(push + b, car + b, gravity + b))
+            val g = if (inThrow) 2.2f else 0.2f
+            core.gyro(g); core.orientation(q)
+            f.feed(t, v, q); core.accel(t, f.mag, f.sharp)
+            if (ms in 1_500 until 3_000) calmMag += f.mag
+        }
+        return shifts to calmMag
+    }
+
+    @Test fun shiftsAreSeenWithGravityStillInTheReading() {
+        for (g in listOf(0.0, 9.81, 10.3)) for (buzz in listOf(0.0, 1.5)) for (car in listOf(0.0, 3.0)) {
+            val (shifts, calm) = feedRaw(g, buzz, car)
+            assertTrue("gravity $g buzz $buzz car $car: at rest reads ${calm.max()}", calm.max() < WristKinematicsCore.CALM_ACC)
+            assertEquals("gravity $g buzz $buzz car $car: shifts $shifts", 1, shifts.size)
+            assertTrue("throw ${shifts[0]} ms", shifts[0] in 200..700)
+        }
+    }
+
     @Test fun aShiftStillCountsAfterTheCarTurns() {
         val gates = mapOf("WHEEL" to quat(90.0), "3" to quat(0.0), "4" to quat(-40.0))
         for (heading in listOf(0.0, 45.0, 90.0, 180.0, 270.0)) {

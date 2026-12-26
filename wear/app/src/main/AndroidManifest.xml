@@ -86,6 +86,7 @@
                 <data android:scheme="wear" android:host="*" android:path="/zlink/solo_trip_ack" />
                 <data android:scheme="wear" android:host="*" android:path="/zlink/wake_session" />
                 <data android:scheme="wear" android:host="*" android:path="/zlink/launch_result" />
+                <data android:scheme="wear" android:host="*" android:path="/zlink/drive_mode" />
                 <data android:scheme="wear" android:host="*" android:path="/zlink/haptic_preset" />
                 <data android:scheme="wear" android:host="*" android:path="/zlink/haptic_test" />
                 <data android:scheme="wear" android:host="*" android:path="/zlink/calibrate" />

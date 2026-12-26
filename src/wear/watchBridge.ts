@@ -30,6 +30,7 @@ export const PATHS = {
   handshake: '/zlink/handshake', // watch → phone (answered natively with /zlink/handshake_ack)
   hello: '/zlink/hello', // legacy handshake
   setShiftMode: '/zlink/set_shift_mode', // watch → phone: { mode }
+  driveMode: '/zlink/drive_mode', // phone → watch: { drive, t } the driving mode picked on the phone (auto | daily | backroad | circuit | drag)
   bookmark: '/zlink/bookmark_event', // watch → phone: { t }
   markIssue: '/zlink/mark_issue', // watch → phone: { t } "something felt off": drive black box mark with rpm/gear/boost
   diag: '/zlink/_diag', // phone native → JS only: { kind, error, stack } (Data Layer send failures); not a watch message
@@ -47,15 +48,18 @@ export const PATHS = {
   watchLog: '/zlink/watch_log', // watch → phone: { lines: [{ t, kind, text }] } session log (activity, service, link, cues)
 } as const;
 
-/** The watch's shift-cue modes (chosen on the watch or in Garage). */
-export type WatchShiftMode = 'street' | 'spirited' | 'track' | 'auto' | 'stealth';
+/**
+ * The watch has no driving mode of its own while the phone is there: it follows the one picked on the phone
+ * (PATHS.driveMode). What is left to choose is whether its shift buzzes play. Street / Spirited / Track still exist
+ * on the watch for drives without the phone.
+ */
+export type WatchShiftMode = 'auto' | 'stealth';
 export const WATCH_MODES: { id: WatchShiftMode; label: string; detail: string }[] = [
-  { id: 'street', label: 'STREET / CRUISE', detail: 'one soft tick at the shift point' },
-  { id: 'spirited', label: 'SPIRITED / CANYON', detail: 'tap 300 rpm before the shift point, double tap to shift' },
-  { id: 'track', label: 'TRACK / REDLINE', detail: 'tap 300 rpm early, double tap at the shift point, urgent buzz past it' },
-  { id: 'auto', label: 'AUTO-SMART', detail: 'follows your driving mode; silent when stopped' },
-  { id: 'stealth', label: 'STEALTH / MUTE', detail: 'no shift buzzes; safety and heat alerts stay on' },
+  { id: 'auto', label: 'ON', detail: 'The watch follows the drive mode you pick on this phone: its shift points, its name on the watch face, and buzzes for Get Ready and Shift Now.' },
+  { id: 'stealth', label: 'STEALTH', detail: 'No shift buzzes. Safety and heat alerts stay on.' },
 ];
+/** Older versions let the watch keep Street, Spirited or Track over the phone's mode: those now follow the phone. */
+export const followPhone = (m: unknown): WatchShiftMode => (m === 'stealth' ? 'stealth' : 'auto');
 
 /**
  * Wrist waveforms for VibrationEffect.createWaveform(timings, amplitudes, -1): timings alternate
@@ -244,11 +248,11 @@ export function watchCue(kind: CueKind) {
   if (w) watchBuzz(w);
 }
 
-/** Garage "Test watch" button: re-checks the link and sends the current mode's buzz, reporting exactly what happened. */
-export async function testWatch(mode: WatchShiftMode = 'spirited'): Promise<{ ok: boolean; msg: string }> {
+/** Garage "Test watch" button: re-checks the link and sends the shift buzz, reporting exactly what happened. */
+export async function testWatch(): Promise<{ ok: boolean; msg: string }> {
   if (!native) return { ok: false, msg: 'This phone build has no watch link. Install the newest ZLink.apk.' };
   if (!(await initWatch())) return { ok: false, msg: 'No watch connected to this phone (check the Galaxy Wearable app).' };
-  const kind: WatchCueKind = mode === 'street' ? 'street' : mode === 'track' ? 'track' : 'spiritedShift';
+  const kind: WatchCueKind = 'spiritedShift';
   try {
     await native.sendMessage(PATHS.cue, JSON.stringify({ kind, ...PATTERNS[kind] }));
     return { ok: true, msg: `Sent to the watch at ${new Date().toLocaleTimeString()}.` };
@@ -303,13 +307,29 @@ export function cooldownPrompt(sec: number) {
 }
 
 // ---- shift mode (shared with the watch; the native side persists it and mirrors a DataItem) ----
-let shiftMode: WatchShiftMode = (native?.getShiftMode?.() as WatchShiftMode) || 'auto';
+let shiftMode: WatchShiftMode = followPhone(native?.getShiftMode?.());
 const modeListeners = new Set<(m: WatchShiftMode) => void>();
 export const getWatchShiftMode = () => shiftMode;
 export function setWatchShiftMode(m: WatchShiftMode, fromWatch = false) {
   shiftMode = m;
   if (!fromWatch) native?.setShiftMode?.(m);
   modeListeners.forEach((l) => l(m));
+}
+// ---- driving mode: picked on the phone, followed by the watch ----
+let driveMode: string | null = null;
+let driveModeSent: string | null = null; // what the watch was last told; null = tell it again
+function pushDriveMode() {
+  if (!native || driveMode == null) return;
+  if (!paired) { send(PATHS.driveMode, {}); return; } // only looks for the watch again; the mode goes out when it answers
+  const m = driveMode;
+  driveModeSent = m;
+  native.sendMessage(PATHS.driveMode, JSON.stringify({ drive: m, t: Date.now() })).catch(() => { driveModeSent = null; });
+}
+/** The driving mode changed on the phone (or the app started): the watch shows and follows the same one. */
+export function setWatchDriveMode(m: string) {
+  if (m === driveMode) return;
+  driveMode = m;
+  pushDriveMode();
 }
 export function onWatchShiftMode(fn: (m: WatchShiftMode) => void) { modeListeners.add(fn); return () => { modeListeners.delete(fn); }; }
 
@@ -350,6 +370,7 @@ let hub: { remove(): void } | null = null;
 export function initWatchHub() {
   if (!native || hub) return;
   hub = native.addListener('message', (e) => handle(e.path, e.json, false));
+  if (native.getShiftMode?.() !== shiftMode) native.setShiftMode?.(shiftMode); // a Street / Spirited / Track saved by an older version
   for (const m of native.drainPending?.() ?? []) handle(m.path, m.json, true); // e.g. bookmarks while the app was closed
 }
 
@@ -361,6 +382,8 @@ function handle(path: string, json: string, replay: boolean) {
     lastHeard = Date.now();
     paired = true;
     heardListeners.forEach((l) => l(lastHeard!));
+    // the watch app just opened, or it missed the last change
+    if (path === PATHS.handshake || driveModeSent !== driveMode) pushDriveMode();
   }
   switch (path) {
     case PATHS.pong: {
@@ -369,7 +392,7 @@ function handle(path: string, json: string, replay: boolean) {
       return;
     }
     case PATHS.setShiftMode:
-      if (WATCH_MODES.some((x) => x.id === m.mode)) setWatchShiftMode(m.mode, true);
+      setWatchShiftMode(followPhone(m.mode), followPhone(m.mode) === m.mode); // an older watch app's Track goes back as auto
       break;
     case '/zlink/wrist_shift':
     case '/zlink/habit':
