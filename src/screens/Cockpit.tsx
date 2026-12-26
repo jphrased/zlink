@@ -32,7 +32,6 @@ import { concreteMode, ModeChoice, setSettings, useSettings } from '../telemetry
 import { autoLabel } from '../../packages/telemetry-core/src/autoMode';
 import { isHeatSoak, KIND_LABEL, liveAlerts } from '../telemetry/alerts';
 import { shiftPrompt } from '../../packages/telemetry-core/src/shiftLight';
-import { cycleSmodeOverride } from './LiveWidgets';
 import { K, SEM, useAccent } from '../cockpit/accent';
 import { keyAge, valueState, ValueState } from '../cockpit/replayModel';
 import { AccentPicker, Chip, Row, RpmStrip, Seg, SpeedGear, Tile, x as P } from './cockpit/parts';
@@ -263,7 +262,6 @@ function Context({ accent, tab, setTab }: { accent: string; tab: Tab; setTab: (t
       <Row key="src" label="OBD RESPONSES" value={c.hz > 0 ? c.hz.toFixed(1) : ''} unit="Hz" tag={c.adapter || 'no adapter'} state={c.hz > 0 ? 'measured' : 'unavailable'} detail />,
       <Row key="pid" label="PIDS ANSWERED" value={c.supported ? String(c.supported) : ''} tag={`${c.drops} reconnect${c.drops === 1 ? '' : 's'} this session`} state={c.supported ? 'measured' : 'unavailable'} detail />,
       <Row key="dtc" label="STORED DTCS" value={c.dtcs == null ? '' : String(c.dtcs)} tag="Mode 03" state={c.dtcs == null ? 'unavailable' : 'measured'} detail />,
-      <Pressable key="sm" onPress={cycleSmodeOverride}><Row label="SYNCHROREV (PARKED)" value={set.smodeOverride.toUpperCase()} tag="tap to change" state="measured" detail /></Pressable>,
       ...(c.lastTrip ? [<Row key="lt" label="LAST TRIP PUSH" value={String(c.lastTrip.pushScore)} tag={c.lastTrip.best ? `${c.lastTrip.best.kind} ${c.lastTrip.best.seconds.toFixed(2)} s` : 'push score'} state="derived" />] : []),
     ];
   })();

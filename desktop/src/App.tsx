@@ -1,7 +1,6 @@
-import { LiveTwin } from './components/DigitalTwin';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { analyze, idxAt, type Trip } from './analysis';
-import { PRESETS, type Preset, type XMode } from './channels';
+import { lanesIn, PRESETS, type Preset, type XMode } from './channels';
 import { importFiles, isDemo, startLibrary, syncNow, useLibrary } from './library';
 import { isTauri, onDropFiles, prefs } from './platform';
 import { PlaybackClock, indexAt, type ClockState } from './playback';
@@ -16,18 +15,17 @@ import { inGap } from './playback';
 import { ACCENTS, LiveDiagnostics, type DiagSection } from './components/readouts';
 import { TelemetryStrip } from './components/TelemetryStrip';
 import { Icon } from './components/Icons';
-import type { Units } from './units';
-import { eventMarkers, momentGroups, fullscreenToggle, layoutFor, SHORTCUTS, shortcutFor, stepFrame, stepMarker, ZOOM_SPANS, type Marker } from './workspace';
+import { withUnits, type Units } from './units';
+import { eventMarkers, momentGroups, ordinal, fullscreenToggle, layoutFor, SHORTCUTS, shortcutFor, stepFrame, stepMarker, ZOOM_SPANS, type Marker } from './workspace';
 import { ReportView } from './components/ReportView';
 import { PlaybackBar } from './components/PlaybackBar';
 import { Inspector } from './components/Inspector';
-import { Mode22Lab, type CaptureRef } from './components/Mode22Lab';
 import { RouteMap } from './components/RouteMap';
 import { Workbench, type RpmRange, type View } from './components/Workbench';
 import { Updates } from './components/Updates';
 import { EngineHealth } from './components/EngineHealth';
 
-type Tab = 'live' | 'replay' | 'report' | 'workbench' | 'health' | 'ab' | 'lab';
+type Tab = 'replay' | 'report' | 'workbench' | 'health' | 'ab';
 const PLAYBACK_TABS: Tab[] = ['replay', 'report', 'workbench'];
 
 /** The one replay clock; publish at 15 Hz so heavyweight panes leave time for input. */
@@ -75,7 +73,7 @@ function usePref<T>(key: string, init: T): [T, (v: T) => void] {
   return [v, setV];
 }
 
-const TABS: [Tab, string, (p: { size?: number }) => ReactNode][] = [['replay', 'Replay', Icon.replay], ['report', 'Engineer Report', Icon.report], ['workbench', 'Workbench', Icon.workbench], ['health', 'Engine Health', Icon.health]];
+const TABS: [Tab, string, (p: { size?: number }) => ReactNode][] = [['replay', 'Replay', Icon.replay], ['report', 'Engineer Report', Icon.report], ['workbench', 'Workbench', Icon.workbench], ['health', 'Engine Health', Icon.health], ['ab', 'Setup A/B · Dyno', Icon.compare]];
 
 export function App() {
   const lib = useLibrary();
@@ -222,6 +220,7 @@ export function App() {
   const pa = A?.pullsRaw[pullSel[0]] ?? null, pb = Bt?.pullsRaw[pullSel[1]] ?? null;
   const B = useMemo(() => (A && Bt && compare ? alignB(A, Bt, pa?.startIdx ?? null, pb?.startIdx ?? null) : null), [A, Bt, compare, pa, pb]);
   const trips = useMemo(() => A ? (B ? [A, B] : [A]) : [], [A, B]);
+  const shown = useMemo(() => trips.map((t) => withUnits(t, units)), [trips, units]);
   const rpmRanges: RpmRange[] = useMemo(() => trips.map((tr, k) => {
     const p = k === 0 ? pa : pb;
     if (p) return { a: p.startIdx, b: p.endIdx };
@@ -256,7 +255,6 @@ export function App() {
     : null;
 
   const library = useMemo(() => lib.entries.filter((e) => !e.conflict).map((e) => e.bundle), [lib.entries]);
-  const captures: CaptureRef[] = lib.entries.flatMap((e) => e.bundle.mode22.map((cap) => ({ cap, from: e.bundle.trip.title ?? 'trip' })));
   const accentColor = (ACCENTS.find((x) => x.id === accent) ?? ACCENTS[0]).color;
   const onPlayback = !!A && !!eA && PLAYBACK_TABS.includes(tab);
   const syncText = !isTauri() ? 'Browser preview' : lib.syncing ? 'Syncing…' : lib.lastSync ? `${lib.lastSync.text} · ${ago(lib.lastSync.at)}` : 'Not synced yet';
@@ -297,9 +295,6 @@ export function App() {
               <I />{l}{k === 'report' && eA && lib.companions[eA.id]?.reportText ? <i className="tabdot" title="The phone's report is available" /> : null}
             </button>
           ))}
-          <select className={`moretabs ${tab === 'live' || tab === 'ab' || tab === 'lab' ? 'on' : ''}`} value={tab === 'live' || tab === 'ab' || tab === 'lab' ? tab : ''} onChange={(e) => e.target.value && setTab(e.target.value as Tab)} title="More tools">
-            <option value="">More ▾</option><option value="live">Live 3D Digital Twin</option><option value="ab">Setup A/B · Dyno</option><option value="lab">Mode 22 Lab</option>
-          </select>
         </nav>
         <span className="grow" />
         {isTauri() && <button className="navbtn" disabled={lib.syncing} onClick={() => syncNow()} title="Check Drive folder and Google Drive">{lib.syncing ? 'Syncing…' : '⟳ Sync Now'}</button>}
@@ -325,7 +320,7 @@ export function App() {
             {sideOverlay && <><div className="scrim" onClick={() => setSideOverlay(false)} /><Sidebar overlay a={aId} b={bId} pickA={(id) => { pickTrip(id); setSideOverlay(false); }} pickB={setB} onImported={(id) => { if (id) { setA(id); setTab('replay'); setSideOverlay(false); } }} onCollapse={() => setSideOverlay(false)} /></>}
           </>}
         <section className="center">
-          {tab === 'live' ? <LiveTwin /> : tab === 'health' ? <EngineHealth entries={lib.entries} units={units} openTrip={(id) => { pickTrip(id); setTab('replay'); }} /> : !A ? <NoTrip libraryOpen={layout.sidebar === 'open' || sideOverlay} onOpenTrips={openTrips} /> : tab === 'replay' ? (
+          {tab === 'health' ? <EngineHealth entries={lib.entries} units={units} openTrip={(id) => { pickTrip(id); setTab('replay'); }} /> : !A ? <NoTrip libraryOpen={layout.sidebar === 'open' || sideOverlay} onOpenTrips={openTrips} /> : tab === 'replay' ? (
             <Replay tr={A} units={units} idx={cursor ?? 0} elapsedMs={elapsed} playing={cs.playing} seekIdx={seekIdx} shifts={shifts} pinnedK={pinnedK} onPickShift={pickShift}
               view={stageView} setView={setStageView} timelineOpen={timelineOpen} tl={tl} setTl={setTl} accent={accent} setAccent={setAccent} demoPull={demoPull} setDemoPull={setDemoPull} />
           ) : tab === 'report' ? (
@@ -359,9 +354,9 @@ export function App() {
                 {compare && <span className="legend-inline"><i className="solid" />A {eA?.bundle.trip.title} <i className="dash" />B {eB?.bundle.trip.title}</span>}
                 <span className="muted small">scroll = zoom · drag = pan · double-click = whole trip</span>
               </div>
-              <Workbench trips={trips} lanes={PRESETS[preset].lanes} xMode={xMode} view={view} setView={setView} fullView={full} rpmRanges={rpmRanges} cursor={cursor} setCursor={setCursor} />
+              <Workbench trips={shown} lanes={lanesIn(PRESETS[preset].lanes, units)} units={units} xMode={xMode} view={view} setView={setView} fullView={full} rpmRanges={rpmRanges} cursor={cursor} setCursor={setCursor} />
             </>
-          ) : tab === 'ab' ? <ABDyno A={A} B={Bt} /> : <Mode22Lab captures={captures} />}
+          ) : <ABDyno A={A} B={Bt} units={units} />}
         </section>
         {coachVisible && A && (
           <>
@@ -380,7 +375,7 @@ export function App() {
                 <MomentsList markers={markers} elapsed={elapsed} onGo={(m) => { if (tab !== 'replay') setTab('replay'); goMarker(m); }} demo={!!eA && isDemo(eA)} />
                 <details className="inspector-findings"><summary>Detailed shift grades &amp; engineer findings</summary><Findings tr={A} onJump={jump} /></details>
               </div>}
-              {inspTab === 'channels' && <Inspector tr={A} cursor={!onPlayback || inGap(A.b.columns.t as number[], A.t0, elapsed) ? null : cursor} />}
+              {inspTab === 'channels' && <Inspector tr={A} cursor={!onPlayback || inGap(A.b.columns.t as number[], A.t0, elapsed) ? null : cursor} units={units} />}
 
               {inspTab === 'measure' && (onPlayback ? (
                 <div className="diagwrap">
@@ -391,7 +386,7 @@ export function App() {
               ) : <p className="muted small insp-empty">Measurements follow the playhead. Open Replay to see them.</p>)}
               {/* kept mounted so a conversation survives switching tabs */}
               <div className="askwrap" hidden={inspTab !== 'ask'}>
-                <AskTrip A={A} B={Bt} library={library} onJump={jump} tripName={eA ? tripLabel(eA) : undefined}
+                <AskTrip A={A} B={Bt} units={units} library={library} onJump={jump} tripName={eA ? tripLabel(eA) : undefined}
                   moment={{ cursorMs: elapsed, range: selRange }} />
               </div>
             </aside>
@@ -456,7 +451,7 @@ function PullPick({ label, tr, sel, set }: { label: string; tr: Trip; sel: numbe
   return (
     <label className="pullpick">{label}
       <select value={sel} onChange={(e) => set(+e.target.value)}>
-        {tr.pullsRaw.map((p, i) => <option key={i} value={i}>Pull {i + 1} · {p.gear}{p.gear === 3 ? 'rd' : 'th'} · {p.rpmFrom}→{p.rpmTo} · {p.seconds.toFixed(1)} s</option>)}
+        {tr.pullsRaw.map((p, i) => <option key={i} value={i}>Pull {i + 1} · {ordinal(p.gear)} · {p.rpmFrom}→{p.rpmTo} · {p.seconds.toFixed(1)} s</option>)}
       </select>
     </label>
   );

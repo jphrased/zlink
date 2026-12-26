@@ -75,7 +75,7 @@ describe('trip log', () => {
   });
   test('Drive upload: only for drives recorded with it, elevation only with the GPS opt-in', async () => {
     const id = await record(0); await processTrip(id);
-    const inc = (gps: boolean) => ({ gps, heartRate: false, mode22Raw: false });
+    const inc = (gps: boolean) => ({ gps, heartRate: false });
     expect(await healthForBundle(id, true)).toBeNull(); expect((await exportTripBundle(id, 1, inc(true)))!.summary).not.toHaveProperty('engineHealth');
     await stampHealth(id, T0, {});
     const off = JSON.stringify(await exportTripBundle(id, 1, inc(false))); expect(off).toContain('engineHealth'); expect(off).not.toContain('elevationM'); expect(off).toContain('"elevation_ft":null');

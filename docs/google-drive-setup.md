@@ -64,8 +64,7 @@ your account and allow access. Options there:
 | Wi-Fi only (no mobile data used) | **on** | uploads wait for Wi-Fi; flip it to allow mobile data |
 | Precise GPS route | off | without it the route and map are left out of the uploaded file |
 | Heart rate from the watch | off | watch heart rate |
-| Raw Mode 22 captures | off | needed for Studio's Mode 22 Lab |
-| CSV copy next to each trip | off | a spreadsheet copy next to each trip |
+| CSV copy next to each trip | off | a spreadsheet copy next to each trip; it follows the GPS and heart rate choices above |
 
 **Sync now** uploads immediately (still respects the Wi-Fi-only setting).
 

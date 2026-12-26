@@ -187,13 +187,24 @@ describe('Data tab', () => {
 
 describe('settings compatibility', () => {
   test('old saved settings gain liveFollowMotion=true and keep the tire setup and learned circumference', () => {
-    const saved: any = { tires: { front: '265/40ZR19', rear: '285/35ZR19' }, tireCircM: 2.071, tireCircSource: 'learned', wheelSetup: { frontMm: 20, rearMm: 20 }, tiresV: 99 };
+    const saved: any = { tires: { front: '265/40ZR19', rear: '285/35ZR19' }, tireCircM: 2.071, tireCircSource: 'learned', tiresV: 99 };
     const s = migrateSaved(saved);
     expect(s.liveFollowMotion).toBe(true);
     expect(s.tireCircM).toBe(2.071);
     expect(s.tireCircSource).toBe('learned');
-    expect(s.wheelSetup).toEqual({ frontMm: 20, rearMm: 20 });
     expect(migrateSaved({ ...saved, liveFollowMotion: false }).liveFollowMotion).toBe(false);
+  });
+  test('the two speech switches became one: nothing that spoke before goes quiet', () => {
+    const cues = (x: object) => migrateSaved(x as any).spokenCues;
+    expect(migrateSaved(null).spokenCues).toBe('noWatch');
+    expect(cues({ voiceCues: false, voiceCallouts: 'noWatch' })).toBe('noWatch');
+    expect(cues({ voiceCues: false, voiceCallouts: 'off' })).toBe('off');
+    expect(cues({ voiceCues: true, voiceCallouts: 'noWatch' })).toBe('always');
+    expect(cues({ voiceCues: false, voiceCallouts: 'always' })).toBe('always');
+    expect(cues({ spokenCues: 'off' })).toBe('off'); // a choice made since stays
+  });
+  test('this car is always the 6-speed manual, whatever an older build saved', () => {
+    expect(migrateSaved({ transmission: 'AT' } as any).transmission).toBe('MT');
   });
 });
 

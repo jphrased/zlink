@@ -23,7 +23,7 @@ import path from 'path';
 const read = (p: string) => fs.readFileSync(path.join(__dirname, '..', p), 'utf8');
 
 // ---------------------------------------------------------------- Garage preset
-describe('Pilot Sport All Season 4 preset (265/40ZR19 front, 285/35ZR19 rear, 20 mm spacers)', () => {
+describe('Pilot Sport All Season 4 preset (265/40ZR19 front, 285/35ZR19 rear)', () => {
   test('maker rolling circumference: 760 / 774 revolutions per mile', () => {
     expect(PSAS4.front).toEqual({ w: 265, a: 40, r: 19 });
     expect(PSAS4.rear).toEqual({ w: 285, a: 35, r: 19 });
@@ -40,7 +40,6 @@ describe('Pilot Sport All Season 4 preset (265/40ZR19 front, 285/35ZR19 rear, 20
     expect(m.tires.model).toBe('Michelin Pilot Sport All Season 4');
     expect([m.tires.frontPsi, m.tires.rearPsi]).toEqual([33, 30]);
     expect(m.tireCircM).toBe(2.079);
-    expect(m.wheelSetup).toEqual({ spacerFrontMm: 20, spacerRearMm: 20 });
     // nothing unrelated touched
     expect({ units: m.units, driveMode: m.driveMode, gateProfile: m.gateProfile }).toEqual({ units: saved.units, driveMode: saved.driveMode, gateProfile: saved.gateProfile });
     expect(migrateTires(m)).toBe(m); // once only
@@ -51,8 +50,7 @@ describe('Pilot Sport All Season 4 preset (265/40ZR19 front, 285/35ZR19 rear, 20
     expect(m.tireCircSource).toBe('learned');
     expect(samePreset(m.tires, PSAS4)).toBe(true);
   });
-  test('saved spacers are not overwritten; fresh installs get the preset and AUTO', () => {
-    expect(migrateTires({ tires: PSAS4, tireCircM: 2.079, wheelSetup: { spacerFrontMm: 15, spacerRearMm: 25 } }).wheelSetup).toEqual({ spacerFrontMm: 15, spacerRearMm: 25 });
+  test('fresh installs get the preset and AUTO', () => {
     const fresh = migrateSaved(null);
     expect(fresh.driveMode).toBe('auto');
     expect(fresh.tires.model).toBe('Michelin Pilot Sport All Season 4');

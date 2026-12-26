@@ -39,8 +39,7 @@ export const native = {
   cachePut: (name: string, text: string) => (isTauri() ? invoke<void>('cache_put', { name, text }) : Promise.resolve()),
   cacheRemove: (name: string) => (isTauri() ? invoke<void>('cache_remove', { name }) : Promise.resolve()),
   cachePath: () => (isTauri() ? invoke<string>('cache_path') : Promise.resolve('(browser: memory only)')),
-  updateInfo: () => invoke<{ build: number; version: string; has_token: boolean }>('update_info'),
-  updateSetToken: (token: string | null) => invoke<void>('update_set_token', { token }),
+  updateInfo: () => invoke<{ build: number; version: string }>('update_info'),
   updateCheck: () => invoke<{ current: number; latest: number; available: boolean; commit: string; message: string; size: number }>('update_check'),
   /** Downloads + verifies the installer, starts it and quits Studio (the installer reopens it). */
   updateInstall: () => invoke<void>('update_install'),

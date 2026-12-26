@@ -6,6 +6,7 @@ import { describe, expect, test } from '@jest/globals';
  * that actually leaves the phone, and the status badge says what's happening.
  */
 import * as fs from 'fs';
+import { csvText } from '../src/db/export';
 import { pullSession } from '../src/telemetry/simScript';
 import { appendSamples, createTrip, finishTrip, setDebrief, tripsPendingDrive } from '../src/db/trips';
 import { setSettings } from '../src/telemetry/settings';
@@ -30,7 +31,7 @@ const uploadAll = () => { while (jobs.length) { const j = jobs.shift()!; results
 describe('Drive trip inbox (phone side)', () => {
   let id = 0;
   test('setup: one finished drive with heart rate and GPS in the samples', async () => {
-    setSettings({ drive: { enabled: true, auto: true, unmeteredOnly: true, gps: false, heartRate: false, mode22Raw: false, csv: false } });
+    setSettings({ drive: { enabled: true, auto: true, unmeteredOnly: true, gps: false, heartRate: false, csv: false } });
     const S = pullSession({}, 2).samples.map((x) => ({ ...x, v: { ...x.v, hr: 120 }, fresh: ['rpm', 'speed', 'throttle', 'map'] }));
     id = await createTrip(S[0].t, 'drag');
     await appendSamples(id, S);
@@ -75,14 +76,27 @@ describe('Drive trip inbox (phone side)', () => {
   });
 
   test('opt-ins: precise GPS and heart rate are in the file only when switched on', async () => {
-    setSettings({ drive: { enabled: true, auto: true, unmeteredOnly: false, gps: true, heartRate: true, mode22Raw: false, csv: true } });
+    setSettings({ drive: { enabled: true, auto: true, unmeteredOnly: false, gps: true, heartRate: true, csv: true } });
     expect(await queueTrip(id)).toBe('queued'); // different content (route + HR) = new revision
     const j = jobs.find((x) => x.key.startsWith('trip:'))!;
     const r = parseTripBundle(fs.readFileSync(j.localPath, 'utf8'));
     expect(r.ok && r.bundle.columns.lat && r.bundle.columns['v.hr']).toBeTruthy();
-    expect(jobs.some((x) => x.key.startsWith('csv:') && x.name.endsWith('.csv'))).toBe(true);
+    const csv = jobs.find((x) => x.key.startsWith('csv:') && x.name.endsWith('.csv'))!;
+    const cols = fs.readFileSync(csv.localPath, 'utf8').split('\n')[0].split(',');
+    expect(cols).toEqual(expect.arrayContaining(['lat', 'lon', 'hr'])); // the CSV has heart rate too
     expect(unmetered[unmetered.length - 1]).toBe(false);
     uploadAll(); await applyResults();
+  });
+
+  test('the CSV copy keeps the route and heart rate on the phone unless they are switched on', () => {
+    const S = pullSession({}, 1).samples.map((x) => ({ ...x, v: { ...x.v, hr: 120, turnG: 0.2 } }));
+    const cols = (inc?: { gps: boolean; heartRate: boolean }) => csvText(S, inc).split('\n')[0].split(',');
+    expect(cols()).toEqual(expect.arrayContaining(['lat', 'lon', 'alt_m', 'heading_deg', 'hr', 'turnG']));
+    const none = cols({ gps: false, heartRate: false });
+    for (const k of ['lat', 'lon', 'alt_m', 'heading_deg', 'hr']) expect(none).not.toContain(k);
+    expect(none).toContain('turnG');
+    const rows = csvText(S, { gps: false, heartRate: false }).split('\n');
+    expect(rows[1].split(',')).toHaveLength(none.length);
   });
 
   test('baseline, Mode 22 channels and service log go to their folders, only when changed', async () => {
@@ -97,7 +111,7 @@ describe('Drive trip inbox (phone side)', () => {
     const r = await syncNow();
     expect(r.queued).toBe(0);
     expect(r.unchanged).toBe(1);
-    setSettings({ drive: { enabled: false, auto: true, unmeteredOnly: true, gps: false, heartRate: false, mode22Raw: false, csv: false } });
+    setSettings({ drive: { enabled: false, auto: true, unmeteredOnly: true, gps: false, heartRate: false, csv: false } });
     onTripFinished(id);
     await new Promise((res) => setTimeout(res, 50));
     expect(jobs.length).toBe(0); // sync off: nothing leaves the phone
@@ -105,7 +119,7 @@ describe('Drive trip inbox (phone side)', () => {
 });
 
 test('finalized trip handoff survives a failed enqueue and is retried without duplicate upload', async () => {
-  setSettings({drive:{enabled:true,auto:true,unmeteredOnly:true,gps:false,heartRate:false,mode22Raw:false,csv:false}});
+  setSettings({drive:{enabled:true,auto:true,unmeteredOnly:true,gps:false,heartRate: false, csv:false}});
   const S=pullSession({},2).samples;
   const data=Array.from({length:130},(_,i)=>({...S[i%S.length],t:1700000000000+i*1000,speed:60}));
   const id=await createTrip(data[0].t,'daily');

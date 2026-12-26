@@ -77,8 +77,6 @@ export type ShiftHud = {
   /** rev-match target while braking for a downshift (only when SynchroRev is off/unknown) */
   revMatch: { gear: number; rpm: number; lo: number; hi: number; inWindow: boolean } | null;
   smode: boolean | null;
-  /** where smode came from: the car's code, your manual override, or nothing */
-  smodeSrc?: 'code' | 'override' | null;
   /** rev-match target hidden because you're below the low-speed cutoff */
   belowBlipSpeed?: boolean;
   last: ShiftEvent | null;
@@ -141,7 +139,7 @@ export class ShiftTracker {
     return i;
   }
 
-  feed(s: Sample, set: GearMathSetup & Pick<Settings, 'smodeOverride' | 'blipMinKmh'> & { speedSteps?: boolean }, mode: string): ShiftEvent | null {
+  feed(s: Sample, set: GearMathSetup & Pick<Settings, 'blipMinKmh'> & { speedSteps?: boolean }, mode: string): ShiftEvent | null {
     const dt = this.prevT ? s.t - this.prevT : 0;
     this.prevT = s.t;
     // the speed at this rpm reading, as the gear was matched (GearSpeed), not the older one the car last sent
@@ -183,10 +181,7 @@ export class ShiftTracker {
       if (!this.unproven) this.lock(s);
     }
     if (out) { this.events.push(out); this.hud.last = out; }
-    const code = s.v.smode != null ? s.v.smode >= 0.5 : null;
-    const ov = set.smodeOverride ?? 'auto';
-    const smode = ov === 'on' ? true : ov === 'off' ? false : code;
-    const smodeSrc: ShiftHud['smodeSrc'] = ov !== 'auto' ? 'override' : code != null ? 'code' : null;
+    const smode = s.v.smode != null ? s.v.smode >= 0.5 : null; // only the car's own code
     const minKmh = set.blipMinKmh ?? 24.1;
     const top = set.transmission === 'MT' ? 6 : 9;
     const upshift = g != null && g < top && s.rpm >= (shiftPointFor(asShiftMode(mode), g, s.throttle) ?? REDLINE - 300) && s.throttle > (dailyish(mode) ? 10 : 50);
@@ -201,7 +196,7 @@ export class ShiftTracker {
       const w = Math.max(150, rpm * 0.04);
       if (rpm < REDLINE - 200) revMatch = { gear: cur - 1, rpm, lo: rpm - w, hi: rpm + w, inWindow: s.rpm >= rpm - w && s.rpm <= rpm + w };
     }
-    this.hud = { upshift, revMatch, smode, smodeSrc, belowBlipSpeed, last: this.hud.last };
+    this.hud = { upshift, revMatch, smode, belowBlipSpeed, last: this.hud.last };
     return out;
   }
 }

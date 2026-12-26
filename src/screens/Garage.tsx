@@ -20,15 +20,14 @@ import { SoundSection } from './GarageSounds';
 import { ObdCautionCard, ReliabilitySection, ServicePlanner, TireSection } from './GarageReady';
 import { syncStatus, SyncBadge } from '../sync/driveSync';
 import { useWatchLink } from './LiveViews';
-import { DriveEffectsToggle } from './DriveView';
-import { MapsSection, WatchHapticsCard } from './GarageWatch';
+import { WatchHapticsCard } from './GarageWatch';
 
 export type GaragePage = 'home' | 'connections' | 'vehicle' | 'driving' | 'advanced';
 const SECTIONS: { key: Exclude<GaragePage, 'home'>; title: string; subtitle: string }[] = [
   { key: 'connections', title: 'Connections', subtitle: 'OBD adapter · Watch · Drive · car Bluetooth' },
   { key: 'vehicle', title: 'My Vehicle', subtitle: 'Maintenance · Tires · Mods · Baseline' },
   { key: 'driving', title: 'Driving & Coach', subtitle: 'Shift targets · Warnings · Haptics · Sounds · Display' },
-  { key: 'advanced', title: 'Advanced & Privacy', subtitle: 'Permissions · AI · Maps · Backups · Updates' },
+  { key: 'advanced', title: 'Advanced & Privacy', subtitle: 'Permissions · AI · Backups · Updates' },
 ];
 export function Garage({ onConnected, initialPage = 'home' }: { onConnected: () => void; initialPage?: GaragePage }) {
   const st = useEngineSel((e) => ({ status: e.status, reconnecting: e.reconnecting, source: e.source, adapter: e.adapter, hz: e.hz, message: e.message, supported: e.supported, imuLearned: e.imuLearned, autoConnect: e.autoConnect }));
@@ -139,10 +138,6 @@ export function Garage({ onConnected, initialPage = 'home' }: { onConnected: () 
       <CarSection />
       </>}
       {page === 'vehicle' && <>
-      <SectionTitle>CAR</SectionTitle>
-      <View style={g.card}>
-        <Row label="Transmission"><Chips value={set.transmission} options={[{ key: 'MT', label: '6MT' }, { key: 'AT', label: '9AT' }]} onChange={(x) => setSettings({ transmission: x })} /></Row>
-      </View>
       <TireSection />
 
       <ServicePlanner />
@@ -157,7 +152,6 @@ export function Garage({ onConnected, initialPage = 'home' }: { onConnected: () 
         <Row label="Theme"><Chips value={set.theme} options={[{ key: 'night', label: 'Night' }, { key: 'day', label: 'Day' }]} onChange={(x) => setSettings({ theme: x })} /></Row>
         <Row label="Live effects around the 3D car"><Switch value={set.carFx} onValueChange={(x) => setSettings({ carFx: x })} trackColor={{ true: C.accent }} /></Row>
         <Row label="Switch to Drive when moving"><Switch value={set.liveFollowMotion} onValueChange={(x) => setSettings({ liveFollowMotion: x })} trackColor={{ true: C.accent }} /></Row>
-        <DriveEffectsToggle />
         <Row label="Show Driver DNA (card under Last Drive)"><Switch value={set.driverDna} onValueChange={(x) => setSettings({ driverDna: x })} trackColor={{ true: C.accent }} /></Row>
         <Row label="Auto-record trips (starts above 400 RPM, saves 15 s after engine off)">
           <Switch value={set.autoRecord} onValueChange={(x) => setSettings({ autoRecord: x })} trackColor={{ true: C.accent }} />
@@ -184,7 +178,6 @@ export function Garage({ onConnected, initialPage = 'home' }: { onConnected: () 
         <ReliabilitySection />
         <AiSection />
         <WeatherSection />
-        <MapsSection />
         <DataSection />
         <UpdatesSection />
       </>}
@@ -267,7 +260,7 @@ function VehicleCard() {
         </View>
       </View>
       <View style={{ flexDirection: 'row', gap: 6, marginTop: 12 }}>
-        <StatPill label="GEARBOX" value={set.transmission === 'MT' ? '6MT' : '9AT'} />
+        <StatPill label="GEARBOX" value="6MT" />
         <StatPill label="MODS" value={mods == null ? '--' : String(mods)} color={C.accent} />
         <StatPill label="SHIFT AT" value={shiftRange(concreteMode(set.driveMode), activeShiftPoints().table)} unit="rpm" />
       </View>

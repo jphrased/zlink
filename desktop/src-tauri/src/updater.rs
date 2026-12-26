@@ -1,12 +1,12 @@
 //! ZLink Studio's in-app updater (no Tauri types in here, so it unit-tests on any OS).
 //!
 //! Same scheme as the phone: CI publishes `studio-version.json` next to `ZLink-Studio-Setup.exe` on the
-//! private repo's `studio-latest` release, with the build number (= the Studio workflow's run number, also
+//! public repo's `studio-latest` release, with the build number (= the Studio workflow's run number, also
 //! compiled into this binary as ZLINK_BUILD), the commit, and the installer's SHA-256 + size.
 //!
-//! - Check: GET api.github.com/repos/jphrased/zlink/releases/tags/studio-latest with Jay's read-only token,
-//!   then download the manifest asset. The token is only ever sent to api.github.com: asset downloads
-//!   redirect to a signed storage URL on another host, and redirects are followed by hand without it.
+//! - Check: download the manifest from the release's plain download link: no account or token, and none of the
+//!   api.github.com hourly limit. GitHub redirects downloads to a signed storage URL; redirects are followed by hand
+//!   so every hop is checked to be HTTPS.
 //! - Install: download the installer to the temp folder, check size + SHA-256, start it with
 //!   `/P /UPDATE /R` (Tauri's NSIS installer: passive progress window, update in place, relaunch Studio
 //!   when done) and quit, so the installer can replace the running exe.
@@ -20,7 +20,6 @@ use std::time::Duration;
 pub const REPO: &str = "jphrased/zlink";
 pub const TAG: &str = "studio-latest";
 pub const MANIFEST_ASSET: &str = "studio-version.json";
-const API: &str = "https://api.github.com";
 
 /// Build number baked in by CI (`ZLINK_BUILD` env at compile time). 0 = a local build: any release is newer.
 pub fn current_build() -> u64 {
@@ -69,11 +68,14 @@ pub fn newer(m: &Manifest, current: u64) -> Option<&ManifestFile> {
     m.files.get("studio").filter(|f| f.build > current)
 }
 
+fn asset_url(name: &str) -> String {
+    format!("https://github.com/{REPO}/releases/download/{TAG}/{name}")
+}
+
 pub fn explain(code: u16, body: &str) -> String {
     match code {
-        401 => "GitHub token rejected (expired or mistyped). Paste a new one under Updates.".into(),
-        404 => "The token can't see jphrased/zlink (or nothing is published yet). It needs Contents: Read-only on that repo.".into(),
-        403 => "GitHub refused the request (token permissions or rate limit). Try again later.".into(),
+        404 => "No published Studio build found on GitHub right now. If one is being published, try again in a few minutes.".into(),
+        403 | 429 => "GitHub refused the request. Try again later.".into(),
         _ => format!("GitHub answered HTTP {code}: {}", body.chars().take(200).collect::<String>()),
     }
 }
@@ -90,19 +92,15 @@ fn agent() -> Result<ureq::Agent, String> {
         .build())
 }
 
-/// GET with manual redirects; the token goes to api.github.com only.
-fn get(url: &str, token: &str, accept: &str) -> Result<ureq::Response, String> {
+/// GET with manual redirects.
+fn get(url: &str) -> Result<ureq::Response, String> {
     let agent = agent()?;
     let mut url = url::Url::parse(url).map_err(|e| e.to_string())?;
     for _ in 0..6 {
         if url.scheme() != "https" {
             return Err("refusing a non-HTTPS URL".into());
         }
-        let mut req = agent.get(url.as_str()).set("Accept", accept);
-        if url.host_str() == Some("api.github.com") {
-            req = req.set("X-GitHub-Api-Version", "2022-11-28").set("Authorization", &format!("Bearer {token}"));
-        }
-        match req.call() {
+        match agent.get(url.as_str()).set("Accept", "application/octet-stream").call() {
             Ok(r) if (300..400).contains(&r.status()) => {
                 let loc = r.header("location").ok_or("redirect without a location")?.to_string();
                 url = url.join(&loc).map_err(|e| e.to_string())?;
@@ -123,30 +121,14 @@ pub struct Check {
     pub commit: String,
     pub message: String,
     pub size: u64,
-    /// API URL of the installer asset (used by install)
-    #[serde(skip)]
-    pub asset_url: String,
     #[serde(skip)]
     pub file: Option<ManifestFile>,
 }
 
-pub fn check(token: &str) -> Result<Check, String> {
-    let rel: serde_json::Value = serde_json::from_str(
-        &get(&format!("{API}/repos/{REPO}/releases/tags/{TAG}"), token, "application/vnd.github+json")?
-            .into_string()
-            .map_err(|e| e.to_string())?,
-    )
-    .map_err(|e| e.to_string())?;
-    let assets = rel["assets"].as_array().cloned().unwrap_or_default();
-    let url_of = |name: &str| assets.iter().find(|a| a["name"] == name).and_then(|a| a["url"].as_str()).map(str::to_string);
-    let murl = url_of(MANIFEST_ASSET).ok_or("The Studio release has no version manifest yet (it appears after the next Studio build).")?;
-    let m = parse_manifest(&get(&murl, token, "application/octet-stream")?.into_string().map_err(|e| e.to_string())?)?;
+pub fn check() -> Result<Check, String> {
+    let m = parse_manifest(&get(&asset_url(MANIFEST_ASSET))?.into_string().map_err(|e| e.to_string())?)?;
     let current = current_build();
     let f = newer(&m, current).cloned();
-    let asset_url = match &f {
-        Some(f) => url_of(&f.asset).ok_or(format!("{} is missing from the release", f.asset))?,
-        None => String::new(),
-    };
     Ok(Check {
         current,
         latest: m.build,
@@ -154,7 +136,6 @@ pub fn check(token: &str) -> Result<Check, String> {
         commit: m.commit.clone(),
         message: m.message.lines().next().unwrap_or("").to_string(),
         size: f.as_ref().map(|f| f.size).unwrap_or(0),
-        asset_url,
         file: f,
     })
 }
@@ -165,12 +146,12 @@ pub fn sha256_hex(bytes: &[u8]) -> String {
 }
 
 /// Download the installer into `dir`, verify it, and return its path.
-pub fn download(c: &Check, token: &str, dir: &Path, mut progress: impl FnMut(u64, u64)) -> Result<PathBuf, String> {
+pub fn download(c: &Check, dir: &Path, mut progress: impl FnMut(u64, u64)) -> Result<PathBuf, String> {
     let f = c.file.as_ref().ok_or("no update to download")?;
     std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     let dest = dir.join(format!("ZLink-Studio-Setup-{}.exe", f.build));
     let part = dir.join(format!("ZLink-Studio-Setup-{}.part", f.build));
-    let mut reader = get(&c.asset_url, token, "application/octet-stream")?.into_reader();
+    let mut reader = get(&asset_url(&f.asset))?.into_reader();
     let mut out = std::fs::File::create(&part).map_err(|e| e.to_string())?;
     let mut hash = Sha256::new();
     let mut buf = vec![0u8; 64 * 1024];
@@ -245,8 +226,22 @@ mod tests {
     }
 
     #[test]
+    fn plain_download_links() {
+        assert_eq!(asset_url(MANIFEST_ASSET), "https://github.com/jphrased/zlink/releases/download/studio-latest/studio-version.json");
+    }
+
+    /// Talks to GitHub: `cargo test -- --ignored`.
+    #[test]
+    #[ignore]
+    fn live_check() {
+        let c = check().unwrap();
+        assert!(c.latest > 0 && c.available);
+    }
+
+    #[test]
     fn friendly_errors() {
-        assert!(explain(401, "").contains("token"));
-        assert!(explain(404, "").contains("Contents: Read-only"));
+        assert!(explain(404, "").contains("No published Studio build"));
+        assert!(explain(403, "").contains("Try again later"));
+        assert!(explain(500, "oops").contains("500: oops"));
     }
 }

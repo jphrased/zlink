@@ -228,7 +228,7 @@ describe('phone: trip → black box → Drive', () => {
   });
 
   test('finished trip stores its slice; channel health is recomputed when read', async () => {
-    setSettings({ drive: { enabled: true, auto: false, unmeteredOnly: true, gps: false, heartRate: false, mode22Raw: false, csv: false } });
+    setSettings({ drive: { enabled: true, auto: false, unmeteredOnly: true, gps: false, heartRate: false, csv: false } });
     blackBox.command('010C0D', 'NO DATA', false, S[0].t + 1000);
     blackBox.command('010C0D', '41 0C 1A F8 0D 3C', false, S[0].t + 1100);
     blackBox.command('010C0D', 'NO DATA', false, S[0].t + 1200);

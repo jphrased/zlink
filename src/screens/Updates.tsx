@@ -1,11 +1,10 @@
-import React, { useEffect, useState } from 'react';
-import { Linking, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
+import React, { useState } from 'react';
+import { StyleSheet, Switch, Text, View } from 'react-native';
 import { Button, SectionTitle } from '../ui/components';
 import { C, F, themed } from '../ui/theme';
 import { setSettings, UPDATE_DEFAULTS, useSettings } from '../telemetry/settings';
-import { checkForUpdates, dismiss, dismissWatch, getToken, installPhoneUpdate, sendWatchUpdate, setToken, useUpdate } from '../update/updater';
+import { checkForUpdates, dismiss, dismissWatch, installPhoneUpdate, sendWatchUpdate, useUpdate } from '../update/updater';
 
-const TOKEN_URL = 'https://github.com/settings/personal-access-tokens/new';
 const mb = (b: number) => `${(b / 1048576).toFixed(1)} MB`;
 const firstLine = (s: string) => s.split('\n')[0].slice(0, 90);
 
@@ -47,16 +46,13 @@ function WatchBanner() {
   );
 }
 
-/** Garage → App updates: token, current builds, manual check, watch push, toggles. */
+/** Garage → App updates: current builds, manual check, watch push, toggles. */
 export function UpdatesSection() {
   const u = useUpdate();
   const set = useSettings();
   const up = { ...UPDATE_DEFAULTS, ...set.updates };
   const g = useS();
-  const [hasToken, setHasToken] = useState(false);
-  const [draft, setDraft] = useState('');
   const [help, setHelp] = useState(false);
-  useEffect(() => { getToken().then((t) => setHasToken(!!t)); }, []);
   if (u.phase === 'unsupported') return null;
   const busy = u.phase === 'checking' || u.phase === 'downloading' || u.phase === 'installing';
   const status = u.phase === 'checking' ? 'Checking GitHub…'
@@ -64,7 +60,6 @@ export function UpdatesSection() {
     : u.phase === 'available' && u.phone ? `Build ${u.phone.build} is ready (${mb(u.phone.size)})`
     : u.phase === 'downloading' ? `Downloading… ${u.progress ? mb(u.progress.bytes) : ''}`
     : u.phase === 'installing' ? 'Waiting for Android’s install prompt'
-    : u.phase === 'noToken' ? 'Add a GitHub token to turn updates on'
     : u.error ?? '';
   return (
     <>
@@ -83,27 +78,14 @@ export function UpdatesSection() {
         </View>
         {u.watchNote && <Text style={g.hint}>{u.watchNote}</Text>}
 
-        <Text style={[g.label, { marginTop: 14 }]}>GitHub token {hasToken ? '· saved' : '· not set'}</Text>
-        {!hasToken ? (
-          <View style={{ flexDirection: 'row', gap: 8 }}>
-            <TextInput value={draft} onChangeText={setDraft} placeholder="github_pat_…" placeholderTextColor={C.faint} secureTextEntry autoCapitalize="none" autoCorrect={false} style={g.input} />
-            <Button small title="SAVE" onPress={async () => { if (draft.trim()) { await setToken(draft); setDraft(''); setHasToken(true); void checkForUpdates({ force: true }); } }} />
-          </View>
-        ) : (
-          <Button small kind="ghost" title="REMOVE TOKEN" onPress={async () => { await setToken(null); setHasToken(false); }} />
-        )}
-
         <Row label="Check every time ZLink opens"><Switch value={up.auto} onValueChange={(v) => setSettings({ updates: { ...up, auto: v } })} /></Row>
         <Row label="Send watch updates automatically"><Switch value={up.autoWatch} onValueChange={(v) => setSettings({ updates: { ...up, autoWatch: v } })} /></Row>
 
-        <Button small kind="ghost" title={help ? 'HIDE HELP' : 'HELP: TOKEN + FIRST-TIME SETUP'} onPress={() => setHelp(!help)} style={{ marginTop: 6 }} />
+        <Button small kind="ghost" title={help ? 'HIDE HELP' : 'HELP: FIRST-TIME SETUP'} onPress={() => setHelp(!help)} style={{ marginTop: 6 }} />
         {help && (
           <>
-            <Text style={g.hint}>1. On GitHub: Settings → Developer settings → Fine-grained tokens → Generate. Repository access: Only select → jphrased/zlink. Permissions: Contents → Read-only. Nothing else.</Text>
-            <Text style={g.hint}>2. Copy the token (github_pat_…) and paste it above. It is kept in Android’s encrypted storage and only ever sent to api.github.com.</Text>
-            <Text style={g.hint}>3. The first Install asks once to “Allow from this source” for ZLink. After that every update is one tap on Android’s “Update ZLink?” sheet.</Text>
+            <Text style={g.hint}>Phone: the first Install asks once to “Allow from this source” for ZLink. After that every update is one tap on Android’s “Update ZLink?” sheet.</Text>
             <Text style={g.hint}>Watch: the phone sends the new watch app over Bluetooth; open ZLink on the watch and confirm. If the watch can’t show the “unknown apps” switch, run once from a computer: adb shell appops set com.jay.zlink REQUEST_INSTALL_PACKAGES allow</Text>
-            <Button small kind="ghost" title="OPEN GITHUB TOKEN PAGE" onPress={() => Linking.openURL(TOKEN_URL)} style={{ marginTop: 6 }} />
           </>
         )}
       </View>
@@ -126,9 +108,7 @@ const useS = themed(() => StyleSheet.create({
   bTitle: { color: C.accent, fontFamily: F.label, fontSize: 12, letterSpacing: 1 },
   bText: { color: C.dim, fontSize: 12, marginTop: 2 },
   card: { backgroundColor: C.panel, borderRadius: 14, padding: 14, borderWidth: 1, borderColor: C.line, marginTop: 10 },
-  label: { color: C.text, fontFamily: F.label, fontSize: 13, letterSpacing: 0.5, marginBottom: 6 },
   hint: { color: C.faint, fontSize: 12, lineHeight: 17, marginTop: 6 },
   mono: { color: C.text, fontFamily: F.mono, fontSize: 12, marginTop: 2 },
   row: { color: C.text, fontSize: 14 },
-  input: { flex: 1, color: C.text, fontFamily: F.mono, fontSize: 13, borderWidth: 1, borderColor: C.line, borderRadius: 10, paddingHorizontal: 10, paddingVertical: 8 },
 }));

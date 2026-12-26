@@ -1,9 +1,7 @@
 /** Portrait Drive only: adapts the existing live engine to the GPU HUD. */
 import { roadSpeed } from '../telemetry/types';
 import { liveAir } from '../../packages/telemetry-core/src/chargeAir';
-import React, { useEffect, useState, useSyncExternalStore } from 'react';
-import { Switch, Text, View } from 'react-native';
-import { C, F } from '../ui/theme';
+import React, { useEffect, useState } from 'react';
 import { useUnits } from '../ui/units';
 import { engine } from '../telemetry/engine';
 import { markerRpm } from '../../packages/telemetry-core/src/shiftPoints';
@@ -14,24 +12,10 @@ import { ShiftHud } from './LiveWidgets';
 import { finiteReading, measuredDriveBoost } from '../ui/driveCluster';
 import { useEngineSel } from './useEngine';
 
-// Session preference controls only Portrait Drive effects; exposed in Garage display controls.
-let visualEffects = true;
-const listeners = new Set<() => void>();
-const subscribe = (fn: () => void) => { listeners.add(fn); return () => { listeners.delete(fn); }; };
-const useDriveEffects = () => useSyncExternalStore(subscribe, () => visualEffects);
-export function DriveEffectsToggle({ width = "100%" }: { width?: number | "100%" }) {
-  const value = useDriveEffects();
-  return <View style={{ width, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 12 }}>
-    <Text style={{ flex: 1, color: C.dim, fontFamily: F.label, fontSize: 11 }}>Drive visual effects</Text>
-    <Switch accessibilityLabel="Drive visual effects" value={value} onValueChange={next => { visualEffects = next; listeners.forEach(fn => fn()); }} trackColor={{ true: C.accent }}/>
-  </View>;
-}
-
 /** Live data adapter for the portrait-only cluster. Missing/stale signals remain unavailable. */
 export function DriveView({ width, openCoach, onSheet, warning = false }: { width: number; openCoach?: () => void; onSheet: (k: string) => void; warning?: boolean }) {
   const u = useUnits();
   const set = useSettings();
-  const effects = useDriveEffects();
   // Numbers at 10 Hz, cue changes immediately; don't rerender the whole screen at the OBD polling rate.
   const n = useEngineSel((e) => ({ s: e.sample, status: e.status, rec: e.reconnecting, recording: e.recording, neutral: e.neutral, target: e.shiftLight.target, shiftFill: e.shiftLight.fill }), 100);
   const stage = useEngineSel((e) => e.shiftLight.stage);
@@ -62,7 +46,7 @@ export function DriveView({ width, openCoach, onSheet, warning = false }: { widt
     gLon: current('gLon', s?.gLon), gLat: current('gLat', s?.gLat), target: markerRpm(concreteMode(set.driveMode), s?.gear), activeTarget,
     stage: activeTarget == null ? 'off' : stage, shiftFill: activeTarget == null ? 0 : n.shiftFill,
     sim, phone, recording: n.recording, neutral: n.neutral && gear === 'N',
-    effects, warning: warning || cold || (oil != null && oil > set.oilHotC) || (coolant != null && coolant > set.coolantHotC) || (airNow.limit && air != null && air > set.catHotC),
+    effects: true, warning: warning || cold || (oil != null && oil > set.oilHotC) || (coolant != null && coolant > set.coolantHotC) || (airNow.limit && air != null && air > set.catHotC),
     thermal: [
       { key: 'oil', label: 'OIL', c: oil, hot: set.oilHotC, cold },
       { key: 'coolant', label: 'COOLANT', c: coolant, hot: set.coolantHotC },

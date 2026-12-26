@@ -14,6 +14,8 @@ export const Icon = {
   workbench: (p: { size?: number }) => <Svg {...p}><path d="M2 13.5h12" /><path d="M2.5 10.5l3-3 2.5 2 5-5" /><path d="M2.5 6l2.5-2 2.5 1.5" opacity={0.55} /></Svg>,
   /** Engine Health: heartbeat trace */
   health: (p: { size?: number }) => <Svg {...p}><path d="M1.8 8.5h3l1.6-4.5 2.8 8 1.7-3.5h3.3" /></Svg>,
+  /** Setup A/B: two bars side by side */
+  compare: (p: { size?: number }) => <Svg {...p}><path d="M2 13.5h12" /><path d="M5 13V6.5M11 13V3.5" strokeWidth={2.6} /></Svg>,
   trips: (p: { size?: number }) => <Svg {...p}><path d="M3 4h10M3 8h10M3 12h6" /></Svg>,
   sync: (p: { size?: number }) => <Svg {...p}><path d="M13 7a5 5 0 0 0-9-2.5" /><path d="M3 2.5v2.3h2.3" /><path d="M3 9a5 5 0 0 0 9 2.5" /><path d="M13 13.5v-2.3h-2.3" /></Svg>,
   coach: (p: { size?: number }) => <Svg {...p}><path d="M3 3.5h10v7H7.5L4.5 13v-2.5H3z" /><path d="M5.8 6.2h4.4M5.8 8.2h2.8" /></Svg>,

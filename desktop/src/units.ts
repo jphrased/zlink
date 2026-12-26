@@ -1,5 +1,5 @@
 /**
- * One unit system for the whole Studio Replay: the cursor readouts, chart lanes, axis labels and tooltips all
+ * One unit system for the whole Studio: the cursor readouts, chart lanes, Workbench, Setup A/B, axis labels and tooltips all
  * read the same preference (prefs 'units', shared with Ask about this trip). US = mph / psi / °F, Metric =
  * km/h / kPa / °C. Charts get converted copies of the columns ('u.<col>') with the original channel's
  * capture rate and reading bitset, so slow sensors still draw as held steps and gaps still break the trace.
@@ -31,6 +31,11 @@ export function kindOf(col: string): Kind | null {
 
 export const unitOf = (u: Units, k: Kind) => CONV[u][k].unit;
 export const conv = (u: Units, k: Kind, v: number) => CONV[u][k].f(v);
+/** A temperature difference recorded in °C (a 10 °C rise is an 18 °F rise). */
+export const convRise = (u: Units, dC: number) => (u === 'us' ? dC * 1.8 : dC);
+/** Distance recorded in km. */
+export const distUnit = (u: Units) => (u === 'us' ? 'mi' : 'km');
+export const convKm = (u: Units, km: number) => (u === 'us' ? km * 0.621371 : km);
 /** Format a recorded value in the chosen units: fmt('us', 'boost', 101) → "14.6 psi". */
 export function fmtU(u: Units, col: string, v: number | null | undefined, withUnit = true): string {
   if (v == null || !Number.isFinite(v)) return '—';

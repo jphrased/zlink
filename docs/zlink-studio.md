@@ -97,17 +97,8 @@ The bar above the charts has two labelled groups: **Layout** (Driving / Engine /
   smaller than the run-to-run spread, it says so.
 - Spool, boost taper, peak WHP, charge-air rise, recovery time and start temp, side by side.
 - Virtual dyno in two separate charts: **Raw** (as measured) and **Weather-Adjusted** (SAE J1349 from the car's own
-  baro/ambient PIDs, else the weather at trip start).
+  barometer and the weather's temperature at trip start; the car's outside temperature reads too low to use).
 - Charge-air rise after each pull, and post-shift boost recovery per upshift.
-
-## Mode 22 Lab
-![Mode 22 Lab](img/studio-mode22.png)
-- Needs raw captures in the trip: phone **Garage → Cloud & Backup → Raw Mode 22 captures** on, then capture a DID
-  in Data → Mode 22 scanner.
-- Byte grid of every reply (bytes used by the formula highlighted), proposed formulas fitted to the reference PIDs,
-  your own formula (same safe parser as the phone), decoded vs reference overlay, residual error, RMSE / max / bias / r.
-- **COPY FOR PHONE** / **SAVE .JSON** → on the phone: **Data → Import from ZLink Studio** → paste. It becomes a
-  custom channel. Verify it against a gauge before trusting alerts.
 
 ## What it doesn't do yet
 - Satellite and street tiles need internet; cached trips, charts and the route outline work offline.

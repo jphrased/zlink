@@ -11,14 +11,14 @@
  * debrief) goes up as revision N+1 of the SAME Drive file. The native side (modules/zlink-drive) uploads with
  * WorkManager: unmetered networks only by default, pre-generated Drive file ids and resumable sessions, so an
  * interrupted upload resumes instead of creating a duplicate.
- * Privacy: precise GPS, heart rate and raw Mode 22 captures are separate opt-ins, all off by default.
+ * Privacy: precise GPS and heart rate are separate opt-ins, all off by default.
  */
 import { requireOptionalNativeModule } from 'expo';
 import { Directory, File, Paths } from 'expo-file-system';
 import { buildTripBundle, BundleEvent, BUNDLE_EXT, canonicalJson, TripBundle, uuidV4 } from '../../packages/telemetry-core/src/bundle';
 import { cueLabel, cueReport } from '../../packages/telemetry-core/src/shiftCues';
 import { sha256 } from '../../packages/telemetry-core/src/sha256';
-import { getDebrief, getInsights, getSamples, getTripDiagnosticsJson, getTripEvents, getVehicleSetupSnapshot, listHexCaptures, listMods, listTrips, rawDb, TripSummary, clearDrivePending, tripsPendingDrive } from '../db/trips';
+import { getDebrief, getInsights, getSamples, getTripDiagnosticsJson, getTripEvents, getVehicleSetupSnapshot, listMods, listTrips, rawDb, TripSummary, clearDrivePending, tripsPendingDrive } from '../db/trips';
 import { listService } from '../db/garage';
 import { buildProfile } from '../telemetry/baseline';
 import { customChannels } from '../telemetry/custom';
@@ -82,7 +82,7 @@ export async function manifest(tripId: number): Promise<ManifestRow | null> {
 }
 
 /** The bundle for one trip, as it would be uploaded now (revision given by the caller). */
-export async function exportTripBundle(tripId: number, revision: number, include = { gps: cfg().gps, heartRate: cfg().heartRate, mode22Raw: cfg().mode22Raw }, exportedAt = Date.now()): Promise<TripBundle | null> {
+export async function exportTripBundle(tripId: number, revision: number, include = { gps: cfg().gps, heartRate: cfg().heartRate }, exportedAt = Date.now()): Promise<TripBundle | null> {
   const d = await rawDb();
   const row = await d.getFirstAsync<{ summary: string | null; started_at: number; ended_at: number | null; mode: string | null; weather_json: string | null }>(
     'SELECT summary, started_at, ended_at, mode, weather_json FROM trips WHERE id = ?', tripId);
@@ -115,14 +115,13 @@ export async function exportTripBundle(tripId: number, revision: number, include
   // drive black box: only on trips that recorded one (older trips keep their checksum; Studio derives gaps itself)
   const diagnostics = (await getTripDiagnosticsJson(tripId)) ? await tripDiagnostics(tripId, samples) : null;
   const appVersion = diagnostics?.app ?? APP_VERSION;
-  const mode22 = include.mode22Raw ? (await listHexCaptures(0)).filter((c) => c.frames.length && c.frames[0].t >= row.started_at - 6 * 3600_000 && c.frames[0].t <= (row.ended_at ?? row.started_at) + 600_000) : [];
   return buildTripBundle({
     tripUuid: await tripUuid(tripId), revision, exportedAt, app: { version: appVersion, platform: 'android' },
     car: { model: '2025 Nissan Z (RZ34)', transmission: set.transmission, tireCircM: set.tireCircM, curbKg: set.curbKg, driverKg: set.driverKg, cdA: set.cdA, setupStatus: snapshot ? 'recorded' : 'unknown' },
     trip: { startedAt: row.started_at, endedAt: row.ended_at, mode: row.mode ?? summary.mode, source: summary.source ?? null, title: null, setupTags, notes: null },
     samples, summary: summary as unknown as Record<string, unknown>, events,
     ai: deb || ins ? { debrief: deb?.text ?? null, insights: ins?.insights ?? [], model: deb?.model ?? ins?.model ?? null } : null,
-    weather, mode22, include, diagnostics,
+    weather, include, diagnostics,
   });
 }
 
@@ -157,7 +156,7 @@ export async function queueTrip(tripId: number): Promise<'queued' | 'unchanged' 
     native.enqueue(JSON.stringify({ key: `report:${b.tripUuid}`, localPath: pathOf(rf.uri), name: name.replace(BUNDLE_EXT, '-report.md'), folder: 'trips', mime: 'text/markdown', revision: rev, sha256: `report-${b.checksum.value}`, appProperties: { zlinkTrip: b.tripUuid, zlinkReport: '1' } }), c.unmeteredOnly);
   }
   if (c.csv) {
-    const csv = writeFile(`${b.tripUuid}.csv`, csvText(await getSamples(tripId)));
+    const csv = writeFile(`${b.tripUuid}.csv`, csvText(await getSamples(tripId), { gps: c.gps, heartRate: c.heartRate }));
     native.enqueue(JSON.stringify({ key: `csv:${b.tripUuid}`, localPath: pathOf(csv.uri), name: name.replace(BUNDLE_EXT, '.csv'), folder: 'trips', mime: 'text/csv', revision: rev, sha256: `csv-${b.checksum.value}`, appProperties: { zlinkTrip: b.tripUuid } }), c.unmeteredOnly);
   }
   await d.runAsync(

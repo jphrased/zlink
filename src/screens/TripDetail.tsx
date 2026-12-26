@@ -9,7 +9,7 @@ import { SampleLoader, samplesOf } from '../replay/sampleLoader';
 import { ReplayMap } from './ReplayMap';
 import { LandscapeReplay } from './LandscapeReplay';
 import { fmtT, ReplayChart, ReplayClock, ReplayControls, ReplayEndNote, ReplayGauges, ReplayScrubber, useReplayLifecycle } from './ReplayViews';
-import { deleteTrip, getSamples, getTripEvents, listTrips, reviewShift, TripEvent, TripSummary } from '../db/trips';
+import { deleteTrip, getSamples, getTripEvents, listTrips, TripEvent, TripSummary } from '../db/trips';
 import { Corner, matchCorners } from '../telemetry/corners';
 import { exportCsv, exportGpx } from '../db/export';
 import { HeatMode, Sample } from '../telemetry/types';
@@ -32,7 +32,6 @@ const HEAT: { key: HeatMode; label: string }[] = [
 const EVENT_COLOR: Record<TripEvent['kind'], string> = { topSpeed: '#F5B800', peakBoost: '#00E5FF', hardBrake: '#FF2A3C', peakLateral: '#B57BFF', hardPull: '#00E676' };
 const ZOOMS = [1, 4, 16];
 const TABS = [{ key: 'engineer' as const, label: 'Race Engineer' }, { key: 'analyze' as const, label: 'SHIFTS & CORNERS' }, { key: 'engine' as const, label: 'ENGINE' }, { key: 'data' as const, label: 'DATA' }];
-type Disagreement = { kind: 'wristOnly' | 'obdOnly'; t: number; idx: number; ms: number | null; label: string; review: 'confirmed' | 'dismissed' | null };
 const Q = { smooth: '#00E676', ok: '#F5B800', rough: '#FF2A3C' } as const;
 
 const REASON: Record<string, string> = {
@@ -80,23 +79,7 @@ export function TripDetail({ trip, back, landscape, setLandscape, openTrip, ask,
     if (!trip.corners?.length) return;
     listTrips().then((all) => setBest(matchCorners(trip.corners!, all.filter((o) => o.id !== trip.id && o.corners).map((o) => o.corners!)))).catch(() => undefined);
   }, [trip.id]);
-  // Wrist (watch) vs OBD-II shift disagreements, for confirm / dismiss review
   const wrist = useMemo(() => tev.filter((e) => e.kind === 'wristShift'), [tev]);
-  const disagree = useMemo(() => {
-    if (!samples?.length || !wrist.length || !trip.shifts?.length) return [] as Disagreement[];
-    const reviews = new Map(tev.filter((e) => e.kind.startsWith('review:')).map((e) => [`${e.kind.slice(7)}@${e.t}`, e.ms === 1 ? 'confirmed' : 'dismissed'] as const));
-    const obd = trip.shifts.map((sh) => ({ t: samples[sh.idx]?.t ?? 0, idx: sh.idx, label: `${sh.from} → ${sh.to}` }));
-    const t0 = wrist[0].t - 5000, t1 = wrist[wrist.length - 1].t + 5000;
-    const at = (t: number) => { let lo = 0, hi = samples.length - 1; while (lo < hi) { const m = (lo + hi) >> 1; if (samples[m].t < t) lo = m + 1; else hi = m; } return lo; };
-    const out: Disagreement[] = [];
-    for (const w of wrist) if (!obd.some((o) => Math.abs(o.t - w.t) < 1500)) out.push({ kind: 'wristOnly', t: w.t, idx: at(w.t), ms: w.ms != null ? Math.round(w.ms) : null, label: 'Wrist throw', review: reviews.get(`wristOnly@${w.t}`) ?? null });
-    for (const o of obd) if (o.t > t0 && o.t < t1 && !wrist.some((w) => Math.abs(o.t - w.t) < 1500)) out.push({ kind: 'obdOnly', t: o.t, idx: o.idx, ms: null, label: o.label, review: reviews.get(`obdOnly@${o.t}`) ?? null });
-    return out.sort((p, q) => p.t - q.t);
-  }, [samples, tev, wrist, trip.shifts]);
-  const review = async (g: Disagreement, r: 'confirmed' | 'dismissed') => {
-    await reviewShift(trip.id, g.t, g.kind, r).catch(() => undefined);
-    setTev(await getTripEvents(trip.id));
-  };
   const pinLabel = (e: TripEvent) => {
     switch (e.kind) {
       case 'topSpeed': return `${fmt.speed(e.value, u).toFixed(0)} ${fmt.speedUnit(u)}`;
@@ -106,7 +89,7 @@ export function TripDetail({ trip, back, landscape, setLandscape, openTrip, ask,
       case 'hardPull': return `+${e.value.toFixed(2)} g`;
     }
   };
-  const extraKeys = (focus?.channels ?? []).filter((k) => k === 'gLat' || k === 'cat' || k === 'oil').join(',');
+  const extraKeys = (focus?.channels ?? []).filter((k) => k === 'gLat' || k === 'cat' || k === 'oil' || k === 'coolant').join(',');
   // which air sensor this trip recorded; older trips don't store it, so read it from their samples
   const airSource = useMemo(() => trip.airSource ?? (samples ? airSourceOf(samples, trip.iatLocation) : null), [trip.airSource, trip.iatLocation, samples]);
   const channels: Channel[] = useMemo(() => {
@@ -121,6 +104,7 @@ export function TripDetail({ trip, back, landscape, setLandscape, openTrip, ask,
       gLat: { key: 'gLat', label: 'LAT G', color: C.violet, get: (s) => s.gLat, fmt: (v) => v.toFixed(2), min: -1.2, max: 1.2 },
       cat: { key: 'cat', label: `${airSource === 'charge' ? 'CAT' : 'INTAKE'} ${fmt.tempUnit(u)}`, color: '#FF7A1A', get: (s) => { const c = airSource ? airTemp(s.v, airSource, trip.iatLocation) : null; return c == null ? null : fmt.temp(c, u); }, fmt: (v) => v.toFixed(0) },
       oil: { key: 'oil', label: `OIL ${fmt.tempUnit(u)}`, color: C.hot, get: (s) => (s.v.oil == null ? null : fmt.temp(s.v.oil, u)), fmt: (v) => v.toFixed(0) },
+      coolant: { key: 'coolant', label: `COOLANT ${fmt.tempUnit(u)}`, color: C.cold, get: (s) => (s.v.coolant == null ? null : fmt.temp(s.v.coolant, u)), fmt: (v) => v.toFixed(0) },
     };
     return [...base, ...extraKeys.split(',').filter(Boolean).map((k) => extra[k])];
   }, [u, theme, extraKeys, airSource, trip.iatLocation]);
@@ -316,7 +300,7 @@ export function TripDetail({ trip, back, landscape, setLandscape, openTrip, ask,
           {trip.shifts && trip.shifts.length > 0 && <Text style={x.shiftSum}>{trip.shifts.length} shifts · {trip.shifts.filter((e) => e.quality === 'smooth').length} smooth</Text>}
           {wrist.length > 0 && <Text style={x.shiftSum}>Wrist: {wrist.length} throws · avg {Math.round(wrist.reduce((a, e) => a + (e.ms ?? 0), 0) / wrist.length)} ms · smoothness {Math.round(wrist.reduce((a, e) => a + (e.score ?? 0), 0) / wrist.length)}%</Text>}
           {trip.corners && trip.corners.length > 0 && <Text style={x.shiftSum}>{trip.corners.length} corners detected.</Text>}
-          <Button title={`ANALYZE SHIFTS & CORNERS ›${disagree.length ? ` (${disagree.length} to review)` : ''}`} kind="ghost" onPress={() => { setTab('analyze'); changePage('analysis'); }} style={{ marginTop: 12 }} />
+          <Button title="ANALYZE SHIFTS & CORNERS ›" kind="ghost" onPress={() => { setTab('analyze'); changePage('analysis'); }} style={{ marginTop: 12 }} />
           </>}
 
           {page === 'analysis' && tab === 'engine' && <>
@@ -353,22 +337,6 @@ export function TripDetail({ trip, back, landscape, setLandscape, openTrip, ask,
               </>
             );
           })()}
-          {disagree.length > 0 && (
-            <>
-              <SectionTitle>WRIST vs OBD-II · REVIEW {disagree.length}</SectionTitle>
-              <Text style={x.fine}>Where the watch's wrist sensor and the engine rpm disagree about a shift. Confirm or dismiss each one; your answers are saved and used to tune the wrist thresholds.</Text>
-              {disagree.map((g) => (
-                <View key={g.kind + g.t} style={x.runRow}>
-                  <Pressable onPress={() => seek(g.idx)} style={{ flex: 1 }}>
-                    <Text style={x.runKind}>{g.kind === 'wristOnly' ? `Wrist throw (${g.ms ?? '--'} ms), no gear change in rpm` : `${g.label}: rpm shows a shift, wrist didn't`}</Text>
-                    <Text style={x.runSlope}>{fmtT(g.t - samples[0].t)}{g.review ? ` · ${g.review}` : ''}</Text>
-                  </Pressable>
-                  <Text onPress={() => review(g, 'confirmed')} style={[x.tag, g.review === 'confirmed' && { color: C.good, borderColor: C.good }]}>REAL SHIFT</Text>
-                  <Text onPress={() => review(g, 'dismissed')} style={[x.tag, g.review === 'dismissed' && { color: C.hot, borderColor: C.hot }]}>NOT A SHIFT</Text>
-                </View>
-              ))}
-            </>
-          )}
           {trip.shifts && trip.shifts.length > 0 && (() => {
             const sh = trip.shifts!, n = (q: string) => sh.filter((e) => e.quality === q).length, slips = sh.filter((e) => e.slip).length;
             return (
@@ -380,11 +348,10 @@ export function TripDetail({ trip, back, landscape, setLandscape, openTrip, ask,
                 <Text style={x.shiftSum}>
                   <Text style={{ color: Q.smooth }}>{n('smooth')} smooth</Text> · <Text style={{ color: Q.ok }}>{n('ok')} ok</Text> · <Text style={{ color: Q.rough }}>{n('rough')} rough</Text>{slips ? ` · ${slips} clutch slip` : ''}
                 </Text>
-                <Text style={x.shiftSum}>Downshifts are marked S-Mode assisted or manual only when the car's S-Mode code is mapped (S-Mode can stay on between drives and switch itself off); otherwise "S-Mode unknown".</Text>
                 {sh.map((e, i) => (
                   <Pressable key={i} onPress={() => seek(e.idx)} style={x.runRow}>
                     <Text style={x.runKind}>{e.from} → {e.to} {e.to < e.from ? 'downshift' : 'upshift'}</Text>
-                    <Text style={x.runSlope}>{e.slip ? 'clutch slip' : `${e.mismatchPct.toFixed(0)}% rpm gap`}{e.ms ? ` · ${e.ms} ms` : ''}{e.clutchMs != null ? ` · clutch in ${e.clutchMs} ms` : ''}{e.to < e.from ? ` · ${e.assist === 'smode' ? 'S-Mode assisted' : e.assist === 'manual' ? 'manual blip' : 'S-Mode unknown'}` : ''}</Text>
+                    <Text style={x.runSlope}>{e.slip ? 'clutch slip' : `${e.mismatchPct.toFixed(0)}% rpm gap`}{e.ms ? ` · ${e.ms} ms` : ''}{e.clutchMs != null ? ` · clutch in ${e.clutchMs} ms` : ''}{e.to < e.from && e.assist && e.assist !== 'unknown' ? ` · ${e.assist === 'smode' ? 'S-Mode assisted' : 'manual blip'}` : ''}</Text>
                     <Text style={[x.runTime, { color: Q[e.quality] }]}>{fmtT(samples[e.idx]?.t - samples[0].t)}</Text>
                   </Pressable>
                 ))}

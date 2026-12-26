@@ -36,7 +36,6 @@ export function TimeInRange({ samples, metric, airSource, iatLocation, onClose, 
     }
   };
   const range = (b: { min: number; max: number }) => (!Number.isFinite(b.min) ? `< ${val(b.max)}` : !Number.isFinite(b.max) ? `> ${val(b.min)}` : `${val(b.min)}–${val(b.max)}`);
-  const focus = m === 'cat' ? 'cat' : m === 'oil' || m === 'coolant' ? 'oil' : m;
   const maxPct = Math.max(1, ...h.buckets.map((b) => b.pct));
   return (
     <Modal visible={metric != null} animationType="slide" transparent onRequestClose={onClose}>
@@ -64,7 +63,7 @@ export function TimeInRange({ samples, metric, airSource, iatLocation, onClose, 
             {b.excursion && (
               <View style={x.exc}>
                 <Text style={x.excT}>Longest: {mmss(b.excursion.durationMs)} straight, peak {val(b.excursion.peakValue)}</Text>
-                <Pressable onPress={() => { onJump(b.excursion!.startIdx, b.excursion!.endIdx, focus); onClose(); }} hitSlop={8}>
+                <Pressable onPress={() => { onJump(b.excursion!.startIdx, b.excursion!.endIdx, m); onClose(); }} hitSlop={8}>
                   <Text style={x.jump}>JUMP TO EXCURSION →</Text>
                 </Pressable>
               </View>

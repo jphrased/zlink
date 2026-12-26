@@ -178,7 +178,7 @@ class ZLinkWatchViewModel(app: Application) : AndroidViewModel(app) {
     fun dismissRecap() { LiveState.recap.value = null; WatchPrefs.setRecapJson(null); refresh() }
     fun setRingBrightness(v: String) { WatchPrefs.setRingBrightness(v); refresh() }
     fun setIntensity(v: String) { WatchPrefs.setIntensity(v); HapticEngine.play(getApplication(), "spiritedShift"); refresh() }
-    fun setHapticPreset(v: String) { WatchPrefs.setHapticPreset(v); refresh() }
+    fun setHapticPreset(v: String) { WatchPrefs.setHapticPreset(v); link.sendHapticPreset(v); refresh() }
     /** Get Ready then Shift Now with the current preset (parked check is in the UI: hidden while moving). */
     fun testPreset() = HapticEngine.testPreset(getApplication(), WatchPrefs.hapticPreset())
     fun setKeepScreenOn(v: Boolean) { WatchPrefs.setKeepScreenOn(v); refresh() }

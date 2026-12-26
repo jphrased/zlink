@@ -30,8 +30,22 @@ export type Trip = {
 const median = (xs: number[]) => { const v = xs.filter(Number.isFinite).sort((a, b) => a - b); return v.length ? v[v.length >> 1] : null; };
 const cache = new WeakMap<TripBundle, Trip>();
 
+/**
+ * Outside temperature of a real drive = the weather at its start. Phone builds before 2026-12-26 recorded the car's own
+ * PID 46 here, which read up to 27 °F low on this car; without weather there is no outside temperature.
+ */
+function withWeatherAmbient(b: TripBundle): TripBundle {
+  const col = b.columns['v.ambient'];
+  if (!col || b.trip.source === 'sim') return b;
+  const tempC = (b.weather as { tempC?: number } | null)?.tempC;
+  if (tempC != null) return { ...b, columns: { ...b.columns, 'v.ambient': col.map(() => tempC) } };
+  const { 'v.ambient': _car, ...columns } = b.columns;
+  return { ...b, columns, channels: b.channels.filter((c) => c.key !== 'v.ambient') };
+}
+
 /** The bundle with cleanRecorded's changes in its columns, which the charts and readouts draw from. The file stays as it is. */
 function withCleaned(b: TripBundle, raw: Sample[], s: Sample[]): TripBundle {
+  b = withWeatherAmbient(b);
   if (raw === s && !s.some((x) => x.v.spd != null)) return b;
   const columns = { ...b.columns };
   if (columns.speed) columns.speed = s.map((x) => roadSpeed(x));
@@ -51,14 +65,14 @@ export function analyze(b: TripBundle): Trip {
   const drops = b.events.filter((e) => e.kind === 'obdDrop').map((e) => e.t);
   const gaps: Trip['gaps'] = [];
   for (let i = 1; i < t.length; i++) if (isRecordingIntervalGap(t[i - 1], t[i])) gaps.push({ i, fromT: t[i - 1], toT: t[i], explained: drops.some((d) => d >= t[i - 1] - 500 && d <= t[i]) });
-  // weather for SAE: the car's own baro first; temperature from the phone's weather snapshot first (the car's outside sensor lags)
+  // weather for SAE: the car's own baro first; temperature from the phone's weather snapshot (the car's outside sensor reads far too low)
   const w = (b.weather ?? {}) as Record<string, number | undefined>;
   const baroPid = median(s.map((x) => airPressure(x.v) ?? NaN));
-  const ambPid = median(s.map((x) => x.v.ambient ?? NaN));
+  const ambSim = b.trip.source === 'sim' ? median(s.map((x) => x.v.ambient ?? NaN)) : null;
   const baroKpa = baroPid ?? (w.pressureHpa != null ? w.pressureHpa / 10 : null);
-  const ambientC = w.tempC ?? ambPid ?? null;
+  const ambientC = w.tempC ?? ambSim;
   const dewC = w.dewC ?? null;
-  const from = baroPid != null ? w.tempC != null ? 'car baro + weather temperature' : 'car baro + ambient PIDs' : w.pressureHpa != null ? 'weather at trip start' : 'none (raw only)';
+  const from = baroPid != null ? w.tempC != null ? 'car baro + weather temperature' : ambSim != null ? 'simulated car' : 'none (raw only)' : w.pressureHpa != null ? 'weather at trip start' : 'none (raw only)';
   const car = b.car;
   const pullsRaw = findPulls(s, car, null, null, null);
   const pullsAdj = baroKpa != null && ambientC != null ? findPulls(s, car, baroKpa, ambientC, dewC) : [];

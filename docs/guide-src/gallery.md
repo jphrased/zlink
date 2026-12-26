@@ -55,7 +55,7 @@
 <div class="pgal">
 <figure><img src="img/p-garage.jpg"><figcaption><b>Garage</b>Your car and the four sections</figcaption></figure>
 <figure><img src="img/p-garage-connections.jpg"><figcaption><b>Connections</b>Adapter, plug-in caution, Find Adapter, Demo Drive</figcaption></figure>
-<figure><img src="img/p-garage-vehicle.jpg"><figcaption><b>My Vehicle</b>Transmission, tires and spacers, service planner</figcaption></figure>
+<figure><img src="img/p-garage-vehicle.jpg"><figcaption><b>My Vehicle</b>Tire sizes, service planner</figcaption></figure>
 <figure><img src="img/p-garage-driving.jpg"><figcaption><b>Driving & Coach</b>Display, Drive switches, thresholds, shift coach</figcaption></figure>
 <figure><img src="img/p-garage-advanced.jpg"><figcaption><b>Advanced & Privacy</b>Android checks, health check, AI, backups, updates</figcaption></figure>
 </div>

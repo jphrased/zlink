@@ -1,4 +1,4 @@
-import { describe, expect, it } from '@jest/globals';
+import { describe, expect, it, test } from '@jest/globals';
 /**
  * Studio replay workspace rules (desktop/src/workspace.ts): event markers on the scrubber, frame stepping,
  * [ / ] marker jumps, the keyboard map with its input focus guard, the widescreen layout breakpoints and the
@@ -10,10 +10,12 @@ import { join } from 'node:path';
 import { parseTripBundle } from '@core/bundle';
 import { demoTrip } from '@core/fixtures';
 import { analyze } from '../desktop/src/analysis';
+import { lanesIn, PRESETS } from '../desktop/src/channels';
+import { convRise, withUnits } from '../desktop/src/units';
 import { studioShifts } from '../desktop/src/shifts';
 import { momentContext } from '../desktop/src/aiContext';
 import {
-  eventMarkers, fullscreenToggle, isTyping, layoutFor, sampleAt, shortcutFor, stepFrame, stepMarker, tickStep, zoomWindow, type KeyLike,
+  eventMarkers, fullscreenToggle, isTyping, layoutFor, ordinal, sampleAt, shortcutFor, stepFrame, stepMarker, tickStep, zoomWindow, type KeyLike,
 } from '../desktop/src/workspace';
 
 const real = () => { const r = parseTripBundle(readFileSync(join(__dirname, 'fixtures', 'studio-351ba681-derived.zlink-trip'), 'utf8')); if (!r.ok) throw new Error(r.error); return analyze(r.bundle); };
@@ -155,5 +157,35 @@ describe('Coach moment context', () => {
     expect(rg.label).toBe('[1:00]–[1:30]');
     expect(rg.text.split('\n').length).toBeGreaterThan(20);
     for (const text of [at.text, rg.text]) expect(text).not.toMatch(/lat|lon|heading|alt\b/i);
+  });
+});
+
+describe('Workbench and Setup A/B in the chosen units (2026-12-26)', () => {
+  test('US lanes read converted columns: mph, psi, °F; metric keeps the recording', () => {
+    const tr = withUnits(real(), 'us');
+    const us = lanesIn(PRESETS.engine.lanes, 'us'), boost = us.find((l) => l.id === 'boost')!, temps = us.find((l) => l.id === 'temps')!;
+    expect([boost.unit, boost.keys[0].col, temps.unit]).toEqual(['psi', 'u.boost', '°F']);
+    const i = tr.b.columns.boost.findIndex((v) => v != null && v !== 0);
+    expect(tr.b.columns['u.boost'][i]).toBeCloseTo((tr.b.columns.boost[i] as number) * 0.145038, 3);
+    expect(us.find((l) => l.id === 'rpm')).toEqual(PRESETS.engine.lanes[0]);
+    expect(lanesIn(PRESETS.driving.lanes, 'metric')[0]).toMatchObject({ unit: 'km/h', keys: [{ col: 'speed' }] });
+  });
+  test('a temperature difference is scaled, not shifted by 32', () => {
+    expect(convRise('us', 10)).toBe(18);
+    expect(convRise('metric', 10)).toBe(10);
+  });
+  test('gears read 1st, 2nd, 3rd, 4th', () => {
+    expect([1, 2, 3, 4, 5, 6].map(ordinal)).toEqual(['1st', '2nd', '3rd', '4th', '5th', '6th']);
+  });
+  test("a real drive's outside temperature is the weather's, never the car's own sensor", () => {
+    const b = demoTrip(), columns = { ...b.columns, 'v.ambient': b.columns.t.map(() => -5) };
+    const drive = (weather: object | null) => analyze({ ...b, columns, weather: weather as any, trip: { ...b.trip, source: 'obd' } });
+    const w = drive({ tempC: 10 });
+    expect(w.atmos.ambientC).toBe(10);
+    expect(new Set(w.b.columns['v.ambient'])).toEqual(new Set([10]));
+    const none = drive(null);
+    expect(none.atmos.ambientC).toBeNull();
+    expect(none.b.columns['v.ambient']).toBeUndefined();
+    expect(none.b.channels.some((c) => c.key === 'v.ambient')).toBe(false);
   });
 });

@@ -23,7 +23,7 @@ function phone(savedWatchMode = 'auto') {
   bridge.initWatchHub();
   (require('../src/wear/driveModeSync') as { syncDriveMode: () => void }).syncDriveMode();
   return {
-    bridge, st, savedMode: () => saved, reach: (on: boolean) => { reachable = on; },
+    bridge, st, sent: () => sent.map((m) => m.path), savedMode: () => saved, reach: (on: boolean) => { reachable = on; },
     modes: () => sent.filter((m) => m.path === '/zlink/drive_mode').map((m) => m.body.drive),
     fromWatch: (path: string, body: object = {}) => hear({ path, json: JSON.stringify(body) }),
   };
@@ -70,6 +70,15 @@ test('a Spirited saved by an older version no longer overrides the phone; Stealt
   p.fromWatch('/zlink/set_shift_mode', { mode: 'stealth' });
   expect(p.bridge.getWatchShiftMode()).toBe('stealth');
   expect(phone('stealth').bridge.getWatchShiftMode()).toBe('stealth');
+});
+
+test('a buzz strength picked on the watch shows up in Garage, and is not sent back', () => {
+  const p = phone();
+  p.fromWatch('/zlink/haptic_preset', { preset: 'triple' });
+  expect(p.st.settings().watchHaptic).toBe('triple');
+  p.fromWatch('/zlink/haptic_preset', { preset: 'louder' });
+  expect(p.st.settings().watchHaptic).toBe('triple');
+  expect(p.sent()).not.toContain('/zlink/haptic_preset');
 });
 
 test('the watch never changes the drive mode on the phone', () => {
