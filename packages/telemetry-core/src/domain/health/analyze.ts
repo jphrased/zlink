@@ -3,12 +3,14 @@ import type { IatLocation } from '../../chargeAir';
 import type { Sample } from '../../types';
 import { CriticalMonitor, type CriticalEvent } from './critical';
 import { ambientStamp, GradeMeter, type TripConditions, type WeatherIn } from './environment';
-import { METRICS, type Cov } from './metrics';
+import { boostBuilds } from './boostBuild';
+import { BOOST_BUILD_ID, METRICS, type Cov } from './metrics';
 import { RegimeClassifier, REGIMES, type Regime } from './regime';
 import { CHANNEL_IDS, CHANNELS, channelReader, cToF, flatReader, type ChannelDef, type ChannelId, type Dtcs } from './schema';
 import { push, sd, welford, type Welford } from './welford';
 
-export const HEALTH_VERSION = 1;
+/** 2: boost build time */
+export const HEALTH_VERSION = 2;
 export const GUARDRAIL = {
   hotIdlePsi: 15, idleHoldMs: 5000,
   cruiseCoolantF: 220, cruiseHoldMs: 30_000,
@@ -164,6 +166,9 @@ export function analyzeTripHealth(s: Sample[], o: HealthInput): TripHealth {
     const q = sd(w);
     (out[m.id] ??= {})[reg] = { n: w.n, mean: r(w.mean), sd: q == null ? null : r(q), min: r(w.min), max: r(w.max) };
   }
+  const builds = welford();
+  for (const x of boostBuilds(s)) push(builds, x);
+  if (builds.n) { const q = sd(builds); out[BOOST_BUILD_ID] = { WOT_BOOST: { n: builds.n, mean: r(builds.mean), sd: q == null ? null : r(q), min: r(builds.min), max: r(builds.max) } }; }
   const eff: TripHealth['effort'] = {};
   for (const reg of REGIMES) { const e = effort.get(reg); if (e) eff[reg] = { boost: r(e.boost.mean), rpm: r(e.rpm.mean, 0), speed: r(e.speed.mean, 1), grade: e.grade.n >= 20 ? r(e.grade.mean, 2) : null }; }
   for (const reg of REGIMES) sec[reg] = Math.round(sec[reg]);

@@ -193,3 +193,8 @@ export function useHealth(withTrips: boolean): HealthView {
   useEffect(() => { void refresh(withTrips).then(backfill).catch(() => undefined); }, [withTrips]);
   return v;
 }
+/** Seconds boost took to build on the last drive with a comparable pull (boostBuild.ts); null until there is one. */
+export function useBoostBuild(): number | null {
+  useEffect(() => { if (!view.state) void refresh().catch(() => undefined); }, []);
+  return useSyncExternalStore((f) => { subs.add(f); return () => subs.delete(f); }, () => view.state?.boost_build?.sec ?? null);
+}

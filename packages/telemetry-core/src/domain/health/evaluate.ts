@@ -10,7 +10,7 @@
  */
 import { covValue, type Guardrail, type TripHealth } from './analyze';
 import { CRITICAL_LABEL, type CriticalEvent } from './critical';
-import { COV_LABEL, COV_SCALE, covsFor, METRIC_BY_ID, type Cov, type MetricDef } from './metrics';
+import { BOOST_BUILD_ID, COV_LABEL, COV_SCALE, covsFor, METRIC_BY_ID, type Cov, type MetricDef } from './metrics';
 import { REGIME_LABEL, REGIMES, type Regime } from './regime';
 import { healthText, type HealthUnit } from './schema';
 import { expectAt, matched, pushMatched, type MatchedStat } from './welford';
@@ -60,6 +60,8 @@ export type HealthState = {
   dtc: { active: string[]; pending: string[] } | null;
   tank: { id: number; end_pct: number | null };
   latest: Verdict | null;
+  /** the newest drive with a timed boost build: most drives have none */
+  boost_build?: { at: number; sec: number } | null;
 };
 export const HEALTH_STATE_VERSION = 1;
 export const emptyHealthState = (): HealthState => ({ v: HEALTH_STATE_VERSION, last_at: 0, last_trip: null, trips_seen: 0, tags: {}, dtc: null, tank: { id: 0, end_pct: null }, latest: null });
@@ -185,7 +187,8 @@ export function applyTrip(state: HealthState, t: TripHealth): { state: HealthSta
   const verdict: Verdict = { trip_id: t.trip_id, at: t.at, mod_tag: t.mod_tag, valid: t.valid, invalid_reason: t.invalid_reason, level, learning: { trips: Math.min(LEARN_TRIPS, tags[t.mod_tag]?.trips ?? 0), of: LEARN_TRIPS }, alerts, evals };
   // a too-short errand says nothing about the engine: it must not turn a standing alert green, unless it found something itself
   const latest = t.valid || alerts.length || !state.latest ? verdict : state.latest;
-  return { verdict, state: { v: HEALTH_STATE_VERSION, last_at: t.at, last_trip: t.trip_id, trips_seen: state.trips_seen + 1, tags, dtc: t.dtc ?? state.dtc, tank, latest } };
+  const build = t.valid ? t.stats[BOOST_BUILD_ID]?.WOT_BOOST : undefined;
+  return { verdict, state: { v: HEALTH_STATE_VERSION, last_at: t.at, last_trip: t.trip_id, trips_seen: state.trips_seen + 1, tags, dtc: t.dtc ?? state.dtc, tank, latest, boost_build: build ? { at: t.at, sec: build.mean } : state.boost_build ?? null } };
 }
 
 /** Fold a whole history in time order (Studio, rebuilds, tests). */

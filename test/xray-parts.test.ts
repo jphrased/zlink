@@ -29,6 +29,11 @@ test('every part shows its own readings, in the units picked in the app', () => 
   expect(metric.Turbos[0]).toEqual(['Boost', '0.50', 'bar']);
 });
 
+test('the last measured boost build joins the turbos once a drive has one', () => {
+  expect(read({ ...viewerPacket(sample), boostBuildS: 0.472 }).Turbos[2]).toEqual(['Last boost build', '0.47', 's']);
+  expect(read({ ...viewerPacket(sample), boostBuildS: null }).Turbos).toHaveLength(2);
+});
+
 test('a missing reading is left out; nothing connected or a recording gap shows no rows', () => {
   const { turboRpm: _, ...rest } = v;
   expect(read(viewerPacket({ ...sample, v: rest } as Sample)).Turbos).toEqual([['Boost', '7.3', 'psi']]);

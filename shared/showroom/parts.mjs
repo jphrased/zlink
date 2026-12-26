@@ -23,7 +23,9 @@ const PARTS = {
     ["RPM", whole(p.rpm, "")], ["Coolant", fahrenheit(p.coolantTemp, m)], ["Oil", fahrenheit(p.oilTemp, m)],
     ["Load", whole(p.loadPct, "%")], ["Torque", whole(p.torquePct, "%")], ["Timing", finite(p.timingDeg) ? [p.timingDeg.toFixed(1), "°"] : null],
   ]],
-  Turbos: ["Turbos", (p, m) => [["Boost", boost(p.boostPsi, m)], ["Turbo speed", whole(p.turboRpm, "rpm")]]],
+  Turbos: ["Turbos", (p, m) => [["Boost", boost(p.boostPsi, m)], ["Turbo speed", whole(p.turboRpm, "rpm")],
+    // seconds from 1.5 to 7.3 psi on the last drive with a comparable pull (Engine Health), not a live reading
+    ["Last boost build", finite(p.boostBuildS) ? [p.boostBuildS.toFixed(2), "s"] : null]]],
   AirBoxes: ["Air intake", (p, m) => [["Intake air", celsius(p.intakeC, m)]]],
   Exhaust: ["Exhaust", (p, m) => [["Catalyst", celsius(p.catC, m)], ["Fuel mixture", mixture(p)]]],
   // the car has no gear sensor: no gear while it is running means neutral, clutch in, or not certain yet
