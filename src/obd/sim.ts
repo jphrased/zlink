@@ -68,8 +68,10 @@ export function simTransport(model: SimModel): Transport {
     if (cmd === 'STPPMC') { rep = []; return 'OK'; }
     return null;
   };
+  let header = '7E0';
   const reply = (cmd: string): string => {
     cmd = cmd.trim().toUpperCase();
+    if (/^ATSH/.test(cmd)) { header = cmd.slice(4); return 'OK'; }
     const st = setup(cmd);
     if (st != null) return st;
     if (cmd === 'ATZ') return 'ELM327 v1.5 (ZLink simulator)';
@@ -79,6 +81,9 @@ export function simTransport(model: SimModel): Transport {
     if (m22) {
       // A couple of made-up enhanced DIDs so the scanner has something to find in demo mode
       const did = parseInt(m22[1], 16);
+      const b = model.pedalDids(header, did);
+      if (b) return `62${m22[1]}${b.map(hex2).join('')}`;
+      if (!header.startsWith('7E')) return '7F2231';
       if (did === 0x1101) return '62 11 01 ' + hex2(u8(model.st.oil + 50));
       if (did === 0x1220) return '62 12 20 ' + u16(model.st.map * 10).map(hex2).join(' ');
       return '7F 22 31';

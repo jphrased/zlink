@@ -57,6 +57,8 @@ export class SimModel {
   clutchHeld = false;
   /** CAN Diff Finder demo: where the simulated pedal is held (null = the demo drives) */
   pedalPos: PedalPos | null = null;
+  /** Pedal scan demo: the simulated brake pedal */
+  brakeHeld = false;
   /** tests: read the clutch through the simulated CAN frame like on the car, instead of the direct value */
   realCan = false;
   st: SimState;
@@ -212,6 +214,23 @@ export class SimModel {
     ];
   }
   private canN = 0;
+  /**
+   * Made-up enhanced codes for the pedal scan demo: a brake switch with a pressure that follows it and two counters at
+   * the brake computer, two clutch switches in one byte at the engine computer. Not RZ34 data. null = no such code.
+   */
+  pedalDids(header: string, did: number): number[] | null {
+    const n = ++this.didN, on = this.brakeHeld;
+    if (header === '740') switch (did) {
+      case 0x1102: return [0x00, on ? 0x1c : 0x14, 0x80];
+      case 0x1108: return on ? [0x01, 0x40 + (n % 7)] : [0x00, 0x02];
+      case 0x1110: return [n & 255];
+      case 0x1115: return [0x5a, (n >> 4) & 255];
+      case 0x1120: return [0x33, 0x00, 0x7f, 0x10];
+    }
+    if (header === '7E0' && did === 0x1114) { const p = this.pedal(); return [0x80 | (p !== 'up' ? 0x04 : 0) | (p === 'floor' ? 0x20 : 0), 0x07]; }
+    return null;
+  }
+  private didN = 0;
 
   extras(): Record<string, number> {
     const st = this.st, v = st.speed;

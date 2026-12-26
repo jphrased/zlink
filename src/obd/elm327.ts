@@ -5,6 +5,11 @@ import { CanFrame, canIdHex, CanSnapshot, parseCanLine } from '../../packages/te
 
 /** How a passive listen ended. silent = the adapter listened but no frame came (nothing broadcast at this port). */
 export type MonitorEnd = 'ok' | 'silent' | 'full' | 'unsupported';
+/** One Mode 22 read: data · refused (the computer said no, `code` = its reason) · silent (NO DATA) · unclear (damaged or mixed up) */
+export type Read22 = { kind: 'data'; bytes: number[] } | { kind: 'refused'; code: string } | { kind: 'silent' } | { kind: 'unclear' };
+/** Nissan's own computers, as opposed to the standard 7E0-7E7 ones */
+export const NISSAN = /^7[0-6]/;
+const hex4 = (n: number) => n.toString(16).toUpperCase().padStart(4, '0');
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
 /**
@@ -292,12 +297,40 @@ export class Elm327 {
    */
   async query22(did: number, header = '7E0'): Promise<number[] | null> {
     if (!this.isCan) return null;
-    if (header !== this.header) await this.useHeader(header);
-    const b = replyBytes((await this.send('22' + did.toString(16).toUpperCase().padStart(4, '0'), 1000)).toUpperCase());
-    const hi = did >> 8, lo = did & 255;
-    const i = b.findIndex((x, k) => x === 0x62 && b[k + 1] === hi && b[k + 2] === lo);
-    return i < 0 ? null : b.slice(i + 3);
+    const r = await this.read22(did, header);
+    return r.kind === 'data' ? r.bytes : null;
   }
+  /** Same read, but says why there is no data: the computer refused (with its reason), or nobody answered. */
+  async read22(did: number, header = '7E0'): Promise<Read22> {
+    if (!this.isCan) return { kind: 'silent' };
+    if (header !== this.header) await this.useHeader(header);
+    return parse22(await this.send('22' + hex4(did), 1000), did);
+  }
+  /**
+   * A Nissan computer that stays silent on the usual address: listen to the whole 700-7FF range while asking it for
+   * `did` and the standard part-number code. Returns the address it answered on (used from then on), or null.
+   */
+  async findAnswer(header: string, did: number): Promise<number | null> {
+    if (!this.isCan || this.ext || !NISSAN.test(header)) return null;
+    if (header !== this.header) await this.useHeader(header);
+    let found: number | null = null;
+    try {
+      for (const c of ['ATH1', 'ATCF700', 'ATCM700']) await this.send(c);
+      for (const d of [did, 0xf187]) {
+        for (const l of (await this.send('22' + hex4(d), 1500).catch(() => '')).split('\n')) {
+          const f = parseCanLine(l), at = f && f.bytes[0] >> 4 === 1 ? 2 : 1; // long answers carry a two-byte length
+          if (f && (f.bytes[at] === 0x62 ? f.bytes[at + 1] === d >> 8 : f.bytes[at] === 0x7f && f.bytes[at + 1] === 0x22)) found ??= f.id;
+        }
+        if (found != null) break;
+      }
+    } finally {
+      await this.send('ATH0');
+      if (found != null) this.answerOn.set(header, found);
+      await this.useHeader(header); // puts the narrow filter back
+    }
+    return found;
+  }
+  private answerOn = new Map<string, number>();
   private header = '7E0';
   /**
    * Nissan's own computers (brakes 740, meter 743…) answer 0x20 higher, where the adapter doesn't listen by default, and
@@ -307,8 +340,8 @@ export class Elm327 {
     if (!/^7E/.test(this.header)) await this.nissanOff();
     await this.send('ATSH' + header);
     this.header = header;
-    if (/^7[0-6]/.test(header)) {
-      const rx = (parseInt(header, 16) + 0x20).toString(16).toUpperCase();
+    if (NISSAN.test(header)) {
+      const rx = (this.answerOn.get(header) ?? parseInt(header, 16) + 0x20).toString(16).toUpperCase();
       for (const c of ['ATCRA' + rx, 'ATFCSH' + header, 'ATFCSD300000', 'ATFCSM1']) await this.send(c);
     }
   }
@@ -418,6 +451,17 @@ export function replyBytes(reply: string): number[] {
   const out: number[] = [];
   for (let j = 0; j + 2 <= hex.length; j += 2) out.push(parseInt(hex.slice(j, j + 2), 16));
   return total > 0 ? out.slice(0, total) : out; // drop frame padding
+}
+
+export function parse22(reply: string, did: number): Read22 {
+  const up = reply.toUpperCase();
+  if (/^\s*NO DATA\s*$/.test(up)) return { kind: 'silent' };
+  const b = replyBytes(up);
+  const i = b.findIndex((x, k) => x === 0x62 && b[k + 1] === did >> 8 && b[k + 2] === (did & 255));
+  if (i >= 0) return b.length > i + 3 ? { kind: 'data', bytes: b.slice(i + 3) } : { kind: 'unclear' };
+  // "still working on it" (78) can come before the real answer, so the last one counts
+  for (let k = b.length - 3; k >= 0; k--) if (b[k] === 0x7f && b[k + 1] === 0x22) return { kind: 'refused', code: hex2(b[k + 2]) };
+  return { kind: 'unclear' };
 }
 
 function pick(m: Map<number, number[]>, defs: PidDef[]): Record<string, number> {
