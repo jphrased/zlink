@@ -20,6 +20,8 @@ type Props = {
   label: string; demo: boolean;
   /** highlight replay; null when switched off. clips are drawn on the scrubber while it plays */
   highlights: { on: boolean; clips: { from: number; to: number }[]; play: () => void } | null;
+  /** the road shared with the ghost, while the ghost is on */
+  ghostSpan: { from: number; to: number } | null;
   demoPull: boolean; toggleDemoPull: (() => void) | null;
   zoomOpen: boolean; setZoomOpen: (on: boolean) => void; zoomSpan: number; setZoomSpan: (ms: number) => void;
   mac: boolean;
@@ -45,7 +47,7 @@ export function PlaybackBar(p: Props) {
         </div>
         <div className="seg rate" role="group" aria-label="Playback speed">{[1, 2, 4].map((r) => <button key={r} className={cs.rate === r ? 'on' : ''} onClick={() => p.setRate(r)}>{r}×</button>)}</div>
         <span className="mono time" title="Elapsed">{fmtClock(cs.elapsed)}</span>
-        <Track dur={dur} cs={cs} gaps={p.gaps} clips={p.highlights?.clips ?? []} markers={markers} seek={seek} onMarker={p.onMarker} stepFrames={p.stepFrames} win={p.zoomOpen ? zw : null} pct={pct} />
+        <Track dur={dur} cs={cs} gaps={p.gaps} clips={p.highlights?.clips ?? []} ghostSpan={p.ghostSpan} markers={markers} seek={seek} onMarker={p.onMarker} stepFrames={p.stepFrames} win={p.zoomOpen ? zw : null} pct={pct} />
         <span className="mono time muted" title="Total">{fmtClock(cs.duration)}</span>
         <button className={p.zoomOpen ? 'on icon' : 'icon'} onClick={() => p.setZoomOpen(!p.zoomOpen)} title="Magnified timeline around the playhead" aria-pressed={p.zoomOpen} aria-label="Zoom timeline"><Icon.zoom /></button>
         <button className={cs.loop ? 'on' : ''} onClick={() => p.setLoop(!cs.loop)} title="Loop">⟲ Loop</button>
@@ -78,7 +80,7 @@ function MarkerPin({ m, left, onMarker, labelled }: { m: Marker; left: string; o
   );
 }
 
-function Track({ dur, cs, gaps, clips, markers, seek, onMarker, stepFrames, win, pct }: { dur: number; cs: ClockState; gaps: Props['gaps']; clips: { from: number; to: number }[]; markers: Marker[]; seek: (ms: number) => void; onMarker: (m: Marker) => void; stepFrames: (n: number) => void; win: { from: number; to: number } | null; pct: (ms: number) => string }) {
+function Track({ dur, cs, gaps, clips, ghostSpan, markers, seek, onMarker, stepFrames, win, pct }: { dur: number; cs: ClockState; gaps: Props['gaps']; clips: { from: number; to: number }[]; ghostSpan: Props['ghostSpan']; markers: Marker[]; seek: (ms: number) => void; onMarker: (m: Marker) => void; stepFrames: (n: number) => void; win: { from: number; to: number } | null; pct: (ms: number) => string }) {
   const track = useRef<HTMLDivElement>(null);
   const dragging = useRef(false);
   const at = (clientX: number) => {
@@ -101,6 +103,7 @@ function Track({ dur, cs, gaps, clips, markers, seek, onMarker, stepFrames, win,
       role="slider" aria-label="Playback position" aria-valuemin={0} aria-valuemax={Math.round(cs.duration)} aria-valuenow={Math.round(cs.elapsed)} aria-valuetext={`${fmtClock(cs.elapsed)} of ${fmtClock(cs.duration)}`}>
       <div className="rail" />
       {gaps.map((g, i) => <div key={i} className="gapmark" style={{ left: pct(g.from), width: `${Math.max(0.3, ((g.to - g.from) / dur) * 100)}%` }} title="Recording gap" />)}
+      {ghostSpan && <div className="ghostspan" style={{ left: pct(ghostSpan.from), width: `${Math.max(0.3, ((ghostSpan.to - ghostSpan.from) / dur) * 100)}%` }} title="Same road as the ghost" />}
       {clips.map((c, i) => <div key={i} className="hlspan" style={{ left: pct(c.from), width: `${Math.max(0.3, ((c.to - c.from) / dur) * 100)}%` }} />)}
       {win && <div className="zwin" style={{ left: pct(win.from), width: `${Math.max(0.4, ((win.to - win.from) / dur) * 100)}%` }} />}
       <div className="fill" style={{ width: pct(cs.elapsed) }} />
