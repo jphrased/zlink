@@ -205,21 +205,58 @@ export async function installPhoneUpdate(): Promise<void> {
   }
 }
 
-/** Watch: download ZLink-Wear.apk and stream it to the watch; the watch asks before installing. */
+/** How long to wait for the transfer, and then for the watch's own "I have it". */
+export const WATCH_SEND_MS = 4 * 60_000;
+export const WATCH_ACK_MS = 60_000;
+let watchSend: 'idle' | 'sending' | 'sent' = 'idle';
+let ackTimer: ReturnType<typeof setTimeout> | null = null;
+const failedAt = (step: string, why: string) => `Watch update stopped at: ${step}. ${why[0].toUpperCase()}${why.slice(1).replace(/\.$/, '')}.`;
+
+/** Watch: download ZLink-Wear.apk and stream it to the watch; the watch asks before installing. Any problem names its step. */
 export async function sendWatchUpdate(): Promise<void> {
   const f = state.watch;
-  if (!native || !f) return;
+  if (!native || !f || watchSend === 'sending') return;
   if (!canPushWatchUpdate()) { set({ watchNote: 'This phone build has no watch link.' }); return; }
-  set({ watchNote: 'Downloading the watch app…' });
+  watchSend = 'sending';
+  if (ackTimer) clearTimeout(ackTimer);
+  set({ watchNote: 'Step 1 of 3: downloading the watch app…' });
+  let step = 'downloading to the phone';
+  let limit: ReturnType<typeof setTimeout> | undefined;
   try {
     const path = await fetchApk(f);
-    set({ watchNote: 'Sending to the watch…' });
-    await pushWatchUpdate(path, f.build);
-    setSettings({ updates: { ...UPDATE_DEFAULTS, ...settings().updates, lastWatchPush: { build: f.build, at: Date.now() } } });
-    set({ watchNote: `Sent build ${f.build}. Open ZLink on the watch and confirm the install.` });
+    step = 'sending to the watch';
+    set({ watchNote: 'Step 2 of 3: sending to the watch. Keep ZLink open on the watch…' });
+    await Promise.race([
+      pushWatchUpdate(path, f.build),
+      new Promise((_, no) => { limit = setTimeout(() => no(new Error('the watch took too long. Open ZLink on the watch, keep it near the phone and send again')), WATCH_SEND_MS); }),
+    ]);
+    // the watch may already have answered (received / failed) while the promise was on its way
+    if (watchSend !== 'sending') return;
+    watchSend = 'sent';
+    set({ watchNote: 'Step 2 of 3: sent. Waiting for the watch to say it has it…' });
+    ackTimer = setTimeout(() => {
+      if (watchSend !== 'sent') return;
+      watchSend = 'idle';
+      set({ watchNote: failedAt('the watch saving it', "the phone sent the file, but the watch didn't confirm it. Open ZLink on the watch and send again") });
+    }, WATCH_ACK_MS);
   } catch (e) {
-    set({ watchNote: explain(e) });
+    watchSend = 'idle';
+    // explain() is about GitHub; the watch link's errors already say what happened
+    set({ watchNote: failedAt(step, step === 'sending to the watch' ? String((e as any)?.message ?? e) : explain(e)) });
+  } finally {
+    clearTimeout(limit);
   }
+}
+
+/** What the watch reports back. Only its "received" counts as delivered, so a lost file is sent again. */
+function onWatchStatus(s: WatchUpdateStatus) {
+  if (s.state === 'received' || s.state === 'failed') { watchSend = 'idle'; if (ackTimer) clearTimeout(ackTimer); }
+  if (s.state === 'received') setSettings({ updates: { ...UPDATE_DEFAULTS, ...settings().updates, lastWatchPush: { build: s.build, at: Date.now() } } });
+  const note = s.state === 'received' ? `Step 3 of 3: the watch has build ${s.build}. Confirm the install on the watch. If it isn't asking, close ZLink there and open it again.`
+    : s.state === 'installed' ? `Watch updated to build ${s.build}.`
+    : s.state === 'needs_permission' ? 'Watch needs "Install unknown apps" for ZLink once (see Garage → Advanced & Privacy → App updates → Help).'
+    : s.state === 'failed' ? failedAt('the watch', s.message || 'it gave no reason') : null;
+  if (note) set({ watchNote: note, ...(s.state === 'installed' ? { watch: null, watchBuild: s.build } : {}) });
 }
 
 async function maybeAutoPushWatch(now: number) {
@@ -239,13 +276,7 @@ export function startUpdater(appState?: { addEventListener(ev: 'change', fn: (s:
   if (started || !native) return;
   started = true;
   native.cleanup();
-  onWatchUpdateStatus((s: WatchUpdateStatus) => {
-    const note = s.state === 'received' ? `Watch has build ${s.build}. Open ZLink on the watch to install.`
-      : s.state === 'installed' ? `Watch updated to build ${s.build}.`
-      : s.state === 'needs_permission' ? 'Watch needs "Install unknown apps" for ZLink once (see Garage → Advanced & Privacy → App updates → Help).'
-      : s.state === 'failed' ? `Watch update failed: ${s.message ?? 'unknown error'}` : null;
-    if (note) set({ watchNote: note, ...(s.state === 'installed' ? { watch: null, watchBuild: s.build } : {}) });
-  });
+  onWatchUpdateStatus(onWatchStatus);
   const auto = () => settings().updates?.auto !== false;
   if (auto()) void checkForUpdates();
   appState?.addEventListener('change', (s) => { if (s === 'active' && auto()) void checkForUpdates(); });

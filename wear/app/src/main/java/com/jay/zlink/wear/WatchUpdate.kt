@@ -14,6 +14,7 @@ import android.os.Build
 import android.provider.Settings
 import com.google.android.gms.wearable.CapabilityClient
 import com.google.android.gms.wearable.ChannelClient
+import com.google.android.gms.wearable.Node
 import com.google.android.gms.wearable.Wearable
 import org.json.JSONObject
 import java.io.File
@@ -43,36 +44,63 @@ object WatchUpdate {
     private fun code(p: PackageInfo): Long = if (Build.VERSION.SDK_INT >= 28) p.longVersionCode else p.versionCode.toLong()
     fun ownBuild(c: Context): Long = runCatching { code(c.packageManager.getPackageInfo(c.packageName, 0)) }.getOrDefault(0L)
 
+    /**
+     * Play services writes the file itself (receiveFile), so the transfer carries on when Android freezes or stops
+     * this app in the background; [received] runs when the phone has sent everything.
+     */
     fun receive(ctx: Context, channel: ChannelClient.Channel) {
         val c = ctx.applicationContext
         val client = Wearable.getChannelClient(c)
         val build = buildFromPath(channel.path)
-        if (build == null || !shouldAccept(build, ownBuild(c))) { client.close(channel); return }
-        client.getInputStream(channel).addOnSuccessListener { input ->
-            Thread {
-                try {
-                    val dir = File(c.filesDir, DIR).apply { mkdirs() }
-                    dir.listFiles()?.forEach { it.delete() }
-                    val part = File(dir, "zlink-wear-$build.apk.part")
-                    input.use { i -> part.outputStream().use { i.copyTo(it) } }
-                    val apk = File(dir, "zlink-wear-$build.apk")
-                    if (!part.renameTo(apk)) throw IllegalStateException("couldn't save")
-                    val info = c.packageManager.getPackageArchiveInfo(apk.path, 0)
-                    if (info == null || info.packageName != c.packageName || code(info) != build) {
-                        apk.delete()
-                        status(c, "failed", build, "The update file didn't check out (wrong app or build).")
-                        return@Thread
-                    }
-                    LiveState.syncNote.value = "Update ready: build $build"
-                    status(c, "received", build, null)
-                    notifyReady(c, build)
-                } catch (e: Exception) {
-                    status(c, "failed", build, e.message)
-                } finally {
-                    client.close(channel)
-                }
-            }.start()
-        }.addOnFailureListener { client.close(channel) }
+        if (build == null || !shouldAccept(build, ownBuild(c))) {
+            if (build != null) status(c, "failed", build, "The watch already has build ${ownBuild(c)}.")
+            client.close(channel)
+            return
+        }
+        val dir = File(c.filesDir, DIR).apply { mkdirs() }
+        dir.listFiles()?.forEach { it.delete() }
+        SessionLog.add("update", "receiving build $build")
+        LiveState.updateReady.value = 0L // so the same build sent twice is offered twice
+        client.receiveFile(channel, Uri.fromFile(part(c, build)), false).addOnFailureListener { e ->
+            status(c, "failed", build, "The watch couldn't save the file: ${e.message}")
+            client.close(channel)
+        }
+    }
+
+    private fun part(c: Context, build: Long) = File(File(c.filesDir, DIR), "zlink-wear-$build.apk.part")
+
+    /** The phone's side of the transfer ended (service callback, off the main thread): check the file, then offer it. */
+    fun received(ctx: Context, channel: ChannelClient.Channel, closeReason: Int) {
+        val c = ctx.applicationContext
+        val build = buildFromPath(channel.path) ?: return
+        val part = part(c, build)
+        if (!part.exists()) return // refused above
+        try {
+            if (closeReason != ChannelClient.ChannelCallback.CLOSE_REASON_NORMAL) {
+                val got = part.length() / 1024
+                part.delete()
+                status(c, "failed", build, "The transfer was cut off after $got KB. Keep the watch near the phone and send it again.")
+                return
+            }
+            val apk = File(part.parentFile, "zlink-wear-$build.apk")
+            if (!part.renameTo(apk)) throw IllegalStateException("couldn't save the file")
+            val info = c.packageManager.getPackageArchiveInfo(apk.path, 0)
+            if (info == null || info.packageName != c.packageName || code(info) != build) {
+                val got = apk.length() / 1024
+                apk.delete()
+                status(c, "failed", build, "The file didn't check out on the watch (wrong or incomplete, $got KB).")
+                return
+            }
+            SessionLog.add("update", "build $build saved")
+            LiveState.syncNote.value = "Update ready: build $build"
+            status(c, "received", build, null)
+            notifyReady(c, build)
+            LiveState.updateReady.value = build
+        } catch (e: Exception) {
+            status(c, "failed", build, e.message)
+        } finally {
+            Wearable.getChannelClient(c).close(channel)
+        }
     }
 
     /** Newest saved update that is still newer than this app; older leftovers are deleted. */
@@ -81,6 +109,7 @@ object WatchUpdate {
         val files = File(c.filesDir, DIR).listFiles() ?: return null
         var best: Pair<Long, File>? = null
         for (f in files) {
+            if (f.name.endsWith(".part")) continue // still arriving
             val b = buildFromName(f.name)
             if (b == null || b <= own) { f.delete(); continue }
             if (best == null || b > best.first) best = b to f
@@ -145,8 +174,11 @@ object WatchUpdate {
     /** Tell the phone (Garage → App updates shows it). */
     fun status(c: Context, state: String, build: Long?, message: String?) {
         val body = JSONObject().put("state", state).put("build", build ?: -1).put("message", message ?: "").toString().toByteArray(Charsets.UTF_8)
+        val send = { nodes: Collection<Node> -> nodes.forEach { Wearable.getMessageClient(c).sendMessage(it.id, "/zlink/update_status", body) } }
+        val anyPhone = { Wearable.getNodeClient(c).connectedNodes.addOnSuccessListener { send(it) }; Unit }
         Wearable.getCapabilityClient(c).getCapability("zlink_phone", CapabilityClient.FILTER_REACHABLE)
-            .addOnSuccessListener { cap -> cap.nodes.forEach { Wearable.getMessageClient(c).sendMessage(it.id, "/zlink/update_status", body) } }
+            .addOnSuccessListener { cap -> if (cap.nodes.isEmpty()) anyPhone() else send(cap.nodes) }
+            .addOnFailureListener { anyPhone() }
     }
 }
 

@@ -60,4 +60,7 @@ class ZLinkWearListenerService : WearableListenerService() {
     override fun onChannelOpened(channel: ChannelClient.Channel) {
         if (channel.path.startsWith(WatchUpdate.PREFIX)) WatchUpdate.receive(this, channel)
     }
+    override fun onInputClosed(channel: ChannelClient.Channel, closeReason: Int, appSpecificErrorCode: Int) {
+        if (channel.path.startsWith(WatchUpdate.PREFIX)) WatchUpdate.received(this, channel, closeReason)
+    }
 }
