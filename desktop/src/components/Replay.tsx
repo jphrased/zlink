@@ -14,13 +14,14 @@
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { viewerPacket } from '@core/viewer';
-import type { Trip } from '../analysis';
 import { COLORS, type Lane } from '../channels';
 import { inGap, fmtClock } from '../playback';
 import { prefs } from '../platform';
 import { idxAtTime, RPM_SCALE_MAX } from '@core/cockpit/replayModel';
+import { gapText, type Ghost } from '../ghost';
+import { analyze, type Trip } from '../analysis';
 import type { StudioShift } from '../shifts';
-import { ucol, unitOf, withUnits, type Units } from '../units';
+import { convKm, distUnit, fmtU, ucol, unitOf, withUnits, type Units } from '../units';
 import { STACK_BELOW } from '../workspace';
 import { DigitalTwin } from './DigitalTwin';
 import { ACCENTS, has, pedalKey, SEM, sourceLabel, tempCol } from './readouts';
@@ -60,13 +61,15 @@ export function timelineView(tl: TimelineState, durS: number, sec: number, playi
   return { x0, x1: x0 + tl.win };
 }
 
-export function Replay({ tr: raw, units, idx, elapsedMs, playing, seekIdx, shifts, pinnedK, onPickShift, view, setView: setStageView, timelineOpen, tl, setTl, accent, setAccent, demoPull, setDemoPull }: {
+export function Replay({ tr: raw, units, idx, elapsedMs, playing, seekIdx, shifts, pinnedK, onPickShift, view, setView: setStageView, timelineOpen, tl, setTl, accent, setAccent, demoPull, setDemoPull, ghost, ghostOn, setGhostOn, seekMs }: {
   tr: Trip; units: Units; idx: number; elapsedMs: number; playing: boolean; seekIdx: (i: number) => void;
   shifts: StudioShift[]; pinnedK: number | null; onPickShift: (w: StudioShift) => void;
   view: StageView; setView: (v: StageView) => void; timelineOpen: boolean;
   tl: TimelineState; setTl: (t: TimelineState) => void;
   accent: string; setAccent: (id: string) => void;
   demoPull: boolean; setDemoPull: (on: boolean) => void;
+  /** an earlier drive of the same road; null when there is none */
+  ghost: Ghost | null; ghostOn: boolean; setGhostOn: (on: boolean) => void; seekMs: (ms: number) => void;
 }) {
   const tr = useMemo(() => withUnits(raw, units), [raw, units]);
   const [laneOn, setLaneOn] = useState<LaneId[]>(prefs.get('replayLanes', ['rpm', 'boost', 'pedal']));
@@ -110,7 +113,15 @@ export function Replay({ tr: raw, units, idx, elapsedMs, playing, seekIdx, shift
   const pinned = pinnedK != null ? shifts.find((s) => s.k === pinnedK) ?? null : null;
   const accentColor = (ACCENTS.find((a) => a.id === accent) ?? ACCENTS[0]).color;
   // a recording gap clears every reading (null, shown as --); the packet always comes from THIS trip's cursor
-  const packet = useMemo(() => ({ ...viewerPacket(gap ? null : raw.s[idx] ?? null), metric: units === 'metric' }), [raw, idx, gap, units]);
+  const g = useMemo(() => (ghost && ghostOn && !gap && !demoPull ? ghost.at(elapsedMs) : null), [ghost, ghostOn, gap, demoPull, elapsedMs]);
+  const packet = useMemo(() => ({ ...viewerPacket(gap ? null : raw.s[idx] ?? null), ghost: g && !g.done ? { aheadM: g.aheadM } : null, metric: units === 'metric' }), [raw, idx, gap, g, units]);
+  const ghostPin = useMemo(() => (ghost && g ? { tr: analyze(ghost.bundle), idx: g.idx } : null), [ghost, g?.idx]); // eslint-disable-line react-hooks/exhaustive-deps
+  const ghostDay = ghost ? new Date(ghost.bundle.trip.startedAt).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : '';
+  const toggleGhost = () => {
+    if (!ghost) return;
+    if (!ghostOn && (elapsedMs < ghost.from || elapsedMs > ghost.to)) seekMs(ghost.from);
+    setGhostOn(!ghostOn);
+  };
   const paneStyle = view === 'both' && !stacked ? { flexBasis: `${split * 100}%` } : undefined;
 
   return (
@@ -122,6 +133,11 @@ export function Replay({ tr: raw, units, idx, elapsedMs, playing, seekIdx, shift
           ))}
         </div>
         <span className="srcpill" title="What recorded this trip, and the engine-speed capture rate">{sourceLabel(raw)}</span>
+        {ghost && <button className={`mini ghostbtn ${ghostOn ? 'on' : ''}`} aria-pressed={ghostOn} onClick={toggleGhost}
+          title={`Replay this drive against ${ghostDay} on the same road (${convKm(units, ghost.km).toFixed(1)} ${distUnit(units)}). Time standing still doesn't count for either car.`}>Ghost Z</button>}
+        {ghost && ghostOn && (g
+          ? <span className="ghostchip"><b>{ghostDay}</b> {g.done ? `finished ${gapText(g.aheadS)}` : `${gapText(g.aheadS)} · ${fmtU(units, 'speed', g.kmh)}`}</span>
+          : !demoPull && !gap && <button className="ghostchip" onClick={() => seekMs(ghost.from)} title="Go to where the shared road starts">Same road from {fmtClock(ghost.from)} to {fmtClock(ghost.to)}</button>)}
         {demoPull && <span className="statuschip warn">3D: Demo Pull (simulated)</span>}
         {gap && <span className="gapnote">NO DATA · recording gap</span>}
         {!gps && <span className="statuschip">No GPS recorded</span>}
@@ -147,7 +163,7 @@ export function Replay({ tr: raw, units, idx, elapsedMs, playing, seekIdx, shift
             onPointerDown={onDivider} onDoubleClick={() => setSplit(0.5)} />
         )}
         <div className={`pane pane-map ${demoPull ? 'demo-dim' : ''}`} aria-hidden={view === '3d'}>
-          <ReplayMap tr={raw} idx={idx} onSeek={seekIdx} units={units} onTiles={setTileFail} />
+          <ReplayMap tr={raw} idx={idx} onSeek={seekIdx} units={units} onTiles={setTileFail} ghost={ghostPin} />
           {demoPull && <div className="mapnote" role="status">Demo Pull is simulated: it has no route. The map stays on the trip.</div>}
         </div>
       </div>
