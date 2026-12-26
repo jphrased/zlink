@@ -103,8 +103,12 @@ export const PATTERNS = {
 } satisfies Record<string, Pattern>;
 export type WatchCueKind = keyof typeof PATTERNS;
 
-/** Legacy phone cues that still go to the wrist; shift / heat / knock now come from watchCoach.ts. */
-const LEGACY_TO_WATCH: Partial<Record<CueKind, WatchCueKind>> = { oilPressure: 'critical', lowVoltage: 'critical', revMatchHit: 'revMatch', reconnect: 'soft' };
+/**
+ * Phone cues that also go to the wrist; shift / heat / knock come from watchCoach.ts. On a drive the wrist gets shift
+ * cues and danger only (Jay, 2026-12-25). The rev-match tick is gone: on that day's drive it buzzed 10 times, each time
+ * while braking and slowing down, as the falling rpm passed through the blip window.
+ */
+export const PHONE_TO_WRIST: Partial<Record<CueKind, WatchCueKind>> = { oilPressure: 'critical', lowVoltage: 'critical' };
 
 type NativeWear = {
   isPaired(): Promise<boolean>;
@@ -245,7 +249,7 @@ let watchLogHandler: ((lines: { t: number; kind: string; text: string }[]) => vo
 export function onWatchLog(fn: typeof watchLogHandler) { watchLogHandler = fn; }
 /** Bridge from the phone's cue dispatcher (cues.ts) for the cues the watch engine doesn't own. */
 export function watchCue(kind: CueKind) {
-  const w = LEGACY_TO_WATCH[kind];
+  const w = PHONE_TO_WRIST[kind];
   if (w) watchBuzz(w);
 }
 

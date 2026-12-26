@@ -76,6 +76,8 @@ object LiveState {
     /** Solo trips stored on the watch, waiting to go to the phone. */
     val pendingSync = MutableStateFlow(0)
     val syncNote = MutableStateFlow<String?>(null)
+    /** Build of a watch update that just finished arriving (0 = none). */
+    val updateReady = MutableStateFlow(0L)
     val wrist = MutableStateFlow(WristStats())
     val launch = MutableStateFlow(LaunchState())
     /** v0.9 shift light ring (green approach → amber ready → red/white shift → red over-rev → quality tint). */

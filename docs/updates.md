@@ -37,6 +37,8 @@ The first time you tap **Install**, Android opens *Install unknown apps → ZLin
 | No published build found | A build is being published, or the repo was made private again (the apps can only read a public one). Try again in a few minutes. |
 | Download didn't match the release manifest | CI was publishing at that moment. Try again in a few minutes. |
 | INSTALL_FAILED_UPDATE_INCOMPATIBLE | The installed app was signed with a different key. Uninstall once and install the new APK by hand. |
+| "Watch update stopped at: sending to the watch" | Open ZLink on the watch, keep it near the phone, and tap SEND again. The rest of the message says what the watch answered. |
+| "Watch not reachable" (phone builds up to 320) | A ZLink bug: the published watch app was missing the label the phone looks for. Install a newer phone build; it also finds older watch builds. |
 | Watch: "Allow installs: see phone" | Run the `adb shell appops …` command above once. |
 
 Note: don't rename `.github/workflows/android-apk.yml` or `studio-windows.yml`. The build number is the workflow's run number, so a rename would restart the count, and Android refuses an update with a lower number.

@@ -4,6 +4,7 @@ import android.content.Context
 import com.google.android.gms.wearable.CapabilityClient
 import com.google.android.gms.wearable.MessageClient
 import com.google.android.gms.wearable.MessageEvent
+import com.google.android.gms.wearable.Node
 import com.google.android.gms.wearable.Wearable
 import expo.modules.kotlin.Promise
 import expo.modules.kotlin.exception.Exceptions
@@ -138,25 +139,37 @@ class ZLinkWearModule : Module() {
 
     // ---- in-app updates: push ZLink-Wear.apk to the watch (it asks on the watch before installing) ----
     Function("watchBuild") { ZLinkBridge.watchBuild(context).toDouble() }
-    /** Streams the APK to every reachable watch that runs ZLink. Resolves with how many watches got it. */
+    /** Streams the APK to the watch (see watchNodes). Resolves with how many watches got it. */
     AsyncFunction("sendWatchUpdate") { path: String, build: Double, promise: Promise ->
       val f = java.io.File(path)
       if (!f.exists()) { promise.reject("E_NO_FILE", "watch update file missing", null); return@AsyncFunction }
-      Wearable.getCapabilityClient(context).getCapability("zlink_wear", CapabilityClient.FILTER_REACHABLE)
-        .addOnSuccessListener { cap ->
-          val nodes = cap.nodes.toList()
-          if (nodes.isEmpty()) { promise.reject("E_NO_WATCH", "Watch not reachable, or the ZLink watch app isn't installed", null); return@addOnSuccessListener }
-          val channels = Wearable.getChannelClient(context)
-          var left = nodes.size; var ok = 0; val lock = Any()
-          fun done(success: Boolean) { synchronized(lock) { if (success) ok++; if (--left == 0) { if (ok > 0) promise.resolve(ok) else promise.reject("E_SEND", "Couldn't send the update to the watch", null) } } }
-          nodes.forEach { n ->
-            channels.openChannel(n.id, "/zlink/update_apk/${build.toLong()}")
-              .continueWithTask { t -> channels.getOutputStream(t.result) }
-              .addOnSuccessListener { out -> Thread { val r = runCatching { out.use { o -> f.inputStream().use { it.copyTo(o) } } }.isSuccess; done(r) }.start() }
-              .addOnFailureListener { done(false) }
-          }
+      val total = f.length()
+      watchNodes({ promise.reject("E_WEAR", it.message ?: "Google Play services didn't answer", it) }) { nodes ->
+        if (nodes.isEmpty()) { promise.reject("E_NO_WATCH", "the phone isn't connected to a watch right now", null); return@watchNodes }
+        val channels = Wearable.getChannelClient(context)
+        var left = nodes.size; var ok = 0; var why: Pair<String, String>? = null; val lock = Any()
+        fun done(error: Pair<String, String>?) { synchronized(lock) {
+          if (error == null) ok++ else why = error
+          if (--left == 0) { if (ok > 0) promise.resolve(ok) else promise.reject(why!!.first, why!!.second, null) }
+        } }
+        nodes.forEach { n ->
+          channels.openChannel(n.id, "/zlink/update_apk/${build.toLong()}")
+            .continueWithTask { t -> channels.getOutputStream(t.result) }
+            .addOnSuccessListener { out ->
+              Thread {
+                var sent = 0L
+                try {
+                  out.use { o -> f.inputStream().use { i ->
+                    val buf = ByteArray(32 * 1024)
+                    while (true) { val r = i.read(buf); if (r < 0) break; o.write(buf, 0, r); sent += r }
+                  } }
+                  done(null)
+                } catch (e: Exception) { done("E_SEND" to "the watch stopped taking the file after ${sent / 1024} of ${total / 1024} KB") }
+              }.start()
+            }
+            .addOnFailureListener { e -> done("E_OPEN" to "${n.displayName} is connected but didn't accept the transfer (${e.message ?: e.javaClass.simpleName})") }
         }
-        .addOnFailureListener { promise.reject("E_WEAR", it.message ?: "Wearable API unavailable", it) }
+      }
     }
 
     /** Diagnostics: watches linked over Bluetooth, and which of them Google's Data Layer says have the ZLink watch app. */
@@ -181,8 +194,7 @@ class ZLinkWearModule : Module() {
       try {
         val i = android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(uri)).addCategory(android.content.Intent.CATEGORY_BROWSABLE)
         val helper = androidx.wear.remote.interactions.RemoteActivityHelper(context, java.util.concurrent.Executors.newSingleThreadExecutor())
-        Wearable.getCapabilityClient(context).getCapability("zlink_wear", CapabilityClient.FILTER_REACHABLE)
-          .addOnSuccessListener { cap -> cap.nodes.forEach { n -> try { helper.startRemoteActivity(i, n.id) } catch (_: Exception) {} } }
+        watchNodes({}) { nodes -> nodes.forEach { n -> try { helper.startRemoteActivity(i, n.id) } catch (_: Exception) {} } }
       } catch (_: Exception) {}
       null
     }
@@ -208,6 +220,17 @@ class ZLinkWearModule : Module() {
         }
         .addOnFailureListener { promise.reject("E_WEAR", it.message ?: "Wearable API unavailable", it) }
     }
+  }
+
+  /**
+   * Watches that say they run ZLink; if none says so, every connected watch. Watch builds up to 320 were published
+   * without that label (resource shrinking dropped it), so an empty answer doesn't mean the app is missing.
+   */
+  private fun watchNodes(onError: (Exception) -> Unit, then: (List<Node>) -> Unit) {
+    val connected = { Wearable.getNodeClient(context).connectedNodes.addOnSuccessListener { then(it) }.addOnFailureListener { onError(it) }; Unit }
+    Wearable.getCapabilityClient(context).getCapability("zlink_wear", CapabilityClient.FILTER_REACHABLE)
+      .addOnSuccessListener { cap -> if (cap.nodes.isEmpty()) connected() else then(cap.nodes.toList()) }
+      .addOnFailureListener { connected() }
   }
 
   /** Drive black box: a Data Layer send that failed after the promise resolved (JS only hears about it here). Live only, never queued. */

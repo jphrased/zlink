@@ -27,7 +27,7 @@ class MainActivity : ComponentActivity() {
         if (res[Manifest.permission.BODY_SENSORS] == true) vm.startHeartRate()
         if (res[Manifest.permission.ACCESS_FINE_LOCATION] == true) vm.locationAllowed = true
         // also with a permission refused: an update waiting on the watch was never offered while one was missing
-        if (!vm.ui.value.cockpit) WatchUpdate.maybePrompt(this)
+        offerUpdate()
     }
 
     // Wrist down: the app stays on the always-on screen in a static low-power view; buzzes keep working.
@@ -56,6 +56,8 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+        // an update that arrives while the app is open is offered right away, not at the next opening
+        lifecycleScope.launch { LiveState.updateReady.collect { if (it > 0 && LiveState.onScreen.value) offerUpdate() } }
         setContent { ZLinkWatchApp(vm) }
     }
 
@@ -74,8 +76,11 @@ class MainActivity : ComponentActivity() {
             if (android.os.Build.VERSION.SDK_INT >= 33 && !has(Manifest.permission.POST_NOTIFICATIONS)) add(Manifest.permission.POST_NOTIFICATIONS)
         }
         if (want.isNotEmpty()) askPerms.launch(want.toTypedArray())
-        else if (!vm.ui.value.cockpit) WatchUpdate.maybePrompt(this) // not mid-drive; a newer watch app pushed by the phone: Android asks before installing
+        else offerUpdate()
     }
+
+    /** A newer watch app pushed by the phone: Android asks before installing. Never mid-drive or mid-calibration. */
+    private fun offerUpdate() { val s = vm.ui.value; if (!s.cockpit && !s.calib.active) WatchUpdate.maybePrompt(this) }
 
     private fun has(p: String) = ContextCompat.checkSelfPermission(this, p) == PackageManager.PERMISSION_GRANTED
     private var screenOn = false

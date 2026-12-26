@@ -51,7 +51,6 @@ class ZLinkWearListenerService : WearableListenerService() {
                 val sec = (try { JSONObject(json).optInt("sec", 60) } catch (_: Exception) { 60 }).coerceIn(10, 300)
                 LiveState.cooldownSec.value = sec
                 LiveState.cooldownUntil.value = System.currentTimeMillis() + sec * 1000L
-                HapticEngine.play(this, "soft")
                 CooldownAlarm.schedule(this, sec)
             }
         }
@@ -60,5 +59,8 @@ class ZLinkWearListenerService : WearableListenerService() {
     /** A newer watch app streamed from the phone (see WatchUpdate). */
     override fun onChannelOpened(channel: ChannelClient.Channel) {
         if (channel.path.startsWith(WatchUpdate.PREFIX)) WatchUpdate.receive(this, channel)
+    }
+    override fun onInputClosed(channel: ChannelClient.Channel, closeReason: Int, appSpecificErrorCode: Int) {
+        if (channel.path.startsWith(WatchUpdate.PREFIX)) WatchUpdate.received(this, channel, closeReason)
     }
 }

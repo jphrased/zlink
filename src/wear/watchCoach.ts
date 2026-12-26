@@ -99,6 +99,9 @@ export class WatchShiftCues {
   }
 }
 
+/** Alerts that buzz the wrist. The oil warm-up is good news, not danger: the phone says it, the wrist stays quiet. */
+export const wristAlert = (cues: WatchCueKind[]): WatchCueKind | null => cues.find((c) => c === 'heat' || c === 'knock') ?? null;
+
 export type AlertOut = { cues: WatchCueKind[]; cooldownSec: number | null; heatReason: string | null };
 
 export class WatchAlerts {
