@@ -3,6 +3,8 @@
  * dark-mode order was checked with the dataviz palette validator: adjacent CVD ΔE ≥ 10, contrast ≥ 3:1).
  * Z-yellow is reserved for the cursor, so no channel uses it.
  */
+import { kindOf, ucol, unitOf, type Units } from './units';
+
 export type LaneKey = { col: string; label: string; color: string };
 export type Lane = { id: string; label: string; unit: string; keys: LaneKey[]; fixed?: [number, number]; integer?: boolean; digits?: number };
 
@@ -33,3 +35,10 @@ export const PRESETS: Record<Preset, { label: string; lanes: Lane[]; hint: strin
 };
 
 export type XMode = 'time' | 'distance' | 'rpm';
+
+/** The same lanes reading and labelled in the chosen units (draw them with withUnits() trips). */
+export const lanesIn = (lanes: Lane[], u: Units): Lane[] => lanes.map((ln) => {
+  const k = kindOf(ln.keys[0].col);
+  if (!k) return ln;
+  return { ...ln, unit: unitOf(u, k), keys: ln.keys.map((x) => ({ ...x, col: ucol(u, x.col) })), digits: k === 'pressure' && u === 'us' ? 1 : ln.digits };
+});

@@ -11,6 +11,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { Trip } from '../analysis';
 import { idxAt } from '../analysis';
+import { convKm, distUnit, type Units } from '../units';
 import { B_STYLE, CURSOR, type Lane, type XMode } from '../channels';
 
 export type View = { x0: number; x1: number };
@@ -28,6 +29,8 @@ type Props = {
   setCursor: (i: number | null) => void;
   /** Replay: click / drag seeks (no hover cursor); Shift + drag pans. Default: hover moves the cursor, drag pans. */
   scrub?: boolean;
+  /** units of the distance axis (the lanes come already converted) */
+  units?: Units;
 };
 
 export const LEFT = 150, RIGHT = 14;
@@ -219,15 +222,17 @@ export function Workbench(props: Props) {
     // x axis
     const yAx = TOP + p.lanes.length * (laneH + GAP) - GAP + 16;
     g.fillStyle = INK2; g.textAlign = 'center';
-    const span = p.view.x1 - p.view.x0;
-    const step = niceStep(span / 8);
-    for (let x = Math.ceil(p.view.x0 / step) * step; x <= p.view.x1; x += step) {
-      const X = px(x);
-      g.fillText(p.xMode === 'time' ? mmss(x) : p.xMode === 'distance' ? `${x.toFixed(step < 0.1 ? 2 : 1)} km` : `${Math.round(x)}`, X, yAx);
+    // the distance axis has round miles or kilometres; positions stay in km
+    const units = p.units ?? 'metric', per = p.xMode === 'distance' ? convKm(units, 1) : 1;
+    const from = p.view.x0 * per, to = p.view.x1 * per;
+    const step = niceStep((to - from) / 8);
+    for (let x = Math.ceil(from / step) * step; x <= to; x += step) {
+      const X = px(x / per);
+      g.fillText(p.xMode === 'time' ? mmss(x) : p.xMode === 'distance' ? `${x.toFixed(step < 0.1 ? 2 : 1)} ${distUnit(units)}` : `${Math.round(x)}`, X, yAx);
     }
     g.textAlign = 'left'; g.fillText(p.xMode === 'time' ? 'time' : p.xMode === 'distance' ? 'distance' : 'rpm', 8, yAx);
 
-  }, [p.trips, p.lanes, p.xMode, p.view.x0, p.view.x1, size, laneH, plotW, ranges, yr, A]);
+  }, [p.trips, p.lanes, p.xMode, p.view.x0, p.view.x1, size, laneH, plotW, ranges, yr, A, p.units]);
 
   // Cursor/readouts are the only moving part during a fixed-window replay.
   // Keep them on a transparent layer; never redraw thousands of recorded points for a playhead tick.

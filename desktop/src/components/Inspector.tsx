@@ -1,6 +1,7 @@
 /** Right rail (collapsible): trip facts, privacy, checksum, and every channel's real capture rate + value at the cursor. */
 import { useMemo, useState } from 'react';
 import type { Trip } from '../analysis';
+import { conv, fmtU, kindOf, unitOf, type Units } from '../units';
 import { diagCounts, diagTimeline, samplesOnlyDiagnostics, tripReportMarkdown } from '@core/diagnostics';
 
 const SEV = { info: 'var(--ink2)', warn: '#F5B800', bad: '#FF2A3C' } as const;
@@ -52,7 +53,7 @@ function DiagPanel({ tr }: { tr: Trip }) {
   );
 }
 
-export function Inspector({ tr, cursor }: { tr: Trip; cursor: number | null }) {
+export function Inspector({ tr, cursor, units }: { tr: Trip; cursor: number | null; units: Units }) {
   const b = tr.b;
   const w = (b.weather ?? {}) as Record<string, number | string>;
   return (
@@ -64,7 +65,7 @@ export function Inspector({ tr, cursor }: { tr: Trip; cursor: number | null }) {
         <dt>Mode</dt><dd>{b.trip.mode}</dd>
         <dt>Setup</dt><dd>{b.trip.setupTags.join(', ') || '—'}</dd>
         <dt>Setup provenance</dt><dd>{b.car.setupStatus === 'recorded' ? 'Configured at trip start' : 'Historical setup unknown · calculations use assumptions'}</dd>
-        <dt>Weather</dt><dd>{w.tempC != null ? `${w.tempC} °C · ${w.pressureHpa} hPa` : '—'}</dd>
+        <dt>Weather</dt><dd>{w.tempC != null ? `${conv(units, 'temp', Number(w.tempC)).toFixed(0)} ${unitOf(units, 'temp')} · ${w.pressureHpa} hPa` : '—'}</dd>
         <dt>SAE</dt><dd>{tr.sae != null ? `×${tr.sae.toFixed(3)} (${tr.atmos.from})` : 'no weather → raw only'}</dd>
         <dt>Revision</dt><dd>{b.revision} · app {b.app.version}</dd>
         <dt>SHA-256</dt><dd className="mono small">{b.checksum.value.slice(0, 16)}… ✓</dd>
@@ -81,7 +82,7 @@ export function Inspector({ tr, cursor }: { tr: Trip; cursor: number | null }) {
               <tr key={c.key} title={c.readings === 'recorded' ? 'Phone recorded which samples had a new reading' : c.readings === 'inferred' ? 'Older trip: a reading = the value changed' : 'Every sample is a reading'}>
                 <td>{c.label}</td>
                 <td className="mono">{c.hz ?? '—'}{c.readings === 'inferred' ? '*' : ''}</td>
-                <td className="mono">{v == null ? '—' : `${Math.round(v * 100) / 100} ${c.unit}`}</td>
+                <td className="mono">{v == null ? '—' : kindOf(c.key) ? fmtU(units, c.key, v) : `${Math.round(v * 100) / 100} ${c.unit}`}</td>
               </tr>
             );
           })}

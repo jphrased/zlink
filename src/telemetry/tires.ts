@@ -11,8 +11,6 @@ export type TireSize = { w: number; a: number; r: number };
  * which is what the wheel really covers per turn. Sizes without it use the geometric circumference.
  */
 export type TireSetup = { front: TireSize; rear: TireSize; frontPsi: number; rearPsi: number; model?: string; rollingCircM?: { front: number; rear: number } };
-/** Wheel spacers etc.: setup metadata only (kept apart from the tires; no effect on the gear math). */
-export type WheelSetup = { spacerFrontMm: number; spacerRearMm: number };
 
 export const circumferenceM = (t: TireSize) => (Math.PI * (t.r * 25.4 + 2 * t.w * (t.a / 100))) / 1000;
 export const sizeLabel = (t: TireSize) => `${t.w}/${t.a}R${t.r}`;
@@ -52,18 +50,16 @@ export const samePreset = (a: TireSetup, b: TireSetup) => sameSize(a.front, b.fr
 
 /**
  * One-time Garage update (tires v1, Jay 2026-12-20): Pilot Sport All Season 4 becomes the active setup, keeping the
- * saved cold pressures. The gear math takes the rear rolling circumference unless a measured one is in use
- * (tireCircSource 'learned': that override stays). 20 mm spacers all round go in as separate setup metadata (only if
- * none were saved). Every other setting is left exactly as it was.
+ * saved pressures. The gear math takes the rear rolling circumference unless a measured one is in use
+ * (tireCircSource 'learned': that override stays). Every other setting is left exactly as it was.
  */
 export const TIRES_V = 1;
-export function migrateTires<T extends { tires: TireSetup; tireCircM: number; tireCircSource?: 'tires' | 'learned'; wheelSetup?: WheelSetup | null; tiresV?: number }>(s: T): T & { tires: TireSetup; wheelSetup?: WheelSetup | null } {
+export function migrateTires<T extends { tires: TireSetup; tireCircM: number; tireCircSource?: 'tires' | 'learned'; tiresV?: number }>(s: T): T & { tires: TireSetup } {
   if ((s.tiresV ?? 0) >= TIRES_V) return s;
   const tires: TireSetup = { ...PSAS4, frontPsi: s.tires?.frontPsi ?? PSAS4.frontPsi, rearPsi: s.tires?.rearPsi ?? PSAS4.rearPsi };
   const measured = s.tireCircSource === 'learned';
   return {
     ...s, tires, tiresV: TIRES_V,
     tireCircM: measured ? s.tireCircM : axleCircM(tires, 'rear'), tireCircSource: measured ? 'learned' : 'tires',
-    wheelSetup: s.wheelSetup ?? { spacerFrontMm: 20, spacerRearMm: 20 },
   };
 }

@@ -9,7 +9,6 @@ import { WebView } from 'react-native-webview';
 import Svg, { Circle, G, Path, Polyline } from 'react-native-svg';
 import { mapHtml } from '../map/mapHtml';
 import { checkRoute, markerAt, routeSegments, MODES } from '../map/route';
-import { getMapToken, onMapToken } from '../map/mapToken';
 import { ReplayCursor } from '../replay/playback';
 import { HeatMode, heatValue, Sample } from '../telemetry/types';
 import { setSettings, useSettings } from '../telemetry/settings';
@@ -45,14 +44,12 @@ export function ReplayMap({ samples, cursor, heatMode, pins, corners, onPin, bar
   const [fatal, setFatal] = useState<string | null>(null);
   const [basemap, setBasemap] = useState<string | null>(null); // basemap failure message
   const [moved, setMoved] = useState(false);
-  const [token, setToken] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0); // "Try map again" remounts the WebView with a fresh page
   const heard = useRef<string[]>([]); // what the page has said so far (for the watchdog's message)
   const loaded = useRef(false);
-  useEffect(() => { const f = () => getMapToken().then(setToken); f(); return onMapToken(f); }, []);
   const route = useMemo(() => (samples ? checkRoute(samples) : null), [samples]);
   const points = route?.state === 'ok' ? route.points : null;
-  const satellite = set.replayBasemap === 'satellite'; // keyless Esri imagery unless a token is saved
+  const satellite = set.replayBasemap === 'satellite'; // keyless Esri imagery
   const view = set.replayView;
   const post = (o: object) => web.current?.postMessage(JSON.stringify(o));
 
@@ -63,7 +60,7 @@ export function ReplayMap({ samples, cursor, heatMode, pins, corners, onPin, bar
     const at = (i: number) => markerAt(points, i);
     const cur = cursorMsg(cursor?.get().idx ?? 0);
     return [
-      { type: 'init', basemap: satellite ? 'satellite' : 'street', day: set.theme === 'day', token: satellite ? token : null },
+      { type: 'init', basemap: satellite ? 'satellite' : 'street', day: set.theme === 'day' },
       { type: 'route', coords: seg.map((s) => s.c), v: seg.map((s) => s.v), idx: seg.map((s) => s.i), bounds: route.bounds },
       { type: 'mode', i: MODES.indexOf(heatMode) },
       { type: 'pins', pins: pins.map((p) => ({ ...p, ...at(p.idx) })).filter((p) => p.lon != null) },
@@ -106,7 +103,7 @@ export function ReplayMap({ samples, cursor, heatMode, pins, corners, onPin, bar
   }, [cursor, status, points]);
   useEffect(() => { if (status === 'ready') post({ type: 'mode', i: MODES.indexOf(heatMode) }); }, [heatMode, status]);
   useEffect(() => { if (status === 'ready') { setMoved(false); post({ type: 'view', follow: view === 'follow', chase: view === 'chase' }); } }, [view, status]);
-  useEffect(() => { if (status === 'ready') { setBasemap(null); sendAll(); } }, [satellite, token, set.theme, samples, pins.length, corners.length]);
+  useEffect(() => { if (status === 'ready') { setBasemap(null); sendAll(); } }, [satellite, set.theme, samples, pins.length, corners.length]);
 
   const onMessage = (e: any) => {
     let m: any; try { m = JSON.parse(e.nativeEvent.data); } catch { return; }

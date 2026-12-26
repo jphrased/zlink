@@ -19,7 +19,7 @@ import { vehicleSettings } from '../telemetry/measured';
 import { useEngineSel } from './useEngine';
 import { TOPOLOGY_LABEL } from '../telemetry/topology';
 import { bondedDevices, carDevice, setCarDevice, startSoundMeter, stopSoundMeter } from '../telemetry/phoneNative';
-import { getWatchShiftMode, initWatch, onWatchMessage, onWatchShiftMode, setWatchShiftMode, testWatch, WATCH_MODES, WatchShiftMode, watchStatus, WatchStatus, watchAvailable, watchLastHeard } from '../wear/watchBridge';
+import { getWatchShiftMode, initWatch, onWatchMessage, onWatchShiftMode, setWatchShiftMode, WATCH_MODES, WatchShiftMode, watchStatus, WatchStatus, watchAvailable, watchLastHeard } from '../wear/watchBridge';
 
 /** Which sensor-dependent settings this car can use (telemetry/measured.ts). */
 export function useVehicleSettings() {
@@ -107,9 +107,9 @@ export function PhoneCueSection() {
         <Row label="Phone vibration for shift, rev-match and critical alerts">
           <Switch value={set.haptics} onValueChange={(x) => setSettings({ haptics: x })} trackColor={{ true: C.accent }} />
         </Row>
-        <Row label="Spoken cues and end-of-drive recap (car Bluetooth audio)">
-          <Switch value={set.voiceCues} onValueChange={(x) => setSettings({ voiceCues: x })} trackColor={{ true: C.accent }} />
-        </Row>
+        <Text style={[g.hint, { color: C.text, marginTop: 10 }]}>Spoken cues (phone speaker or car Bluetooth)</Text>
+        <Chips value={set.spokenCues} options={[{ key: 'off', label: 'Off' }, { key: 'noWatch', label: 'When no watch' }, { key: 'always', label: 'Always' }]} onChange={(x) => setSettings({ spokenCues: x })} />
+        <Text style={g.hint}>{set.spokenCues === 'off' ? 'ZLink never speaks. Vibration and the screen still warn you.' : set.spokenCues === 'noWatch' ? 'Says oil ready, 0-60 times, bookmarks and engine warnings, only while the watch is not linked.' : 'Says oil ready, 0-60 times, bookmarks and engine warnings, plus "Shift" at each shift point and a recap when the drive ends.'}</Text>
       </View>
     </>
   );
@@ -119,7 +119,6 @@ export function WatchConnectionSection() {
   const set = useSettings();
   const g = useS();
   const [watchOk, setWatchOk] = useState(watchAvailable());
-  const [watchMsg, setWatchMsg] = useState<string | null>(null);
   const [heard, setHeard] = useState<number | null>(watchLastHeard());
   const [ws, setWs] = useState<WatchStatus | null>(null);
   const [wMode, setWMode] = useState<WatchShiftMode>(getWatchShiftMode());
@@ -164,17 +163,13 @@ export function WatchConnectionSection() {
             <Text style={g.hint}>{WATCH_MODES.find((m) => m.id === wMode)?.detail}</Text>
           </>
         )}
-        {set.watch && (
-          <Button small kind="ghost" title="TEST WATCH BUZZ" onPress={async () => { const r = await testWatch(); setWatchOk(r.ok); setWatchMsg(r.msg); }} style={{ marginTop: 6 }} />
-        )}
-        {set.watch && watchMsg && <Text style={[g.hint, { color: watchOk ? C.text : C.hot }]}>{watchMsg}</Text>}
-        <Text style={g.hint}>Needs the ZLink watch app (ZLink-Wear.apk) installed on the watch. Opening ZLink on the watch turns this on by itself. The test plays the selected mode's shift buzz on your wrist.</Text>
+        <Text style={g.hint}>Needs the ZLink watch app (ZLink-Wear.apk) installed on the watch. Opening ZLink on the watch turns this on by itself.</Text>
       </View>
     </>
   );
 }
 
-/** Garage → Car: zero-touch trips from the head unit's Bluetooth, callouts, cabin sound. */
+/** Garage → Car: zero-touch trips from the head unit's Bluetooth, cabin sound. */
 export function CarSection() {
   const set = useSettings();
   const g = useS();
@@ -194,8 +189,6 @@ export function CarSection() {
         ))}
         {list && list.length === 0 && <Text style={g.hint}>No paired devices visible (allow Nearby devices for ZLink).</Text>}
         <Text style={g.hint}>To manage automatic opening permissions, use Advanced &amp; Privacy → Android reliability.</Text>
-        <Text style={[g.hint, { color: C.text, marginTop: 10 }]}>Voice callouts (oil ready, 0-60, bookmark)</Text>
-        <Chips value={set.voiceCallouts} options={[{ key: 'off', label: 'Off' }, { key: 'noWatch', label: 'When no watch' }, { key: 'always', label: 'Always' }]} onChange={(x) => setSettings({ voiceCallouts: x })} />
         <Row label="Cabin sound level (mic level only, nothing recorded)">
           <Switch value={set.cabinDb} onValueChange={async (x) => { if (x) { const ok = await startSoundMeter(); setSettings({ cabinDb: ok }); stopSoundMeter(); } else setSettings({ cabinDb: false }); }} trackColor={{ true: C.accent }} />
         </Row>
@@ -443,7 +436,6 @@ export function DriveSyncCard() {
           <Text style={g.hint}>Include in uploads (off = left on the phone):</Text>
           <Row label="Precise GPS route (map + heat map in Studio)"><Switch value={d.gps} onValueChange={opt('gps')} /></Row>
           <Row label="Heart rate from the watch"><Switch value={d.heartRate} onValueChange={opt('heartRate')} /></Row>
-          <Row label="Raw Mode 22 captures (Studio's Mode 22 Lab)"><Switch value={d.mode22Raw} onValueChange={opt('mode22Raw')} /></Row>
           <Row label="CSV copy next to each trip"><Switch value={d.csv} onValueChange={opt('csv')} /></Row>
           <View style={{ flexDirection: 'row', gap: 8, marginTop: 8 }}>
             <Button small title="SYNC NOW" onPress={now} />

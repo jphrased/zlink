@@ -4,6 +4,7 @@
  * say plainly when a comparison is not suitable, instead of letting a number look like a result.
  */
 import type { ABResult, PullAB } from '@core/abtest';
+import { convRise, unitOf, type Units } from './units';
 
 export type CompareCheck = { level: 'stop' | 'warn' | 'info'; text: string };
 type Side = { id: string; title: string; simulated: boolean; pulls: PullAB[] };
@@ -13,7 +14,8 @@ const med = (xs: (number | null | undefined)[]) => {
   return v.length ? v[Math.floor(v.length / 2)] : null;
 };
 
-export function compareChecks(A: Side, B: Side, power: ABResult): CompareCheck[] {
+export function compareChecks(A: Side, B: Side, power: ABResult, units: Units = 'metric'): CompareCheck[] {
+  const diff = (dC: number) => `${convRise(units, Math.abs(dC)).toFixed(0)} ${unitOf(units, 'temp')}`;
   const out: CompareCheck[] = [];
   if (A.id === B.id) out.push({ level: 'stop', text: 'A and B are the same trip. Pick a different trip for B.' });
   if (A.simulated !== B.simulated) out.push({ level: 'stop', text: `${A.simulated ? 'A' : 'B'} is simulated and the other side is a real drive. This is not a real comparison.` });
@@ -24,10 +26,10 @@ export function compareChecks(A: Side, B: Side, power: ABResult): CompareCheck[]
   const leftA = used(A, power.a.n), leftB = used(B, power.b.n);
   if (leftA + leftB > 0) out.push({ level: 'info', text: `${leftA + leftB} pull${leftA + leftB === 1 ? '' : 's'} left out (other gear, grade over 2 % or different weather): A ${leftA}, B ${leftB}.` });
   const ambA = power.a.ambient?.median ?? null, ambB = power.b.ambient?.median ?? null;
-  if (ambA != null && ambB != null && Math.abs(ambA - ambB) >= 5) out.push({ level: 'warn', text: `Ambient differs by ${Math.abs(ambA - ambB).toFixed(0)} °C. Read the weather-adjusted dyno next to the raw one.` });
+  if (ambA != null && ambB != null && Math.abs(ambA - ambB) >= 5) out.push({ level: 'warn', text: `Ambient differs by ${diff(ambA - ambB)}. Read the weather-adjusted dyno next to the raw one.` });
   if (ambA == null || ambB == null) out.push({ level: 'info', text: 'No ambient temperature on one side, so weather matching was skipped.' });
   const inGear = (s: Side) => s.pulls.filter((p) => power.gear == null || p.gear === power.gear);
   const catA = med(inGear(A).map((p) => p.catStart)), catB = med(inGear(B).map((p) => p.catStart));
-  if (catA != null && catB != null && Math.abs(catA - catB) >= 10) out.push({ level: 'warn', text: `Starting charge-air differs by ${Math.abs(catA - catB).toFixed(0)} °C. Heat soak alone can explain a difference this size.` });
+  if (catA != null && catB != null && Math.abs(catA - catB) >= 10) out.push({ level: 'warn', text: `Starting charge-air differs by ${diff(catA - catB)}. Heat soak alone can explain a difference this size.` });
   return out;
 }

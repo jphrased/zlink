@@ -2,5 +2,5 @@
   "name": "zlink-update",
   "version": "0.1.0",
   "private": true,
-  "description": "Local Expo module: in-app updates from the private GitHub release (token-authenticated download, SHA-256 check, Android PackageInstaller one-tap install)"
+  "description": "Local Expo module: in-app updates from the public GitHub release (SHA-256 check, Android PackageInstaller one-tap install)"
 }

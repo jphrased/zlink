@@ -3,7 +3,7 @@
 A personal telemetry and trip logger for a 2025 Nissan Z (RZ34). Android first, written in Expo/React Native so iPhone can come later.
 
 ## What it does
-- **Cockpit (Live)**: full-width shift-light bar, RPM sweep with 6,800 rpm redline, speed, calculated gear (6MT or 9AT, from Nissan's published ratios and tire size), boost/vacuum, G-G circle, oil / coolant / charge-air temps with thermal guardrails (oil warming up, overheating, heat soak), and red peak-hold ticks on every gauge (long-press to reset). Night (true-black OLED) and Day themes.
+- **Cockpit (Live)**: full-width shift-light bar, RPM sweep with 6,800 rpm redline, speed, calculated gear (6-speed manual, from Nissan's published ratios and tire size), boost/vacuum, G-G circle, oil / coolant / charge-air temps with thermal guardrails (oil warming up, overheating, heat soak), and red peak-hold ticks on every gauge (long-press to reset). Night (true-black OLED) and Day themes.
 - **Drive modes**: Daily, Backroad, Circuit, Drag. Drag mode arms at a stop and times 0-30, 0-60, 0-100 km/h, 60 ft, 1/8 and 1/4 mile with trap speed, plus rolling 30-70 and 40-80, each with road slope from GPS altitude (runs over ±1% are flagged).
 - **Trips**: start automatically above 400 RPM, save 15 s after the engine stops. Errands under 0.5 mi or 2 min are flagged and hidden by default.
 - **Push analysis**: route heatmap switchable between throttle+boost, G-force, speed and gear; pins for top speed, peak boost, hardest braking, peak cornering and hardest pull; push score; % time in boost and above 75% throttle; elevation gain/loss; thermal peaks; best acceleration runs found in the drive.

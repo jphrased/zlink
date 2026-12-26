@@ -71,6 +71,9 @@ class PhoneLink(private val context: Context) {
         send("/zlink/set_shift_mode", JSONObject().put("mode", mode).put("t", System.currentTimeMillis()))
     }
 
+    /** A buzz strength picked on the watch: the phone's Garage shows the same one. */
+    fun sendHapticPreset(preset: String) = send("/zlink/haptic_preset", JSONObject().put("preset", preset))
+
     /**
      * Bookmark: t is in the phone's clock (BookmarkClock corrects only a real clock difference, not latency) so it
      * lands on the same moment in phone and Studio replay; watchT and skew are kept for checking that.

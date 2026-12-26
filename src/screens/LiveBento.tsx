@@ -195,7 +195,10 @@ export function TraceCard({ width, height }: { width: number; height: number }) 
   const u = useUnits();
   const set = useSettings();
   const d = useS();
-  const [mode, setMode] = useState<TraceKind>('boostAir');
+  const [picked, setMode] = useState<TraceKind>('boostAir');
+  // the timer only runs in Drag mode, so it is only offered there
+  const kinds = (Object.keys(TRACE_TITLE) as TraceKind[]).filter((k) => k !== 'launch' || set.driveMode === 'drag');
+  const mode = kinds.includes(picked) ? picked : 'boostAir';
   const [open, setOpen] = useState(false);
   const tr = useEngineSel((e) => ({ live: isLive(e), obd: isLive(e) && kind() !== 'phone', hist: e.history, now: e.sample?.t ?? Date.now(), drag: e.drag, runs: e.runs, s: e.sample, peakG: e.peaks.gTot }), 250);
   // "Charge air" only for a verified charge-air sensor; otherwise it is the intake air the car measured.
@@ -243,7 +246,7 @@ export function TraceCard({ width, height }: { width: number; height: number }) 
     const col = tr.drag.status === 'armed' ? C.good : tr.drag.status === 'running' ? C.accent : C.faint;
     plot = (
       <View style={{ width: W, height: H + 14 + 30, justifyContent: 'center', alignItems: 'center' }}>
-        <Text style={[d.legend, { color: col }]}>{tr.drag.status === 'armed' ? 'ARMED' : tr.drag.status === 'running' ? 'RUNNING' : 'STOP TO ARM (DRAG MODE)'}</Text>
+        <Text style={[d.legend, { color: col }]}>{tr.drag.status === 'armed' ? 'ARMED' : tr.drag.status === 'running' ? 'RUNNING' : 'STOP TO ARM'}</Text>
         <Text style={d.bigNum}>{tr.drag.status === 'running' ? tr.drag.elapsed.toFixed(2) : '--'}<Text style={d.statU}> s</Text></Text>
         <Text style={d.legendDim}>Best 0-60 {best ? `${best.seconds.toFixed(2)} s` : '--'}</Text>
       </View>
@@ -264,7 +267,7 @@ export function TraceCard({ width, height }: { width: number; height: number }) 
       </Pressable>
       {open ? (
         <View style={{ gap: 6 }}>
-          {(Object.keys(TRACE_TITLE) as TraceKind[]).map((k) => (
+          {kinds.map((k) => (
             <Pressable key={k} onPress={() => { setMode(k); setOpen(false); }} style={[d.opt, mode === k && d.optOn]}>
               <Text style={[d.optT, mode === k && { color: C.accent }]}>{k === 'boostAir' ? `Boost & ${airName}` : TRACE_TITLE[k]}</Text>
             </Pressable>

@@ -64,7 +64,7 @@ export const PIDS: PidDef[] = [
   { pid: 0x43, key: 'absLoad', name: 'Absolute load', unit: '%', bytes: 2, rate: 'slow', decode: (b) => (u16(b) * 100) / 255 },
   { pid: 0x44, key: 'lambdaCmd', name: 'Commanded lambda', unit: 'λ', bytes: 2, rate: 'slow', decode: (b) => (2 / 65536) * u16(b) },
   { pid: 0x45, key: 'relThrottle', name: 'Relative throttle', unit: '%', bytes: 1, rate: 'slow', decode: pct },
-  { pid: 0x46, key: 'ambient', name: 'Ambient air temp', unit: '°C', bytes: 1, rate: 'slow', decode: temp },
+  // 0x46 (outside air) is left out on purpose: on this car it read up to 27 °F below the weather. engine.ts uses the weather.
   { pid: 0x49, key: 'pedal', name: 'Accelerator pedal D', unit: '%', bytes: 1, rate: 'fast', decode: pct, min: 0, max: 100 },
   { pid: 0x4a, key: 'pedalE', name: 'Accelerator pedal E', unit: '%', bytes: 1, rate: 'slow', decode: pct },
   { pid: 0x4c, key: 'throttleCmd', name: 'Commanded throttle', unit: '%', bytes: 1, rate: 'slow', decode: pct },

@@ -2,7 +2,7 @@ import { useSyncExternalStore } from 'react';
 import { Storage } from 'expo-sqlite/kv-store';
 import { ratioGear } from '../../packages/telemetry-core/src/gearRatio';
 import { COOLANT_HOT_C, OIL_HOT_C } from '../../packages/telemetry-core/src/domain/health/limits';
-import { DEFAULT_TIRES, migrateTires, TireSetup, WheelSetup } from './tires';
+import { DEFAULT_TIRES, migrateTires, TireSetup } from './tires';
 
 export type DriveMode = 'daily' | 'backroad' | 'circuit' | 'drag';
 /** What the mode bar holds: AUTO (smart, default for fresh installs) or an explicit drive mode. */
@@ -15,8 +15,8 @@ export type Settings = {
   linkMode: 'auto' | 'manual';
   /** last OBD adapter that worked (auto-upgrade a phone-only session) */
   lastAdapter: { ble: string } | { classic: string } | null;
-  /** spoken callouts (oil ready, 0-60, bookmark): never, only when no watch is linked, or always */
-  voiceCallouts: 'off' | 'noWatch' | 'always';
+  /** one switch for everything ZLink says: never, short callouts while no watch is linked, or always (adds "Shift" and the recap) */
+  spokenCues: 'off' | 'noWatch' | 'always';
   /** cabin sound level from the mic (memory-only RMS, nothing recorded) */
   cabinDb: boolean;
   /** start a phone-only session when the car's Bluetooth connects */
@@ -28,9 +28,7 @@ export type Settings = {
   tireCircSource?: 'tires' | 'learned';
   /** this car sends its speed in 2 km/h steps, rounded down (learned while driving: crossCheck.ts) */
   speedSteps?: boolean;
-  tires: TireSetup; // front/rear sizes and cold target pressures (staggered on the RZ34)
-  /** wheel spacers: setup metadata kept apart from the tires (no effect on the gear math) */
-  wheelSetup?: WheelSetup | null;
+  tires: TireSetup; // front/rear sizes (staggered on the RZ34)
   /** one-time Garage tire updates applied (tires.ts migrateTires) */
   tiresV?: number;
   autoRecord: boolean;
@@ -51,7 +49,6 @@ export type Settings = {
   cdA: number; // drag area, m² (Cd × frontal area)
   opcRpm: number; // rpm where the OPC solenoid is expected to switch to high pressure (community figure, tunable)
   haptics: boolean; // phone vibration for shift / rev-match / critical alerts
-  voiceCues: boolean; // short spoken cues over the phone/car audio
   /** Signature sounds (src/audio/sounds.ts): which moments make a sound; silent = off */
   soundProfile: 'signature' | 'minimal' | 'motorsport' | 'silent';
   soundVolume: 'low' | 'medium' | 'full'; // on top of the phone's media volume
@@ -67,9 +64,7 @@ export type Settings = {
   ai: 'cloud' | 'rules' | 'off'; // race-engineer engine: cloud = your own Gemini or Claude key (falls back to rules), rules = on-device only
   /** Cloud provider for the race engineer: Gemini (free AI Studio key), OpenAI or Claude (paid keys). */
   aiProvider: 'gemini' | 'openai' | 'claude';
-  // v0.8 · shift cues and S-Mode
-  /** Manual SynchroRev override until the Nissan S-Mode code is mapped: auto = use the code (or unknown). */
-  smodeOverride: 'auto' | 'on' | 'off';
+  // v0.8 · shift cues
   /** Below this speed ZLink hides rev-match blip targets (assumed S-Mode low-speed cutoff; not confirmed in the manual). */
   blipMinKmh: number;
   /** Live vitals tiles, 6 keys: built-ins (oil, coolant, cat, timing, battery, push) or a feature-slot id (oilPress, wgdc, transTemp…). */
@@ -91,7 +86,7 @@ export type Settings = {
   /** In-app updates from the GitHub release (Garage → App updates). */
   updates: UpdateSettings;
   // v1.0 · real-world test build
-  /** Trip Replay map: OpenFreeMap street map (no key) or Esri satellite (keyless; uses your ArcGIS token if one is saved). */
+  /** Trip Replay map: OpenFreeMap street map (no key) or Esri satellite (keyless). */
   replayBasemap: 'street' | 'satellite';
   /** Trip Replay camera: whole route, follow the car (flat), or 3D chase (heading-up, ~55° pitch). */
   replayView: 'overview' | 'follow' | 'chase';
@@ -131,17 +126,16 @@ export type DriveSyncSettings = {
   unmeteredOnly: boolean; // Wi-Fi / unmetered only (default); off = cellular allowed
   gps: boolean; // include the precise GPS route (opt-in)
   heartRate: boolean; // include watch heart rate (opt-in)
-  mode22Raw: boolean; // include raw Mode 22 captures (opt-in)
   csv: boolean; // also upload a CSV export next to each trip
 };
-export const DRIVE_DEFAULTS: DriveSyncSettings = { enabled: false, auto: true, unmeteredOnly: true, gps: false, heartRate: false, mode22Raw: false, csv: false };
+export const DRIVE_DEFAULTS: DriveSyncSettings = { enabled: false, auto: true, unmeteredOnly: true, gps: false, heartRate: false, csv: false };
 
 const DEFAULTS: Settings = {
-  linkMode: 'auto', lastAdapter: null, voiceCallouts: 'noWatch', cabinDb: false, carAutoStart: true, units: 'imperial', theme: 'night', transmission: 'MT', tireCircM: 2.12, autoRecord: true, flipLateral: false,
+  linkMode: 'auto', lastAdapter: null, spokenCues: 'noWatch', cabinDb: false, carAutoStart: true, units: 'imperial', theme: 'night', transmission: 'MT', tireCircM: 2.12, autoRecord: true, flipLateral: false,
   driveMode: 'auto', oilWarmC: 79.4, oilHotC: OIL_HOT_C, coolantHotC: COOLANT_HOT_C, heatV: 1, catHotC: 57.2, stealth: false,
   iatLocation: 'postIc', opcDelete: false, upgradedHx: false, curbKg: 1604, driverKg: 80, cdA: 0.66, opcRpm: 3500,
-  haptics: true, voiceCues: false, soundProfile: 'motorsport', soundVolume: 'full', watch: false, liveFollowMotion: true, carFx: true, shiftLeadMs: 250, weather: true, ai: 'cloud', aiProvider: 'gemini',
-  tires: DEFAULT_TIRES, smodeOverride: 'auto', blipMinKmh: 24.1,
+  haptics: true, soundProfile: 'motorsport', soundVolume: 'full', watch: false, liveFollowMotion: true, carFx: true, shiftLeadMs: 250, weather: true, ai: 'cloud', aiProvider: 'gemini',
+  tires: DEFAULT_TIRES, blipMinKmh: 24.1,
   liveTiles: ['oil', 'coolant', 'cat', 'timing', 'battery', 'push'], serviceSchedule: 'normal', lastFuel: { aki: 93, ethanolPct: 0 }, obdCautionSeen: false, parkedCheck: true, verifiedSensors: [],
   drive: DRIVE_DEFAULTS,
   updates: UPDATE_DEFAULTS,
@@ -163,9 +157,19 @@ export function migrateHeat<T extends { oilHotC?: number; heatV?: number }>(s: T
   return { ...s, ...(s.oilHotC === 130 ? { oilHotC: OIL_HOT_C } : {}), heatV: 1 };
 }
 
+/**
+ * Settings that left the app (2026-12-25 check): the 9-speed choice (this Z is a manual), and two switches for speech,
+ * now one. Speech keeps what was on: the loudest of the two old choices.
+ */
+export function migrateRemoved<T extends object>(s: T): T {
+  const { voiceCues, voiceCallouts, smodeOverride: _m, ...rest } = s as T & Record<string, unknown>;
+  const old = voiceCues != null || voiceCallouts != null;
+  return { ...rest, transmission: 'MT', ...(old ? { spokenCues: voiceCues ? 'always' : voiceCallouts ?? 'noWatch' } : {}) } as unknown as T;
+}
+
 /** Saved settings → current: defaults fill new keys; one-time migrations run once each. Fresh installs start from DEFAULTS. */
 export function migrateSaved(saved: Partial<Settings> | null): Settings {
-  return migrateTires(migrateDesign(migrateHeat({ ...DEFAULTS, heatV: saved ? 0 : 1, ...(saved ?? {}) })));
+  return migrateTires(migrateDesign(migrateHeat({ ...DEFAULTS, heatV: saved ? 0 : 1, ...migrateRemoved(saved ?? {}) })));
 }
 
 let current: Settings = DEFAULTS;

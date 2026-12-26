@@ -456,7 +456,7 @@ export async function chatAppPrompt(trip: TripSummary, recent: TripSummary[], de
 
 // =================================================================== 4. Mode 22 hex decoder
 
-// Capture types and the on-device correlator live in telemetry-core (ZLink Studio's Mode 22 Lab uses the same code).
+// Capture types and the on-device correlator live in telemetry-core.
 import { correlateHex, HexCandidate, HexCapture } from '../../packages/telemetry-core/src/mode22';
 export { correlateHex };
 export type { HexCandidate, HexCapture };

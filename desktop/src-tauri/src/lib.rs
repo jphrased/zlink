@@ -10,7 +10,6 @@
 //! - Reads are limited to `.zlink-trip` files (plus the cache); writes only go to the cache and to the
 //!   user's Downloads folder (exports).
 
-mod live;
 mod gdrive;
 mod updater;
 
@@ -314,46 +313,11 @@ fn export_file(app: tauri::AppHandle, name: String, text: String) -> Result<Stri
 
 // ---------------------------------------------------------------- in-app updates (see updater.rs)
 
+/// Older builds kept a GitHub token for updates in Windows Credential Manager. Nothing reads it any more: remove it.
 #[cfg(windows)]
-fn token_entry() -> Result<keyring::Entry, String> {
-    keyring::Entry::new("ZLink Studio", "github-update-token").map_err(|e| e.to_string())
-}
-#[cfg(windows)]
-fn token_get(_app: &tauri::AppHandle) -> Option<String> {
-    token_entry().ok()?.get_password().ok().filter(|t| !t.is_empty())
-}
-#[cfg(windows)]
-fn token_set(_app: &tauri::AppHandle, token: Option<&str>) -> Result<(), String> {
-    let e = token_entry()?;
-    match token {
-        Some(t) => e.set_password(t).map_err(|e| e.to_string()),
-        None => match e.delete_credential() {
-            Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
-            Err(err) => Err(err.to_string()),
-        },
-    }
-}
-// Non-Windows dev builds only: a file in the app data folder.
-#[cfg(not(windows))]
-fn token_file(app: &tauri::AppHandle) -> Result<PathBuf, String> {
-    Ok(app.path().app_data_dir().map_err(|e| e.to_string())?.join("update-token"))
-}
-#[cfg(not(windows))]
-fn token_get(app: &tauri::AppHandle) -> Option<String> {
-    fs::read_to_string(token_file(app).ok()?).ok().map(|t| t.trim().to_string()).filter(|t| !t.is_empty())
-}
-#[cfg(not(windows))]
-fn token_set(app: &tauri::AppHandle, token: Option<&str>) -> Result<(), String> {
-    let f = token_file(app)?;
-    match token {
-        Some(t) => {
-            fs::create_dir_all(f.parent().unwrap()).map_err(|e| e.to_string())?;
-            fs::write(f, t).map_err(|e| e.to_string())
-        }
-        None => {
-            let _ = fs::remove_file(f);
-            Ok(())
-        }
+fn forget_old_token() {
+    if let Ok(e) = keyring::Entry::new("ZLink Studio", "github-update-token") {
+        let _ = e.delete_credential();
     }
 }
 
@@ -361,37 +325,28 @@ fn token_set(app: &tauri::AppHandle, token: Option<&str>) -> Result<(), String> 
 struct UpdateInfo {
     build: u64,
     version: String,
-    has_token: bool,
 }
 
 #[tauri::command]
 fn update_info(app: tauri::AppHandle) -> UpdateInfo {
-    UpdateInfo { build: updater::current_build(), version: app.package_info().version.to_string(), has_token: token_get(&app).is_some() }
-}
-
-#[tauri::command]
-fn update_set_token(app: tauri::AppHandle, token: Option<String>) -> Result<(), String> {
-    let t = token.as_deref().map(str::trim).filter(|t| !t.is_empty());
-    token_set(&app, t)
+    UpdateInfo { build: updater::current_build(), version: app.package_info().version.to_string() }
 }
 
 #[tauri::command(async)]
-fn update_check(app: tauri::AppHandle) -> Result<updater::Check, String> {
-    let token = token_get(&app).ok_or("Add a GitHub token under Updates to turn on update checks.")?;
-    updater::check(&token)
+fn update_check() -> Result<updater::Check, String> {
+    updater::check()
 }
 
 /// Download + verify the newer installer, start it (passive, update in place, relaunch) and quit.
 #[tauri::command(async)]
 fn update_install(app: tauri::AppHandle) -> Result<(), String> {
     use tauri::Emitter;
-    let token = token_get(&app).ok_or("No GitHub token")?;
-    let c = updater::check(&token)?;
+    let c = updater::check()?;
     if !c.available {
         return Err("Already up to date".into());
     }
     let dir = std::env::temp_dir().join("zlink-studio-update");
-    let exe = updater::download(&c, &token, &dir, |n, total| {
+    let exe = updater::download(&c, &dir, |n, total| {
         let _ = app.emit("update-progress", (n, total));
     })?;
     std::process::Command::new(&exe).args(updater::INSTALLER_ARGS).spawn().map_err(|e| format!("couldn't start the installer: {e}"))?;
@@ -569,10 +524,11 @@ fn drive_download(app: tauri::AppHandle, st: tauri::State<'_, DriveState>, id: S
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    #[cfg(windows)]
+    forget_old_token();
     tauri::Builder::default()
         .manage(DriveState::default())
         .invoke_handler(tauri::generate_handler![
-            live::obd_frame,
             inbox_probe,
             inbox_candidates,
             scan_folder,
@@ -592,7 +548,6 @@ pub fn run() {
             cache_path,
             export_file,
             update_info,
-            update_set_token,
             update_check,
             update_install
         ])

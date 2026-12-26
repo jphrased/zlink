@@ -59,7 +59,6 @@ Garage → Advanced & Privacy → Backup & restore saves one **.zlink** file wit
 ### Cleaner screens <span class="b b-built">BUILT</span>
 - **Live:** tach, boost and G-force, one alert banner, six tiles. Engine health moved to the Data tab.
 - **Trip Detail:** debrief first (at most three points), then map and scrubber, then Driving / Engine / Data tabs and the Analyze view.
-- **Wrist vs OBD review.** When the watch felt a shift that the engine data didn't show, or the other way round, the Analyze view lists it to confirm or dismiss. Your answer is saved.
 - **Watch 0.5:** the cockpit no longer shows wrist metrics while driving (they're in the trip afterwards), so it stays readable at a glance.
 
 ### Release clean-up <span class="b b-built">BUILT</span>
@@ -73,7 +72,7 @@ These versions came out between December 10 and 18. The first real drives happen
 ### v0.8: readiness and the owner's manual <span class="b b-built">BUILT</span>
 - **Owner's manual alignment.** Service intervals and tire pressures come from Nissan's own 2025 Z schedule (front 255/40R19 at 32 psi, rear 275/35R19 at 29 psi). Every warning is labelled **Factory Warning**, **Measured**, **ZLink Advisory** or **Status**. The oil watchdog is called the **Pressure Response Watchdog**, and the drag timer is the **ZLink Launch Timer**, never confused with the car's launch control.
 - **Garage readiness** card, 30-second health check, Factory Service Planner, parked battery check, fuel grade and ethanol logged separately.
-- **Automatic turbo cool-down** countdown on the phone and watch, drag preflight, SynchroRev override (long-press the gear), discard or label a run.
+- **Automatic turbo cool-down** countdown on the phone and watch, drag preflight, discard or label a run.
 - **Data tab:** Mode 22 Decode, promote any channel to a Live tile, last good value and its age, Verify Sensors, voltage baselines, emissions readiness at every connect, trip filters.
 
 ### v0.9: ZLink Studio and Google Drive <span class="b b-car">PROVEN IN CAR</span> (upload)
@@ -83,7 +82,7 @@ These versions came out between December 10 and 18. The first real drives happen
 - Watch 0.7 added the shift-light ring.
 
 ### In-app updates <span class="b b-built">BUILT</span>
-Garage → Advanced & Privacy → **App updates** checks GitHub for a newer build when the app opens (and after 15 minutes in the background), downloads it and asks Android to install it. The phone also pushes new watch builds to the watch, and Studio updates itself the same way. Every build has a number (202 is the current phone and watch build, 70 for Studio).
+Garage → Advanced & Privacy → **App updates** checks GitHub for a newer build when the app opens (and after 15 minutes in the background), downloads it and asks Android to install it. No GitHub account or token is needed. The phone also pushes new watch builds to the watch, and Studio updates itself the same way. Every build has a number (202 is the current phone and watch build, 70 for Studio).
 
 ### Free AI and Ask Your Z <span class="b b-built">BUILT</span>
 Gemini is the default AI provider because Google AI Studio keys are free; OpenAI and Claude still work. **Ask Your Z** chat on each trip, **Send to AI App** and **Paste Debrief** on the phone, and the same chat in Studio. Only trip statistics and moments go to the AI, never GPS.
@@ -188,7 +187,7 @@ Tap **PHONE ONLY (NO ADAPTER)** on Live, or let it start by itself.
 - **Shift detection without OBD** from the dip in forward G during a clutch-in, and a gear estimate from speed.
 - **Timers** from GPS: 0–60 mph, ⅛ and ¼ mile, 60–0 mph braking.
 - **Road grade** from the barometer, and an optional rough cabin noise level (measured in memory, never recorded).
-- **Voice callouts:** always, only without the watch, or never.
+- **Spoken cues:** always, only without the watch, or never.
 
 ## The Galaxy Watch app (watch 1.1)
 
@@ -230,7 +229,7 @@ Parked, engine off, parking brake on. For each gear: start in Neutral, tap GO, s
 
 - **Guided from your phone:** start it from the Coach tab or Garage, and follow each step on the phone screen while the watch measures. The old profile is kept until the watch says the new one is saved.
 - The Neutral hold timed out three times while idling on December 20; it now uses a steadier still-detector that ignores engine vibration. Not yet re-tested in the car.
-- The wrist never decides the gear. Each wrist movement is recorded as agreeing, disagreeing, uncertain or missed against the car's gear, and the trip's Analyze view lists the disagreements.
+- The wrist never decides the gear. Each wrist movement is recorded as agreeing, disagreeing, uncertain or missed against the car's gear, in the drive's black box log.
 
 ### Shift modes and haptics <span class="b b-test">BUILT · UNTESTED</span>
 

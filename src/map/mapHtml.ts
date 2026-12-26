@@ -7,16 +7,15 @@
  * Basemaps (terms checked 2026-12-14):
  *  - Street (default): OpenFreeMap "dark" / "positron" vector styles, free, no key, OpenStreetMap data
  *    (attribution comes from the style and stays visible). No bulk/offline caching is done.
- *  - Satellite: Esri World Imagery. With no token it uses the keyless World_Imagery MapServer tiles (the same
- *    source ZLink Studio uses); with an ArcGIS token pasted in Garage → Maps it uses the ArcGIS Location
- *    Platform static basemap tiles instead. Either way "Powered by Esri" + imagery credits stay visible.
+ *  - Satellite: Esri World Imagery, the keyless World_Imagery MapServer tiles (the same source ZLink Studio
+ *    uses). "Powered by Esri" + imagery credits stay visible.
  *    (Build 97 refused to show satellite at all without a token; that was the wrong default.)
  *  - Terrain: not wired (needs a real elevation source and testing on the S25).
  *
  * If the basemap fails, the route, pins and playback marker still draw on a plain dark background and the
  * page reports it. If WebGL itself fails, the page reports `fatal` and the app falls back to RouteSketch.
  *
- * In:  init {basemap:'street'|'satellite', day, token?}, route {coords:[[lon,lat]...], v:[[5 heat values]...], idx:[...], bounds},
+ * In:  init {basemap:'street'|'satellite', day}, route {coords:[[lon,lat]...], v:[[5 heat values]...], idx:[...], bounds},
  *      mode {i}, pins {pins:[{lon,lat,label,idx,color}]}, corners {corners:[{lon,lat,n,idx}]},
  *      cursor {lon,lat,heading,trail:[[lon,lat]...]}, view {follow, chase}, recenter {}
  * Out: boot {}, ready {}, basemap {ok, msg}, fatal {msg}, log {msg}, pin {idx}, userMoved {}
@@ -24,31 +23,29 @@
 import { MAPLIBRE_CSS, MAPLIBRE_JS } from './vendor/maplibre.generated';
 
 export const STREET_STYLE = { night: 'https://tiles.openfreemap.org/styles/dark', day: 'https://tiles.openfreemap.org/styles/positron' };
-export const ESRI_IMAGERY = 'https://static-map-tiles-api.arcgis.com/arcgis/rest/services/static-basemap-tiles-service/v1/arcgis/imagery/static';
-export const ESRI_IMAGERY_KEYLESS = 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}';
+export const ESRI_IMAGERY = 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}';
 
 const PAGE = String.raw`
-<div id="m"></div><div id="v"></div><script>
+<div id="m"></div><script>
 var RN=window.ReactNativeWebView;function send(o){var s=JSON.stringify(o);try{RN=window.ReactNativeWebView||RN;if(RN&&typeof RN.postMessage==='function')RN.postMessage(s);else window.parent.postMessage(s,'*')}catch(e){}}
 // only fatal while the map can't exist yet (MapLibre script or WebGL failed): a stray error after that (a bad
 // tile, a worker hiccup) must never swap the live map for the route sketch
 window.onerror=function(m){if(!map)send({type:'fatal',msg:String(m)});else send({type:'log',msg:String(m)})};
-var STREET=${JSON.stringify(STREET_STYLE)},ESRI=${JSON.stringify(ESRI_IMAGERY)},ESRI_FREE=${JSON.stringify(ESRI_IMAGERY_KEYLESS)};
-var map=null,cfg={basemap:'street',day:false,token:null},route=null,mode=0,pins=[],corners=[],markers=[],car=null,carEl=null,cur=null,trail=[];
+var STREET=${JSON.stringify(STREET_STYLE)},ESRI=${JSON.stringify(ESRI_IMAGERY)};
+var map=null,cfg={basemap:'street',day:false},route=null,mode=0,pins=[],corners=[],markers=[],car=null,carEl=null,cur=null,trail=[];
 var view={follow:false,chase:false},suspended=false,bearingS=null,basemapFailed=false,ready=false,styleTimer=null,loadTimer=null,lastErr='';
 var HEAT=['interpolate',['linear'],null,0,'#00E676',0.33,'#F5B800',0.66,'#FF781E',1,'#FF2A3C'];
 var GEAR=['step',null,'#4D8DFF',0.1,'#00E5FF',0.3,'#00E676',0.5,'#F5B800',0.7,'#FF781E',0.9,'#FF2A3C'];
 function colorExpr(){var k=['get','v'+mode];var e=JSON.parse(JSON.stringify(mode===4?GEAR:HEAT));if(mode===4)e[1]=k;else e[2]=k;return e}
 function blank(){return{version:8,sources:{},layers:[{id:'bg',type:'background',paint:{'background-color':cfg.day?'#E9ECF0':'#0B0F14'}}]}}
 function styleFor(){
- if(cfg.basemap==='satellite'){var src=cfg.token?{type:'raster',tiles:[ESRI+'/tile/{z}/{y}/{x}?token='+encodeURIComponent(cfg.token)],tileSize:512,maxzoom:19,attribution:'Powered by Esri'}:{type:'raster',tiles:[ESRI_FREE],tileSize:256,maxzoom:19,attribution:'Powered by Esri | Imagery © Esri, Maxar, Earthstar Geographics'};
+ if(cfg.basemap==='satellite'){var src={type:'raster',tiles:[ESRI],tileSize:256,maxzoom:19,attribution:'Powered by Esri | Imagery © Esri, Maxar, Earthstar Geographics'};
   return{version:8,sources:{sat:src},layers:[{id:'bg',type:'background',paint:{'background-color':'#0B0F14'}},{id:'sat',type:'raster',source:'sat',paint:{'raster-saturation':-0.15,'raster-brightness-max':0.85}}]}}
  return cfg.day?STREET.day:STREET.night}
 function ours(id){return id&&/^(route|trail|start|end)/.test(id)}
 function failBasemap(msg){if(basemapFailed)return;basemapFailed=true;send({type:'basemap',ok:false,msg:msg});
  // style itself didn't load: draw our layers on a plain background so the route and marker still show
  if(!map.isStyleLoaded()||!map.getStyle().layers.some(function(l){return l.id!=='bg'&&!ours(l.id)})){map.setStyle(blank())}}
-function satAttribution(){if(cfg.basemap!=='satellite'||!cfg.token)return;fetch(ESRI+'?token='+encodeURIComponent(cfg.token)).then(function(r){return r.json()}).then(function(j){if(j&&j.copyrightText){var el=document.getElementById('v');el.textContent='Powered by Esri | '+j.copyrightText}else if(j&&j.error){failBasemap('Esri: '+(j.error.message||'token refused'))}}).catch(function(){})}
 function addLayers(){
  if(!map.getSource('route')){
   map.addSource('route',{type:'geojson',data:routeFC()});
@@ -71,7 +68,7 @@ function camera(){if(!cur||suspended||!(view.follow||view.chase))return;
   map.easeTo({center:[cur.lon,cur.lat],bearing:bearingS,pitch:55,zoom:Math.max(map.getZoom(),16),duration:260,easing:function(t){return t}})}
  else map.easeTo({center:[cur.lon,cur.lat],pitch:0,bearing:0,duration:260,easing:function(t){return t}})}
 function onMsg(e){var m;try{m=typeof e.data==='string'?JSON.parse(e.data):e.data}catch(_){return}if(!m||!m.type)return;
- if(m.type==='init'){var changed=!map||m.basemap!==cfg.basemap||m.day!==cfg.day||m.token!==cfg.token;cfg={basemap:m.basemap||'street',day:!!m.day,token:m.token||null};if(!map)start();else if(changed){basemapFailed=false;document.getElementById('v').textContent='';map.setStyle(styleFor());armStyleTimer();satAttribution()}}
+ if(m.type==='init'){var changed=!map||m.basemap!==cfg.basemap||m.day!==cfg.day;cfg={basemap:m.basemap||'street',day:!!m.day};if(!map)start();else if(changed){basemapFailed=false;map.setStyle(styleFor());armStyleTimer()}}
  if(!map)return;
  if(m.type==='route'){route=m;if(map.getSource('route')){map.getSource('route').setData(routeFC());map.getSource('ends').setData(endsFC())}fit()}
  if(m.type==='mode'){mode=m.i;if(map.getLayer('route-line'))map.setPaintProperty('route-line','line-color',colorExpr())}
@@ -91,7 +88,7 @@ function start(){
  if(typeof maplibregl==='undefined'){send({type:'fatal',msg:'MapLibre script did not load'});return}
  try{map=new maplibregl.Map({container:'m',style:styleFor(),attributionControl:{compact:true},center:[-118.24,34.05],zoom:12,maxPitch:70,fadeDuration:0})}
  catch(err){send({type:'fatal',msg:'WebGL map could not start: '+(err&&err.message||err)});return}
- armStyleTimer();satAttribution();
+ armStyleTimer();
  // hard stop: if nothing has rendered after 25 s (tiles/style/WebGL stalled), say exactly why instead of hanging
  loadTimer=setTimeout(function(){if(!ready)send({type:'fatal',msg:'Map did not finish loading in 25 s'+(lastErr?': '+lastErr:'')})},25000);
  map.on('style.load',function(){clearTimeout(styleTimer);clearTimeout(loadTimer);roadContrast();addLayers();if(map.getLayer('route-line'))map.setPaintProperty('route-line','line-color',colorExpr());if(!ready){ready=true;send({type:'ready'})}else if(!basemapFailed)send({type:'basemap',ok:true})});
@@ -107,7 +104,6 @@ try{(window.__ZL_SETUP||[]).forEach(function(m){onMsg({data:m})})}catch(e){send(
 
 const CSS = `html,body,#m{margin:0;height:100%;width:100%;background:#0B0F14;overflow:hidden}
 .maplibregl-ctrl-attrib{background:rgba(0,0,0,.55)!important;color:#999!important;font-size:9px}.maplibregl-ctrl-attrib a{color:#bbb!important}
-#v{position:absolute;left:4px;bottom:34px;z-index:5;max-width:70%;color:#ccc;background:rgba(0,0,0,.55);font:9px sans-serif;padding:1px 4px;border-radius:3px;pointer-events:none}#v:empty{display:none}
 .pin{background:rgba(17,22,30,.88);border:1px solid rgba(255,255,255,.12);border-left:3px solid #fff;border-radius:999px;color:#EEF1F6;font:700 10px ui-monospace,monospace;padding:3px 8px;white-space:nowrap;box-shadow:0 4px 14px rgba(0,0,0,.6)}
 .cn{width:20px;height:20px;border-radius:50%;background:rgba(17,22,30,.9);border:1.5px solid #00E5FF;color:#00E5FF;font:700 10px ui-monospace,monospace;display:flex;align-items:center;justify-content:center;box-shadow:0 0 8px rgba(0,229,255,.5)}
 .car{width:64px;height:64px}.car svg{width:64px;height:64px;overflow:visible}`;

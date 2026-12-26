@@ -577,9 +577,6 @@ export async function listDtcCases(): Promise<DtcCase[]> {
 }
 export async function setDtcNote(code: string, note: string) { await (await db()).runAsync('UPDATE dtc_cases SET note = ? WHERE code = ?', note, code); }
 
-/** Confirm / dismiss a wrist-vs-OBD shift disagreement (used to tune the wrist thresholds). */
-export async function setEventReview(id: number, review: 'confirmed' | 'dismissed' | null) { await (await db()).runAsync('UPDATE watch_events SET review = ? WHERE id = ?', review, id); }
-
 /** For backup/restore: the open database, and a way to close it so the file can be replaced. */
 export async function rawDb() { return db(); }
 export async function closeDb() {
@@ -587,22 +584,6 @@ export async function closeDb() {
   const d = await dbp.catch(() => null);
   dbp = null;
   await d?.closeAsync().catch(() => undefined);
-}
-
-/** Confirm / dismiss a wrist-vs-OBD shift disagreement. Stored as a watch_events row "review:<kind>" (ms 1 = real shift, 0 = not). */
-export async function reviewShift(tripId: number, t: number, kind: 'wristOnly' | 'obdOnly', review: 'confirmed' | 'dismissed') {
-  const d = await db();
-  await d.runAsync('DELETE FROM watch_events WHERE trip_id = ? AND t = ? AND kind = ?', tripId, t, 'review:' + kind);
-  await d.runAsync('INSERT INTO watch_events (trip_id, t, kind, ms, review) VALUES (?, ?, ?, ?, ?)', tripId, t, 'review:' + kind, review === 'confirmed' ? 1 : 0, review);
-}
-
-/** Raw Mode 22 capture (bytes + reference PIDs), kept for ZLink Studio's Mode 22 Lab. */
-export async function saveHexCapture(cap: { header: string; did: number }, tripId: number | null = null) {
-  await (await db()).runAsync('INSERT INTO hex_captures (at, trip_id, header, did, json) VALUES (?, ?, ?, ?, ?)', Date.now(), tripId, cap.header, cap.did, JSON.stringify(cap));
-}
-export async function listHexCaptures(since = 0): Promise<import('../../packages/telemetry-core/src/mode22').HexCapture[]> {
-  const rows = await (await db()).getAllAsync<{ json: string }>('SELECT json FROM hex_captures WHERE at >= ? ORDER BY at', since).catch(() => []);
-  return rows.map((r) => JSON.parse(r.json));
 }
 
 /** Drive black box for one trip (the recorder part; see src/telemetry/blackBox.ts). */

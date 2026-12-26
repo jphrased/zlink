@@ -428,7 +428,6 @@ class TelemetryEngine {
       loadHabits().then((h) => { h.cells.forEach((c) => this.coach.habits.cells.set(c.key, c)); this.coach.habits.trips = h.trips; }).catch(() => undefined);
       this.opcW = new OpcWatchdog();
       this.wShift = new WatchShiftCues(); this.wAlerts = new WatchAlerts(); this.peakBoost = 0; this.cool = new CooldownTracker(); this.sl = new ShiftLight(); this.autoMode = new AutoMode(); this.targetHold = new ShiftTargetHold(); this.cueLead = new CueLead(); this.heatGuard = new HeatGuard(); this.autoOut = null; this.gearTarget = null; this.slStage = 'off';
-      if (settings().smodeOverride !== 'auto') setSettings({ smodeOverride: 'auto' }); // the manual S-Mode override is per drive
       if (await initWatch()) { this.stopHr?.(); this.stopHr = startHeartRate(); }
       setWatchSession(true);
       this.running = true;
@@ -976,7 +975,9 @@ class TelemetryEngine {
     }
     const hr = currentHr(t);
     if (hr != null) s.v.hr = hr;
-    if (s.v.ambient == null && this.state.weather) s.v.ambient = this.state.weather.tempC; // car didn't report PID 46
+    // outside temperature: the weather at the trip's start (the car's own PID 46 read up to 27 °F low on the Dec 17-25 drives)
+    const outside = this.sim ? this.sim.st.ambient : this.state.weather?.tempC;
+    if (outside != null) s.v.ambient = outside;
     if (this.weatherFor != null && t >= this.weatherTry.at && this.fix && fresh(this.fixAt, Date.now(), GPS_STALE_MS) && !this.sim) this.loadWeather(this.weatherFor, this.fix.lat, this.fix.lon);
     const ic = icEfficiency(v, boost, set.iatLocation);
     if (ic) s.v.icEff = ic.eff;
@@ -1100,7 +1101,7 @@ class TelemetryEngine {
     const unit = ({ overheat: '°F', oilPressure: 'psi', voltage: 'V' } as const)[e.kind];
     const now = healthText(e.value, unit, set.units === 'imperial');
     cue(({ overheat: 'overheat', oilPressure: 'oilPressure', voltage: 'lowVoltage' } as const satisfies Record<CriticalKind, string>)[e.kind], e.t);
-    if (!set.voiceCues) this.callout(`${CRITICAL_LABEL[e.kind]}. ${now}.`); // voice cues already say it
+    if (set.spokenCues !== 'always') this.callout(`${CRITICAL_LABEL[e.kind]}. ${now}.`); // on Always, cue() already says it
     if (this.kind === 'sim') return;
     notifyCaution(4102, CRITICAL_LABEL[e.kind], `${now} (limit ${healthText(e.limit, unit, set.units === 'imperial')}). Ease off and stop when it's safe.`);
     blackBox.event('note', `Critical alert: ${CRITICAL_LABEL[e.kind]} ${now}`, e.t);
@@ -1281,7 +1282,7 @@ class TelemetryEngine {
         if (d && lt?.id === id) this.set({ lastTrip: { ...lt, debrief: d.text, model: d.model } });
       }).catch(() => undefined);
       const chimed = this.endedParked && sound('resolution');
-      if (settings().voiceCues) setTimeout(() => Speech.speak(spokenRecap(buildDebriefInput(summary)), { rate: 1.05 }), chimed ? 1900 : 0); // recap after the sound, not over it
+      if (settings().spokenCues === 'always') setTimeout(() => Speech.speak(spokenRecap(buildDebriefInput(summary)), { rate: 1.05 }), chimed ? 1900 : 0); // recap after the sound, not over it
       if (source === 'obd') await processTrip(id); // before the upload, so the trip goes up once with its health record
       void onTripFinished(id); // Google Drive inbox: queue the .zlink-trip upload (no-op unless Drive sync is on)
       if (source === 'obd' && settings().driverDna) void processDna(id);
@@ -1489,7 +1490,7 @@ class TelemetryEngine {
 
   /** Spoken callouts over car Bluetooth / speaker: always, or only while no watch is linked. */
   callout(text: string) {
-    const c = settings().voiceCallouts;
+    const c = settings().spokenCues;
     if (c === 'off') return;
     if (c === 'noWatch') { const h = watchLastHeard(); if (h != null && Date.now() - h < 30000) return; }
     Speech.speak(text, { rate: 1.05 });
@@ -1541,7 +1542,6 @@ class TelemetryEngine {
     this.set({ status: 'live', source: 'Phone sensors', supported: [], message: 'Phone only (no OBD-II)', adapter: '', phone: { gear: null, shifts: 0, lastShiftMs: null, avgShiftMs: null, gradePct: null, gainM: 0, db: null, dbPeak: null, best060: null, last060: null, best600: null } });
     activateKeepAwakeAsync('zlink').catch(() => undefined);
     this.wShift = new WatchShiftCues(); this.wAlerts = new WatchAlerts(); this.peakBoost = 0; this.cool = new CooldownTracker(); this.sl = new ShiftLight(); this.autoMode = new AutoMode(); this.targetHold = new ShiftTargetHold(); this.cueLead = new CueLead(); this.heatGuard = new HeatGuard(); this.autoOut = null; this.gearTarget = null; this.slStage = 'off';
-      if (settings().smodeOverride !== 'auto') setSettings({ smodeOverride: 'auto' }); // the manual S-Mode override is per drive
     if (await initWatch()) { this.stopHr?.(); this.stopHr = startHeartRate(); }
     setWatchSession(true);
     sendWake();

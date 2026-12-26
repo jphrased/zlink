@@ -1,18 +1,15 @@
 /**
- * In-app updates for the phone and the watch, from the private GitHub repo's "latest" release.
+ * In-app updates for the phone and the watch, from the public GitHub repo's "latest" release.
  *
  * How a check works (every time ZLink opens, and when it comes back to the front after 15 min):
- *  1. GET api.github.com/repos/jphrased/zlink/releases/tags/latest with Jay's read-only token.
- *     (Not /releases/latest: that endpoint skips pre-releases, and "latest" is published as one.)
- *  2. Download the zlink-version.json asset that CI writes next to the APKs: build number, commit,
- *     message, and SHA-256 + size of ZLink.apk and ZLink-Wear.apk.
- *  3. Compare build numbers with this APK's versionCode (CI sets versionCode = build number) and with
+ *  1. Download zlink-version.json, which CI publishes next to the APKs: build number, commit, message, and
+ *     SHA-256 + size of ZLink.apk and ZLink-Wear.apk. It is a plain download link: no account or token, and none
+ *     of the api.github.com hourly limit.
+ *  2. Compare build numbers with this APK's versionCode (CI sets versionCode = build number) and with
  *     the watch app's build (the watch sends it in every handshake).
- * Install: download the APK natively (token only ever sent to api.github.com), check SHA-256, then
+ * Install: download the APK natively and check SHA-256, then
  * Android's PackageInstaller shows its own "Update ZLink?" sheet. Watch: the phone streams
  * ZLink-Wear.apk over the Wearable Data Layer and the watch asks before installing.
- *
- * The token lives in expo-secure-store (Android Keystore-backed), never in the database, backups or logs.
  */
 import { requireOptionalNativeModule } from 'expo';
 import { useSyncExternalStore } from 'react';
@@ -23,15 +20,14 @@ import { canPushWatchUpdate, onWatchUpdateStatus, pushWatchUpdate, watchAppBuild
 export const REPO = 'jphrased/zlink';
 export const RELEASE_TAG = 'latest';
 export const MANIFEST_ASSET = 'zlink-version.json';
-const TOKEN_KEY = 'github_update_token';
-const API = 'https://api.github.com';
+const DOWNLOADS = `https://github.com/${REPO}/releases/download/${RELEASE_TAG}/`;
 export const RECHECK_MS = 15 * 60_000;
 const WATCH_REPUSH_MS = 12 * 3600_000;
 
 export type ManifestFile = { asset: string; build: number; version: string; sha256: string; size: number };
 export type ReleaseManifest = { schema: 1; channel: string; build: number; commit: string; message: string; builtAt: string; files: Record<string, ManifestFile> };
-type Asset = { name: string; url: string; size: number };
 
+/** `token` is always empty: the repo is public. */
 type NativeUpdate = {
   buildInfo(): { build: number; version: string };
   fetchText(url: string, token: string, accept: string): Promise<string>;
@@ -84,31 +80,15 @@ export function decide(m: ReleaseManifest, phoneBuild: number, watchBuild: numbe
 export function explain(e: unknown): string {
   const code = String((e as any)?.code ?? '');
   const msg = String((e as any)?.message ?? e);
-  if (code === 'E_HTTP_401' || /HTTP 401/.test(msg)) return 'GitHub token rejected (expired or mistyped). Paste a new one in Garage → Advanced & Privacy → App updates.';
-  if (code === 'E_HTTP_404' || /HTTP 404/.test(msg)) return "The token can't see the zlink repo (or nothing is published yet). It needs Contents: Read-only on jphrased/zlink.";
-  if (code === 'E_HTTP_403' || /HTTP 403/.test(msg)) return 'GitHub refused the request (token permissions or rate limit). Try again later.';
+  if (code === 'E_HTTP_404' || /HTTP 404/.test(msg)) return 'No published build found on GitHub right now. If one is being published, try again in a few minutes.';
+  if (/^E_HTTP_/.test(code) || /HTTP \d{3}/.test(msg)) return `GitHub refused the request (${/\d{3}/.exec(code + ' ' + msg)?.[0]}). Try again later.`;
   if (/Unable to resolve host|timeout|timed out|Network|ECONN/i.test(msg)) return 'No connection to GitHub. ZLink will check again next time it opens.';
   return msg.replace(/^Error:\s*/, '');
 }
 
-// ---------------------------------------------------------------- token
-
-let tokenCache: string | null | undefined;
-export async function getToken(): Promise<string | null> {
-  if (tokenCache !== undefined) return tokenCache;
-  tokenCache = await SecureStore.getItemAsync(TOKEN_KEY).catch(() => null);
-  return tokenCache;
-}
-export async function setToken(t: string | null) {
-  tokenCache = t?.trim() || null;
-  if (tokenCache) await SecureStore.setItemAsync(TOKEN_KEY, tokenCache);
-  else await SecureStore.deleteItemAsync(TOKEN_KEY);
-  set({ error: null, phase: tokenCache ? 'idle' : 'noToken' });
-}
-
 // ---------------------------------------------------------------- state
 
-export type UpdatePhase = 'unsupported' | 'noToken' | 'idle' | 'checking' | 'current' | 'available' | 'downloading' | 'installing' | 'error';
+export type UpdatePhase = 'unsupported' | 'idle' | 'checking' | 'current' | 'available' | 'downloading' | 'installing' | 'error';
 export type UpdateState = {
   phase: UpdatePhase;
   installed: { build: number; version: string } | null;
@@ -132,10 +112,6 @@ function set(p: Partial<UpdateState>) { state = { ...state, ...p }; ls.forEach((
 export const updateState = () => state;
 export const useUpdate = () => useSyncExternalStore((l) => { ls.add(l); return () => ls.delete(l); }, () => state);
 
-let assets: Asset[] = [];
-
-const api = (url: string, token: string, accept = 'application/vnd.github+json') => native!.fetchText(url, token, accept);
-
 /** One check against GitHub. Never throws: problems land in state.error. */
 export async function checkForUpdates(opts: { force?: boolean; now?: number } = {}): Promise<UpdateState> {
   const now = opts.now ?? Date.now();
@@ -145,15 +121,9 @@ export async function checkForUpdates(opts: { force?: boolean; now?: number } = 
   const installed = native.buildInfo();
   const watchBuild = watchAppBuild();
   set({ installed, watchBuild });
-  const token = await getToken();
-  if (!token) { set({ phase: 'noToken' }); return state; }
   set({ phase: 'checking', error: null });
   try {
-    const rel = JSON.parse(await api(`${API}/repos/${REPO}/releases/tags/${RELEASE_TAG}`, token));
-    assets = (rel.assets ?? []).map((a: any) => ({ name: a.name, url: a.url, size: a.size }));
-    const ma = assets.find((a) => a.name === MANIFEST_ASSET);
-    if (!ma) throw new Error('The latest release has no version manifest yet (it appears after the next CI build).');
-    const manifest = parseManifest(await api(ma.url, token, 'application/octet-stream'));
+    const manifest = parseManifest(await native.fetchText(DOWNLOADS + MANIFEST_ASSET, '', 'application/octet-stream'));
     const d = decide(manifest, installed.build, watchBuild);
     set({ manifest, phone: d.phone, watch: d.watch, phase: d.phone ? 'available' : 'current', checkedAt: now });
     if (d.watch && settings().updates?.autoWatch !== false) void maybeAutoPushWatch(now);
@@ -163,18 +133,10 @@ export async function checkForUpdates(opts: { force?: boolean; now?: number } = 
   return state;
 }
 
-function assetFor(f: ManifestFile): Asset {
-  const a = assets.find((x) => x.name === f.asset);
-  if (!a) throw new Error(`${f.asset} is missing from the release`);
-  return a;
-}
-
 async function fetchApk(f: ManifestFile): Promise<string> {
-  const token = await getToken();
-  if (!token) throw new Error('No GitHub token (Garage → Advanced & Privacy → App updates).');
   const sub = native!.addListener('progress', (p) => set({ progress: p }));
   try {
-    const path = await native!.download(assetFor(f).url, token, f.asset, f.sha256, f.size);
+    const path = await native!.download(DOWNLOADS + encodeURIComponent(f.asset), '', f.asset, f.sha256, f.size);
     const info = native!.archiveInfo(path);
     if (info.package !== 'com.jay.zlink' || info.build !== f.build) throw new Error(`Downloaded ${f.asset} is not ZLink build ${f.build}`);
     return path;
@@ -239,6 +201,8 @@ export function startUpdater(appState?: { addEventListener(ev: 'change', fn: (s:
   if (started || !native) return;
   started = true;
   native.cleanup();
+  // keys older builds asked for and nothing reads any more (GitHub updates, ArcGIS satellite tiles)
+  for (const k of ['github_update_token', 'arcgis_token']) SecureStore.deleteItemAsync(k).catch(() => undefined);
   onWatchUpdateStatus((s: WatchUpdateStatus) => {
     const note = s.state === 'received' ? `Watch has build ${s.build}. Open ZLink on the watch to install.`
       : s.state === 'installed' ? `Watch updated to build ${s.build}.`
