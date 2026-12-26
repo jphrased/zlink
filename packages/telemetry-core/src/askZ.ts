@@ -7,6 +7,7 @@
 import { revMatchRule } from './domain/driver/revMatch';
 import type { RevMatchBy } from './domain/driver/shifts';
 import { FLEET_RULES } from './askAll';
+import { MOMENT_RULES, momentAt, type CoachMoment, type DriveMoments } from './moments';
 
 export function askSystem(units: string, surface: 'phone' | 'studio', revMatchBy?: RevMatchBy): string {
   const rule = revMatchRule(revMatchBy);
@@ -14,7 +15,8 @@ export function askSystem(units: string, surface: 'phone' | 'studio', revMatchBy
 Rules:
 - Answer from CONTEXT only. Never invent numbers; if CONTEXT can't answer, say what data is missing and how to get it (for example a full-throttle 3rd-gear pull, or turning on a sensor).
 - Lead with a direct answer in one or two sentences, then up to four short supporting points. Plain text, no tables.
-- When you refer to a moment in the drive, cite its time from the start of the trip in square brackets exactly like [12:34] (minutes:seconds), taken from CONTEXT. Do not cite times that are not in CONTEXT.
+- When you refer to a moment in the drive, cite its time from the start of the trip in square brackets exactly like [12:34] (minutes:seconds).
+${MOMENT_RULES}
 - Treat knock and heat soak as safety items and mention them first when relevant.
 - Stored data is metric. Answer in the owner's units: ${units}.
 ${rule ? `- ${rule}\n` : ''}${FLEET_RULES}
@@ -28,17 +30,21 @@ export function clock(sec: number): string {
   return h ? `${h}:${String(m).padStart(2, '0')}:${String(r).padStart(2, '0')}` : `${m}:${String(r).padStart(2, '0')}`;
 }
 
-export type AnswerPart = { text: string } | { cite: number; label: string };
+export type AnswerPart = { text: string } | { cite: number; label: string; moment?: CoachMoment };
 
-/** Split a reply into text and [m:ss] / [h:mm:ss] citations (seconds since trip start). */
-export function parseCitations(text: string): AnswerPart[] {
+/**
+ * Split a reply into text and [m:ss] / [h:mm:ss] citations (seconds since trip start). With the drive's moments, only a
+ * time that is one of them becomes a citation; any other stays plain text.
+ */
+export function parseCitations(text: string, known?: DriveMoments): AnswerPart[] {
   const out: AnswerPart[] = [];
   const re = /\[(?:(\d{1,2}):)?(\d{1,3}):([0-5]\d)(?:\.\d+)?\]/g;
   let last = 0, m: RegExpExecArray | null;
   while ((m = re.exec(text))) {
     if (m.index > last) out.push({ text: text.slice(last, m.index) });
     const sec = (m[1] ? +m[1] * 3600 : 0) + +m[2] * 60 + +m[3];
-    out.push({ cite: sec, label: m[0].slice(1, -1) });
+    const label = m[0].slice(1, -1), moment = known ? momentAt(known.list, known.t0, sec) : undefined;
+    out.push(moment === null ? { text: label } : { cite: sec, label, ...(moment ? { moment } : {}) });
     last = m.index + m[0].length;
   }
   if (last < text.length) out.push({ text: text.slice(last) });

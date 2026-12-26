@@ -12,6 +12,7 @@ import { AskCoach } from './components/AskCoach';
 import { Sidebar, SideRail, ago } from './components/Sidebar';
 import { focusShiftTimeline, Replay, type StageView, type TimelineState, type Win } from './components/Replay';
 import { studioShifts, type StudioShift } from './shifts';
+import type { CoachMoment } from '@core/moments';
 import { focusRange } from '@core/cockpit/replayModel';
 import { inGap } from './playback';
 import { ACCENTS, LiveDiagnostics, type DiagSection } from './components/readouts';
@@ -287,11 +288,13 @@ export function App() {
   const syncText = !isTauri() ? 'Browser preview' : lib.syncing ? 'Syncing…' : lib.lastSync ? `${lib.lastSync.text} · ${ago(lib.lastSync.at)}` : 'Not synced yet';
   const syncTone = lib.syncing ? 'busy' : lib.lastSync?.tone ?? 'none';
   const pickTrip = (id: string) => { setA(id); if (id === bId) setB(null); };
-  const openFromCoach = (b: TripBundle, sec: number | null) => {
+  const openFromCoach = (b: TripBundle, m?: CoachMoment) => {
     const e = lib.entries.find((x) => x.bundle === b);
     if (!e) return;
-    if (e.id === aId) { if (sec != null) seekMs(Math.min(sec * 1000, durMs)); }
-    else { openAt.current = sec == null ? null : { id: e.id, ms: sec * 1000 }; pickTrip(e.id); }
+    const ms = m ? m.at - analyze(b).t0 : null;
+    if (e.id === aId) { if (ms != null) { act((c) => c.pause()); seekMs(Math.min(ms, durMs)); } }
+    else { openAt.current = ms == null ? null : { id: e.id, ms }; pickTrip(e.id); }
+    if (m) say(m.label);
     setTab('replay');
   };
   const coachVisible = !!A && !WHOLE_LIBRARY.includes(tab) && (layout.coach === 'docked' || (layout.coach === 'drawer' && coachDrawer));

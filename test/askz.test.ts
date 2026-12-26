@@ -75,7 +75,7 @@ describe('Ask Your Z on the free Gemini key', () => {
     const r = await askYourZ(cur, [
       { role: 'user', text: 'How were my shifts?' }, { role: 'assistant', text: 'Mostly smooth.' }, { role: 'user', text: 'Which was slowest?' },
     ], { recent: trips, debrief: 'Good drive, watch the heat.' });
-    expect(r).toEqual({ text: 'Your 2→3 at [9:31] was the slow one.', model: GEMINI_MODELS[0] });
+    expect(r).toMatchObject({ text: 'Your 2→3 at [9:31] was the slow one.', model: GEMINI_MODELS[0] });
     const b = calls[0].body;
     expect(b.contents.map((c: any) => c.role)).toEqual(['user', 'model', 'user']);
     const sys = b.systemInstruction.parts[0].text as string;
