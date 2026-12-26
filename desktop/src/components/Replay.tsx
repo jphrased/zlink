@@ -114,7 +114,7 @@ export function Replay({ tr: raw, units, idx, elapsedMs, playing, seekIdx, shift
   const accentColor = (ACCENTS.find((a) => a.id === accent) ?? ACCENTS[0]).color;
   // a recording gap clears every reading (null, shown as --); the packet always comes from THIS trip's cursor
   const g = useMemo(() => (ghost && ghostOn && !gap && !demoPull ? ghost.at(elapsedMs) : null), [ghost, ghostOn, gap, demoPull, elapsedMs]);
-  const packet = useMemo(() => ({ ...viewerPacket(gap ? null : raw.s[idx] ?? null), ghost: g && !g.done ? { aheadM: g.aheadM } : null }), [raw, idx, gap, g]);
+  const packet = useMemo(() => ({ ...viewerPacket(gap ? null : raw.s[idx] ?? null), ghost: g && !g.done ? { aheadM: g.aheadM } : null, metric: units === 'metric' }), [raw, idx, gap, g, units]);
   const ghostPin = useMemo(() => (ghost && g ? { tr: analyze(ghost.bundle), idx: g.idx } : null), [ghost, g?.idx]); // eslint-disable-line react-hooks/exhaustive-deps
   const ghostDay = ghost ? new Date(ghost.bundle.trip.startedAt).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : '';
   const toggleGhost = () => {

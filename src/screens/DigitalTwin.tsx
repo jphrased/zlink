@@ -10,7 +10,10 @@ import React, { useCallback, useRef, useState } from 'react';
 import { Platform, type StyleProp, type ViewProps, type ViewStyle } from 'react-native';
 import { requireNativeView } from 'expo';
 import { viewerPacket } from '@core/viewer';
+import { tempLost } from '@core/domain/health/alerts';
 import type { Sample } from '../telemetry/types';
+import { engine } from '../telemetry/engine';
+import { useBoostBuild } from '../telemetry/healthLog';
 import { useEngineSel } from './useEngine';
 import { useSettings } from '../telemetry/settings';
 import { useUnits } from '../ui/units';
@@ -68,13 +71,14 @@ export function useViewerControl(chrome: 'full' | 'bare' | 'wrap' = 'full') {
 /** Live viewer: the latest engine sample at most every 33 ms (~30 Hz). Offline or reconnecting = all null. */
 export function DigitalTwin({ style, control, hud = false }: { style?: StyleProp<ViewStyle>; control?: ViewerControl;
   /** readouts drawn in the scene (Live View); off where the host has its own gauges */ hud?: boolean }) {
-  const fx = useSettings().carFx, metric = useUnits() !== 'imperial';
+  const fx = useSettings().carFx, metric = useUnits() !== 'imperial', boostBuild = useBoostBuild();
   // follow: the camera goes behind the car once it moves
   const packet = useEngineSel(e => JSON.stringify({ ...viewerPacket(
-    e.status === 'live' && !e.reconnecting ? e.sample : null, e.hr
-  ), hud, metric, fx, follow: true }), 33);
+    e.status === 'live' && !e.reconnecting ? e.sample : null, e.hr,
+    engine.connectKind === 'sim' ? undefined : (k) => tempLost(0, engine.ageOf(k, Date.now()))
+  ), hud, metric, fx, follow: true, boostBuildS: e.status === 'live' && !e.reconnecting && engine.connectKind !== 'sim' ? boostBuild : null }), 33);
   return <TwinView packet={packet} style={style} control={control} />;
 }
 
 /** Replay packet for one sample; a recording gap clears every reading. */
-export const replayPacket = (smp: Sample | null | undefined, gap: boolean) => JSON.stringify(viewerPacket(gap ? null : smp));
+export const replayPacket = (smp: Sample | null | undefined, gap: boolean, metric = false) => JSON.stringify({ ...viewerPacket(gap ? null : smp), metric });

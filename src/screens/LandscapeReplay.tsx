@@ -247,7 +247,7 @@ function Readouts({ cursor, samples, windows, gearKnown, accent, demo, mode }: {
 }
 
 function WireStage({ cursor, samples, windows, accent, w, h }: { cursor: ReplayCursor; samples: Sample[]; windows: ShiftWindow[]; accent: string; w: number; h: number }) {
-  const snap = useSnap(cursor);
+  const snap = useSnap(cursor), metric = useUnits() !== 'imperial';
   const t = samples[0].t + snap.ms;
   const smp = samples[snap.idx];
   const sh = activeShift(t, windows);
@@ -260,7 +260,7 @@ function WireStage({ cursor, samples, windows, accent, w, h }: { cursor: ReplayC
     <View style={{ flex: 1 }}>
       {/* the offline 3D twin plays the sample at the cursor, in the same studio as the live cockpit */}
       {twinAvailable ? (
-        <Showroom width={w} height={h} mode={stageModeFor(vs, true)} radius={14} viewer={<TwinView packet={replayPacket(smp, stale)} control={control} />} />
+        <Showroom width={w} height={h} mode={stageModeFor(vs, true)} radius={14} viewer={<TwinView packet={replayPacket(smp, stale, metric)} control={control} />} />
       ) : <RZ34Stage width={w} height={h} accent={accent} fx={fx} dim={stale} />}
       {sh && <Text pointerEvents="none" style={[P.lab, { position: 'absolute', left: 8, ...labelAt, color: accent, fontFamily: F.head }]}>DRIVETRAIN · {sh.from} → {sh.to}</Text>}
       {stale && <Text pointerEvents="none" style={[P.lab, { position: 'absolute', right: 8, ...labelAt, color: SEM.warn }]}>RECORDING GAP · NO DATA</Text>}

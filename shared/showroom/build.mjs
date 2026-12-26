@@ -100,7 +100,7 @@ patch(
 );
 mkdirSync(out, { recursive: true });
 cpSync(source, out, { recursive: true });
-for (const file of ["cabin-view.mjs", "cockpit.mjs", "drive.mjs", "ghost.mjs", "hud.mjs", "labels.mjs", "motion.mjs"]) cpSync(join(here, file), join(out, file));
+for (const file of ["cabin-view.mjs", "cockpit.mjs", "drive.mjs", "ghost.mjs", "hud.mjs", "labels.mjs", "motion.mjs", "parts.mjs"]) cpSync(join(here, file), join(out, file));
 cpSync(join(here, "details.mjs"), join(out, "details.mjs"));
 cpSync(join(here, "studio.mjs"), join(out, "studio.mjs"));
 cpSync(join(here, "xray.mjs"), join(out, "xray.mjs"));

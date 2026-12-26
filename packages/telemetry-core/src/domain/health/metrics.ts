@@ -61,6 +61,8 @@ const LEAK = 'Vacuum or charge-pipe leak, a dirty MAF sensor, or fuel delivery. 
 const RICH = 'Leaking injector, purge valve stuck open, or fuel-diluted oil.';
 const WG_HI = 'Wastegate actuator linkage wear or a wastegate not closing fully, the known VR30 turbo weak spot. Compare with the target position.';
 
+export const BOOST_BUILD_ID = 'boost_build_s';
+
 export const METRICS: MetricDef[] = [
   // air, boost & charge cooling
   raw('intake_air_temp_f', 3, { alert: null, cov: TEMP }),
@@ -73,6 +75,9 @@ export const METRICS: MetricDef[] = [
   raw('boost_sensor_1_bar', 0.03, { alert: null, traction: true }), raw('boost_sensor_2_bar', 0.03, { alert: null, traction: true }),
   raw('turbo_speed_b1_rpm', 3000, { cov: AIR, regimes: RUN, traction: true, cause: { high: 'Turbo working harder for the same boost: a boost leak, restricted intake or worn wastegate.', low: 'Wastegate opening early or a turbo slow to spool.' } }),
   raw('turbo_speed_b2_rpm', 3000, { cov: AIR, regimes: RUN, traction: true, cause: { high: 'Turbo working harder for the same boost: a boost leak, restricted intake or worn wastegate.', low: 'Wastegate opening early or a turbo slow to spool.' } }),
+  // timed over whole pulls by boostBuild.ts, not read from single samples; one or two pulls a drive is normal
+  { id: BOOST_BUILD_ID, label: 'Boost build time', unit: 's', from: ['map_bar'], get: () => null, floor: 0.1, regimes: ['WOT_BOOST'], alert: 'high', cov: ['ambient', 'dryAir'], kind: 'raw',
+    cause: { high: 'Turbos slow to spool: a boost leak at a charge pipe or clamp, a wastegate not closing fully, or a worn turbo.' } },
   raw('wg_position_b1_mm', 0.25, { cause: { high: WG_HI, low: WG_HI } }), raw('wg_position_b2_mm', 0.25, { cause: { high: WG_HI, low: WG_HI } }),
   raw('wg_target_mm', 0.25, { alert: null }),
   raw('wg_sensor_b1_v', 0.05, { cause: { high: WG_HI, low: WG_HI } }), raw('wg_sensor_b2_v', 0.05, { cause: { high: WG_HI, low: WG_HI } }),
