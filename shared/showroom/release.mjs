@@ -24,7 +24,7 @@ writeFileSync(join(app, "zlink_nissan_z.glb"), model);
 for (const file of readdirSync(app)) {
   if (!/\.m?js$/.test(file)) continue;
   const text = readFileSync(join(app, file), "utf8");
-  const fixed = text.replace(/(from\s*['"]\.\/(?:studio|details|cabin-view|cockpit|drive|hud|labels|motion|xray|glass))\.mjs/g, "$1.js");
+  const fixed = text.replace(/(from\s*['"]\.\/(?:studio|details|cabin-view|cockpit|drive|ghost|hud|labels|motion|xray|glass))\.mjs/g, "$1.js");
   if (file.endsWith(".mjs")) rmSync(join(app, file));
   if (file.endsWith(".mjs") || fixed !== text) writeFileSync(join(app, file.replace(/\.mjs$/, ".js")), fixed);
 }

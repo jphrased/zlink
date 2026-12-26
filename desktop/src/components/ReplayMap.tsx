@@ -33,12 +33,24 @@ export function hasGps(tr: Trip) {
   return !!lat && !!lon && lat.some((v, i) => v != null && lon[i] != null);
 }
 
-export function ReplayMap({ tr, idx, onSeek, units = 'us', onTiles }: { tr: Trip; idx: number; onSeek: (i: number) => void; units?: Units; onTiles?: (failed: boolean) => void }) {
+/** the ghost's colour on the map, in the 3D view and on the scrubber */
+export const GHOST = '#7FD6FF';
+
+/** last real fix at or before sample idx */
+function fixAt(tr: Trip, idx: number): { i: number; ll: L.LatLngTuple } | null {
+  const lat = tr.b.columns.lat, lon = tr.b.columns.lon;
+  if (!lat || !lon) return null;
+  for (let i = idx, n = 0; i >= 0 && n < 50; i--, n++) if (lat[i] != null && lon[i] != null) return { i, ll: [lat[i] as number, lon[i] as number] };
+  return null;
+}
+
+export function ReplayMap({ tr, idx, onSeek, units = 'us', onTiles, ghost = null }: { tr: Trip; idx: number; onSeek: (i: number) => void; units?: Units; onTiles?: (failed: boolean) => void; ghost?: { tr: Trip; idx: number } | null }) {
   const el = useRef<HTMLDivElement>(null);
   const map = useRef<L.Map | null>(null);
   const tiles = useRef<L.Layer | null>(null);
   const routeLayer = useRef<L.LayerGroup | null>(null);
   const marker = useRef<L.CircleMarker | null>(null);
+  const ghostMarker = useRef<L.CircleMarker | null>(null);
   const [base, setBase] = useState<Base>(() => (localStorage.getItem('zlink.studio.mapBase') as Base) || 'dark');
   const [colorBy, setColorBy] = useState<ColorBy>('speed');
   const [follow, setFollow] = useState(true);
@@ -58,10 +70,11 @@ export function ReplayMap({ tr, idx, onSeek, units = 'us', onTiles }: { tr: Trip
     map.current = m;
     m.on('dragstart', () => setFollow(false));
     routeLayer.current = L.layerGroup().addTo(m);
+    ghostMarker.current = L.circleMarker([0, 0], { radius: 8, color: GHOST, weight: 2.5, fillColor: GHOST, fillOpacity: 0, opacity: 0, interactive: false }).addTo(m);
     marker.current = L.circleMarker([0, 0], { radius: 8, color: '#07090C', weight: 3, fillColor: CURSOR, fillOpacity: 1, interactive: false }).addTo(m);
     const ro = new ResizeObserver(() => m.invalidateSize());
     ro.observe(el.current);
-    return () => { ro.disconnect(); m.remove(); map.current = null; marker.current = null; routeLayer.current = null; };
+    return () => { ro.disconnect(); m.remove(); map.current = null; marker.current = null; ghostMarker.current = null; routeLayer.current = null; };
   }, [gps]);
 
   // basemap. The street (MapLibre) start-up is wrapped: any failure falls back to Esri raster, then route-only.
@@ -167,11 +180,7 @@ export function ReplayMap({ tr, idx, onSeek, units = 'us', onTiles }: { tr: Trip
   }, [tr, values, range, gps]);
 
   // marker: last real fix at or before the cursor (no interpolation)
-  const fix = useMemo(() => {
-    if (!lat || !lon) return null;
-    for (let i = idx, n = 0; i >= 0 && n < 50; i--, n++) if (lat[i] != null && lon[i] != null) return { i, ll: [lat[i] as number, lon[i] as number] as L.LatLngTuple };
-    return null;
-  }, [lat, lon, idx]);
+  const fix = useMemo(() => fixAt(tr, idx), [tr, idx]);
   useEffect(() => {
     const m = map.current, mk = marker.current; if (!m || !mk) return;
     if (!fix) { mk.setStyle({ opacity: 0, fillOpacity: 0 }); return; }
@@ -179,6 +188,12 @@ export function ReplayMap({ tr, idx, onSeek, units = 'us', onTiles }: { tr: Trip
     mk.setLatLng(fix.ll).setStyle({ opacity: 1, fillOpacity: stale ? 0.35 : 1 });
     if (follow && el.current && el.current.clientWidth > 0 && !m.getBounds().pad(-0.2).contains(fix.ll)) m.panTo(fix.ll, { animate: false });
   }, [fix, follow, idx, tr]);
+
+  const ghostFix = useMemo(() => (ghost ? fixAt(ghost.tr, ghost.idx) : null), [ghost]);
+  useEffect(() => {
+    if (ghostFix) ghostMarker.current?.setLatLng(ghostFix.ll);
+    ghostMarker.current?.setStyle({ opacity: ghostFix ? 1 : 0, fillOpacity: ghostFix ? 0.3 : 0 });
+  }, [ghostFix, gps]);
 
   if (!gps) {
     return (
