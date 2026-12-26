@@ -18,6 +18,8 @@ type Props = {
   stepFrames: (n: number) => void;
   onMarker: (m: Marker) => void;
   label: string; demo: boolean;
+  /** highlight replay; null when switched off. clips are drawn on the scrubber while it plays */
+  highlights: { on: boolean; clips: { from: number; to: number }[]; play: () => void } | null;
   demoPull: boolean; toggleDemoPull: (() => void) | null;
   zoomOpen: boolean; setZoomOpen: (on: boolean) => void; zoomSpan: number; setZoomSpan: (ms: number) => void;
   mac: boolean;
@@ -39,10 +41,11 @@ export function PlaybackBar(p: Props) {
             ? <button className="play" onClick={p.replay} title="Play again from the start (Space)">↺ Replay</button>
             : <button className="play" onClick={p.toggle} title="Play / Pause (Space)" aria-label={cs.playing ? 'Pause' : 'Play'}>{cs.playing ? '❚❚ Pause' : '▶ Play'}</button>}
           <button className="icon" onClick={() => p.stepFrames(1)} title="Forward 1 frame (→) · Shift+→ 10 frames" aria-label="Forward one frame"><Icon.frameFwd /></button>
+          {p.highlights && <button className={`hlplay ${p.highlights.on ? 'on' : ''}`} onClick={p.highlights.play} title="Play the best moments of this drive, one after another">★ Highlights</button>}
         </div>
         <div className="seg rate" role="group" aria-label="Playback speed">{[1, 2, 4].map((r) => <button key={r} className={cs.rate === r ? 'on' : ''} onClick={() => p.setRate(r)}>{r}×</button>)}</div>
         <span className="mono time" title="Elapsed">{fmtClock(cs.elapsed)}</span>
-        <Track dur={dur} cs={cs} gaps={p.gaps} markers={markers} seek={seek} onMarker={p.onMarker} stepFrames={p.stepFrames} win={p.zoomOpen ? zw : null} pct={pct} />
+        <Track dur={dur} cs={cs} gaps={p.gaps} clips={p.highlights?.clips ?? []} markers={markers} seek={seek} onMarker={p.onMarker} stepFrames={p.stepFrames} win={p.zoomOpen ? zw : null} pct={pct} />
         <span className="mono time muted" title="Total">{fmtClock(cs.duration)}</span>
         <button className={p.zoomOpen ? 'on icon' : 'icon'} onClick={() => p.setZoomOpen(!p.zoomOpen)} title="Magnified timeline around the playhead" aria-pressed={p.zoomOpen} aria-label="Zoom timeline"><Icon.zoom /></button>
         <button className={cs.loop ? 'on' : ''} onClick={() => p.setLoop(!cs.loop)} title="Loop">⟲ Loop</button>
@@ -75,7 +78,7 @@ function MarkerPin({ m, left, onMarker, labelled }: { m: Marker; left: string; o
   );
 }
 
-function Track({ dur, cs, gaps, markers, seek, onMarker, stepFrames, win, pct }: { dur: number; cs: ClockState; gaps: Props['gaps']; markers: Marker[]; seek: (ms: number) => void; onMarker: (m: Marker) => void; stepFrames: (n: number) => void; win: { from: number; to: number } | null; pct: (ms: number) => string }) {
+function Track({ dur, cs, gaps, clips, markers, seek, onMarker, stepFrames, win, pct }: { dur: number; cs: ClockState; gaps: Props['gaps']; clips: { from: number; to: number }[]; markers: Marker[]; seek: (ms: number) => void; onMarker: (m: Marker) => void; stepFrames: (n: number) => void; win: { from: number; to: number } | null; pct: (ms: number) => string }) {
   const track = useRef<HTMLDivElement>(null);
   const dragging = useRef(false);
   const at = (clientX: number) => {
@@ -98,6 +101,7 @@ function Track({ dur, cs, gaps, markers, seek, onMarker, stepFrames, win, pct }:
       role="slider" aria-label="Playback position" aria-valuemin={0} aria-valuemax={Math.round(cs.duration)} aria-valuenow={Math.round(cs.elapsed)} aria-valuetext={`${fmtClock(cs.elapsed)} of ${fmtClock(cs.duration)}`}>
       <div className="rail" />
       {gaps.map((g, i) => <div key={i} className="gapmark" style={{ left: pct(g.from), width: `${Math.max(0.3, ((g.to - g.from) / dur) * 100)}%` }} title="Recording gap" />)}
+      {clips.map((c, i) => <div key={i} className="hlspan" style={{ left: pct(c.from), width: `${Math.max(0.3, ((c.to - c.from) / dur) * 100)}%` }} />)}
       {win && <div className="zwin" style={{ left: pct(win.from), width: `${Math.max(0.4, ((win.to - win.from) / dur) * 100)}%` }} />}
       <div className="fill" style={{ width: pct(cs.elapsed) }} />
       {markers.map((m, i) => <MarkerPin key={`${m.kind}${i}`} m={m} left={pct(m.ms)} onMarker={onMarker} />)}

@@ -660,3 +660,21 @@ button.trippick { max-width: 380px; overflow: hidden; white-space: nowrap; text-
 .eh-dl dd { text-align: right; }
 .eh-table summary { cursor: pointer; color: var(--ink2); padding: 4px 0; }
 .eh-table[open] { overflow-x: auto; }
+
+/* highlight replay */
+.playbar button.hlplay { white-space: nowrap; color: var(--z); }
+.playbar button.hlplay.on { background: rgba(245,196,0,0.16); }
+.hlspan { position: absolute; top: 6px; height: 10px; border-radius: 3px; background: rgba(245,196,0,0.38); pointer-events: none; }
+.hlbar { display: flex; align-items: center; gap: 12px; padding: 8px 14px; background: rgba(245,196,0,0.07); }
+.hlbar button { border: 0; background: rgba(255,255,255,0.05); }
+.hlbar button.hlagain { background: var(--z); color: #07090C; }
+.hlcount { color: var(--z); font-weight: 700; white-space: nowrap; }
+.hltext { flex: 1; min-width: 0; display: flex; align-items: baseline; flex-wrap: wrap; column-gap: 12px; }
+.hltext b { font-size: 16px; }
+.hltext span { color: var(--sub); }
+.hllist { display: flex; flex-direction: column; gap: 4px; padding: 10px 12px; }
+.hlhead { display: flex; align-items: center; justify-content: space-between; }
+.hllist p { margin: 4px 0; }
+.hlitem { display: grid; grid-template-columns: 46px 1fr; gap: 8px; text-align: left; border: 0; background: rgba(255,255,255,0.03); }
+.hlitem small { display: block; color: var(--sub); }
+.hlitem.on { background: rgba(245,196,0,0.12); }
