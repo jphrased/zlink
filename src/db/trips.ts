@@ -184,6 +184,10 @@ const MIGRATIONS: string[] = [
   `
   CREATE TABLE IF NOT EXISTS driver_dna_trips (trip_id INTEGER PRIMARY KEY, at INTEGER NOT NULL, record TEXT NOT NULL);
   `,
+  // v14: each drive's route as sparse points, to recognise a road driven before (telemetry/sameRoad.ts). Not in Drive sync, exports or AI texts.
+  `
+  CREATE TABLE IF NOT EXISTS road_tracks (trip_id INTEGER PRIMARY KEY, track TEXT NOT NULL);
+  `,
 ];
 
 export type TripStartReason = 'manual_rec' | 'engine_start' | 'speed_threshold' | 'car_bt_connect' | 'watch_solo';
@@ -517,6 +521,7 @@ export async function deleteTrip(tripId: number) {
   await d.runAsync('DELETE FROM telemetry_frames WHERE trip_id = ?', tripId);
   await d.runAsync('DELETE FROM trips WHERE id = ?', tripId);
   await d.runAsync('DELETE FROM driver_dna_trips WHERE trip_id = ?', tripId);
+  await d.runAsync('DELETE FROM road_tracks WHERE trip_id = ?', tripId);
   const h = await d.runAsync('DELETE FROM engine_health_trips WHERE trip_id = ?', tripId);
   if (h.changes) await healthDirty();
 }

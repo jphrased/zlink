@@ -19,6 +19,7 @@ import { Channel } from '../ui/MultiChart';
 import { C, F, pushColor, pushLabel, RADIUS, themed } from '../ui/theme';
 import { fmt, useUnits } from '../ui/units';
 import { DebriefCard, DynoCard } from './TripExtras';
+import { SameRoadCard } from './SameRoadCard';
 import { TimeInRange } from './TimeInRange';
 import { ReplayPedalStrip, usePedalTrack } from './PedalStrip';
 import { MetricKey } from '../telemetry/histogram';
@@ -280,6 +281,7 @@ export function TripDetail({ trip, back, landscape, setLandscape, openTrip, mome
             <Tile style={x.cell} icon="elev" label="Climb" value={fmt.elev(trip.elevGainM, u).toFixed(0)} unit={fmt.elevUnit(u)} />
             <Tile style={x.cell} icon="elev" label="Descent" value={fmt.elev(trip.elevLossM, u).toFixed(0)} unit={fmt.elevUnit(u)} />
           </View>
+          <SameRoadCard tripId={trip.id} />
           <SectionTitle>PUSH</SectionTitle>
           <View style={x.grid}>
             <Tile style={x.cell} icon="boost" label="In boost" value={trip.pctBoost.toFixed(0)} unit="% time" />

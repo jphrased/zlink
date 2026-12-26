@@ -22,6 +22,7 @@ export * from './trends';
 export * from './chargeAir';
 export * from './askZ';
 export * from './askAll';
+export * from './roads';
 export * from './diagnostics';
 export * from './coach';
 export * from './pedals';
