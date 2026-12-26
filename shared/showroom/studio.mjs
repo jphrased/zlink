@@ -1,6 +1,7 @@
 import { cabinCamera, pace } from "./cabin-view.mjs";
 import { detail } from "./details.mjs";
 import { createDrive } from "./drive.mjs";
+import { createGhost } from "./ghost.mjs";
 import { createHud } from "./hud.mjs";
 import { anchors as v2Anchors, xrayModel } from "./xray.mjs";
 
@@ -147,7 +148,8 @@ export function createStudio(
     0.001,
   );
   const drive = createDrive(scene, camera, mask),
-    hud = createHud();
+    hud = createHud(),
+    ghost = createGhost(scene);
   function shade(x, z, w, h, alpha) {
     ctx.save();
     ctx.translate(256 + x * 102.4, 256 + z * 102.4);
@@ -192,6 +194,7 @@ export function createStudio(
       // The first X-Ray has always drawn every frame; V2 rests with the car to save the battery.
       (xrayOn ? v2?.ready : exterior) &&
       !drive.busy &&
+      !ghost.busy &&
       !sweep &&
       !state.demo &&
       !state.turnL &&
@@ -400,6 +403,7 @@ export function createStudio(
     kit?.dispose();
     kit = detail(root, renderer);
     drive.bind(root);
+    ghost.bind(root);
     anchors =
       kit && root.getObjectByName("VR_AirCleaner_L")
         ? {
@@ -423,6 +427,8 @@ export function createStudio(
     mask.needsUpdate = true;
     xray(xrayOn);
   }
+  const ROOM = 0.6; // how much wider the outside views get for the ghost
+  let widened = 0;
   function resize() {
     wake();
     if (!exterior) {
@@ -451,7 +457,7 @@ export function createStudio(
       return;
     }
     camera.fov =
-      (2 * Math.atan(Math.max(0.155, 0.326 / camera.aspect)) * 180) / Math.PI;
+      (2 * Math.atan(Math.max(0.155, 0.326 / camera.aspect) * (1 + ROOM * ghost.power)) * 180) / Math.PI;
     camera.updateProjectionMatrix();
   }
   function frame() {
@@ -527,13 +533,22 @@ export function createStudio(
       kit?.update(s);
       v2?.update(s, drive.state);
     },
-    packet: (p) => drive.packet(p, performance.now()),
+    packet(p) {
+      drive.packet(p, performance.now());
+      // from the front the ghost is out of view, so go behind the car, unless the person has chosen how to look at it
+      if (ghost.packet(p) && !picked && !xrayOn && cameraMode === "exterior") press("chase");
+    },
     demo: (seconds) => drive.demo(seconds, performance.now()),
     chase,
     /** Runs after the viewer has posed the car, right before drawing. */
     pose(mats, state, dt, now) {
       swing(dt);
       drive.pose({ mats, dt, now, xray: xrayOn, filter, chase: cameraMode === "chase" && !xrayOn });
+      ghost.pose(dt, drive.state.curve, !xrayOn && !state.demo);
+      if (exterior && Math.abs(widened - ghost.power) > 0.002) {
+        widened = ghost.power;
+        resize();
+      }
       follow(dt);
       const shown = cameraMode === "chase" || (xrayOn && filter === "all");
       hud.draw(drive.options.hud && drive.state.live && shown, drive.state, state, drive.options.metric, now, xrayOn);

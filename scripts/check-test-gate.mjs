@@ -40,6 +40,7 @@ const REQUIRED_JEST = [
   'test/cockpit.test.ts', // landscape cockpit/replay: one gear answer per timestamp, linear RPM strip, honest shift analysis
   'test/showroom.test.ts', // studio stage: hero layout, shipped studio bundle, trace gaps, accent migration
   'test/studio-highlights.test.ts', // Studio highlight replay: only recorded moments, no corners from wrong G, clips in order
+  'test/studio-ghost.test.ts', // Studio ghost Z: same road only, stops don't count, gap right in time and metres, true to scale close up
   'test/studio-map.test.ts', // Studio street map: MapLibre/WebGL start-up failure falls back, never throws
   'test/studio-replay.test.ts', // Studio Replay shifts: same gear answer / rev-match / boost recovery as the phone
   'test/downshift.test.ts', // Coach downshift advice (lugging / braking, never a money shift) + charge-up bar rules
