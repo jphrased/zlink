@@ -18,12 +18,14 @@ import { ToolImpl } from './claude';
 import { cloudReady, llmChat, llmComplete, llmCompleteJson, PROVIDER_LABEL, provider } from './llm';
 import { computeTrends, measuredOnly, Trends, trustedG, trustedMoments } from '../../packages/telemetry-core/src/trends';
 import { askAllSystem, askFleet, comparable, fleetPrompt, fleetSections, type FleetTrip, localStamp } from '../../packages/telemetry-core/src/askAll';
+import { roadLines } from '../../packages/telemetry-core/src/roads';
 import { askSystem, clock, contextBlock, promptForChatApp, stripGps } from '../../packages/telemetry-core/src/askZ';
 import { canCoachRevMatch, revMatchRule, scrubRevMatch, withoutShiftGrades } from '../../packages/telemetry-core/src/domain/driver/revMatch';
 import type { RevMatchBy } from '../../packages/telemetry-core/src/domain/driver/shifts';
 import type { ChatTurn } from '../../packages/telemetry-core/src/llm';
 import { EngineerInsight, getDebrief, getInsights, listDynoRuns, listMods, ModEntry, Moment, selectRows, setDebrief, setInsights, TripSummary } from '../db/trips';
 import { upshiftsByTrip, withRevMatch } from '../telemetry/driverDna';
+import { roadsOf } from '../telemetry/sameRoad';
 import { settings } from '../telemetry/settings';
 import { LOG_SLOTS, SLOTS } from '../telemetry/derived';
 import { spoolDrift, SpoolRamp } from '../telemetry/virtualDyno';
@@ -413,7 +415,7 @@ export function zTools(getTrips: () => Promise<TripSummary[]>): ToolImpl[] {
       def: { name: 'sql_select', description: 'Advanced: one read-only SELECT on the local SQLite database. Tables: trips(id, started_at ms, ended_at, mode, short, summary JSON, ai_debrief, density_altitude), mods_log(id, at, kind, title, octane, notes), dyno_runs(id, trip_id, at, gear, label, peak_whp, peak_whp_rpm, peak_tq, peak_tq_rpm, density_altitude), biometrics(trip_id, t, hr). Never select lat/lon from telemetry_frames.',
         input_schema: { type: 'object', properties: { sql: { type: 'string' } }, required: ['sql'] } },
       run: async (q: { sql: string }) => {
-        if (/\b(lat|lon|shape)\b/i.test(q.sql)) throw new Error('Location columns are not available to this tool.');
+        if (/\b(lat|lon|shape|road_tracks)\b/i.test(q.sql)) throw new Error('Location columns are not available to this tool.');
         return (await selectRows(q.sql)).slice(0, 200).map((r) => stripGps(Object.fromEntries(Object.entries(r).map(([k, v]) => [k, unpack(v)]))));
       },
     },
@@ -435,6 +437,9 @@ function driveDetail(t: TripSummary, recent: TripSummary[], debrief: string | nu
 
 const fleet = (trips: TripSummary[], ups: Awaited<ReturnType<typeof upshiftsByTrip>>): FleetTrip[] => trips.map((t) => ({ ...t, ref: String(t.id), upshifts: ups.get(t.id) }));
 
+/** The newest drives checked for a road driven before, when Coach is asked about all drives. */
+const ROAD_DRIVES = 5;
+
 /** Everything the chat knows about one trip, and the table of all drives to compare it with. No GPS. */
 export async function askContext(trip: TripSummary, trips: TripSummary[], debrief: string | null, mods: ModEntry[] = []): Promise<string> {
   const [t, recent] = await withRevMatch(trip, trips);
@@ -442,7 +447,7 @@ export async function askContext(trip: TripSummary, trips: TripSummary[], debrie
   return contextBlock({
     ...driveDetail(t, recent, debrief),
     'Trend vs recent drives': tr.trips ? { comparedWith: tr.trips, changes: tr.lines, metrics: tr.metrics.filter((m) => m.key !== 'roughShiftPct' || m.current != null).map((m) => ({ metric: m.label, unit: m.unit, now: m.current, typical: m.baseline, verdict: m.verdict })) } : 'No earlier comparable drives yet.',
-    ...fleetSections(fleet(recent, await upshiftsByTrip()), { mods, current: String(t.id) }),
+    ...fleetSections(fleet(recent, await upshiftsByTrip()), { mods, current: String(t.id), roads: roadLines(await roadsOf([t.id]), (r) => (r.id === t.id ? 'THIS DRIVE' : localStamp(r.at))) }),
   });
 }
 
@@ -469,7 +474,9 @@ const needsKey = () => new Error(`AI Coach needs Cloud AI with a ${PROVIDER_LABE
 
 /** The all-drives prompt with the named drives in detail. */
 async function allDrivesPrompt(trips: TripSummary[], mods: ModEntry[], detail: string[], o: { tags: boolean; final?: boolean }): Promise<string> {
-  const sections = fleetSections(fleet((await withRevMatch(trips[0], trips))[1], await upshiftsByTrip()), { mods, refs: o.tags });
+  const newest = comparable(trips).slice(-ROAD_DRIVES).map((t) => t.id);
+  const roads = roadLines(await roadsOf(newest), (r) => (o.tags ? `#${r.id}` : localStamp(r.at)));
+  const sections = fleetSections(fleet((await withRevMatch(trips[0], trips))[1], await upshiftsByTrip()), { mods, refs: o.tags, roads });
   for (const ref of detail) {
     const trip = trips.find((x) => String(x.id) === ref);
     if (!trip) continue;

@@ -678,3 +678,10 @@ button.trippick { max-width: 380px; overflow: hidden; white-space: nowrap; text-
 .hlitem { display: grid; grid-template-columns: 46px 1fr; gap: 8px; text-align: left; border: 0; background: rgba(255,255,255,0.03); }
 .hlitem small { display: block; color: var(--sub); }
 .hlitem.on { background: rgba(245,196,0,0.12); }
+
+/* ghost Z */
+.ghostbtn { color: #7FD6FF; white-space: nowrap; }
+.ghostbtn.on { background: rgba(127,214,255,0.16); }
+.ghostchip { font-size: 12px; color: var(--ink2); padding: 3px 8px; border: 0; border-radius: 999px; background: rgba(127,214,255,0.08); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.ghostchip b { color: #7FD6FF; font-weight: 600; }
+.ghostspan { position: absolute; top: 9px; height: 4px; border-radius: 2px; background: rgba(127,214,255,0.55); pointer-events: none; }

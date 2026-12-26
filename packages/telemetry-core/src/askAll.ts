@@ -96,7 +96,7 @@ const table = (head: string[], rows: (string | Num)[][]) => [head, ...rows].map(
  * The comparison sections. `all` may hold demo drives and errands: they are left out, and the text says how many.
  * `current` marks the open drive (trip chat); without `refs` the table names drives by date only.
  */
-export function fleetSections(all: FleetTrip[], o: { mods?: FleetMod[]; refs?: boolean; current?: string; now?: number } = {}): Record<string, unknown> {
+export function fleetSections(all: FleetTrip[], o: { mods?: FleetMod[]; refs?: boolean; current?: string; now?: number; /** roadLines() */ roads?: string } = {}): Record<string, unknown> {
   const real = comparable(all);
   if (!real.length) return { 'All drives': 'No real drives recorded yet (demo drives and short errands are not compared).' };
   const cells = new Map(real.map((t) => [t, COLS.map((c) => c.get(t))]));
@@ -140,6 +140,7 @@ export function fleetSections(all: FleetTrip[], o: { mods?: FleetMod[]; refs?: b
     [`Drive by drive, oldest first (blank = not measured)${real.length > shown.length ? `, newest ${shown.length} of ${real.length}` : ''}`]: table(
       ['drive', 'mode', 'recorder', 'road', ...used.map((i) => COLS[i].key)],
       shown.map((t) => [name(t) + (o.current != null && t.ref === o.current ? ' (THIS DRIVE)' : ''), t.mode ?? null, engine(t) ? 'car' : t.source ?? null, t.weather?.surface ?? null, ...used.map((i) => cells.get(t)![i])])),
+    ...(o.roads ? { 'Same road, driven again (each line: a drive and the time before on the same stretch, same direction; stops left out of the times)': o.roads } : {}),
     'Mods, fuel and setup log (newest first)': (o.mods ?? []).slice(0, 25).map((m) => `${localDay(m.at)} ${m.kind}: ${m.title}`).join('\n') || null,
   };
 }
@@ -147,7 +148,7 @@ export function fleetSections(all: FleetTrip[], o: { mods?: FleetMod[]; refs?: b
 /** What any chat with the drive table must respect. */
 export const FLEET_RULES = `- Compare drives only on numbers both have. A blank cell was not measured: say so, never treat it as zero and never estimate it.
 - Medians and records are already worked out: quote them, don't recalculate. Say how many drives a comparison rests on, and call it a hint, not a trend, when that is fewer than 3 per side.
-- Drives differ in mode, road, length and weather. Name the difference when it could explain a change.
+- Drives differ in mode, road, length and weather. Name the difference when it could explain a change. Only the "Same road" lines, when there are any, show that drives shared a road; never assume it otherwise. Never encourage a quicker time on a public road.
 - An older debrief may quote G or Push Score that the table leaves blank: ignore those numbers.`;
 
 export function askAllSystem(units: string, o: { tags: boolean; final?: boolean }): string {
