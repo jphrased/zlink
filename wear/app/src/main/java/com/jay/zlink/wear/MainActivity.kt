@@ -30,11 +30,6 @@ class MainActivity : ComponentActivity() {
         if (!vm.ui.value.cockpit) WatchUpdate.maybePrompt(this)
     }
 
-    // direct BLE OBD (experimental): scan + connect
-    private val askBt = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { res ->
-        vm.setDirectObd(res.values.all { it })
-    }
-
     // Wrist down: the app stays on the always-on screen in a static low-power view; buzzes keep working.
     private val ambient = AmbientLifecycleObserver(this, object : AmbientLifecycleObserver.AmbientLifecycleCallback {
         override fun onEnterAmbient(ambientDetails: AmbientLifecycleObserver.AmbientDetails) { LiveState.ambient.value = true; SessionLog.add("screen", "wrist down: ambient (cues keep working)") }
@@ -61,7 +56,7 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
-        setContent { ZLinkWatchApp(vm) { if (DirectObd.allowed(this@MainActivity)) vm.setDirectObd(true) else askBt.launch(DirectObd.PERMS) } }
+        setContent { ZLinkWatchApp(vm) }
     }
 
     override fun onStart() {
@@ -128,7 +123,7 @@ class MainActivity : ComponentActivity() {
             return true
         }
         val st = vm.ui.value
-        if (code == KeyEvent.KEYCODE_BACK && (st.cockpit || st.topology == Topology.WATCH_STANDALONE || st.topology == Topology.WATCH_DIRECT_OBD)) {
+        if (code == KeyEvent.KEYCODE_BACK && (st.cockpit || st.topology == Topology.WATCH_STANDALONE)) {
             if (event.action == KeyEvent.ACTION_UP) {
                 // presses less than 0.4 s apart are counted: 1 = back, 2 = bookmark, 3 = mark issue (drive black box)
                 backPresses++

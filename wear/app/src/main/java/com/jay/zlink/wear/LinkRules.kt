@@ -1,20 +1,18 @@
 package com.jay.zlink.wear
 
-/** The six ways ZLink can be wired up (the phone decides the first four; the watch the last two). */
+/** The ways ZLink can be wired up (the phone decides the first four; the watch the last one). */
 object Topology {
     const val FULL_TRIO = "FULL_TRIO"                 // phone + watch + OBD-II
     const val PHONE_OBD = "PHONE_OBD"                 // phone + OBD-II, no watch (never seen on the watch)
     const val PHONE_WATCH_FUSION = "PHONE_WATCH_FUSION" // phone + watch, no OBD-II
     const val PHONE_STANDALONE = "PHONE_STANDALONE"   // phone only (never seen on the watch)
     const val WATCH_STANDALONE = "WATCH_STANDALONE"   // watch alone: own GPS + HR, syncs later
-    const val WATCH_DIRECT_OBD = "WATCH_DIRECT_OBD"   // watch + BLE OBD-II (experimental)
     const val GATE = "GATE"                           // probing, or manual mode waiting for you
 
     fun label(t: String) = when (t) {
         FULL_TRIO -> "PHONE + WATCH + OBD"
         PHONE_WATCH_FUSION -> "PHONE + WATCH"
         WATCH_STANDALONE -> "⌚ SOLO MODE (LTE/GPS)"
-        WATCH_DIRECT_OBD -> "⌚ DIRECT OBD"
         PHONE_OBD, PHONE_STANDALONE -> "PHONE"
         else -> "LINKING…"
     }
@@ -39,23 +37,21 @@ object LinkRules {
         val ackAt: Long?, val ackTopology: String?,
         val frameReceivedAt: Long?, val sessionEndedAt: Long,
         val probeStartedAt: Long, val mode: String,
-        val soloRunning: Boolean, val obdAt: Long,
+        val soloRunning: Boolean,
     )
-    data class Decision(val topology: String, val linked: Boolean, val probing: Boolean, val unlocked: Boolean, val obdLive: Boolean, val startSolo: Boolean)
+    data class Decision(val topology: String, val linked: Boolean, val probing: Boolean, val unlocked: Boolean, val startSolo: Boolean)
 
     fun decide(i: Input): Decision {
         val linked = i.ackAt != null && i.now - i.ackAt < LINK_TIMEOUT_MS
         val unlocked = i.frameReceivedAt != null && i.now - i.frameReceivedAt < FRESH_MS && i.frameReceivedAt > i.sessionEndedAt
         val probing = !linked && i.now - i.probeStartedAt < PROBE_MS
-        val obdLive = i.now - i.obdAt < FRESH_MS
         val topology = when {
             linked -> i.ackTopology?.ifEmpty { null } ?: Topology.PHONE_WATCH_FUSION
-            i.soloRunning && obdLive -> Topology.WATCH_DIRECT_OBD
             i.soloRunning -> Topology.WATCH_STANDALONE
             i.mode == "auto" && !probing -> Topology.WATCH_STANDALONE
             else -> Topology.GATE
         }
         val startSolo = topology == Topology.WATCH_STANDALONE && !i.soloRunning && i.mode == "auto"
-        return Decision(topology, linked, probing, unlocked, obdLive, startSolo)
+        return Decision(topology, linked, probing, unlocked, startSolo)
     }
 }

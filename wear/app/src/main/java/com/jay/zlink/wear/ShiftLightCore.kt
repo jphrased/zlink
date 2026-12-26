@@ -13,7 +13,7 @@ import kotlin.math.sqrt
  *   "↑ 4TH", double tap) → overRev (rapid red pulse, urgent buzz) → post (1 s quality tint) → off
  *
  * The phone runs the same machine at full OBD rate and sends stage changes instantly; this copy runs on
- * the watch for direct-OBD sessions and the indoor "Shift light preview".
+ * the watch for the parked Demo Drive.
  */
 object ShiftLightConfig {
     const val APPROACH_RPM = 1500.0

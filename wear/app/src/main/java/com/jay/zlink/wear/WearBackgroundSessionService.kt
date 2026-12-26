@@ -51,7 +51,6 @@ class WearBackgroundSessionService : Service(), LocationListener, SensorEventLis
     private val main = Handler(Looper.getMainLooper())
     private lateinit var link: PhoneLink
     private var wrist: RightWristKinematicsEngine? = null
-    private var obd: DirectObd? = null
     private var gpsOn = false
     private var startedAt = 0L
 
@@ -111,15 +110,11 @@ class WearBackgroundSessionService : Service(), LocationListener, SensorEventLis
         link.stopFramesOnly()
         val lm = getSystemService(Context.LOCATION_SERVICE) as LocationManager
         if (!gpsOn && has(Manifest.permission.ACCESS_FINE_LOCATION)) requestGps(lm)
-        if (WatchPrefs.directObd() && obd == null && DirectObd.allowed(this)) {
-            obd = DirectObd(this) { rpm, kph -> onObd(rpm, kph) }.also { it.start() }
-        }
     }
 
     private fun enterLinked() {
         flushDwell(System.currentTimeMillis())
         endTrip()
-        stopObd()
         if (gpsOn) { (getSystemService(Context.LOCATION_SERVICE) as LocationManager).removeUpdates(this); gpsOn = false }
         LiveState.solo.value = SoloStats()
         if (!startInForeground(solo = false)) return
@@ -142,7 +137,6 @@ class WearBackgroundSessionService : Service(), LocationListener, SensorEventLis
         main.removeCallbacksAndMessages(null)
         flushDwell(System.currentTimeMillis())
         endTrip()
-        stopObd()
         wrist?.stop()
         link.stopFramesOnly()
         (getSystemService(Context.LOCATION_SERVICE) as LocationManager).removeUpdates(this)
@@ -151,8 +145,6 @@ class WearBackgroundSessionService : Service(), LocationListener, SensorEventLis
         LiveState.solo.value = SoloStats()
         super.onDestroy()
     }
-
-    private fun stopObd() { obd?.stop(); obd = null }
 
     /** Linked mode housekeeping: stop when the phone session is over. */
     private val tick: Runnable = object : Runnable {
@@ -176,7 +168,7 @@ class WearBackgroundSessionService : Service(), LocationListener, SensorEventLis
 
     private fun speedNow(): Double = when (mode) {
         MODE_LINKED -> LiveState.frame.value?.kph ?: 0.0
-        else -> if (System.currentTimeMillis() - LiveState.obdAt.value < 3000) LiveState.obdFrame.value?.second ?: gpsKph else gpsKph
+        else -> gpsKph
     }
 
     /** Frames come ~4 times a second; one older than 1.5 s says nothing about now. */
@@ -216,12 +208,6 @@ class WearBackgroundSessionService : Service(), LocationListener, SensorEventLis
         else file?.let { SoloTripStore.append(it, JSONObject().put("t", t).put("rest", 1)) }
     }
 
-    // ---- direct OBD (solo only) ----
-    private fun onObd(rpm: Double?, kph: Double?) {
-        val k = kph ?: return
-        speedEvent(System.currentTimeMillis(), k)
-    }
-
     // ---- solo launch timer: 3-stage countdown, GO, then 0–60 ----
     private fun armSoloLaunch() {
         if (speedNow() > 2) { LiveState.launch.value = LaunchState(phase = "error", error = "Stop the car first", at = System.currentTimeMillis()); return }
@@ -234,7 +220,7 @@ class WearBackgroundSessionService : Service(), LocationListener, SensorEventLis
         LiveState.launch.value = LaunchState(phase = "armed", goAt = now + 2000)
     }
 
-    /** Speed from GPS (1 Hz) or direct OBD (faster): 0–60 and launch reaction. */
+    /** Speed from GPS (1 Hz): 0–60 and launch reaction. */
     private fun speedEvent(now: Long, kph: Double) {
         if (kph < 2) { stoppedAt = now; launchFrom = null }
         else if (stoppedAt != null && launchFrom == null) {
@@ -265,8 +251,7 @@ class WearBackgroundSessionService : Service(), LocationListener, SensorEventLis
         if (file == null && kph > 15) { file = SoloTripStore.begin(this, now); distKm = 0.0; LiveState.solo.value = LiveState.solo.value.copy(recording = true, startedAt = now, bookmarks = 0) }
         if (kph < 3) stillSince = stillSince ?: now else stillSince = null
         if (file != null && stillSince != null && now - stillSince!! > 180_000) endTrip()
-        // GPS drives 0–60 unless direct OBD is feeding faster speed
-        if (now - LiveState.obdAt.value > 3000) speedEvent(now, kph)
+        speedEvent(now, kph)
         prev?.let { if (file != null) distKm += it.distanceTo(loc) / 1000.0 }
         prev = loc
         file?.let {
@@ -274,7 +259,6 @@ class WearBackgroundSessionService : Service(), LocationListener, SensorEventLis
             if (loc.hasAltitude()) o.put("alt", loc.altitude)
             if (loc.hasBearing()) o.put("brg", loc.bearing.toDouble())
             hr?.let { h -> o.put("hr", h) }
-            if (now - LiveState.obdAt.value < 3000) LiveState.obdFrame.value?.first?.let { r -> o.put("rpm", r) }
             SoloTripStore.append(it, o)
         }
         LiveState.solo.value = LiveState.solo.value.copy(kph = kph, gpsFix = true, distKm = distKm, recording = file != null)
@@ -340,7 +324,6 @@ class WearBackgroundSessionService : Service(), LocationListener, SensorEventLis
             var type = 0
             if (solo && has(Manifest.permission.ACCESS_FINE_LOCATION)) type = type or ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION
             if (has(Manifest.permission.BODY_SENSORS)) type = type or ServiceInfo.FOREGROUND_SERVICE_TYPE_HEALTH
-            if (solo && WatchPrefs.directObd() && DirectObd.allowed(this)) type = type or ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE
             // linked drive without heart-rate permission: the phone link is the connected device (CHANGE_NETWORK_STATE
             // is a normal permission that satisfies the connectedDevice type), so the session no longer quits here
             if (type == 0 && !solo) type = ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE

@@ -1,8 +1,8 @@
 /**
  * Which hardware is in play right now. The phone decides among the first four; the watch
- * reports the last two itself (it only gets there when it can't reach the phone).
+ * reports the last one itself (it only gets there when it can't reach the phone).
  */
-export type Topology = 'FULL_TRIO' | 'PHONE_OBD' | 'PHONE_WATCH_FUSION' | 'PHONE_STANDALONE' | 'WATCH_STANDALONE' | 'WATCH_DIRECT_OBD';
+export type Topology = 'FULL_TRIO' | 'PHONE_OBD' | 'PHONE_WATCH_FUSION' | 'PHONE_STANDALONE' | 'WATCH_STANDALONE';
 
 export const TOPOLOGY_LABEL: Record<Topology, string> = {
   FULL_TRIO: 'Phone + watch + OBD-II',
@@ -10,7 +10,6 @@ export const TOPOLOGY_LABEL: Record<Topology, string> = {
   PHONE_WATCH_FUSION: 'Phone + watch (no OBD-II)',
   PHONE_STANDALONE: 'Phone only',
   WATCH_STANDALONE: 'Watch solo',
-  WATCH_DIRECT_OBD: 'Watch + BLE OBD-II',
 };
 
 /** obd: a real adapter (or the simulator) is streaming; watch: the watch app was heard in the last 30 s. */

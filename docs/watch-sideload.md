@@ -93,7 +93,6 @@ ZLink picks the setup by itself in **AUTO** (Garage → Advanced on the phone, S
 | Phone + watch (no adapter) | GPS speed, estimated gear, G-force shift detection, wrist cues and shift timing |
 | Phone only | Same as above, voice callouts instead of buzzes |
 | Watch only (**SOLO**) | Watch GPS + heart rate + wrist shift timing, saved on the watch and sent to the phone later |
-| Watch + BLE adapter (**DIRECT OBD**, experimental) | Solo plus rpm/speed and shift buzzes straight from the car |
 
 If the phone doesn't answer within 5 seconds, the watch goes **SOLO** by itself (AUTO) and starts recording once you're above about 10 mph. When the phone is back, the trip is sent to it and shows up in Trips as a watch trip.
 
@@ -108,9 +107,6 @@ For better accuracy, run **Settings → GATE CALIBRATION** once while parked: ha
 
 ### Launch timer
 Pick **Track** mode and stop the car: a **LAUNCH TIMER** card appears. Tap **ARM LAUNCH**, feel buzz, buzz, GO, and launch. It shows reaction time, peak G, 1→2 shift time and 0–60. With the phone, the phone measures it (G from the phone, so reaction time includes a little Bluetooth delay); watch-only uses GPS, so reaction time is rough (about 1 second steps).
-
-### Direct OBD on the watch (experimental)
-Settings → **DIRECT OBD**. Only for Bluetooth LE adapters (Vgate iCar Pro BLE, Veepeak BLE, vLinker in BLE mode). The **OBDLink MX+ can't connect to a watch** (it's Classic Bluetooth). Only one device can use the adapter at a time, so leave the phone disconnected from it.
 
 ### Debrief
 Every trip now gets one combined debrief: engine numbers (if any), your shift timing, launches, heart rate at the hardest moments, and your bookmarks.
