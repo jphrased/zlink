@@ -62,6 +62,7 @@ const RICH = 'Leaking injector, purge valve stuck open, or fuel-diluted oil.';
 const WG_HI = 'Wastegate actuator linkage wear or a wastegate not closing fully, the known VR30 turbo weak spot. Compare with the target position.';
 
 export const BOOST_BUILD_ID = 'boost_build_s';
+export const OIL_WARMUP_ID = 'oil_warmup_min', PULL_COOLDOWN_ID = 'pull_cooldown_s';
 
 export const METRICS: MetricDef[] = [
   // air, boost & charge cooling
@@ -107,6 +108,9 @@ export const METRICS: MetricDef[] = [
   // fluids & electrical
   raw('coolant_f', 2, { alert: null, cov: TEMP }),
   overAmbient('coolant_vs_ambient', 'Coolant over ambient', 'coolant_f', 3, { cause: { high: 'Low coolant, a slow radiator fan, sticking thermostat or debris in front of the radiator.', low: 'Thermostat stuck partly open.' } }),
+  // timed over whole events by heatTimes.ts; how you drive moves both, so they are tracked and never alerted on
+  { id: OIL_WARMUP_ID, label: 'Oil warm-up time', unit: 'min', from: ['oil_temp_f'], get: () => null, floor: 1, regimes: ['COLD_START'], alert: null, cov: ['ambient', 'startTemp'], kind: 'raw', cause: {} },
+  { id: PULL_COOLDOWN_ID, label: 'Coolant recovery after a pull', unit: 's', from: ['coolant_f'], get: () => null, floor: 5, regimes: ['WOT_BOOST'], alert: null, cov: ['ambient'], kind: 'raw', cause: {} },
   raw('oil_temp_f', 3, { alert: null, cov: TEMP }),
   overAmbient('oil_vs_ambient', 'Oil temp over ambient', 'oil_temp_f', 5, { alert: 'high', regimes: RUN, cause: { high: 'Low or tired oil, or a blocked oil cooler.' } }),
   raw('oil_press_psi', 1.5, { cov: ['ambient', 'rpm', 'boost'], regimes: ALL, alert: 'low', cause: { low: 'Low or thinned oil, a clogged filter, or the pressure control solenoid. Check the dipstick before driving hard.' } }),

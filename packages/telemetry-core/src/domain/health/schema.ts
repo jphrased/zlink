@@ -19,7 +19,7 @@ export const DOMAIN_LABEL: Record<HealthDomain, string> = {
   air: 'Air, boost & charge cooling', fuel: 'Fueling, exhaust & valvetrain', ignition: 'Ignition, load & knock',
   fluids: 'Fluids & electrical', chassis: 'Driver & chassis context',
 };
-export type HealthUnit = '°F' | '°C' | 'psi' | 'bar' | 'rpm' | 'mm' | 'V' | 'g/s' | 'Hz' | 'AFR' | '%' | '°' | '°CA' | 'mph' | 'g' | 's' | '';
+export type HealthUnit = '°F' | '°C' | 'psi' | 'bar' | 'rpm' | 'mm' | 'V' | 'g/s' | 'Hz' | 'AFR' | '%' | '°' | '°CA' | 'mph' | 'g' | 's' | 'min' | '';
 
 export type ChannelDef = {
   domain: HealthDomain; label: string; unit: HealthUnit;
@@ -186,7 +186,7 @@ export function healthText(v: number | null | undefined, unit: HealthUnit, imper
   if (!imperial && unit === '°F') { x = delta ? v / 1.8 : (v - 32) / 1.8; u = '°C'; }
   if (!imperial && unit === 'psi') { x = v / 14.50377; u = 'bar'; }
   if (!imperial && unit === 'mph') { x = v / 0.6213712; u = 'km/h'; }
-  const d = u === 'rpm' || u === 'Hz' ? 0 : u === 'V' || u === 'AFR' || u === 'bar' || u === 'mm' || u === 'g' || u === 's' ? 2 : delta || u === '%' || u === '°' || u === '°CA' || u === 'psi' || u === 'g/s' ? 1 : 0;
+  const d = u === 'rpm' || u === 'Hz' ? 0 : u === 'V' || u === 'AFR' || u === 'bar' || u === 'mm' || u === 'g' || (u === 's' && Math.abs(x) < 3) ? 2 : delta || u === '%' || u === '°' || u === '°CA' || u === 'psi' || u === 'g/s' || u === 'min' ? 1 : 0;
   const n = u === 'rpm' ? Math.round(x).toLocaleString('en-US') : x.toFixed(d);
   const clean = /^-0(\.0+)?$/.test(n) ? n.slice(1) : n;
   return `${signed && x > 0 && !/^0(\.0+)?$/.test(clean) ? '+' : ''}${clean}${u ? (u.startsWith('°') || u === '%' ? u : ` ${u}`) : ''}`;
