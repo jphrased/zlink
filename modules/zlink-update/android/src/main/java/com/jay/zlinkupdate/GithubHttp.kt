@@ -7,7 +7,7 @@ import java.net.URL
 import java.security.MessageDigest
 
 /**
- * Plain HTTPS against the private GitHub repo.
+ * Plain HTTPS against the public GitHub repo.
  * - The token goes ONLY to api.github.com. Release asset downloads answer with a 302 to a short-lived signed
  *   storage URL on another host; redirects are followed by hand so the token is never sent there.
  * - Downloads go to a ".part" file, are checked against the manifest's SHA-256 and size, then renamed.

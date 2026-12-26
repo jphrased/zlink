@@ -83,9 +83,9 @@ A full-screen instrument cluster made for a glance, drawn with Skia:
 
 - A big **tach arc** to 7,000 rpm with the true 6,800 rpm redline, ten recessed **shift-light lenses**, the shift-target marker and a glowing needle.
 - **Speed** and a **gear pod** in the middle, a **pedal bar**, and a live **boost meter** in psi (it shows "-- PSI" unless both the manifold and barometer readings are fresh).
-- **Personal Race Engineer** strip: the current note ("Oil warming · Target 3,200 RPM"), the grade of your last shift, and SynchroRev status.
+- **Personal Race Engineer** strip: the current note ("Oil warming · Target 3,200 RPM"), and the grade of your last shift.
 - **Open Full Screen Shift Coach**, then oil, coolant and intake-air gauges, **Bookmark** and **Mark Issue**, and the cue strip.
-- **Drive visual effects** (Garage → Driving & Coach) turns the glow and motion on or off. Reduced motion, warnings and missing signals switch the effects off by themselves, and missing readings always show as dashes, never as made-up numbers.
+- **Glow and motion** switch off by themselves with reduced motion, warnings and missing signals, and missing readings always show as dashes, never as made-up numbers.
 
 ### Telemetry
 
@@ -150,9 +150,9 @@ Three views with no repeated readings:
 A car card (2025 Nissan Z Performance, 6MT, mods, shift point) and four sections:
 
 - **Connections:** OBD adapter (Find Adapter, Disconnect, Reconnect, Try Demo Drive, the "Before you plug in" caution), Galaxy Watch and link mode (Auto or Manual, test buzz), Google Drive upload, and car Bluetooth for phone-only sessions.
-- **My Vehicle:** transmission, **tires** (factory Performance and Sport sizes, Michelin Pilot Sport All Season 4 265/40R19 and 285/35R19, or custom; the rear 2.079 m rolling circumference drives the gear maths, and ZLink can learn the real figure from 5th and 6th gear), wheel spacers, the **Factory Service Planner** with the odometer, dipstick log and fluids, mods, setup and fuel log (with the **Setup A/B test**), **My Z Baseline**, and Verify on your car.
-- **Driving & Coach:** units and theme, **Switch to Drive when moving**, **Drive visual effects**, auto-record, flip G; warning thresholds; the shift coach (your locked shift points for each driving mode and gear; tap one to change it, see recent changes, or restore the locked table); phone cues; watch buzz style and Test on Watch.
-- **Advanced & Privacy:** Android battery and "display over other apps" checks with FIX buttons, the 30-second health check, adapter caution, **AI race engineer** provider and key, weather, maps, backup and restore with the black box, and **App updates**.
+- **My Vehicle:** **tire sizes** (factory Performance and Sport sizes, Michelin Pilot Sport All Season 4 265/40R19 and 285/35R19, or custom; the rear 2.079 m rolling circumference drives the gear maths, and ZLink can learn the real figure from 5th and 6th gear), the **Factory Service Planner** with the odometer, dipstick log and fluids, mods, setup and fuel log (with the **Setup A/B test**), **My Z Baseline**, and Verify on your car.
+- **Driving & Coach:** units and theme, **Switch to Drive when moving**, auto-record, flip G; warning thresholds; the shift coach (your locked shift points for each driving mode and gear; tap one to change it, see recent changes, or restore the locked table); phone vibration and spoken cues (off, when no watch, always); watch buzz style and Test on Watch.
+- **Advanced & Privacy:** Android battery and "display over other apps" checks with FIX buttons, the 30-second health check, adapter caution, **AI race engineer** provider and key, weather, backup and restore with the black box, and **App updates**.
 
 ## Reliability built in
 

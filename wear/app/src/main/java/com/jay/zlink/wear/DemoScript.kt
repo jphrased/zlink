@@ -32,6 +32,8 @@ object DemoScript {
     const val STEP_MS = 50L
     const val TARGET = 6400.0
     const val OUTAGE_MS = 4_000L
+    /** measured on this car, as the phone uses */
+    private const val TIRE_CIRC_M = 2.07
     private val RATIOS = doubleArrayOf(3.794, 2.324, 1.624, 1.271, 1.0, 0.794)
 
     fun build(): List<DemoStep> {
@@ -51,7 +53,7 @@ object DemoScript {
             else -> null
         }
         fun step(rpm: Double, gear: Int?, throttle: Double, up: Boolean = true, extra: List<DemoCue> = emptyList()) {
-            val kph = if (gear != null && gear > 0) rpm * DirectShiftLight.TIRE_CIRC_M * 60 / (RATIOS[gear - 1] * 3.538 * 1000) else 60.0
+            val kph = if (gear != null && gear > 0) rpm * TIRE_CIRC_M * 60 / (RATIOS[gear - 1] * 3.538 * 1000) else 60.0
             val out = core.feed(ShiftLightIn(t, rpm, gear, throttle, kph, TARGET, 60))
             val c = cueFor(out.event, out, t)
             // while the link is down the phone still runs the light; its cues are queued (see the outage below)

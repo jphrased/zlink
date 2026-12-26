@@ -14,8 +14,6 @@ Vite builds that bundle and copies it into public/viewer at startup. Restart Vit
 
 - In Replay, select 3D Digital Twin (the wireframe and its Static switch are gone). Playing or seeking a trip sends the selected sample. Recording gaps clear readings.
 - `npm run build` fails if dist/viewer is missing zlink-viewer.html, zlink_nissan_z.glb, viewer.js or three.module.js.
-- For live input, choose More → Live 3D Digital Twin. Pair an OBDLink MX+ in Windows first and enter its outgoing Bluetooth serial COM port. USB ELM327-compatible adapters must support 115200 baud, 8N1. Close other connections to that port first. Disconnect releases it after the outstanding read. BLE-only devices are unsupported.
-- Studio polls standard Mode 01 RPM, speed, throttle, coolant, manifold and barometric pressure. Boost requires both pressures. Frame rate depends on ECU and adapter response time.
 
 ## Viewer API
 

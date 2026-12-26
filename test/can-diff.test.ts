@@ -170,7 +170,9 @@ const car = (skip: number[] = []) => PIDS.filter((p) => Z.includes(p.pid) && !sk
 test('high = rpm + pedal (throttle plate only without a pedal PID), temperatures are low', () => {
   expect(tiers(car()).high.map((p) => p.key)).toEqual(['rpm', 'pedal']);
   expect(tiers(car([0x49])).high.map((p) => p.key)).toEqual(['rpm', 'throttle']);
-  expect(tiers(car()).low.map((p) => p.key)).toEqual(expect.arrayContaining(['coolant', 'oil', 'fuel', 'ambient']));
+  expect(tiers(car()).low.map((p) => p.key)).toEqual(expect.arrayContaining(['coolant', 'oil', 'fuel']));
+  // the car answers 0x46 (outside air), but it reads far below the weather here, so it is never asked for
+  expect(PIDS.some((p) => p.pid === 0x46)).toBe(false);
   expect(oneFrame(tiers(car()).high)).toBe(true);
 });
 
@@ -178,7 +180,7 @@ test('a minute at 20 cycles a second: every slow value about every 5 s, speed ~5
   const plan = new PriorityPlan(tiers(car()), 6), seen: Record<string, number> = {};
   let extra = 0;
   for (let t = 0; t < 60_000; t += 50) { const g = plan.next(1e6 + t); if (g) { extra++; for (const p of g) seen[p.key] = (seen[p.key] ?? 0) + 1; } }
-  for (const k of ['coolant', 'oil', 'fuel', 'ambient']) { expect(seen[k]).toBeGreaterThanOrEqual(11); expect(seen[k]).toBeLessThanOrEqual(30); }
+  for (const k of ['coolant', 'oil', 'fuel']) { expect(seen[k]).toBeGreaterThanOrEqual(11); expect(seen[k]).toBeLessThanOrEqual(30); }
   expect(seen.speed).toBeGreaterThan(200);
   expect(seen.rpm).toBeUndefined();
   expect(extra).toBeLessThan(1200 * 0.6);

@@ -1,20 +1,18 @@
 /**
- * Garage: watch shift-buzz presets (+ parked Test on Watch), shifter calibration, Coach buzz routing, and the
- * optional ArcGIS token for the newer Esri satellite tiles (satellite works without one) in Trip Replay.
+ * Garage: watch shift-buzz presets (+ parked Test on Watch), shifter calibration and Coach buzz routing.
  */
-import React, { useEffect, useState } from 'react';
-import { StyleSheet, Text, TextInput, View } from 'react-native';
-import { Button, Chips, SectionTitle } from '../ui/components';
+import React, { useState } from 'react';
+import { StyleSheet, Text, View } from 'react-native';
+import { Button, Chips } from '../ui/components';
 import { C, F, themed } from '../ui/theme';
 import { setSettings, useSettings } from '../telemetry/settings';
 import { engine } from '../telemetry/engine';
 import { HapticPreset, sendHapticPreset, testWatchHaptics } from '../wear/watchBridge';
 import { CalibWizard } from './CalibWizard';
-import { getMapToken, setMapToken } from '../map/mapToken';
 
 const PRESETS: { key: HapticPreset; label: string; detail: string }[] = [
-  { key: 'standard', label: 'STANDARD', detail: 'Get Ready: two short taps. Shift Now: one firm 220 ms pulse.' },
-  { key: 'strong', label: 'STRONG', detail: 'Get Ready: two full-strength taps (120 ms). Shift Now: one long 350 ms pulse at full strength.' },
+  { key: 'standard', label: 'STANDARD', detail: 'Get Ready: two short taps. Shift Now: one firm 300 ms pulse.' },
+  { key: 'strong', label: 'STRONG', detail: 'Get Ready: two full-strength taps (120 ms). Shift Now: one long 450 ms pulse at full strength.' },
   { key: 'triple', label: 'TRIPLE', detail: 'Strong Get Ready, then Shift Now as three pulses (220 / 220 / 300 ms).' },
 ];
 const BUZZ = [{ key: 'watch' as const, label: 'WATCH' }, { key: 'phone' as const, label: 'PHONE' }, { key: 'both' as const, label: 'BOTH' }];
@@ -57,30 +55,8 @@ export function WatchHapticsCard() {
   );
 }
 
-export function MapsSection() {
-  const g = useS();
-  const [token, setToken] = useState('');
-  const [saved, setSaved] = useState<boolean | null>(null);
-  useEffect(() => { getMapToken().then((t) => setSaved(!!t)).catch(() => setSaved(false)); }, []);
-  return (
-    <>
-      <SectionTitle>MAPS</SectionTitle>
-      <View style={g.card}>
-        <Text style={g.label}>Satellite imagery (optional)</Text>
-        <Text style={g.hint}>Trip Replay uses a free dark street map (OpenFreeMap, OpenStreetMap data) with no key. Satellite uses Esri World Imagery and also works with no key. Optional: paste an ArcGIS access token (free ArcGIS Location Platform account, "Basemap styles / static tiles" privilege) to use Esri's newer tile service instead. Kept in encrypted storage and sent only to Esri.</Text>
-        <View style={{ flexDirection: 'row', gap: 8, marginTop: 8 }}>
-          <TextInput style={g.input} value={token} onChangeText={setToken} placeholder={saved ? 'token saved (paste to replace)' : 'ArcGIS access token'} placeholderTextColor={C.faint} autoCapitalize="none" autoCorrect={false} secureTextEntry />
-          <Button small title="SAVE" onPress={async () => { await setMapToken(token); setSaved(!!token.trim()); setToken(''); }} />
-        </View>
-        {saved && <Button small kind="ghost" title="REMOVE TOKEN" style={{ marginTop: 6 }} onPress={async () => { await setMapToken(null); setSaved(false); }} />}
-      </View>
-    </>
-  );
-}
-
 const useS = themed(() => StyleSheet.create({
   card: { backgroundColor: C.panel, borderRadius: 14, padding: 14, borderWidth: 1, borderColor: C.line, marginTop: 10 },
   label: { color: C.text, fontFamily: F.label, fontSize: 13, letterSpacing: 0.5, marginBottom: 6 },
   hint: { color: C.faint, fontSize: 12, lineHeight: 17, marginTop: 6 },
-  input: { flex: 1, color: C.text, fontFamily: F.mono, fontSize: 13, borderWidth: 1, borderColor: C.line, borderRadius: 10, paddingHorizontal: 10, paddingVertical: 8 },
 }));

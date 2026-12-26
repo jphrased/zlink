@@ -9,8 +9,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import {
   buildTripBundle, bundleSamples, compareRevisions, correlateHex, demoMode22, demoTrip, evalFormula, findPulls, parseTripBundle, pullPair,
-  ScriptedDrive, sha256, ShiftLight, shiftLightVectors, SHIFT_LIGHT, validateFormula, bitsetDecode, bitsetEncode, canonicalJson, shiftPrompt, litSegments,
-  channelExport, channelKey, parseChannelExport,
+  ScriptedDrive, sha256, ShiftLight, shiftLightVectors, SHIFT_LIGHT, bitsetDecode, bitsetEncode, canonicalJson, shiftPrompt, litSegments,
 } from '../packages/telemetry-core/src';
 
 const ROOT = path.join(__dirname, '..');
@@ -100,11 +99,6 @@ describe('Mode 22 decoding', () => {
     expect(c.find((x) => x.matches === 'coolant')?.formula).toBe('A-40');
     expect(c.find((x) => x.matches === 'rpm')?.formula).toBe('(C*256+D)/4');
   });
-  test('residuals: right formula ≈ 0, wrong formula large', () => {
-    expect(validateFormula(cap, 'A-40', 'coolant').rmse!).toBeLessThan(0.6);
-    expect(validateFormula(cap, '(C*256+D)/4', 'rpm').rmse!).toBeLessThan(40); // the reference rpm is read 60 ms after the DID: a little timing skew
-    expect(validateFormula(cap, '(C*256+D)/4', 'coolant').rmse!).toBeGreaterThan(100);
-  });
   test('safe formula parser (no eval): precedence, hex, bit ops, rejects code', () => {
     const b = [0x7b, 0x10, 3, 4];
     expect(evalFormula('A-40', b)).toBe(83);
@@ -113,17 +107,6 @@ describe('Mode 22 decoding', () => {
     expect(evalFormula('(A<<8|B)/4', b)).toBe(7876);
     expect(evalFormula('-A+1', b)).toBe(-122);
     for (const bad of ['2A', 'A+', 'eval(1)', 'A;B', 'constructor', '']) expect(evalFormula(bad, b)).toBeNull();
-  });
-  test('Studio → phone channel hand-off round-trips and rejects bad input', () => {
-    const chk = validateFormula(cap, 'A-40', 'coolant');
-    const txt = channelExport({ key: channelKey('Coolant (DID)'), name: 'Coolant (DID)', header: '7E0', did: 0x1101, formula: 'A-40', unit: '°C' }, chk);
-    const r = parseChannelExport(txt);
-    expect(r.ok && r.channels[0]).toEqual({ key: 'c_coolant_did', name: 'Coolant (DID)', header: '7E0', did: 0x1101, formula: 'A-40', unit: '°C' });
-    expect(r.ok && r.validated?.reference).toBe('coolant');
-    expect(parseChannelExport('hello').ok).toBe(false);
-    expect(parseChannelExport(txt.replace('A-40', 'eval(1)')).ok).toBe(false);
-    expect(parseChannelExport(txt.replace('"7E0"', '"7E0;rm"')).ok).toBe(false);
-    expect(parseChannelExport(txt.replace('"schema":1', '"schema":2')).ok).toBe(false);
   });
 });
 

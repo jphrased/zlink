@@ -1,7 +1,7 @@
 /**
  * Wrist intelligence for the Galaxy Watch (phone side, because the phone has the data):
  *  - WatchShiftCues: the five watch shift modes (Street, Spirited, Track, Auto-Smart, Stealth)
- *  - WatchAlerts: oil warm-up "green light", heat soak / over-temp, knock or wheelspin,
+ *  - WatchAlerts: oil warm-up "green light", oil / coolant over-temp, knock or wheelspin,
  *    and the post-run turbo cool-down prompt, each with its own debounce.
  * Pure logic: feed it one frame at a time, it returns which wrist cues to fire.
  */
@@ -12,7 +12,6 @@ import { CooldownTracker } from '../telemetry/cooldown';
 
 export const F_TO_C = (f: number) => ((f - 32) * 5) / 9;
 export const OIL_WARM_C = F_TO_C(175); // 79.4
-const IAT_HOT_C = F_TO_C(135); // 57.2
 
 /**
  * Critical temperature limits for the wrist, from Garage (oilHotC / coolantHotC), so the phone banner, the watch
@@ -36,12 +35,12 @@ export type CuePattern = 'street' | 'spirited' | 'track' | 'auto' | 'stealth';
 
 export type Frame = {
   t: number; rpm: number; kph: number; throttle: number; boostKpa: number; gear: number | null;
-  oilC: number | null; coolC: number | null; iatC: number | null; knockDeg: number | null; slipPct: number | null;
+  oilC: number | null; coolC: number | null; knockDeg: number | null; slipPct: number | null;
 };
 
 /** Sample → coach frame (the engine and the tests build frames the same way). */
 export function toCoachFrame(s: { t: number; rpm: number; speed: number; throttle: number; boost: number; gear: number | null; v: Record<string, number | undefined> }, knockDeg: number | null, slipPct: number | null): Frame {
-  return { t: s.t, rpm: s.rpm, kph: s.speed, throttle: s.throttle, boostKpa: s.boost, gear: s.gear, oilC: s.v.oil ?? null, coolC: s.v.coolant ?? null, iatC: s.v.cact ?? s.v.iat ?? null, knockDeg, slipPct };
+  return { t: s.t, rpm: s.rpm, kph: s.speed, throttle: s.throttle, boostKpa: s.boost, gear: s.gear, oilC: s.v.oil ?? null, coolC: s.v.coolant ?? null, knockDeg, slipPct };
 }
 
 export type ShiftOut = { cues: WatchCueKind[]; eff: 'street' | 'spirited' | 'track' | null; target: number | null; pre: number | null };
@@ -127,9 +126,9 @@ export class WatchAlerts {
       if (this.sawCold && !this.warmDone && f.oilC >= OIL_WARM_C) { cues.push('warmup'); this.warmDone = true; }
       this.peakOil = Math.max(this.peakOil, f.oilC);
     }
-    // 2) heat soak / over-temp (Garage limits): 90 s cooldown, re-arms after it drops 3 °C below every limit
-    const hot = (f.oilC ?? 0) > OIL_HOT_C ? 'oil' : (f.coolC ?? 0) > COOL_HOT_C ? 'coolant' : (f.iatC ?? 0) > IAT_HOT_C ? 'intake air' : null;
-    const clear = (f.oilC ?? 0) < OIL_HOT_C - 3 && (f.coolC ?? 0) < COOL_HOT_C - 3 && (f.iatC ?? 0) < IAT_HOT_C - 3;
+    // 2) oil or coolant over-temp (Garage limits): 90 s cooldown, re-arms after it drops 3 °C below every limit
+    const hot = (f.oilC ?? 0) > OIL_HOT_C ? 'oil' : (f.coolC ?? 0) > COOL_HOT_C ? 'coolant' : null;
+    const clear = (f.oilC ?? 0) < OIL_HOT_C - 3 && (f.coolC ?? 0) < COOL_HOT_C - 3;
     if (hot && (!this.heatOn || f.t - this.heatAt > 90000)) { cues.push('heat'); this.heatAt = f.t; this.heatOn = true; heatReason = hot; }
     else if (clear) this.heatOn = false;
     // 3) knock retard (> 3°) or wheelspin: immediate, 15 s debounce

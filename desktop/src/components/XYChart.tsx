@@ -1,6 +1,6 @@
 /**
  * Small canvas line/dot chart with one y axis, a legend, end labels and a crosshair tooltip.
- * Used by Setup A/B, the dyno and the Mode 22 Lab. Breaks the line where a point is null.
+ * Used by Setup A/B and the dyno. Breaks the line where a point is null.
  */
 import { useEffect, useRef, useState } from 'react';
 import { CURSOR } from '../channels';

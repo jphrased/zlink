@@ -35,7 +35,7 @@ describe('honest alert labels', () => {
   });
 });
 
-describe('S-Mode override and low-speed blip cutoff', () => {
+describe('S-Mode code and low-speed blip cutoff', () => {
   const braking = (speed: number) => ({ ...S[0], t: 1, speed, rpm: 2500, gear: 4, gLon: -0.4, throttle: 0, v: {} as Record<string, number> });
   test('no blip target at or below 15 mph; one above it', () => {
     const tr = new ShiftTracker();
@@ -45,14 +45,15 @@ describe('S-Mode override and low-speed blip cutoff', () => {
     tr.feed({ ...braking(60), t: 2 }, settings(), 'daily');
     expect(tr.hud.revMatch?.gear).toBe(3);
   });
-  test('forced ON hides blip targets, forced OFF shows them even if the car code says on', () => {
+  test("the car's own S-Mode code hides blip targets; without one they show and S-Mode stays unknown", () => {
     const tr = new ShiftTracker();
-    tr.feed(braking(60), { ...settings(), smodeOverride: 'on' }, 'daily');
-    expect(tr.hud).toMatchObject({ revMatch: null, smode: true, smodeSrc: 'override' });
-    tr.feed({ ...braking(60), t: 2, v: { smode: 1 } }, { ...settings(), smodeOverride: 'off' }, 'daily');
+    tr.feed({ ...braking(60), v: { smode: 1 } }, settings(), 'daily');
+    expect(tr.hud).toMatchObject({ revMatch: null, smode: true });
+    tr.feed({ ...braking(60), t: 2 }, settings(), 'daily');
+    expect(tr.hud.smode).toBeNull();
     expect(tr.hud.revMatch).not.toBeNull();
   });
-  test('replay labels downshifts from the car code only (never the override)', () => {
+  test('replay labels downshifts from the car code only', () => {
     const t = summarize(1, S, 'daily');
     expect(t.shifts!.length).toBeGreaterThan(5);
     expect(t.shifts!.every((x) => x.assist === 'unknown')).toBe(true); // no S-Mode code in the sim

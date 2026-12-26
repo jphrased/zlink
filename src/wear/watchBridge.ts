@@ -16,6 +16,7 @@
  *     it is sideloaded to the watch over Wi-Fi ADB (docs/watch-sideload.md).
  * If the module is missing (e.g. Expo Go or web), every call here is a safe no-op.
  */
+import { setSettings } from '../telemetry/settings';
 import { parseShifterProfile, ShifterProfile } from '../../packages/telemetry-core/src/shifterProfile';
 import { requireOptionalNativeModule } from 'expo';
 import type { CueKind } from '../telemetry/cues';
@@ -39,7 +40,7 @@ export const PATHS = {
   ping: '/zlink/ping', // phone → watch: { id } (Garage health check; the watch echoes it)
   pong: '/zlink/pong', // watch → phone: { id }
   updateStatus: '/zlink/update_status', // watch → phone: { state, build, message } (watch app updates, see src/update)
-  hapticPreset: '/zlink/haptic_preset', // phone → watch: { preset } standard | strong | triple
+  hapticPreset: '/zlink/haptic_preset', // both ways: { preset } standard | strong | triple, sent by the side it was picked on
   hapticTest: '/zlink/haptic_test', // phone → watch: { preset } plays Get Ready then Shift Now (parked only)
   calibrate: '/zlink/calibrate', // phone → watch: {} asks the watch to open Calibrate Shifter (notification); {guided, sid} = phone-guided
   calibCmd: '/zlink/calib_cmd', // phone → watch: { sid, cmd, key? } pick (key N/1-6/R) | retry | review | redo | save | cancel | ping (guided calibration)
@@ -252,19 +253,6 @@ export function watchCue(kind: CueKind) {
   if (w) watchBuzz(w);
 }
 
-/** Garage "Test watch" button: re-checks the link and sends the shift buzz, reporting exactly what happened. */
-export async function testWatch(): Promise<{ ok: boolean; msg: string }> {
-  if (!native) return { ok: false, msg: 'This phone build has no watch link. Install the newest ZLink.apk.' };
-  if (!(await initWatch())) return { ok: false, msg: 'No watch connected to this phone (check the Galaxy Wearable app).' };
-  const kind: WatchCueKind = 'spiritedShift';
-  try {
-    await native.sendMessage(PATHS.cue, JSON.stringify({ kind, ...PATTERNS[kind] }));
-    return { ok: true, msg: `Sent to the watch at ${new Date().toLocaleTimeString()}.` };
-  } catch (e: any) {
-    return { ok: false, msg: `Send failed: ${e?.message ?? e}` };
-  }
-}
-
 // ---- live data ----
 export type WatchFrame = {
   rpm: number | null; gear: number | null; kph: number | null;
@@ -398,6 +386,9 @@ function handle(path: string, json: string, replay: boolean) {
     case PATHS.setShiftMode:
       setWatchShiftMode(followPhone(m.mode), followPhone(m.mode) === m.mode); // an older watch app's Track goes back as auto
       break;
+    case PATHS.hapticPreset: // picked on the watch: Garage shows the same choice (nothing is sent back)
+      if (m.preset === 'standard' || m.preset === 'strong' || m.preset === 'triple') setSettings({ watchHaptic: m.preset });
+      return;
     case '/zlink/wrist_shift':
     case '/zlink/habit':
     case '/zlink/launch_arm':

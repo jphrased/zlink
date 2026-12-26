@@ -80,10 +80,6 @@ object LiveState {
     val updateReady = MutableStateFlow(0L)
     val wrist = MutableStateFlow(WristStats())
     val launch = MutableStateFlow(LaunchState())
-    /** Direct BLE OBD-II (experimental): status line and the last rpm / speed it read. */
-    val obdStatus = MutableStateFlow<String?>(null)
-    val obdFrame = MutableStateFlow<Pair<Double?, Double?>?>(null) // rpm, km/h
-    val obdAt = MutableStateFlow(0L)
     /** v0.9 shift light ring (green approach → amber ready → red/white shift → red over-rev → quality tint). */
     val shiftLight = MutableStateFlow(ShiftLightView())
     /** Watch 1.1 critical face: decided from fresh verified readings in each frame (not from cues) */
@@ -129,11 +125,6 @@ object LiveState {
         val now = System.currentTimeMillis()
         shiftLight.value = ShiftLightView(st, if (st == ShiftStage.POST) 0.0 else 1.0, next, q, now, "cue")
         if (st == ShiftStage.POST) DriveSession.quality(now, q)
-    }
-
-    /** Watch-computed stage (direct OBD, preview): same ShiftLightCore as the phone's TypeScript. */
-    fun onLocalShiftLight(o: ShiftLightOut, now: Long) {
-        shiftLight.value = ShiftLightView(o.stage, o.fill, o.nextGear, o.quality, now, "watch")
     }
 
     fun recordThrow(t: Long, ms: Long, smooth: Int) {

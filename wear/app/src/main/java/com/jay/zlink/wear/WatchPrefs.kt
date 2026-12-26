@@ -3,7 +3,7 @@ package com.jay.zlink.wear
 import android.content.Context
 import android.content.SharedPreferences
 
-/** Watch settings: link mode (auto/manual), haptic intensity, experimental direct BLE OBD. */
+/** Watch settings: link mode (auto/manual), haptic intensity. */
 object WatchPrefs {
     private var prefs: SharedPreferences? = null
     fun init(context: Context) { if (prefs == null) prefs = context.applicationContext.getSharedPreferences("zlink_watch", Context.MODE_PRIVATE) }
@@ -20,8 +20,6 @@ object WatchPrefs {
 
     fun gateJson(): String? = prefs?.getString("gates", null)
     fun setGateJson(v: String?) = prefs?.edit()?.putString("gates", v)?.apply()
-
-    fun directObd(): Boolean = prefs?.getBoolean("directObd", false) ?: false
 
     /** Shift-light ring brightness: auto (night-dim 7 pm–7 am), full, night (dimmed, red instead of white flash). */
     fun ringBrightness(): String = prefs?.getString("ringBrightness", "auto") ?: "auto"

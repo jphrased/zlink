@@ -16,16 +16,10 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- phone "Calibrate watch" (Coach tab) pops Calibrate Shifter up via a full-screen notification -->
     <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
-    <!-- experimental direct BLE OBD-II on the watch -->
-    <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />
-    <uses-permission android:name="android.permission.BLUETOOTH_ADMIN" android:maxSdkVersion="30" />
-    <uses-permission android:name="android.permission.BLUETOOTH_SCAN" android:usesPermissionFlags="neverForLocation" />
-    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
     <!-- normal permission: lets the linked drive session use the connectedDevice service type (the phone link)
          when heart-rate permission isn't granted, so the session and its Ongoing Activity still run -->
     <uses-permission android:name="android.permission.CHANGE_NETWORK_STATE" />
-    <uses-feature android:name="android.hardware.bluetooth_le" android:required="false" />
     <uses-feature android:name="android.hardware.location.gps" android:required="false" />
     <!-- cool-down "done" buzz on time even if the app is closed -->
     <uses-permission android:name="android.permission.USE_EXACT_ALARM" />

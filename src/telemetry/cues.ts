@@ -37,7 +37,7 @@ export function cue(kind: CueKind, now = Date.now()) {
     else Haptics.selectionAsync().catch(() => undefined);
   }
   const w = WORDS[kind];
-  if (set.voiceCues && w) {
+  if (set.spokenCues === 'always' && w) {
     if (pr >= 5) Speech.stop().catch(() => undefined);
     Speech.speak(w, { rate: 1.15 });
   }

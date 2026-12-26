@@ -128,7 +128,7 @@ class MainActivity : ComponentActivity() {
             return true
         }
         val st = vm.ui.value
-        if (code == KeyEvent.KEYCODE_BACK && (st.cockpit || st.topology == Topology.WATCH_STANDALONE || st.topology == Topology.WATCH_DIRECT_OBD)) {
+        if (code == KeyEvent.KEYCODE_BACK && (st.cockpit || st.topology == Topology.WATCH_STANDALONE)) {
             if (event.action == KeyEvent.ACTION_UP) {
                 // presses less than 0.4 s apart are counted: 1 = back, 2 = bookmark, 3 = mark issue (drive black box)
                 backPresses++

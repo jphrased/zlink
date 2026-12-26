@@ -24,6 +24,9 @@ const LINK = new Set(['obdDrop', 'obdLost', 'obdBack', 'obdConnect']);
 // covered by their own marker kinds (shift ticks come from studioShifts, recovery belongs to its shift)
 const SKIP = new Set(['shift', 'shiftLight', 'boostRecovery', 'bookmark', 'mark']);
 
+/** 1st, 2nd, 3rd, 4th… */
+export const ordinal = (n: number) => `${n}${['th', 'st', 'nd', 'rd'][n] ?? 'th'}`;
+
 /** Every logged moment worth jumping to, sorted, clamped to the trip, one per (kind, time). */
 export function eventMarkers(tr: MarkerTrip, shifts: MarkerShift[], durationMs: number): Marker[] {
   const at = (t: number) => t - tr.t0;
@@ -35,7 +38,7 @@ export function eventMarkers(tr: MarkerTrip, shifts: MarkerShift[], durationMs: 
     else if (!SKIP.has(e.kind) && !e.kind.startsWith('cue:ready')) out.push({ ms: at(e.t), kind: 'event', label: e.label ?? e.kind });
   }
   for (const m of tr.b.diagnostics?.marks ?? []) out.push({ ms: at(m.t), kind: 'issue', label: `Issue marked${m.source ? ` (${m.source})` : ''}`, bad: true });
-  tr.pullsRaw.forEach((p, i) => { const x = tr.s[p.startIdx]; if (x) out.push({ ms: at(x.t), kind: 'pull', label: `Pull ${i + 1} · ${p.gear}th · ${p.rpmFrom}→${p.rpmTo}` }); });
+  tr.pullsRaw.forEach((p, i) => { const x = tr.s[p.startIdx]; if (x) out.push({ ms: at(x.t), kind: 'pull', label: `Pull ${i + 1} · ${ordinal(p.gear)} · ${p.rpmFrom}→${p.rpmTo}` }); });
   for (const g of tr.gaps) out.push({ ms: at(g.fromT), kind: 'gap', label: `Recording gap · ${((g.toT - g.fromT) / 1000).toFixed(1)} s${g.explained ? ' (OBD drop)' : ''}`, bad: true });
   const seen = new Set<string>();
   return out

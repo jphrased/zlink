@@ -19,7 +19,7 @@ const secret = {
   get: (p: Provider) => { try { return localStorage.getItem(SECRET + p); } catch { return null; } },
   set: (p: Provider, v: string | null) => { try { v ? localStorage.setItem(SECRET + p, v) : localStorage.removeItem(SECRET + p); } catch { /* blocked */ } },
 };
-const SUGGEST = ['What should I fix first?', 'Was my boost recovery better than usual?', 'Where did the intake air heat soak?', 'Which upshift cost me the most boost?'];
+const SUGGEST = ['What should I fix first?', 'Was my boost recovery better than usual?', 'Which upshift cost me the most boost?'];
 
 async function copyText(text: string) {
   try { await navigator.clipboard.writeText(text); return; } catch { /* fall back */ }
@@ -31,13 +31,14 @@ async function copyText(text: string) {
 /** What the chat shows for each turn: the question as typed plus the moment it was captured at. */
 type TurnMeta = { display: string; at?: string; atMs?: number };
 
-export function AskTrip({ A, B, library, onJump, moment, tripName }: {
+export function AskTrip({ A, B, library, onJump, moment, tripName, units }: {
   A: Trip; B: Trip | null; library: TripBundle[]; onJump: (t: number, spanS?: number) => void;
   /** live playhead + selected range; read only when a question is submitted */
   moment?: CoachMoment; tripName?: string;
+  /** Studio's one units setting (Measurements) */
+  units: StudioUnits;
 }) {
   const [provider, setProvider] = useState<Provider>(prefs.get('aiProvider', 'gemini'));
-  const [units, setUnits] = useState<StudioUnits>(prefs.get('units', 'us'));
   const [turns, setTurns] = useState<ChatTurn[]>([]);
   const [meta, setMeta] = useState<TurnMeta[]>([]);
   const [q, setQ] = useState('');
@@ -52,7 +53,6 @@ export function AskTrip({ A, B, library, onJump, moment, tripName }: {
 
   useEffect(() => { setTurns([]); setMeta([]); setErr(null); }, [A.b.tripUuid]);
   useEffect(() => { prefs.set('aiProvider', provider); }, [provider]);
-  useEffect(() => { prefs.set('units', units); }, [units]);
   useEffect(() => { endRef.current?.scrollIntoView({ block: 'end' }); }, [turns, busy]);
 
   const prompt = useMemo(() => studioPrompt({ A, B, library }, units), [A, B, library, units]);
@@ -111,7 +111,6 @@ export function AskTrip({ A, B, library, onJump, moment, tripName }: {
           <div className="seg">
             {(['gemini', 'openai'] as Provider[]).map((p) => <button key={p} className={provider === p ? 'on' : ''} onClick={() => setProvider(p)}>{p === 'gemini' ? 'Gemini (free)' : 'OpenAI (paid key)'}{hasKey[p] ? ' ✓' : ''}</button>)}
           </div>
-          <div className="seg"><span className="muted">Units</span>{(Object.keys(STUDIO_UNITS) as StudioUnits[]).map((u) => <button key={u} className={units === u ? 'on' : ''} onClick={() => setUnits(u)}>{u === 'us' ? 'US' : 'Metric'}</button>)}</div>
           <div className="row2">
             <input type="password" placeholder={provider === 'gemini' ? 'Paste your Google AI Studio key (AIza…)' : 'Paste your OpenAI key (sk-…)'} value={keyDraft} onChange={(e) => setKeyDraft(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && saveKey()} />
             <button onClick={saveKey} disabled={!keyDraft.trim()}>Save</button>

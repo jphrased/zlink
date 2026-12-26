@@ -1,15 +1,15 @@
 import { beforeEach, describe, expect, test } from '@jest/globals';
 /**
  * In-app updater (phone side) with a fake native module standing in for GitHub + PackageInstaller:
- * CI's manifest script and the app's parser agree, only newer builds are offered, the token is required and
- * stored in secure storage, GitHub errors become plain English, the check is throttled, and Install goes
+ * CI's manifest script and the app's parser agree, only newer builds are offered, no
+ * token or account is used, GitHub errors become plain English, the check is throttled, and Install goes
  * permission → download (with the manifest's SHA-256) → package check → Android's installer.
  */
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { execFileSync } from 'child_process';
-import { __setUpdateNative, checkForUpdates, decide, explain, getToken, installPhoneUpdate, parseManifest, RECHECK_MS, setToken, updateState } from '../src/update/updater';
+import { __setUpdateNative, checkForUpdates, decide, explain, installPhoneUpdate, parseManifest, RECHECK_MS, updateState } from '../src/update/updater';
 
 const ROOT = path.join(__dirname, '..');
 const SHA = 'a'.repeat(64);
@@ -21,13 +21,7 @@ const manifest = (build: number, extra: object = {}) => JSON.stringify({
   },
   ...extra,
 });
-const release = {
-  assets: [
-    { name: 'ZLink.apk', url: 'https://api.github.com/repos/jphrased/zlink/releases/assets/1', size: 26_000_000 },
-    { name: 'ZLink-Wear.apk', url: 'https://api.github.com/repos/jphrased/zlink/releases/assets/2', size: 9_000_000 },
-    { name: 'zlink-version.json', url: 'https://api.github.com/repos/jphrased/zlink/releases/assets/3', size: 500 },
-  ],
-};
+const DL = 'https://github.com/jphrased/zlink/releases/download/latest/';
 
 type Call = { fn: string; args: unknown[] };
 let calls: Call[] = [];
@@ -41,7 +35,7 @@ const fake = {
   fetchText: async (url: string, token: string, accept: string) => {
     calls.push({ fn: 'fetchText', args: [url, token, accept] });
     if (remote.fail) { const e: any = new Error(`HTTP ${remote.fail.slice(-3)}`); e.code = remote.fail; throw e; }
-    return url.endsWith('/releases/tags/latest') ? JSON.stringify(release) : manifest(remote.build);
+    return manifest(remote.build);
   },
   download: async (...args: unknown[]) => { calls.push({ fn: 'download', args }); listeners.progress?.forEach((l) => l({ name: 'ZLink.apk', bytes: 1, total: 2 })); return '/cache/zlink-updates/ZLink.apk'; },
   canInstall: () => allowed,
@@ -56,9 +50,8 @@ __setUpdateNative(fake as any);
 let clock = 1_000_000;
 const check = () => checkForUpdates({ force: true, now: (clock += 1000) });
 
-beforeEach(async () => {
+beforeEach(() => {
   calls = []; remote = { build: 60, fail: null }; installed = 57; allowed = true; apkInfo = { package: 'com.jay.zlink', build: 60 };
-  await setToken('github_pat_test');
 });
 
 describe('release manifest: CI script ↔ app parser', () => {
@@ -108,17 +101,9 @@ describe('what gets offered', () => {
 });
 
 describe('check', () => {
-  test('without a token nothing is requested', async () => {
-    await setToken(null);
-    expect(await getToken()).toBeNull();
-    expect((await check()).phase).toBe('noToken');
-    expect(calls).toHaveLength(0);
-  });
-  test('asks for the "latest" tag (not /releases/latest, which skips pre-releases), then the manifest asset', async () => {
+  test('downloads the "latest" manifest directly: one request, no token, nothing to api.github.com', async () => {
     const s = await check();
-    expect(calls.map((c) => c.args[0])).toEqual(['https://api.github.com/repos/jphrased/zlink/releases/tags/latest', release.assets[2].url]);
-    expect(calls[1].args[2]).toBe('application/octet-stream');
-    expect(calls.every((c) => c.args[1] === 'github_pat_test')).toBe(true);
+    expect(calls.map((c) => c.args)).toEqual([[`${DL}zlink-version.json`, '', 'application/octet-stream']]);
     expect(s.phase).toBe('available');
     expect(s.phone?.build).toBe(60);
   });
@@ -126,7 +111,7 @@ describe('check', () => {
     remote.build = 57;
     expect((await check()).phase).toBe('current');
   });
-  test.each([['E_HTTP_401', /token rejected/], ['E_HTTP_404', /Contents: Read-only/], ['E_HTTP_403', /refused/]])('%s → plain-English error', async (code, re) => {
+  test.each([['E_HTTP_404', /No published build/], ['E_HTTP_403', /refused the request \(403\)/], ['E_HTTP_503', /refused the request \(503\)/]])('%s → plain-English error', async (code, re) => {
     remote.fail = code;
     const s = await check();
     expect(s.phase).toBe('error');
@@ -157,7 +142,7 @@ describe('install', () => {
     await check(); calls = [];
     await installPhoneUpdate();
     const dl = calls.find((c) => c.fn === 'download')!;
-    expect(dl.args).toEqual([release.assets[0].url, 'github_pat_test', 'ZLink.apk', SHA, 26_000_000]);
+    expect(dl.args).toEqual([`${DL}ZLink.apk`, '', 'ZLink.apk', SHA, 26_000_000]);
     expect(calls.find((c) => c.fn === 'install')!.args[0]).toBe('/cache/zlink-updates/ZLink.apk');
     expect(updateState().phase).toBe('installing');
     expect(updateState().progress).toBeNull();

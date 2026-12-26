@@ -4,16 +4,20 @@
  * temp next to it. Dyno curves come in two clearly separate charts: Raw (as measured) and Weather-Adjusted
  * (SAE J1349). All maths are telemetry-core's, the same the phone runs.
  */
-import { compareSetups, type ABResult, type PullAB, type Stat } from '@core/abtest';
+import { compareSetups, type ABResult, type ABRow, type PullAB, type Stat } from '@core/abtest';
 import type { Pull } from '@core/dyno';
 import type { Trip } from '../analysis';
 import { XYChart, type XYSeries } from './XYChart';
 import { compareChecks } from '../compare';
+import { conv, convRise, unitOf, type Units } from '../units';
+import { ordinal } from '../workspace';
 
 const A_COL = '#338ced', B_COL = '#e76624';
 
 const f = (v: number | null | undefined, d = 2) => (v == null || !Number.isFinite(v) ? '—' : v.toFixed(d));
 const dg = (unit: string) => (unit === 'rpm' || unit === 'whp' ? 0 : 1);
+/** A row's value in the chosen units: the rise is a temperature difference, the start is a temperature. */
+const cell = (r: ABRow, v: number | undefined, u: Units) => (v == null || r.unit !== '°C' ? v : r.key === 'catRise' ? convRise(u, v) : conv(u, 'temp', v));
 const spread = (s: Stat) => (s ? s.max - s.min : null);
 
 /** Mean curve over the pulls of one gear (250-rpm bins). */
@@ -25,7 +29,7 @@ function meanCurve(pulls: Pull[], key: 'whp' | 'tq') {
   return [...m.entries()].filter(([, e]) => e.n >= need).sort((a, b) => a[0] - b[0]).map(([rpm, e]) => [rpm, e.s / e.n] as [number, number]);
 }
 
-function Side({ name, tr, pulls, stat, color, gear }: { name: string; tr: Trip; pulls: PullAB[]; stat: Stat; color: string; gear: number | null }) {
+function Side({ name, tr, pulls, stat, color, gear, units }: { name: string; tr: Trip; pulls: PullAB[]; stat: Stat; color: string; gear: number | null; units: Units }) {
   const slope = pulls.map((p) => p.slopePct).filter((x): x is number => x != null);
   const cat = pulls.map((p) => p.catStart).filter((x): x is number => x != null);
   const avg = (xs: number[]) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : null);
@@ -34,20 +38,21 @@ function Side({ name, tr, pulls, stat, color, gear }: { name: string; tr: Trip; 
       <div className="sname"><i style={{ background: color }} />{name} · {tr.b.trip.title}</div>
       <div className="big mono">{f(stat?.median)} <small>s</small></div>
       <div className="facts">
-        <span><b>{stat?.n ?? 0}</b> pull{stat?.n === 1 ? '' : 's'}{gear ? ` in ${gear}${gear === 3 ? 'rd' : 'th'}` : ''}</span>
+        <span><b>{stat?.n ?? 0}</b> pull{stat?.n === 1 ? '' : 's'}{gear ? ` in ${ordinal(gear)}` : ''}</span>
         <span>spread <b>{f(spread(stat))} s</b></span>
         <span>grade <b>{slope.length ? `${f(avg(slope), 1)} %` : 'no altitude'}</b></span>
-        <span>start IAT <b>{cat.length ? `${f(avg(cat), 1)} °C` : '—'}</b></span>
+        <span>start IAT <b>{cat.length ? `${f(conv(units, 'temp', avg(cat)!), 1)} ${unitOf(units, 'temp')}` : '—'}</b></span>
       </div>
       <div className="tags">{tr.b.trip.setupTags.map((t) => <span key={t} className="pill">{t}</span>)}{tr.b.trip.source === 'sim' && <span className="pill ok">SIMULATED</span>}</div>
     </div>
   );
 }
 
-export function ABDyno({ A, B }: { A: Trip; B: Trip | null }) {
+export function ABDyno({ A, B, units }: { A: Trip; B: Trip | null; units: Units }) {
   if (!B) return <ABSingle A={A} />;
   const power: ABResult = compareSetups(A.pullAB, B.pullAB, 'power');
   const cooling: ABResult = compareSetups(A.pullAB, B.pullAB, 'cooling');
+  const unit = (r: ABRow) => (r.unit === '°C' ? unitOf(units, 'temp') : r.unit);
   const w = power.rows[0];
   const gear = power.gear;
   const inGear = (xs: PullAB[]) => xs.filter((p) => gear == null || p.gear === gear);
@@ -61,7 +66,7 @@ export function ABDyno({ A, B }: { A: Trip; B: Trip | null }) {
   const noAdj = !A.pullsAdj.length || !B.pullsAdj.length;
   const checks = compareChecks(
     { id: String(A.b.tripUuid), title: A.b.trip.title ?? 'A', simulated: A.b.trip.source === 'sim', pulls: A.pullAB },
-    { id: String(B.b.tripUuid), title: B.b.trip.title ?? 'B', simulated: B.b.trip.source === 'sim', pulls: B.pullAB }, power);
+    { id: String(B.b.tripUuid), title: B.b.trip.title ?? 'B', simulated: B.b.trip.source === 'sim', pulls: B.pullAB }, power, units);
   const unsuitable = checks.some((c) => c.level === 'stop');
 
   // IAT rise from the start of each pull, 0 → 30 s (the pull plus the recovery that follows)
@@ -70,7 +75,7 @@ export function ABDyno({ A, B }: { A: Trip; B: Trip | null }) {
     const pts: [number, number | null][] = [];
     for (let i = i0; i < s.length && s[i].t - s[i0].t <= 30000; i += 2) {
       const c = s[i].v.iat ?? s[i].v.cact;
-      pts.push([(s[i].t - s[i0].t) / 1000, c == null || c0 == null ? null : c - c0]);
+      pts.push([(s[i].t - s[i0].t) / 1000, c == null || c0 == null ? null : convRise(units, c - c0)]);
     }
     return { label: `${name} pull ${k + 1}`, color, dash, points: pts };
   });
@@ -83,15 +88,15 @@ export function ABDyno({ A, B }: { A: Trip; B: Trip | null }) {
   return (
     <div className="ab scroll">
       <div className="headline-card">
-        <div className="hl-title">MATCHED RUNS · {w.label}{gear ? `, ${gear}${gear === 3 ? 'rd' : 'th'} gear` : ''} <span className="muted">median of comparable pulls (flat road, similar ambient)</span></div>
+        <div className="hl-title">MATCHED RUNS · {w.label}{gear ? `, ${ordinal(gear)} gear` : ''} <span className="muted">median of comparable pulls (flat road, similar ambient)</span></div>
         <div className="sides">
-          <Side name="A" tr={A} pulls={inGear(A.pullAB)} stat={w.a} color={A_COL} gear={gear} />
+          <Side name="A" tr={A} pulls={inGear(A.pullAB)} stat={w.a} color={A_COL} gear={gear} units={units} />
           <div className={`delta ${unsuitable ? 'unsuitable' : ''}`}>
             <div className={`dv mono ${d != null && d < 0 ? 'good' : d != null && d > 0 ? 'warn' : ''}`}>{d == null ? '—' : `${d > 0 ? '+' : ''}${d.toFixed(2)} s`}</div>
             <div className="muted">{d == null ? 'not enough pulls' : `${((d / w.a!.median) * 100).toFixed(1)} % · ${d < 0 ? 'B quicker' : d > 0 ? 'B slower' : 'same'}`}</div>
             {w.a && w.b && Math.abs(d!) < Math.max(spread(w.a) ?? 0, spread(w.b) ?? 0) && <div className="muted small">Smaller than the run-to-run spread: not a proven difference yet.</div>}
           </div>
-          <Side name="B" tr={B} pulls={inGear(B.pullAB)} stat={w.b} color={B_COL} gear={gear} />
+          <Side name="B" tr={B} pulls={inGear(B.pullAB)} stat={w.b} color={B_COL} gear={gear} units={units} />
         </div>
         {unsuitable && <p className="note">Not a suitable comparison yet. The difference above is not a result.</p>}
         {checks.length > 0 && <div className="cmpchecks">{checks.map((c, i) => <div key={i} className={`chk ${c.level}`}>{c.text}</div>)}</div>}
@@ -101,8 +106,8 @@ export function ABDyno({ A, B }: { A: Trip; B: Trip | null }) {
         <thead><tr><th>Metric</th><th>A median</th><th>B median</th><th>Better</th><th>A range</th><th>B range</th></tr></thead>
         <tbody>
           {[...power.rows.slice(1), ...cooling.rows].filter((r) => r.a || r.b).map((r) => (
-            <tr key={r.key}><td>{r.label}</td><td className="mono">{f(r.a?.median, dg(r.unit))} {r.unit}</td><td className="mono">{f(r.b?.median, dg(r.unit))} {r.unit}</td><td>{r.better === 'lower' ? 'lower' : 'higher'}</td>
-              <td className="mono muted">{r.a ? `${f(r.a.min, dg(r.unit))}–${f(r.a.max, dg(r.unit))}` : '—'}</td><td className="mono muted">{r.b ? `${f(r.b.min, dg(r.unit))}–${f(r.b.max, dg(r.unit))}` : '—'}</td></tr>
+            <tr key={r.key}><td>{r.label}</td><td className="mono">{f(cell(r, r.a?.median, units), dg(r.unit))} {unit(r)}</td><td className="mono">{f(cell(r, r.b?.median, units), dg(r.unit))} {unit(r)}</td><td>{r.better === 'lower' ? 'lower' : 'higher'}</td>
+              <td className="mono muted">{r.a ? `${f(cell(r, r.a.min, units), dg(r.unit))}–${f(cell(r, r.a.max, units), dg(r.unit))}` : '—'}</td><td className="mono muted">{r.b ? `${f(cell(r, r.b.min, units), dg(r.unit))}–${f(cell(r, r.b.max, units), dg(r.unit))}` : '—'}</td></tr>
           ))}
         </tbody>
       </table>
@@ -119,8 +124,8 @@ export function ABDyno({ A, B }: { A: Trip; B: Trip | null }) {
         </div>
         {/* needs a charge-air sensor reading; without one there is no chart */}
         {rises.some((r) => r.points.some((p) => p[1] != null)) && <div className="panel">
-          <h4>CHARGE-AIR (IAT) RISE <span className="muted">°C above the pull's start, 30 s from the start of each pull</span></h4>
-          <XYChart series={rises} xLabel="s" yLabel="Δ °C" xFmt={(x) => x.toFixed(0)} zeroLine />
+          <h4>CHARGE-AIR (IAT) RISE <span className="muted">{unitOf(units, 'temp')} above the pull's start, 30 s from the start of each pull</span></h4>
+          <XYChart series={rises} xLabel="s" yLabel={`Δ ${unitOf(units, 'temp')}`} xFmt={(x) => x.toFixed(0)} zeroLine />
         </div>}
         <div className="panel">
           <h4>POST-SHIFT BOOST RECOVERY <span className="muted">ms from lift until boost is back to 90 %</span></h4>

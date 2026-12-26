@@ -25,13 +25,12 @@ export function TireSection() {
   const t = set.tires;
   const apply = (s: TireSetup) => setSettings(tirePatch(s));
   const preset = TIRE_PRESETS.find((p) => samePreset(p.setup, t));
-  // a size edit makes it a custom tire: the maker's rolling figure no longer applies (pressure edits keep it)
+  // a size edit makes it a custom tire: the maker's rolling figure no longer applies 
   const step = (axle: 'front' | 'rear', k: keyof TireSize, d: number) => {
     const sz = { ...t[axle], [k]: t[axle][k] + d };
     const { model: _m, rollingCircM: _r, ...rest } = t;
     apply({ ...rest, [axle]: sz });
   };
-  const ws = set.wheelSetup;
   const Axle = ({ axle }: { axle: 'front' | 'rear' }) => (
     <View style={{ marginTop: 10 }}>
       <Text style={g.label}>{axle === 'front' ? 'FRONT' : 'REAR (DRIVEN)'} · {sizeLabel(t[axle])} · {axleCircM(t, axle).toFixed(3)} m{t.rollingCircM ? ' rolling' : ''}</Text>
@@ -47,34 +46,24 @@ export function TireSection() {
           </View>
         ))}
       </View>
-      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 6 }}>
-        <Text style={[g.row, { flex: 1 }]}>Cold target pressure · {axle === 'front' ? t.frontPsi : t.rearPsi} psi</Text>
-        <Button small kind="ghost" title="−" onPress={() => apply({ ...t, [axle === 'front' ? 'frontPsi' : 'rearPsi']: (axle === 'front' ? t.frontPsi : t.rearPsi) - 1 })} />
-        <Button small kind="ghost" title="+" onPress={() => apply({ ...t, [axle === 'front' ? 'frontPsi' : 'rearPsi']: (axle === 'front' ? t.frontPsi : t.rearPsi) + 1 })} />
-      </View>
     </View>
   );
   return (
     <>
       <SectionTitle>TIRE SIZE · YOU SET THIS</SectionTitle>
       <View style={g.card}>
-        <Text style={g.hint}>Not a live reading: ZLink gets no tire pressure from this car. The rear size is used to work out your gear and shift timing. The psi numbers are only a note of your cold pressures.</Text>
+        <Text style={g.hint}>Not a live reading: ZLink gets no tire pressure from this car. The rear size is used to work out your gear and shift timing.</Text>
         <View style={{ gap: 6 }}>
           {TIRE_PRESETS.map((p) => (
             <Button key={p.id} small kind={preset?.id === p.id ? 'primary' : 'ghost'} onPress={() => apply(p.setup)}
-              title={`${p.label}: ${sizeLabel(p.setup.front)} @ ${p.setup.frontPsi} / ${sizeLabel(p.setup.rear)} @ ${p.setup.rearPsi} psi`} />
+              title={`${p.label}: ${sizeLabel(p.setup.front)} / ${sizeLabel(p.setup.rear)}`} />
           ))}
         </View>
         {t.model && <Text style={[g.label, { marginTop: 10 }]}>{t.model.toUpperCase()}</Text>}
         <Axle axle="front" />
         <Axle axle="rear" />
-        <Text style={[g.label, { marginTop: 12 }]}>WHEEL SPACERS · ALL ROUND</Text>
-        <Chips value={String(ws ? (ws.spacerFrontMm === ws.spacerRearMm ? ws.spacerFrontMm : 'mixed') : 0)}
-          options={[0, 10, 15, 20, 25].map((mm) => ({ key: String(mm), label: mm ? `${mm} mm` : 'None' }))}
-          onChange={(x) => setSettings({ wheelSetup: { spacerFrontMm: Number(x), spacerRearMm: Number(x) } })} />
-        <Text style={g.hint}>Spacers are kept as setup notes for your trips. They widen the track; they don't change the tire's rolling circumference or the gear math.</Text>
         <Text style={g.hint}>Gear detection, rpm-from-speed and the virtual dyno use the rear (driven) rolling circumference: {set.tireCircM.toFixed(3)} m{set.tireCircSource === 'learned' ? ' (measured from your steady cruising in 4th-6th; it stays until you pick another tire)' : t.rollingCircM ? ` (${t.model ?? 'maker'} figure)` : ''}. {isStaggered(t) ? 'Staggered setup: front and rear sizes differ, so tires can\'t be rotated front to back and ZLink shows no rotation reminder.' : 'Same size all round: the service planner adds a rotation reminder.'}</Text>
-        <Text style={g.hint}>Factory figures (Performance: 255/40R19 @ 32 psi front, 275/35R19 @ 29 psi rear) are from published tire-pressure listings. Your door-jamb placard is the authority.</Text>
+        <Text style={g.hint}>Factory size (Performance: 255/40R19 front, 275/35R19 rear) is from published listings. Your door-jamb placard is the authority.</Text>
       </View>
     </>
   );

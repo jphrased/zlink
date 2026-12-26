@@ -16,3 +16,9 @@ test('the page gives up loudly instead of hanging on "Loading map…"', () => {
   expect(html).toContain("MapLibre script did not load");
   expect(html).toContain('window.__ZL_SETUP=[];');
 });
+
+test('satellite needs no key: the page asks for no token', () => {
+  const page = mapHtml().split('window.__ZL_SETUP')[1];
+  expect(page).toContain('World_Imagery/MapServer/tile');
+  expect(page).not.toMatch(/token/i);
+});

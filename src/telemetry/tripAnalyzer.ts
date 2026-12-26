@@ -188,10 +188,9 @@ function routeShape(s: Sample[], n = 48): [number, number][] {
 }
 
 function shiftLog(s: Sample[], mode: string, config: VehicleSetupSnapshot): ShiftLog[] {
-  // replay never uses the live manual S-Mode override: only the car's own code labels a shift
-  const tr = new ShiftTracker(), set = { ...config, smodeOverride: 'auto' as const }, out: ShiftLog[] = [];
+  const tr = new ShiftTracker(), out: ShiftLog[] = [];
   s.forEach((x, i) => {
-    const e = tr.feed(x, set, mode);
+    const e = tr.feed(x, config, mode);
     // a shift made off the gas is confirmed a moment later: file it where the gear changed
     let idx = i;
     if (e) while (idx > 0 && s[idx].t > e.t) idx--;

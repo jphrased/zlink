@@ -18,10 +18,9 @@ import { setSettings, settings, UPDATE_DEFAULTS } from '../src/telemetry/setting
 
 const file = (asset: string) => ({ asset, build: 330, version: '1', sha256: 'a'.repeat(64), size: 9 });
 const manifest = JSON.stringify({ schema: 1, channel: 'latest', build: 330, commit: 'c', message: 'm', builtAt: '', files: { phone: file('ZLink.apk'), wear: file('ZLink-Wear.apk') } });
-const release = JSON.stringify({ assets: ['ZLink.apk', 'ZLink-Wear.apk', 'zlink-version.json'].map((name) => ({ name, url: `https://x/${name}`, size: 9 })) });
 let download: () => Promise<string>;
 updater.__setUpdateNative({
-  buildInfo: () => ({ build: 330, version: '1' }), fetchText: async (u: string) => (u.endsWith('zlink-version.json') ? manifest : release),
+  buildInfo: () => ({ build: 330, version: '1' }), fetchText: async () => manifest,
   download: () => download(), canInstall: () => true, openInstallPermission() {}, archiveInfo: () => ({ package: 'com.jay.zlink', build: 330 }),
   install: async () => undefined, cleanup() {}, addListener: () => ({ remove() {} }),
 } as any);
@@ -31,7 +30,6 @@ let now = 1_000_000;
 beforeEach(async () => {
   download = async () => '/w.apk'; mockLink.push = async () => 1;
   setSettings({ updates: { ...UPDATE_DEFAULTS, auto: false, autoWatch: false } });
-  await (updater as any).setToken?.('t');
   updater.startUpdater();
   await updater.checkForUpdates({ force: true, now: (now += 1000) });
   mockLink.sent = [];

@@ -58,7 +58,7 @@ export function DebriefCard({ trip, onShowMoment, max = 3, ask, onAskLayout }: {
   );
 }
 
-const SUGGEST = ['Which upshift cost me the most boost?', 'Am I getting better than my recent drives?', 'Is heat soak costing me power?'];
+const SUGGEST = ['Which upshift cost me the most boost?', 'Am I getting better than my recent drives?'];
 
 /**
  * Ask Your Z: follow-up questions about this drive with the chosen provider (free Gemini key by default).

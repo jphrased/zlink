@@ -101,8 +101,6 @@ fun ZLinkWatchApp(vm: ZLinkWatchViewModel) {
             else -> AmbientParked(s)
         }
         if (s.cooldownLeftSec > 0 && !s.ambient) CooldownOverlay(s) { vm.dismissCooldown() }
-        // direct OBD on the solo screen keeps the plain shift-light ring; the cockpit draws its own
-        if (!s.cockpit && s.directObd) ShiftLightOverlay(s.ambient)
     }
 }
 
@@ -112,7 +110,7 @@ private fun AppScreens(s: WatchUi, vm: ZLinkWatchViewModel, nav: androidx.naviga
         composable("home") {
             when {
                 s.cockpit -> CockpitFace(s, ambient = false, onCenter = { nav.navigate("drive") })
-                s.topology == Topology.WATCH_STANDALONE || s.topology == Topology.WATCH_DIRECT_OBD -> SoloScreen(s, vm) { nav.navigate("setup") }
+                s.topology == Topology.WATCH_STANDALONE -> SoloScreen(s, vm) { nav.navigate("setup") }
                 else -> ParkedScreen(s, vm) { nav.navigate("setup") }
             }
         }
@@ -416,13 +414,9 @@ private fun SoloScreen(s: WatchUi, vm: ZLinkWatchViewModel, openSettings: () -> 
                     )
                     s.wrist.let { w -> val tot = w.shifterMs + w.wheelMs + w.otherMs; if (tot > 60_000) Text("✋ shifter ${w.shifterMs / 1000}s (${w.shifterMs * 100 / tot}%) · wheel ${w.wheelMs / 1000}s (${w.wheelMs * 100 / tot}%)", color = Dim, fontSize = 9.sp, fontFamily = Mono) }
                     Text("♥ ${s.heartRate ?: "--"}   0-60 ${so.last060?.let { "%.1fs".format(it) } ?: "--"} (best ${so.best060?.let { "%.1f".format(it) } ?: "--"})", color = Dim, fontSize = 10.sp, fontFamily = Mono)
-                    if (s.directObd) Text(
-                        if (s.obdRpm != null) "OBD ${s.obdRpm.roundToInt()} RPM · ${s.obdKph?.let { (it * 0.621371).roundToInt() } ?: "--"} MPH" else s.obdStatus ?: "Direct OBD: starting…",
-                        color = if (s.obdRpm != null) Green else Dim, fontSize = 9.sp, fontFamily = Mono, textAlign = TextAlign.Center,
-                    )
                 }
             }
-            if (showLaunch(s, s.obdKph ?: so.kph) || (so.gpsFix && (s.obdKph ?: so.kph ?: 9.0) < 2)) item { LaunchCard(s, vm) }
+            if (showLaunch(s, so.kph) || (so.gpsFix && (so.kph ?: 9.0) < 2)) item { LaunchCard(s, vm) }
             item { BigButton("BOOKMARK", if (so.bookmarks > 0) "${so.bookmarks} this trip · or double-press Back" else "or double-press Back", Color.White) { vm.bookmark() } }
             item { BigButton("RETRY PHONE LINK", s.syncNote ?: if (s.pendingSync > 0) "${s.pendingSync} trip(s) waiting to sync" else "phone out of range", Cyan) { vm.ping() } }
             if (so.recording) item { BigButton("END TRIP", "saves it; syncs when the phone is back", Red) { vm.endSolo() } }
