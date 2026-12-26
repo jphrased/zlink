@@ -20,14 +20,6 @@ export const SLOTS: { key: string; name: string; unit: string; fallback: string 
   { key: 'wgdc', name: 'Wastegate duty', unit: '%', fallback: 'Standard PID 72 if the car reports it' },
   { key: 'compOut', name: 'Compressor outlet temp (pre-intercooler)', unit: '°C', fallback: 'Estimated from boost and intake temp' },
   { key: 'cact', name: 'Charge air temp (post-intercooler)', unit: '°C', fallback: 'Intake air temp PID 0F' },
-  { key: 'tp_fl', name: 'Tire pressure FL', unit: 'kPa', fallback: '' },
-  { key: 'tp_fr', name: 'Tire pressure FR', unit: 'kPa', fallback: '' },
-  { key: 'tp_rl', name: 'Tire pressure RL', unit: 'kPa', fallback: '' },
-  { key: 'tp_rr', name: 'Tire pressure RR', unit: 'kPa', fallback: '' },
-  { key: 'tt_fl', name: 'Tire temp FL', unit: '°C', fallback: '' },
-  { key: 'tt_fr', name: 'Tire temp FR', unit: '°C', fallback: '' },
-  { key: 'tt_rl', name: 'Tire temp RL', unit: '°C', fallback: '' },
-  { key: 'tt_rr', name: 'Tire temp RR', unit: '°C', fallback: '' },
   { key: 'ws_rl', name: 'Wheel speed RL', unit: 'km/h', fallback: '' },
   { key: 'ws_rr', name: 'Wheel speed RR', unit: 'km/h', fallback: '' },
   { key: 'ws_fl', name: 'Wheel speed FL', unit: 'km/h', fallback: '' },
@@ -301,12 +293,6 @@ export function wheelSlip(v: Record<string, number>, gpsSpeed: number | null): n
   const front = v.ws_fl != null && v.ws_fr != null ? (v.ws_fl + v.ws_fr) / 2 : gpsSpeed;
   if (front == null || front < 3) return rear > 5 ? 100 : null;
   return Math.max(0, ((rear - front) / front) * 100);
-}
-
-/** Tire temperature band. TPMS sensors read air temp inside the tire, which runs cooler than the tread. */
-export function tireBand(tempC: number | null | undefined, s: Settings): 'cold' | 'ok' | 'hot' | 'over' | null {
-  if (tempC == null) return null;
-  return tempC < s.tireColdC ? 'cold' : tempC < s.tireHotC ? 'ok' : tempC < s.tireHotC + 15 ? 'hot' : 'over';
 }
 
 /**

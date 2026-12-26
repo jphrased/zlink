@@ -56,8 +56,9 @@ export function TireSection() {
   );
   return (
     <>
-      <SectionTitle>TIRES (FRONT / REAR)</SectionTitle>
+      <SectionTitle>TIRE SIZE · YOU SET THIS</SectionTitle>
       <View style={g.card}>
+        <Text style={g.hint}>Not a live reading: ZLink gets no tire pressure from this car. The rear size is used to work out your gear and shift timing. The psi numbers are only a note of your cold pressures.</Text>
         <View style={{ gap: 6 }}>
           {TIRE_PRESETS.map((p) => (
             <Button key={p.id} small kind={preset?.id === p.id ? 'primary' : 'ghost'} onPress={() => apply(p.setup)}

@@ -41,8 +41,6 @@ export type Settings = {
   oilHotC: number;
   coolantHotC: number;
   catHotC: number; // charge-air temp heat-soak threshold (57 °C = 135 °F)
-  tireColdC: number; // TPMS air temp below this = cold (blue)
-  tireHotC: number; // above this = hot (orange); +15 = overheated (red)
   stealth: boolean; // dim, low-power Live screen
   // v0.5 · Garage → Advanced (verification flags + vehicle setup)
   iatLocation: 'postIc' | 'preTurbo'; // where PID 0F intake temp sits: after the intercooler (charge air) or before the turbos (ambient)
@@ -140,7 +138,7 @@ export const DRIVE_DEFAULTS: DriveSyncSettings = { enabled: false, auto: true, u
 
 const DEFAULTS: Settings = {
   linkMode: 'auto', lastAdapter: null, voiceCallouts: 'noWatch', cabinDb: false, carAutoStart: true, units: 'imperial', theme: 'night', transmission: 'MT', tireCircM: 2.12, autoRecord: true, flipLateral: false,
-  driveMode: 'auto', oilWarmC: 79.4, oilHotC: OIL_HOT_C, coolantHotC: COOLANT_HOT_C, heatV: 1, catHotC: 57.2, tireColdC: 25, tireHotC: 55, stealth: false,
+  driveMode: 'auto', oilWarmC: 79.4, oilHotC: OIL_HOT_C, coolantHotC: COOLANT_HOT_C, heatV: 1, catHotC: 57.2, stealth: false,
   iatLocation: 'postIc', opcDelete: false, upgradedHx: false, curbKg: 1604, driverKg: 80, cdA: 0.66, opcRpm: 3500,
   haptics: true, voiceCues: false, soundProfile: 'motorsport', soundVolume: 'full', watch: false, liveFollowMotion: true, carFx: true, shiftLeadMs: 250, weather: true, ai: 'cloud', aiProvider: 'gemini',
   tires: DEFAULT_TIRES, smodeOverride: 'auto', blipMinKmh: 24.1,

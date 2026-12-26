@@ -1,11 +1,9 @@
 import { roadSpeed } from '../telemetry/types';
 import React from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
-import Svg, { Path, Rect } from 'react-native-svg';
 import { C, F, RADIUS, themed } from '../ui/theme';
 import { fmt, useUnits } from '../ui/units';
 import { settings, useSettings } from '../telemetry/settings';
-import { tireBand } from '../telemetry/derived';
 import { setSettings } from '../telemetry/settings';
 import { useEngineSel } from './useEngine';
 
@@ -93,46 +91,6 @@ function Cell({ l, v, c, sub }: { l: string; v: string; c: string; sub: string }
   );
 }
 
-/** Four-corner TPMS dashboard: pressure and air temp per tire, coloured cold / optimal / hot / overheated. */
-export function TireCard({ width }: { width: number }) {
-  const st = useEngineSel((e) => e, 100);
-  const u = useUnits();
-  const set = useSettings();
-  const x = useS();
-  const v = st.status === 'live' && !st.reconnecting ? st.sample?.v ?? {} : {};
-  const has = ['fl', 'fr', 'rl', 'rr'].some((k) => v[`tp_${k}`] != null || v[`tt_${k}`] != null);
-  const band = { cold: '#4D8DFF', ok: C.good, hot: '#FF8A1F', over: C.hot } as const;
-  const tire = (k: string) => {
-    const p = v[`tp_${k}`], t = v[`tt_${k}`], b = tireBand(t, set);
-    const col = b ? band[b] : C.faint;
-    const psi = p != null ? (u === 'imperial' ? p * 0.145038 : p / 100) : null;
-    return (
-      <View style={[x.tire, { borderColor: col, backgroundColor: col + '1A', shadowColor: col }]}>
-        <Text style={[x.tireP, { color: col }]}>{psi != null ? psi.toFixed(u === 'imperial' ? 1 : 2) : '--'}</Text>
-        <Text style={x.tireU}>{u === 'imperial' ? 'PSI' : 'BAR'}</Text>
-        <Text style={[x.tireT, { color: col }]}>{t != null ? `${fmt.temp(t, u).toFixed(0)}${fmt.tempUnit(u)}` : '--'}</Text>
-      </View>
-    );
-  };
-  return (
-    <View style={[x.card, { width }]}>
-      <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
-        <Text style={x.cardT}>TIRES</Text>
-        <Text style={x.cellS}>{has ? 'COLD · OPTIMAL · HOT · OVER' : 'NO TPMS READING'}</Text>
-      </View>
-      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 8 }}>
-        <View style={{ flex: 1, gap: 10 }}>{tire('fl')}{tire('rl')}</View>
-        <Svg width={44} height={110} viewBox="0 0 44 110">
-          <Rect x={8} y={4} width={28} height={102} rx={12} stroke={C.line} strokeWidth={1.5} fill="rgba(255,255,255,0.03)" />
-          <Path d="M12 30h20M12 78h20" stroke={C.line} strokeWidth={1.5} />
-          <Path d="M22 10l-5 8h10z" fill={C.accent} />
-        </Svg>
-        <View style={{ flex: 1, gap: 10 }}>{tire('fr')}{tire('rr')}</View>
-      </View>
-    </View>
-  );
-}
-
 /** Stealth mode: near-black screen, big dim speed and gear only. OLED pixels stay off; the UI redraws 4×/s. */
 export function Stealth({ alerts }: { alerts: { text: string; color: string }[] }) {
   const st = useEngineSel((e) => e, 100);
@@ -162,10 +120,6 @@ const useS = themed(() => StyleSheet.create({
   cellL: { color: C.dim, fontSize: 8, fontFamily: F.label, letterSpacing: 1 },
   cellV: { fontSize: 18, fontFamily: F.mono, marginTop: 3, fontVariant: ['tabular-nums'] },
   cellS: { color: C.faint, fontSize: 7.5, fontFamily: F.label, letterSpacing: 1, marginTop: 1 },
-  tire: { borderWidth: 1.5, borderRadius: 12, paddingVertical: 8, alignItems: 'center', shadowOpacity: 0.5, shadowRadius: 8 },
-  tireP: { fontFamily: F.mono, fontSize: 20, fontVariant: ['tabular-nums'] },
-  tireU: { color: C.dim, fontFamily: F.label, fontSize: 8, letterSpacing: 1.2 },
-  tireT: { fontFamily: F.monoMed, fontSize: 11, marginTop: 2 },
   stealth: { flex: 1, backgroundColor: '#000', alignItems: 'center', justifyContent: 'center', padding: 24 },
   stSpeed: { color: 'rgba(255,255,255,0.35)', fontFamily: F.head, fontSize: 120, lineHeight: 130 },
   stUnit: { color: 'rgba(255,255,255,0.22)', fontFamily: F.label, fontSize: 12, letterSpacing: 3 },

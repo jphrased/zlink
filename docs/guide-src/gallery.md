@@ -45,7 +45,7 @@
 ## Phone: Data
 
 <div class="pgal">
-<figure><img src="img/p-data.jpg"><figcaption><b>Overview</b>Health first, then thermals, boost, timing, battery, tires</figcaption></figure>
+<figure><img src="img/p-data.jpg"><figcaption><b>Overview</b>Health first, then thermals, boost, timing, battery</figcaption></figure>
 <figure><img src="img/p-data-all.jpg"><figcaption><b>All sensors</b>Search, phone sensors, grouped standard readings</figcaption></figure>
 <figure><img src="img/p-data-diag.jpg"><figcaption><b>Diagnostics</b>Trouble codes, case history, Verify Sensors</figcaption></figure>
 </div>
