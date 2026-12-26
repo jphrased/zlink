@@ -110,7 +110,7 @@ export function Replay({ tr: raw, units, idx, elapsedMs, playing, seekIdx, shift
   const pinned = pinnedK != null ? shifts.find((s) => s.k === pinnedK) ?? null : null;
   const accentColor = (ACCENTS.find((a) => a.id === accent) ?? ACCENTS[0]).color;
   // a recording gap clears every reading (null, shown as --); the packet always comes from THIS trip's cursor
-  const packet = useMemo(() => viewerPacket(gap ? null : raw.s[idx] ?? null), [raw, idx, gap]);
+  const packet = useMemo(() => ({ ...viewerPacket(gap ? null : raw.s[idx] ?? null), metric: units === 'metric' }), [raw, idx, gap, units]);
   const paneStyle = view === 'both' && !stacked ? { flexBasis: `${split * 100}%` } : undefined;
 
   return (

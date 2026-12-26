@@ -1703,7 +1703,7 @@ class TelemetryEngine {
   }
 
   /** ms since a channel's last reading (null = none yet), for the watch frame */
-  private ageOf(key: string, t: number): number | null { const at = this.seenAt[key]; return at == null ? null : Math.max(0, Math.round(t - at)); }
+  ageOf(key: string, t: number): number | null { const at = this.seenAt[key]; return at == null ? null : Math.max(0, Math.round(t - at)); }
 
   /** Last value a channel reported and how long ago (for "last good value + age" when it goes quiet). */
   lastGood(key: string): { v: number; ageMs: number } | null {

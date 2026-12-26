@@ -182,7 +182,8 @@ function build() {
       out.push({
         t: Math.round(t * 1000), speedMph: v / 0.44704, rpm, throttle: gas, boostPsi: boost, gear: clutch > 0 ? null : gear,
         longG: v > 0 ? a : 0, latG: v > 1 ? turn : 0, turnG: v > 1 ? turn : 0, torquePct: gas, brake: stop > 0.02 ? clamp(stop * 110, 0, 100) : 0,
-        clutch: clutch > 0 ? 100 : 0, catC: 620 + gas * 1.8, shiftRpm: null, oilTemp: 203, coolantTemp: 188, voltage: 14.1, fuelPct: 83, ambientTemp: 72,
+        clutch: clutch > 0 ? 100 : 0, catC: 620 + gas * 1.8, loadPct: 15 + gas * 0.8, timingDeg: 34 - gas * 0.18, turboRpm: 12000 + Math.max(0, boost) * 8500, intakeC: 24,
+        lambda: gas < 3 && rpm > 1500 ? 2 : 1 - Math.max(0, gas - 60) * 0.0045, shiftRpm: null, oilTemp: 203, coolantTemp: 188, voltage: 14.1, fuelPct: 83, ambientTemp: 72,
       });
     }
   return out;
