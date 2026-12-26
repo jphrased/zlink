@@ -358,6 +358,8 @@ class TelemetryEngine {
   toggleSimClutch() { if (this.sim) this.sim.clutchHeld = !this.sim.clutchHeld; }
   /** CAN Diff Finder in Demo Drive: put the simulated pedal somewhere (null = back to the demo's own feet) */
   simPedal(pos: PedalPos | null) { if (this.sim) this.sim.pedalPos = pos; }
+  /** Pedal scan in Demo Drive: the simulated brake pedal */
+  simBrake(on: boolean) { if (this.sim) this.sim.brakeHeld = on; }
   setSimDrag(on: boolean) { if (this.sim) this.sim.dragDemo = on; }
 
   /** one connection attempt at a time (auto-connect, car Bluetooth and Garage all come through here) */

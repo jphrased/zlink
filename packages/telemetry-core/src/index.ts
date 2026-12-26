@@ -25,6 +25,7 @@ export * from './diagnostics';
 export * from './coach';
 export * from './pedals';
 export * from './canDiff';
+export * from './mode22Diff';
 export * from './wristGear';
 export * from './wristAgreement';
 export * from './shifterProfile';

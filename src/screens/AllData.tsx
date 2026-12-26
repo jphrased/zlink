@@ -1,6 +1,7 @@
 import { Diagnostics, DriveBlackBox, ReadinessTimeline } from './Diagnostics';
 import { VerifySensors } from './VerifySensors';
 import { decodeHex, HexCandidate, HexSuggestion } from '../ai/raceEngineer';
+import { NISSAN } from '../obd/elm327';
 import { captureHex } from '../obd/hexCapture';
 import { setSettings, useSettings } from '../telemetry/settings';
 import { demoteTile, promoteTile } from '../telemetry/liveTiles';
@@ -15,12 +16,13 @@ import { display, useUnits } from '../ui/units';
 import { engine } from '../telemetry/engine';
 import { channelSource, customChannels, CustomChannel, evalFormula, saveCustomChannels } from '../telemetry/custom';
 import { CanDiffFinder } from './CanDiffFinder';
+import { openPedalScan, PedalScan } from './PedalScan';
 import { LOG_SLOTS, SLOTS } from '../telemetry/derived';
 import { useEngineSel } from './useEngine';
 import { groupReadings, healthSummary, readingAge } from '../telemetry/dataGroups';
 
 const MODULES = [
-  { key: '7E0', label: 'Engine 7E0' }, { key: '7E1', label: 'Trans 7E1' }, { key: '7E2', label: '7E2' }, { key: '7E3', label: '7E3' }, { key: '740', label: 'Brakes / ABS 740' },
+  { key: '7E0', label: 'Engine 7E0' }, { key: '7E1', label: 'Trans 7E1' }, { key: '7E2', label: '7E2' }, { key: '7E3', label: '7E3' }, { key: '740', label: 'Brakes / ABS 740' }, { key: '745', label: 'Body / BCM 745' },
 ] as const;
 
 /** Every parameter the car reported as supported, live, plus the Mode 22 scanner. */
@@ -137,7 +139,9 @@ export function AllData({ initialPage = 'overview' }: { initialPage?: DataPage }
   );
 }
 
-type Hit = { did: number; bytes: number[] };
+type ScanMode = 'mode22' | 'brake' | 'clutch' | 'can';
+type Hit = { mod: string; did: number; bytes: number[] };
+const sameHit = (x: { mod: string; did: number }, y: { mod: string; did: number }) => x.mod === y.mod && x.did === y.did;
 
 /**
  * Mode 22 scanner: asks a module for each DID in a range and lists the ones that
@@ -146,11 +150,12 @@ type Hit = { did: number; bytes: number[] };
  */
 function Scanner({ onAdd, clutch, onRemove }: { onAdd: (c: CustomChannel) => void; clutch: CustomChannel | undefined; onRemove: () => void }) {
   const a = useS();
-  const [mode, setMode] = useState<'mode22' | 'can'>('mode22');
+  const [mode, setMode] = useState<ScanMode>(() => openPedalScan() ?? 'mode22'); // back to a guided scan that was left open
   const [mod, setMod] = useState<string>('7E0');
   const [start, setStart] = useState('1100');
   const [end, setEnd] = useState('11FF');
-  const [hits, setHits] = useState<Hit[]>([]);
+  const [manual, setManual] = useState<Hit[]>([]);
+  const [guided, setGuided] = useState<Hit[]>([]);
   const [progress, setProgress] = useState<string>('');
   const [busy, setBusy] = useState(false);
   const stop = useRef(false);
@@ -161,11 +166,15 @@ function Scanner({ onAdd, clutch, onRemove }: { onAdd: (c: CustomChannel) => voi
   const [unit, setUnit] = useState('');
   const [slot, setSlot] = useState('custom');
   const [more, setMore] = useState(false);
+  const [listOpen, setListOpen] = useState(false);
+  const pedal = mode === 'brake' || mode === 'clutch' ? mode : null;
+  const [hits, setHits] = pedal ? [guided, setGuided] as const : [manual, setManual] as const;
+  const go = (m: ScanMode) => { if (busy || m === mode) return; setDec(null); setAdding(null); setGuided([]); setListOpen(false); setMode(m); };
 
   const run = async () => {
     const s = parseInt(start, 16), e = parseInt(end, 16);
     if (!(s >= 0 && e >= s && e <= 0xffff && e - s <= 4096)) { setProgress('Enter a hex range of up to 4096 DIDs, e.g. 1100 to 11FF.'); return; }
-    if (mod === '740' && (engine.connectKind !== 'sim' && (engine.state.sample?.speed ?? 0) > 0)) { setProgress('Park first: the brake computer is only scanned with the car standing still.'); return; }
+    if (NISSAN.test(mod) && (engine.connectKind !== 'sim' && (engine.state.sample?.speed ?? 0) > 0)) { setProgress('Park first: this computer is only scanned with the car standing still.'); return; }
     stop.current = false;
     setBusy(true);
     setHits([]);
@@ -174,40 +183,40 @@ function Scanner({ onAdd, clutch, onRemove }: { onAdd: (c: CustomChannel) => voi
         for (let did = s; did <= e && !stop.current; did++) {
           if (did % 8 === 0) setProgress(`Scanning ${mod}:${did.toString(16).toUpperCase()}…`);
           const b = await elm.query22(did, mod).catch(() => null);
-          if (b && b.length) setHits((h) => [...h, { did, bytes: b }]);
+          if (b && b.length) setHits((h) => [...h, { mod, did, bytes: b }]);
         }
       });
       setProgress(stop.current ? 'Stopped.' : 'Done.');
     } catch (err: any) { setProgress(err?.message ?? 'Scan failed'); }
     setBusy(false);
   };
-  const [dec, setDec] = useState<{ did: number; progress: number; candidates?: HexCandidate[]; suggestions?: HexSuggestion[] | null; error?: string } | null>(null);
+  const [dec, setDec] = useState<{ mod: string; did: number; progress: number; candidates?: HexCandidate[]; suggestions?: HexSuggestion[] | null; error?: string } | null>(null);
   const decode = async (h: Hit) => {
-    setDec({ did: h.did, progress: 0 });
+    setDec({ mod: h.mod, did: h.did, progress: 0 });
     try {
-      const cap = await engine.pause((elm) => captureHex(elm, mod, h.did, 15000, (f) => setDec((d) => (d && d.did === h.did ? { ...d, progress: f } : d))));
-      if (cap.frames.length < 8) { setDec({ did: h.did, progress: 1, candidates: [], suggestions: null, error: 'The module stopped answering during the capture.' }); return; }
+      const cap = await engine.pause((elm) => captureHex(elm, h.mod, h.did, 15000, (f) => setDec((d) => (d && sameHit(d, h) ? { ...d, progress: f } : d))));
+      if (cap.frames.length < 8) { setDec({ mod: h.mod, did: h.did, progress: 1, candidates: [], suggestions: null, error: 'The module stopped answering during the capture.' }); return; }
       const r = await decodeHex(cap, (f) => evalFormula(f.toUpperCase(), cap.frames[cap.frames.length - 1].bytes) != null);
-      setDec({ did: h.did, progress: 1, ...r });
-    } catch (err: any) { setDec({ did: h.did, progress: 1, candidates: [], suggestions: null, error: err?.message ?? 'Capture failed' }); }
+      setDec({ mod: h.mod, did: h.did, progress: 1, ...r });
+    } catch (err: any) { setDec({ mod: h.mod, did: h.did, progress: 1, candidates: [], suggestions: null, error: err?.message ?? 'Capture failed' }); }
   };
   const applySuggestion = (h: Hit, x: { formula: string; name?: string; unit?: string; slot?: string | null }) => {
     setAdding(h); setFormula(x.formula.toUpperCase()); setName(x.name ?? ''); setUnit(x.unit ?? ''); setSlot(x.slot ?? 'custom');
   };
   const reread = async (h: Hit) => {
-    const b = await engine.pause((elm) => elm.query22(h.did, mod)).catch(() => null);
-    if (b) setHits((hs) => hs.map((x) => (x.did === h.did ? { ...x, bytes: b } : x)));
+    const b = await engine.pause((elm) => elm.query22(h.did, h.mod)).catch(() => null);
+    if (b) setHits((hs) => hs.map((x) => (sameHit(x, h) ? { ...x, bytes: b } : x)));
   };
 
   return (
     <>
       <SectionTitle>ENHANCED PID SCANNER</SectionTitle>
-      <Chips value={mode} options={[{ key: 'mode22', label: 'Mode 22 scan' }, { key: 'can', label: 'CAN Diff Finder (clutch)' }]} onChange={(m) => !busy && setMode(m)} />
+      <Chips value={mode} options={[{ key: 'mode22', label: 'Mode 22 scan' }, { key: 'brake', label: 'Brake pedal' }, { key: 'clutch', label: 'Clutch pedal' }, { key: 'can', label: 'CAN Diff Finder (clutch)' }]} onChange={go} />
       {mode === 'can' ? <CanDiffFinder bound={clutch} onBind={onAdd} onRemove={onRemove} /> : <>
-      <View style={a.card}>
+      {!pedal && <View style={a.card}>
         <Text style={a.p}>Nissan keeps turbo-health data (oil pressure, knock retard, wastegate duty, transmission temp) behind its own codes that aren't published for the RZ34. Scan while parked with the engine running, then re-read a hit while revving or warming up to see what it tracks. Live polling pauses during a scan.</Text>
         <Text style={[a.small, { marginBottom: 8 }]}>Waiting on codes: {SLOTS.filter((x) => !customChannels().some((c) => c.key === x.key)).map((x) => x.key).join(', ') || 'none'}. Until then ZLink estimates knock, intercooler and slip, and shows "needs code" for the rest.</Text>
-        <Chips value={mod} options={MODULES.map((m) => ({ key: m.key, label: m.label }))} onChange={setMod} />
+        <Chips value={mod} options={MODULES.map((m) => ({ key: m.key, label: m.label }))} onChange={(m) => { if (busy || m === mod) return; if (m === '740') { go('brake'); return; } setMod(m); setHits([]); setDec(null); setProgress(''); }} />
         <View style={{ flexDirection: 'row', gap: 8, marginTop: 10, alignItems: 'center' }}>
           <TextInput value={start} onChangeText={setStart} style={a.input} autoCapitalize="characters" maxLength={4} placeholder="1100" placeholderTextColor={C.faint} />
           <Text style={{ color: C.dim }}>to</Text>
@@ -215,26 +224,28 @@ function Scanner({ onAdd, clutch, onRemove }: { onAdd: (c: CustomChannel) => voi
           <Button small title={busy ? 'STOP' : 'SCAN'} kind={busy ? 'danger' : 'primary'} onPress={() => (busy ? (stop.current = true) : run())} />
         </View>
         {!!progress && <Text style={a.small}>{progress} {hits.length ? `${hits.length} found.` : ''}</Text>}
-      </View>
-      {hits.map((h) => (
-        <View key={h.did} style={a.hit}>
+      </View>}
+      {pedal && <PedalScan key={pedal} pedal={pedal} onBusy={setBusy} onHits={(hs) => setGuided(hs.map((h) => ({ mod: h.header, did: h.did, bytes: h.up[0] })))} bound={clutch} onBind={onAdd} onRemove={onRemove} />}
+      {pedal && hits.length > 0 && !busy && <Button small kind="ghost" style={{ marginTop: 8, alignSelf: 'flex-start' }} title={`${listOpen ? 'HIDE' : 'SHOW'} ALL ${hits.length} SAVED READINGS`} onPress={() => setListOpen((x) => !x)} />}
+      {(!pedal || (listOpen && !busy)) && hits.map((h) => (
+        <View key={`${h.mod}.${h.did}`} style={a.hit}>
           <View style={{ flex: 1 }}>
-            <Text style={a.hitDid}>{mod}:{h.did.toString(16).toUpperCase().padStart(4, '0')}</Text>
+            <Text style={a.hitDid}>{h.mod}:{h.did.toString(16).toUpperCase().padStart(4, '0')}</Text>
             <Text style={a.hitBytes}>{h.bytes.map((b) => b.toString(16).toUpperCase().padStart(2, '0')).join(' ')}  ({h.bytes.slice(0, 4).join(', ')})</Text>
           </View>
           <Button small kind="ghost" title="RE-READ" onPress={() => reread(h)} />
-          <Button small kind="ghost" title={dec?.did === h.did && dec.progress < 1 ? `${Math.round(dec.progress * 100)}%` : 'DECODE'} onPress={() => decode(h)} />
+          <Button small kind="ghost" title={dec && sameHit(dec, h) && dec.progress < 1 ? `${Math.round(dec.progress * 100)}%` : 'DECODE'} onPress={() => decode(h)} />
           {/* reading another computer means switching the adapter over and back: too slow to run next to rpm while driving */}
-          {mod !== '740' && <Button small kind="ghost" title="ADD" onPress={() => { setAdding(h); setName(''); setFormula('A'); setUnit(''); setSlot('custom'); }} />}
+          {!NISSAN.test(h.mod) && <Button small kind="ghost" title="ADD" onPress={() => { setAdding(h); setName(''); setFormula('A'); setUnit(''); setSlot('custom'); }} />}
         </View>
       ))}
       {dec && dec.progress >= 1 && (() => {
-        const h = hits.find((x) => x.did === dec.did);
+        const h = hits.find((x) => sameHit(x, dec));
         if (!h) return null;
         const conf = (c: HexCandidate) => (c.r == null ? 'low' : Math.abs(c.r) >= 0.98 ? 'high' : 'medium');
         return (
           <View style={a.card}>
-            <Text style={a.cardTitle}>Decoder · {mod}:{dec.did.toString(16).toUpperCase().padStart(4, '0')}</Text>
+            <Text style={a.cardTitle}>Decoder · {dec.mod}:{dec.did.toString(16).toUpperCase().padStart(4, '0')}</Text>
             {dec.error && <Text style={[a.small, { color: C.hot }]}>{dec.error}</Text>}
             <Text style={a.small}>ON THE PHONE: each changing byte checked against rpm, coolant, speed, throttle, oil temp and manifold pressure captured at the same time.</Text>
             {!dec.candidates?.length && <Text style={a.p}>Nothing in this reply changed during the capture. Try again while revving or warming up.</Text>}
@@ -264,7 +275,7 @@ function Scanner({ onAdd, clutch, onRemove }: { onAdd: (c: CustomChannel) => voi
       })()}
       {adding && (
         <View style={a.card}>
-          <Text style={a.cardTitle}>New channel from {mod}:{adding.did.toString(16).toUpperCase()}</Text>
+          <Text style={a.cardTitle}>New channel from {adding.mod}:{adding.did.toString(16).toUpperCase()}</Text>
           <Text style={a.small}>Use it for (feeds that feature on the Live and Trip screens):</Text>
           <View style={{ marginTop: 6 }}>
             <Chips value={slot} options={[{ key: 'custom', label: 'Just show it' }, ...SLOTS.map((x) => ({ key: x.key, label: x.name.replace(/ \(.*\)/, '') }))]}
@@ -279,7 +290,7 @@ function Scanner({ onAdd, clutch, onRemove }: { onAdd: (c: CustomChannel) => voi
           <View style={{ flexDirection: 'row', gap: 8, marginTop: 10 }}>
             <Button small title="SAVE CHANNEL" onPress={() => {
               if (!name.trim() || evalFormula(formula.toUpperCase(), adding.bytes) == null) return;
-              onAdd({ key: slot !== 'custom' ? slot : `c_${mod}_${adding.did}`, name: name.trim(), header: mod, did: adding.did, formula: formula.toUpperCase(), unit: unit.trim() });
+              onAdd({ key: slot !== 'custom' ? slot : `c_${adding.mod}_${adding.did}`, name: name.trim(), header: adding.mod, did: adding.did, formula: formula.toUpperCase(), unit: unit.trim() });
               setAdding(null);
             }} />
             <Button small kind="ghost" title="CANCEL" onPress={() => setAdding(null)} />
