@@ -49,6 +49,7 @@ import { GearSpeed, GearTracker } from './gearRatio';
 import { CRITICAL_LABEL, type CriticalEvent, type CriticalKind, CriticalMonitor } from '../../packages/telemetry-core/src/domain/health/critical';
 import { healthText } from '../../packages/telemetry-core/src/domain/health/schema';
 import { backfillDna, processDna, setDnaBusy } from './driverDna';
+import { setRoadBusy } from './sameRoad';
 import { recheckTrips, setRecheckBusy } from './recheckTrips';
 import { backfill, processTrip, setHealthBusy, stampHealth } from './healthLog';
 import { learnTireCirc, nextTireCirc } from '../../packages/telemetry-core/src/gearRatio';
@@ -1747,6 +1748,7 @@ setHealthBusy(() => engine.state.recording || engine.state.status === 'live' || 
 
 setRecheckBusy(() => engine.state.recording || engine.state.status === 'live' || engine.state.status === 'connecting');
 setDnaBusy(() => engine.state.recording || engine.state.status === 'live' || engine.state.status === 'connecting');
+setRoadBusy(() => engine.state.recording);
 
 // Watch hub: always listening; opening the watch app turns the watch link on by itself.
 initWatchHub();
