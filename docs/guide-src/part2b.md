@@ -308,7 +308,7 @@ All five December 18–20 trips were logged in Drag mode (the cockpit mode butto
 
 ## Limits to know about
 
-- **Nissan-only readings** (oil pressure, real knock, wastegate, transmission temperature, wheel speeds) need a Mode 22 scan session on the car. Until then knock is an estimate and oil pressure alerts stay off.
+- **Nissan-only readings** (oil pressure, real knock, wastegate, transmission temperature, wheel speeds) need a Mode 22 scan session on the car. Until then their tiles stay hidden and oil pressure alerts stay off.
 - **Background limits.** The 9-minute freeze on December 18 suggests Android paused the app while idling. If trips stop early, turn off battery optimisation for ZLink. The app now logs pauses and screen state in the black box to pin it down.
 - **Opening by itself.** <span class="b b-no">LIMIT</span> Android only lets ZLink open its own screen when the car connects if you allow "Display over other apps". The watch can never open its screen from the background, so it shows a notification.
 - **Samsung watch buttons.** <span class="b b-no">NOT POSSIBLE</span> apps can't take over the Home or Quick button. Bookmarks use Back.

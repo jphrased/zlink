@@ -5,6 +5,7 @@ import { C, F, RADIUS, themed } from '../ui/theme';
 import { fmt, useUnits } from '../ui/units';
 import { settings, useSettings } from '../telemetry/settings';
 import { setSettings } from '../telemetry/settings';
+import { healthCells } from '../telemetry/measured';
 import { useEngineSel } from './useEngine';
 
 const ORD = ['', '1ST', '2ND', '3RD', '4TH', '5TH', '6TH', '7TH', '8TH', '9TH'];
@@ -57,7 +58,7 @@ export function ShiftHud({ width, bare }: { width: number; /** inside the Live c
   );
 }
 
-/** VR30DDTT health: intercooler efficiency, Knock Guard, wastegate duty, boost taper. */
+/** VR30DDTT health: intercooler efficiency, Knock Guard, wastegate duty, boost taper. Only the ones with a real reading; none = no card. */
 export function HealthCard({ width }: { width: number }) {
   const st = useEngineSel((e) => e, 100);
   const u = useUnits();
@@ -65,16 +66,16 @@ export function HealthCard({ width }: { width: number }) {
   const v = st.sample?.v ?? {};
   const ic = st.ic, k = st.knock;
   const icCol = ic == null ? C.faint : ic.eff > 70 ? C.good : ic.eff > 50 ? C.accent : C.hot;
-  const hasKnock = k.estimated ? v.timing != null : v.knock != null;
-  const kCol = !hasKnock ? C.faint : k.retard >= 2 ? C.accent : C.text;
+  const show = healthCells(v, k.estimated, st.taper);
+  if (!Object.values(show).some(Boolean)) return null;
   return (
     <View style={[x.card, { width }]}>
       <Text style={x.cardT}>VR30DDTT HEALTH</Text>
       <View style={{ flexDirection: 'row', marginTop: 6 }}>
-        <Cell l="INTERCOOLER" v={ic ? `${ic.eff.toFixed(0)}%` : '--'} c={icCol} sub={ic ? (ic.estimated ? 'EST.' : 'MEASURED') : 'NEEDS BOOST'} />
-        <Cell l="KNOCK GUARD" v={hasKnock ? `${k.retard.toFixed(1)}°` : '--'} c={kCol} sub={k.estimated ? 'TIMING EST.' : 'ECU KNOCK'} />
-        <Cell l="WASTEGATE" v={v.wgdc != null ? `${v.wgdc.toFixed(0)}%` : '--'} c={C.accent2} sub={v.wgdc != null ? 'DUTY' : 'NEEDS CODE'} />
-        <Cell l="BOOST TAPER" v={v.map != null && st.taper > 3 ? `-${fmt.boost(st.taper, u).toFixed(1)}` : '--'} c={st.taper > 20 ? C.hot : st.taper > 10 ? C.accent : C.text} sub={fmt.boostUnit(u).toUpperCase()} />
+        {show.ic && <Cell l="INTERCOOLER" v={ic ? `${ic.eff.toFixed(0)}%` : '--'} c={icCol} sub={ic ? (ic.estimated ? 'EST.' : 'MEASURED') : 'NEEDS BOOST'} />}
+        {show.knock && <Cell l="KNOCK GUARD" v={`${k.retard.toFixed(1)}°`} c={k.retard >= 2 ? C.accent : C.text} sub="ECU KNOCK" />}
+        {show.wastegate && <Cell l="WASTEGATE" v={`${v.wgdc.toFixed(0)}%`} c={C.accent2} sub="DUTY" />}
+        {show.taper && <Cell l="BOOST TAPER" v={`-${fmt.boost(st.taper, u).toFixed(1)}`} c={st.taper > 20 ? C.hot : st.taper > 10 ? C.accent : C.text} sub={fmt.boostUnit(u).toUpperCase()} />}
       </View>
     </View>
   );

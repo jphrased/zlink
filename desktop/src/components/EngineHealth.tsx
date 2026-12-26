@@ -4,7 +4,7 @@ import { bankPairs, healthOf, metricsSeen, ticks, trend, type TrendPoint, type W
 import type { Units } from '../units';
 import { prefs } from '../platform';
 import type { TripHealth } from '@core/domain/health/analyze';
-import { alertRegimes, becauseText, compareTags, GUARD_STATE, guardrailName, learningText, LEVEL_LABEL, levelCounts, metricText, replayHealth, sigmaText, TREND_ARROW, type HealthLevel, type Verdict } from '@core/domain/health/evaluate';
+import { alertRegimes, becauseText, compareTags, GUARD_STATE, guardrailName, learningText, LEVEL_LABEL, levelCounts, metricText, replayHealth, shownGuardrails, sigmaText, TREND_ARROW, type HealthLevel, type Verdict } from '@core/domain/health/evaluate';
 import { METRIC_BY_ID, type MetricDef } from '@core/domain/health/metrics';
 import { REGIME_LABEL, REGIMES, type Regime } from '@core/domain/health/regime';
 import { CHANNEL_IDS, CHANNELS, DOMAIN_LABEL, DOMAINS, healthText, type ChannelId } from '@core/domain/health/schema';
@@ -204,7 +204,7 @@ function Debrief({ trip, verdict: v, imp, openTrip, newest }: { trip: TripHealth
         </article>
       ))}
       <dl className="eh-dl">
-        {trip.guardrails.map((g) => <div key={g.id}><dt>{guardrailName(g.id)}</dt><dd>{GUARD_STATE[g.state]}{g.value != null ? ` · ${healthText(g.value, g.id === 'coolant_cruise' ? '°F' : 'psi', imp)}` : ''}</dd></div>)}
+        {shownGuardrails(trip.guardrails).map((g) => <div key={g.id}><dt>{guardrailName(g.id)}</dt><dd>{GUARD_STATE[g.state]}{g.value != null ? ` · ${healthText(g.value, g.id === 'coolant_cruise' ? '°F' : 'psi', imp)}` : ''}</dd></div>)}
         <div><dt>Trouble codes</dt><dd>{codes ? codes.join(', ') || 'None' : 'Not scanned on this trip'}</dd></div>
       </dl>
     </section>

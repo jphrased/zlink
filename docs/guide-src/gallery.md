@@ -16,7 +16,7 @@
 
 <div class="lgal">
 <figure><img src="img/p-cockpit.jpg"><figcaption><b>Drive page</b>Speed, gear, tach strip, temps, the twin; boost, pedal and G on the right</figcaption></figure>
-<figure><img src="img/p-cockpit-shifts.jpg"><figcaption><b>Shifts page</b>Last shift with cue-to-lock time, rev-match, peak rpm, clutch slip</figcaption></figure>
+<figure><img src="img/p-cockpit-shifts.jpg"><figcaption><b>Shifts page</b>Last shift with cue-to-lock time, rev-match, peak rpm</figcaption></figure>
 <figure><img src="img/p-cockpit-therm.jpg"><figcaption><b>Therm page</b>Extra temperature and speed channels, not repeated from the left</figcaption></figure>
 </div>
 

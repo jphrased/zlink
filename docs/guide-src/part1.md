@@ -52,7 +52,7 @@ Your first drive (December 13) showed which standard readings the RZ34 gives:
 
 Quirks ZLink now corrects for: the pedal reads 12.9 % at rest and 91 % floored, so ZLink rescales it to 0–100 %. The throttle plate tops out at about 82 %. Intake air comes from PID 68, not the usual 0F.
 
-**Nissan-only data.** Oil pressure, per-cylinder knock, wastegate duty, transmission temperature, wheel speeds and S-Mode status sit behind Nissan's own Mode 22 codes, which Nissan doesn't publish for the RZ34. ZLink includes a scanner to find them on your car. Each one you find can be saved to a "feature slot", and the matching feature switches from its estimate to the real value. None have been found yet, so knock is shown as an estimate and oil pressure alerts stay off.
+**Nissan-only data.** Oil pressure, per-cylinder knock, wastegate duty, transmission temperature, wheel speeds and S-Mode status sit behind Nissan's own Mode 22 codes, which Nissan doesn't publish for the RZ34. ZLink includes a scanner to find them on your car. Each one you find can be saved to a "feature slot", and the matching feature switches from its estimate to the real value. None have been found yet, so tiles that need one stay hidden and oil pressure alerts stay off.
 
 # Part 3 · The phone app today
 
@@ -97,7 +97,7 @@ Turn the phone sideways (or tap the cockpit button) for a full-width cockpit:
 
 - **Left:** speed, gear, the tach strip with the shift point, oil, coolant and intake air, and a status line ("Oil warm").
 - **Centre:** the 3D twin with X-Ray Drivetrain, Exterior, Cockpit, Demo Pull, Cluster and MFD views, and a strip with shift, boost and wheel-speed effects.
-- **Right:** **Drive** (boost, pedal, longitudinal and lateral G, knock), **Shifts** (last shift and its cue-to-lock time, rev-match, peak rpm, clutch slip) and **Therm** (extra temperature and speed channels). Readings already on the left aren't repeated here.
+- **Right:** **Drive** (boost, pedal, longitudinal and lateral G), **Shifts** (last shift and its cue-to-lock time, rev-match, peak rpm) and **Therm** (extra temperature and speed channels). Readings already on the left aren't repeated here.
 - **Bottom:** **Mark Issue** and **Bookmark**.
 
 ## Coach tab (Shift Coach) <span class="b b-built">BUILT</span>
