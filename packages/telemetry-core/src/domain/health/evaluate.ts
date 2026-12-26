@@ -225,6 +225,8 @@ export function resolveModTag(at: number, typed: { tag: string; at: number }[], 
 export const learningText = (v: { trips: number; of: number }) => (v.trips >= v.of ? 'Baseline learned' : `Learning baseline: ${v.trips} / ${v.of} trips`);
 export const pairLabel = (e: { metric: string; regime: Regime; surface: string | null }) => `${METRIC_BY_ID.get(e.metric)?.label ?? e.metric} · ${REGIME_LABEL[e.regime]}${e.surface ? ` · ${e.surface.toLowerCase()}` : ''}`;
 export const becauseText = (c: Cov | null) => (c ? `adjusted for ${COV_LABEL[c]}` : null);
+/** The lines a debrief shows: oil pressure has none until the car reports it. */
+export const shownGuardrails = (g: Guardrail[]) => g.filter((x) => !(x.id === 'oil_pressure_hot_idle' && x.state === 'not_measured'));
 export const guardrailName = (id: Guardrail['id']) => (id === 'coolant_cruise' ? 'Coolant under 220°F cruising' : 'Oil pressure 15+ psi at hot idle');
 /** A metric's value in the user's units: differences get a sign and no 32° offset. */
 export function metricText(metric: string | null, unit: HealthUnit, v: number | null | undefined, imperial: boolean): string {

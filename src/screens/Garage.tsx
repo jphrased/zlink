@@ -13,7 +13,7 @@ import { concreteMode, setSettings, useSettings } from '../telemetry/settings';
 import { FoundDevice, requestBlePermissions, scan } from '../obd/ble';
 import { bondedDevices, ClassicDevice, classicPermissions } from '../obd/classic';
 import { useEngineSel } from './useEngine';
-import { AiSection, BaselineSection, CarSection, DataSection, DriveSyncCard, ModsSection, PhoneCueSection, ShiftConfigSection, VehicleSensorSection, WatchConnectionSection, WeatherSection } from './GarageAdvanced';
+import { AiSection, BaselineSection, CarSection, DataSection, DriveSyncCard, ModsSection, PhoneCueSection, ShiftConfigSection, useVehicleSettings, VehicleSensorSection, WatchConnectionSection, WeatherSection } from './GarageAdvanced';
 import { EngineHealthCard } from './EngineHealth';
 import { UpdatesSection } from './Updates';
 import { SoundSection } from './GarageSounds';
@@ -33,6 +33,7 @@ const SECTIONS: { key: Exclude<GaragePage, 'home'>; title: string; subtitle: str
 export function Garage({ onConnected, initialPage = 'home' }: { onConnected: () => void; initialPage?: GaragePage }) {
   const st = useEngineSel((e) => ({ status: e.status, reconnecting: e.reconnecting, source: e.source, adapter: e.adapter, hz: e.hz, message: e.message, supported: e.supported, imuLearned: e.imuLearned, autoConnect: e.autoConnect }));
   const set = useSettings();
+  const show = useVehicleSettings();
   const g = useS();
   const [devices, setDevices] = useState<FoundDevice[]>([]);
   const [paired, setPaired] = useState<ClassicDevice[]>([]);
@@ -171,7 +172,7 @@ export function Garage({ onConnected, initialPage = 'home' }: { onConnected: () 
         <Stepper label="Oil warm above" c={set.oilWarmC} onChange={(c) => setSettings({ oilWarmC: c })} />
         <Stepper label="Oil hot above" c={set.oilHotC} onChange={(c) => setSettings({ oilHotC: c })} />
         <Stepper label="Coolant hot above" c={set.coolantHotC} onChange={(c) => setSettings({ coolantHotC: c })} />
-        <Stepper label="Charge air heat soak above" c={set.catHotC} onChange={(c) => setSettings({ catHotC: c })} />
+        {show.chargeLimit && <Stepper label="Charge air heat soak above" c={set.catHotC} onChange={(c) => setSettings({ catHotC: c })} />}
       </View>
       <Text style={g.small}>These are starting points, not Nissan figures. Adjust once you've seen your car's normal temperatures.</Text>
       <ShiftConfigSection />

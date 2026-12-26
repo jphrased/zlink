@@ -35,7 +35,7 @@ Conventions used below:
 | F16 | Fuel economy + smoothness score | New | No (MAF or fuel-rate PID) |
 | F17 | Maintenance log | New | No |
 | F18 | Custom HUD layouts | New | No |
-| — | TPMS dashboard | Built (UI, sim data) | Yes (TPMS DIDs) |
+| — | TPMS dashboard | Removed 2026-12-25: no tire reading in any recorded drive | — |
 | — | Auto-reconnect, Stealth mode | Built | No |
 
 ## Implementation order
@@ -44,7 +44,7 @@ Build in four phases. Each phase ships as its own APK and finishes features that
 
 1. **Phase 1 — Scores on existing data (v0.4).** A1 Shift Quality Score, A3 Launch Consistency Log, B5 knock history, C10 Session Summary Card, C8 smart alerts v2, E13 adapter health. Reason: all inputs are already recorded, so the work is mostly maths and UI.
 2. **Phase 2 — Coaching and comparison (v0.5).** A2 Sector Coach with time deltas and saved favourite roads, D12 Compare Two Trips, F16 smoothness score and fuel economy, E14 thermal guard. Reason: these share one piece of infrastructure, distance-aligning two laps of the same road.
-3. **Phase 3 — Car discovery (needs the adapter in the car).** One scan session finds DIDs for oil pressure, knock per cylinder, wastegate, commanded boost, trans and diff temps, TPMS, wheel speeds, S-Mode. Then turn on B4, B6, B7 and the TPMS card. Reason: blocked until a real scan; each slot plugs into UI that is already built.
+3. **Phase 3 — Car discovery (needs the adapter in the car).** One scan session finds DIDs for oil pressure, knock per cylinder, wastegate, commanded boost, trans and diff temps, wheel speeds, S-Mode. Then turn on B4, B6 and B7. Reason: blocked until a real scan; each slot plugs into UI that is already built.
 4. **Phase 4 — Sharing and hardware (v0.6+).** D11 run cards with GPS blur, D13 video overlay, F18 custom HUD, F17 maintenance log, C9 mount self-check, E15 RaceBox, USB-C adapters, Mapbox. Reason: heaviest native work (camera, encoding, USB), and the least tied to driving data quality.
 
 C9 mount self-check moves into Phase 1 if timed runs show inconsistent G readings.
@@ -69,7 +69,6 @@ Standard OBD-II PIDs cover the core channels. Turbo, transmission and chassis de
 | Mode 22 slot | `oilPress` (new) | Oil pressure | 2 Hz | B4 |
 | Mode 22 slot | `knock`, `knock1`–`knock6` | Knock retard (worst / per cylinder) | 2 Hz | B5 |
 | Mode 22 slot | `transTemp`, `diffTemp` (new) | Gearbox and diff oil temp | 1 Hz | B6 |
-| Mode 22 slot | `tp_*`, `tt_*` | TPMS pressure and air temp per wheel | 0.5 Hz | TPMS |
 | Mode 22 slot | `ws_fl` … `ws_rr` | Individual wheel speeds | 10 Hz if possible | Launch slip |
 | Mode 22 slot | `smode`, `clutch` (new) | S-Mode switch, clutch switch | 2 Hz | Shift score |
 | Phone | IMU | 100 Hz accelerometer and gyro, orientation learned on the fly | 100 Hz | G, shock penalty, mount check |
@@ -525,7 +524,6 @@ All tunables live in one Garage → Advanced screen, grouped by feature, each wi
 | E14 Thermal | Auto levels / auto-Stealth idle | On / off |
 | F16 Fuel | Calibration factor | 1.00 |
 | F17 Maintenance | Track multiplier | 3× |
-| TPMS | Cold / hot air temp | 77 °F / 131 °F (built) |
 
 ### Data model changes
 
@@ -535,7 +533,7 @@ All tunables live in one Garage → Advanced screen, grouped by feature, each wi
 
 ### Open questions
 
-- [ ] Which Mode 22 DIDs on the RZ34 give oil pressure, knock (per cylinder), wastegate, commanded boost, trans temp, diff temp, TPMS, wheel speeds, S-Mode and clutch switch? (Phase 3 scan with the adapter in the car.)
+- [ ] Which Mode 22 DIDs on the RZ34 give oil pressure, knock (per cylinder), wastegate, commanded boost, trans temp, diff temp, wheel speeds, S-Mode and clutch switch? (Phase 3 scan with the adapter in the car.)
 - [ ] Does PID 0D (vehicle speed) come from the driven rear wheels or all four? This decides whether OBD speed vs GPS can stand in for wheel slip.
 - [ ] Is PID 0F the pre-turbo intake temp or post-intercooler charge air on this car?
 - [ ] Which adapter goes in first: OBDLink MX+ (Bluetooth Classic) or CX (Bluetooth LE)? E13 thresholds may need tuning per adapter.

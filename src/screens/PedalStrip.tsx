@@ -25,12 +25,14 @@ export const PEDAL_H = 58;
 /** one-row version for the short landscape replay */
 export const PEDAL_COMPACT_H = 34;
 
-export function PedalBar({ frame, unit = 's', still = false, dim = false, onClutch, extraMs = 0, compact = false, hz }: {
+export function PedalBar({ frame, unit = 's', still = false, dim = false, onClutch, extraMs = 0, compact = false, hz, clutchShown = frame?.clutch != null }: {
   frame: PedalFrame | null; unit?: 's' | 'ms';
   /** replay: no easing or pulsing, every value is exactly the sample at the cursor */
   still?: boolean; dim?: boolean; onClutch?: () => void; extraMs?: number; compact?: boolean;
   /** live: gas readings a second, shown so the real rate on this adapter is never a guess */
   hz?: number;
+  /** the clutch half appears only when the car reports its pedal switch; a lost reading mid-drive still says N/A */
+  clutchShown?: boolean;
 }) {
   const reduced = useReducedMotion();
   const calm = still || reduced;
@@ -53,7 +55,7 @@ export function PedalBar({ frame, unit = 's', still = false, dim = false, onClut
       </View>
     </View>
   );
-  const label = `Pedal telemetry. Clutch ${clutch == null ? 'not reported' : clutch ? 'in' : 'out'}${time ? ` ${time}` : ''}. Gas ${gas == null ? 'not recorded' : `${Math.round(gas)} percent`}.${frame?.note ? ` ${frame.note.toLowerCase()}` : ''}`;
+  const label = `Pedal telemetry.${clutchShown ? ` Clutch ${clutch == null ? 'not reported' : clutch ? 'in' : 'out'}${time ? ` ${time}` : ''}.` : ''} Gas ${gas == null ? 'not recorded' : `${Math.round(gas)} percent`}.${frame?.note ? ` ${frame.note.toLowerCase()}` : ''}`;
   return (
     <View style={[s.box, compact && s.compact, dim && { opacity: 0.45 }]} accessible={!onClutch} accessibilityLabel={label}>
       {!compact && (
@@ -63,12 +65,12 @@ export function PedalBar({ frame, unit = 's', still = false, dim = false, onClut
         </View>
       )}
       <View style={s.row}>
-        <View style={s.left}>
+        {clutchShown && <><View style={s.left}>
           <Text style={s.lab}>CLUTCH</Text>
           {onClutch ? <Pressable onPress={onClutch} hitSlop={12} accessibilityLabel="Simulated clutch pedal, tap to press or release">{pill}</Pressable> : pill}
           <Text style={[s.time, { color: clutch ? INK : SUB }]} numberOfLines={1}>{time}</Text>
         </View>
-        <View style={s.sep} />
+        <View style={s.sep} /></>}
         <View style={s.right}>
           <Text style={s.lab}>GAS</Text>
           <View style={s.track}>
@@ -86,11 +88,13 @@ export function PedalBar({ frame, unit = 's', still = false, dim = false, onClut
 
 /** Coach: follows the engine directly. In Demo Drive the CLUTCH pill can be tapped to press the simulated pedal. */
 export function LivePedalStrip() {
+  const [clutchSeen, setClutchSeen] = useState(false);
   const [frame, setFrame] = useState<PedalFrame | null>(() => engine.getSnapshot().pedals);
   useEffect(() => { const off = engine.subscribe(() => setFrame(engine.getSnapshot().pedals)); return () => { off(); }; }, []);
   // the shift timer keeps counting between readings (slower adapters: ~5 a second)
   const [now, setNow] = useState(0);
   const hz = useEngineSel((e) => e.hz, 1000);
+  useEffect(() => { if (frame?.clutch != null) setClutchSeen(true); }, [frame?.clutch]);
   const pressed = frame?.inAt != null;
   useEffect(() => {
     if (!pressed) return;
@@ -98,7 +102,7 @@ export function LivePedalStrip() {
     return () => clearInterval(id);
   }, [pressed]);
   const extra = pressed && frame ? Math.max(0, Math.min(400, now - frame.t)) : 0;
-  return <PedalBar frame={frame} hz={hz} extraMs={extra} onClutch={engine.connectKind === 'sim' ? () => engine.toggleSimClutch() : undefined} />;
+  return <PedalBar clutchShown={clutchSeen} frame={frame} hz={hz} extraMs={extra} onClutch={engine.connectKind === 'sim' ? () => engine.toggleSimClutch() : undefined} />;
 }
 
 export const usePedalTrack = (samples: Sample[] | null, trip: TripSummary, tireCircM: number) =>
@@ -107,7 +111,8 @@ export const usePedalTrack = (samples: Sample[] | null, trip: TripSummary, tireC
 /** Trip Replay: the frame at the shared cursor, so scrubbing and playback move it with the chart and the map. */
 export function ReplayPedalStrip({ cursor, track, compact }: { cursor: ReplayCursor; track: PedalFrame[]; compact?: boolean }) {
   const { idx, inGap } = useCursor(cursor);
-  return <PedalBar frame={track[idx] ?? null} unit="ms" still dim={inGap} compact={compact} />;
+  const clutchShown = useMemo(() => track.some((f) => f.clutch != null), [track]);
+  return <PedalBar clutchShown={clutchShown} frame={track[idx] ?? null} unit="ms" still dim={inGap} compact={compact} />;
 }
 
 const s = StyleSheet.create({

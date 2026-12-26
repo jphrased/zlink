@@ -16,7 +16,7 @@
 
 <div class="lgal">
 <figure><img src="img/p-cockpit.jpg"><figcaption><b>Drive page</b>Speed, gear, tach strip, temps, the twin; boost, pedal and G on the right</figcaption></figure>
-<figure><img src="img/p-cockpit-shifts.jpg"><figcaption><b>Shifts page</b>Last shift with cue-to-lock time, rev-match, peak rpm, clutch slip</figcaption></figure>
+<figure><img src="img/p-cockpit-shifts.jpg"><figcaption><b>Shifts page</b>Last shift with cue-to-lock time, rev-match, peak rpm</figcaption></figure>
 <figure><img src="img/p-cockpit-therm.jpg"><figcaption><b>Therm page</b>Extra temperature and speed channels, not repeated from the left</figcaption></figure>
 </div>
 
@@ -45,7 +45,7 @@
 ## Phone: Data
 
 <div class="pgal">
-<figure><img src="img/p-data.jpg"><figcaption><b>Overview</b>Health first, then thermals, boost, timing, battery, tires</figcaption></figure>
+<figure><img src="img/p-data.jpg"><figcaption><b>Overview</b>Health first, then thermals, boost, timing, battery</figcaption></figure>
 <figure><img src="img/p-data-all.jpg"><figcaption><b>All sensors</b>Search, phone sensors, grouped standard readings</figcaption></figure>
 <figure><img src="img/p-data-diag.jpg"><figcaption><b>Diagnostics</b>Trouble codes, case history, Verify Sensors</figcaption></figure>
 </div>

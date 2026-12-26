@@ -5,11 +5,22 @@
 set -u
 APK=$1; PKG=$2; WAIT=${3:-40}
 adb install -r -g "$APK" || { echo "::error::adb install failed"; exit 1; }
-adb logcat -c
-adb shell monkey -p "$PKG" -c android.intent.category.LAUNCHER 1 >/dev/null
-sleep "$WAIT"
-adb logcat -d > logcat.txt
-PID=$(adb shell pidof "$PKG" | tr -d '\r')
+launch() {
+  adb logcat -c
+  adb shell monkey -p "$PKG" -c android.intent.category.LAUNCHER 1 >/dev/null
+  sleep "$WAIT"
+  adb logcat -d > logcat.txt
+  PID=$(adb shell pidof "$PKG" | tr -d '\r')
+}
+launch
+# Google Play Services restarts itself on a fresh emulator, and Android then closes every app that uses its fonts
+# (build 304, 2026-12-25). Only for exactly that line, and only once: open the app again for the full wait.
+if [ -z "$PID" ] && ! grep -A1 "FATAL EXCEPTION" logcat.txt | grep -q "Process: $PKG," \
+  && grep -qE "Killing [0-9]+:$PKG/.*depends on provider com\.google\.android\.gms/.* in dying proc com\.google\.android\.gms" logcat.txt; then
+  echo "Google Play Services restarted and Android closed $PKG with it: opening it once more"
+  cp logcat.txt logcat-first.txt
+  launch
+fi
 CRASH=0
 # Only this app's crashes count: the emulator's own Google apps (Gmail, GMS) sometimes crash on boot.
 # AndroidRuntime prints "Process: <pkg>, PID: <n>" on the line after "FATAL EXCEPTION".

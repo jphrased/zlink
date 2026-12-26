@@ -7,7 +7,7 @@ import { demoteTile, promoteTile } from '../telemetry/liveTiles';
 import { fmtAge } from '../telemetry/tripFilter';
 import React, { useEffect, useRef, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View } from 'react-native';
-import { HealthCard, TireCard } from './LiveWidgets';
+import { HealthCard } from './LiveWidgets';
 import { Button, Chips, ScreenHeader, SectionTitle, Sparkline } from '../ui/components';
 import { SensorCards } from './SensorCards';
 import { C, F, themed } from '../ui/theme';
@@ -70,7 +70,6 @@ export function AllData({ initialPage = 'overview' }: { initialPage?: DataPage }
         ))}
       </View>
       <SensorCards width={W - 32} />
-      <TireCard width={W - 32} />
       {live && engine.connectKind !== 'phone' && <HealthCard width={W - 32} />}
       </>}
       {page === 'sensors' && <>

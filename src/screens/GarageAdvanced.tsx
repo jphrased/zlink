@@ -14,11 +14,22 @@ import { beyondStockFuel, FUEL_CHOICES, fuelLabel } from '../telemetry/service';
 import { exportBackup, restoreBackup } from '../db/backup';
 import { connectDrive, disconnectDrive, setDriveOption, syncNow, syncStatus, SyncBadge } from '../sync/driveSync';
 import { engine } from '../telemetry/engine';
+import { customChannels } from '../telemetry/custom';
+import { vehicleSettings } from '../telemetry/measured';
+import { useEngineSel } from './useEngine';
 import { TOPOLOGY_LABEL } from '../telemetry/topology';
 import { bondedDevices, carDevice, setCarDevice, startSoundMeter, stopSoundMeter } from '../telemetry/phoneNative';
 import { getWatchShiftMode, initWatch, onWatchMessage, onWatchShiftMode, setWatchShiftMode, testWatch, WATCH_MODES, WatchShiftMode, watchStatus, WatchStatus, watchAvailable, watchLastHeard } from '../wear/watchBridge';
 
+/** Which sensor-dependent settings this car can use (telemetry/measured.ts). */
+export function useVehicleSettings() {
+  const set = useSettings();
+  const { supported, dtcs } = useEngineSel((e) => ({ supported: e.supported, dtcs: e.dtcs }), 1000);
+  return vehicleSettings({ pids: supported.map((p) => p.key), slots: customChannels().map((c) => c.key), opcDelete: set.opcDelete, upgradedHx: set.upgradedHx, dtcs: dtcs ?? [] });
+}
+
 export function VehicleSensorSection() {
+  const show = useVehicleSettings();
   const set = useSettings();
   const g = useS();
   const imp = set.units === 'imperial';
@@ -27,15 +38,17 @@ export function VehicleSensorSection() {
     <>
       <SectionTitle>ADVANCED · VERIFY ON YOUR CAR</SectionTitle>
       <View style={g.card}>
+        {show.iatLocation && <>
         <Text style={g.label}>PID 0F intake temp sensor sits</Text>
         <Chips value={set.iatLocation} options={[{ key: 'postIc', label: 'After intercooler (CAT)' }, { key: 'preTurbo', label: 'Before turbos (ambient)' }]} onChange={(x) => setSettings({ iatLocation: x })} />
         <Text style={g.hint}>Test: after a hard pull, a post-intercooler sensor jumps 10°+ above ambient; a pre-turbo one barely moves. Intercooler efficiency and the heat-soak counter use this.</Text>
-        <Row label="OPC solenoid delete / block-off fitted (hides P06DA, skips the Pressure Response Watchdog step check)">
+        </>}
+        {show.opcDelete && <Row label="OPC solenoid delete / block-off fitted (hides P06DA, skips the Pressure Response Watchdog step check)">
           <Switch value={set.opcDelete} onValueChange={(x) => setSettings({ opcDelete: x })} trackColor={{ true: C.accent }} />
-        </Row>
-        <Row label="Upgraded heat exchanger">
+        </Row>}
+        {show.upgradedHx && <Row label="Upgraded heat exchanger">
           <Switch value={set.upgradedHx} onValueChange={(x) => setSettings({ upgradedHx: x })} trackColor={{ true: C.accent }} />
-        </Row>
+        </Row>}
         <Row label={`Curb weight · ${kg(set.curbKg)}`}>
           <Step onMinus={() => setSettings({ curbKg: set.curbKg - 5 })} onPlus={() => setSettings({ curbKg: set.curbKg + 5 })} />
         </Row>

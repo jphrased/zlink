@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { StyleSheet, Text, TextInput, View } from 'react-native';
 import { addSensorCheck, listSensorChecks, SensorCheck } from '../db/garage';
+import { customChannels } from '../telemetry/custom';
 import { engine } from '../telemetry/engine';
 import { setSettings } from '../telemetry/settings';
 import { verdict, verifiedSet, VERIFY_ITEMS, VerifyItem } from '../telemetry/sensorVerify';
@@ -34,7 +35,7 @@ export function VerifySensors() {
   return (
     <View style={a.card}>
       <Text style={a.hint}>Pair each reading with the factory gauge before trusting ZLink's alerts for it. Hold steady (idle or constant rpm), read the gauge, type the number, tap CHECK. Tolerances are ZLink's own because the gauges round and lag a little.</Text>
-      {VERIFY_ITEMS.map((item) => <VerifyRow key={item.key} item={item} now={zlinkNow(item, v, st.sample?.boost ?? null)} last={checks.find((c) => c.channel === item.key) ?? null} onSaved={refresh} />)}
+      {VERIFY_ITEMS.filter((item) => item.key !== 'oilPress' || v.oilPress != null || customChannels().some((c) => c.key === 'oilPress')).map((item) => <VerifyRow key={item.key} item={item} now={zlinkNow(item, v, st.sample?.boost ?? null)} last={checks.find((c) => c.channel === item.key) ?? null} onSaved={refresh} />)}
     </View>
   );
 }

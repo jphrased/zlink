@@ -57,7 +57,7 @@ Stored, pending and permanent codes (Modes 03, 07, 0A) are kept as cases with th
 Garage → Advanced & Privacy → Backup & restore saves one **.zlink** file with every trip, sample, log, setting and Mode 22 channel, shared through Android's share sheet. Restoring replaces the current data. Your AI keys are never put in the backup; you paste it again after restoring.
 
 ### Cleaner screens <span class="b b-built">BUILT</span>
-- **Live:** tach, boost and G-force, one alert banner, six tiles. Engine health and tires moved to the Data tab.
+- **Live:** tach, boost and G-force, one alert banner, six tiles. Engine health moved to the Data tab.
 - **Trip Detail:** debrief first (at most three points), then map and scrubber, then Driving / Engine / Data tabs and the Analyze view.
 - **Wrist vs OBD review.** When the watch felt a shift that the engine data didn't show, or the other way round, the Analyze view lists it to confirm or dismiss. Your answer is saved.
 - **Watch 0.5:** the cockpit no longer shows wrist metrics while driving (they're in the trip afterwards), so it stays readable at a glance.
@@ -308,7 +308,7 @@ All five December 18–20 trips were logged in Drag mode (the cockpit mode butto
 
 ## Limits to know about
 
-- **Nissan-only readings** (oil pressure, real knock, wastegate, transmission temperature, TPMS, wheel speeds) need a Mode 22 scan session on the car. Until then knock is an estimate and oil pressure alerts stay off.
+- **Nissan-only readings** (oil pressure, real knock, wastegate, transmission temperature, wheel speeds) need a Mode 22 scan session on the car. Until then their tiles stay hidden and oil pressure alerts stay off.
 - **Background limits.** The 9-minute freeze on December 18 suggests Android paused the app while idling. If trips stop early, turn off battery optimisation for ZLink. The app now logs pauses and screen state in the black box to pin it down.
 - **Opening by itself.** <span class="b b-no">LIMIT</span> Android only lets ZLink open its own screen when the car connects if you allow "Display over other apps". The watch can never open its screen from the background, so it shows a notification.
 - **Samsung watch buttons.** <span class="b b-no">NOT POSSIBLE</span> apps can't take over the Home or Quick button. Bookmarks use Back.
