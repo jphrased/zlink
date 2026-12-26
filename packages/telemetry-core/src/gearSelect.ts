@@ -10,9 +10,9 @@ import { GearTracker, ratioGear } from './gearRatio';
 export type GearSetup = 'obd' | 'sim' | 'phone';
 export type GearPick = { gear: number | null; neutral: boolean; known: boolean };
 
-export function selectGear(tracker: GearTracker, setup: GearSetup, rpm: number, speedKmh: number, t: number, set: { transmission: 'MT' | 'AT'; tireCircM: number }): GearPick {
+export function selectGear(tracker: GearTracker, setup: GearSetup, rpm: number, speedKmh: number, t: number, set: { transmission: 'MT' | 'AT'; tireCircM: number }, nowKmh?: number): GearPick {
   if (setup === 'phone') return { gear: null, neutral: false, known: false };
-  if (set.transmission === 'MT') { const g = tracker.feed(rpm, speedKmh, set.tireCircM, t); return { ...g, known: true }; }
+  if (set.transmission === 'MT') { const g = tracker.feed(rpm, speedKmh, set.tireCircM, t, nowKmh); return { ...g, known: true }; }
   return { gear: ratioGear(rpm, speedKmh, set), neutral: false, known: true };
 }
 

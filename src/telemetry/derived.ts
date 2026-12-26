@@ -2,7 +2,7 @@ import { Sample } from './types';
 import { Settings } from './settings';
 import { wheelSpeedSlip } from '../../packages/telemetry-core/src/recorded';
 import { AT_FINAL, AT_RATIOS, MT_FINAL, MT_RATIOS, REDLINE } from './simModel';
-import { matchGear } from './gearRatio';
+import { GearSpeed, matchGear } from './gearRatio';
 import { asShiftMode, shiftPointFor, type ShiftMode } from '../../packages/telemetry-core/src/shiftPoints';
 import { HEALTH_SLOTS } from '../../packages/telemetry-core/src/domain/health/schema';
 
@@ -127,6 +127,8 @@ export class ShiftTracker {
   private open: Unlocked[] = [];
   private lastUnlocked: { rpm: number; speed: number } | null = null;
   private prevT = 0;
+  private nowSpeed = new GearSpeed();
+  private speedRead: { t: number; kmh: number } | null = null;
   events: ShiftEvent[] = [];
   hud: ShiftHud = { upshift: false, revMatch: null, smode: null, last: null };
 
@@ -147,9 +149,12 @@ export class ShiftTracker {
     return i;
   }
 
-  feed(s: Sample, set: GearMathSetup & Pick<Settings, 'smodeOverride' | 'blipMinKmh'>, mode: string): ShiftEvent | null {
+  feed(s: Sample, set: GearMathSetup & Pick<Settings, 'smodeOverride' | 'blipMinKmh'> & { speedSteps?: boolean }, mode: string): ShiftEvent | null {
     const dt = this.prevT ? s.t - this.prevT : 0;
     this.prevT = s.t;
+    // the speed at this rpm reading, as the gear was matched (GearSpeed), not the older one the car last sent
+    if (!this.speedRead || s.speed !== this.speedRead.kmh || s.fresh?.includes('speed') || s.t < this.speedRead.t) this.speedRead = { t: s.t, kmh: s.speed };
+    const now = this.nowSpeed.feed(s.speed, this.speedRead.t, s.t, set.speedSteps === true);
     let out: ShiftEvent | null = null;
     const g = s.gear;
     if (this.unproven && g !== this.unproven.to) this.unproven = null; // it didn't last: still the old gear, clutch in
@@ -161,14 +166,14 @@ export class ShiftTracker {
       if (s.speed > 8) {
         // A sample that already matches a gear (waiting for the gear tracker's 2-sample confirmation) is the
         // clutch coming up, not "engine speed before it bit": keep the clutch-in rpm we already have.
-        const lockingIn = set.transmission === 'MT' && matchGear(s.rpm, s.speed, set.tireCircM) != null;
-        if (!lockingIn || !this.lastUnlocked) this.lastUnlocked = { rpm: s.rpm, speed: s.speed };
+        const lockingIn = set.transmission === 'MT' && matchGear(s.rpm, now, set.tireCircM) != null;
+        if (!lockingIn || !this.lastUnlocked) this.lastUnlocked = { rpm: s.rpm, speed: now };
       }
     } else {
       const n = this.lastLocked ? this.engagedAt(g, set) : 0, at = this.open[n]?.t ?? s.t;
       if (this.lastLocked && this.lastLocked.gear !== g && s.speed > 15 && at - this.lastLocked.t < MAX_SHIFT_MS) {
         // The engine speed just before the clutch bit (last unlocked sample) vs. what the new gear needed.
-        const u = this.lastUnlocked ?? { rpm: s.rpm, speed: s.speed };
+        const u = this.lastUnlocked ?? { rpm: s.rpm, speed: now };
         const expected = rpmInGear(g, u.speed, set);
         const mismatchPct = Math.abs(u.rpm - expected) / Math.max(800, expected) * 100;
         const slip = this.open.slice(0, n).reduce((ms, x) => ms + (x.throttle > 20 && x.speed >= SLIP_MIN_KMH && x.rpm > rpmInGear(g, x.speed + SPEED_ROUND_KMH, set) * (1 + SPEED_LAG) ? x.dt : 0), 0) > SLIP_MS;

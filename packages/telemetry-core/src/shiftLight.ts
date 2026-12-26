@@ -17,6 +17,9 @@ import { predictRpm, shiftLeadMs } from './gearRatio';
 
 export const SHIFT_LIGHT = T;
 
+/** The post-shift tint shows at least this long. Phone only (the watch sends no leadRpm and keeps the full second). */
+export const POST_MIN_MS = 300;
+
 export type ShiftStage = 'off' | 'approach' | 'ready' | 'shift' | 'overRev' | 'post';
 export type ShiftQuality = 'good' | 'ok' | 'late' | 'early';
 export type ShiftLightIn = {
@@ -94,7 +97,9 @@ export class ShiftLight {
       ({ stage, fill, rpmToShift, secToShift: sec, nextGear: gear != null && gear < top ? gear + 1 : this.lockGear != null && this.lockGear < top && (stage === 'shift' || stage === 'overRev') ? this.lockGear + 1 : null, event, quality: stage === 'post' ? this.quality : null, log });
 
     if (this.stage === 'post') {
-      if (f.t - this.stageAt < T.postShiftMs) return out('post', 0, null, null);
+      // on the gas and already at the new gear's point: that cue doesn't wait for the tint to finish (Dec 25: it came 1.0 s late, twice)
+      const due = f.leadRpm != null && target != null && gear != null && gear < top && f.throttle >= T.minThrottle && f.rpm + f.leadRpm >= target && f.t - this.stageAt >= POST_MIN_MS;
+      if (!due && f.t - this.stageAt < T.postShiftMs) return out('post', 0, null, null);
       go('off');
     }
     if (target == null) { this.reset(); go('off'); return out('off', 0, null, null); }

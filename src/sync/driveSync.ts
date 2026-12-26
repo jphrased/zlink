@@ -16,7 +16,7 @@
 import { requireOptionalNativeModule } from 'expo';
 import { Directory, File, Paths } from 'expo-file-system';
 import { buildTripBundle, BundleEvent, BUNDLE_EXT, canonicalJson, TripBundle, uuidV4 } from '../../packages/telemetry-core/src/bundle';
-import { cueLabel } from '../../packages/telemetry-core/src/shiftCues';
+import { cueLabel, cueReport } from '../../packages/telemetry-core/src/shiftCues';
 import { sha256 } from '../../packages/telemetry-core/src/sha256';
 import { getDebrief, getInsights, getSamples, getTripDiagnosticsJson, getTripEvents, getVehicleSetupSnapshot, listHexCaptures, listMods, listTrips, rawDb, TripSummary, clearDrivePending, tripsPendingDrive } from '../db/trips';
 import { listService } from '../db/garage';
@@ -152,7 +152,7 @@ export async function queueTrip(tripId: number): Promise<'queued' | 'unchanged' 
   const diag = b.diagnostics ?? (await tripDiagnostics(tripId));
   if (diag) {
     const s = b.summary as Partial<TripSummary>;
-    const md = tripReportMarkdown({ id: b.tripUuid.slice(0, 8), startedAt: b.trip.startedAt, endedAt: b.trip.endedAt, mode: b.trip.mode, source: b.trip.source, distanceKm: s.distanceKm ?? null, maxRpm: s.maxRpm ?? null, maxBoostKpa: s.maxBoost ?? null, maxOilC: s.maxOil ?? null, maxCoolantC: s.maxCoolant ?? null, pushScore: s.hardScore ?? null, appVersion: diag.app ?? b.app.version }, diag);
+    const md = tripReportMarkdown({ id: b.tripUuid.slice(0, 8), startedAt: b.trip.startedAt, endedAt: b.trip.endedAt, mode: b.trip.mode, source: b.trip.source, distanceKm: s.distanceKm ?? null, maxRpm: s.maxRpm ?? null, maxBoostKpa: s.maxBoost ?? null, maxOilC: s.maxOil ?? null, maxCoolantC: s.maxCoolant ?? null, pushScore: s.hardScore ?? null, appVersion: diag.app ?? b.app.version }, diag) + cueReport(b.events, b.trip.startedAt);
     const rf = writeFile(`${b.tripUuid}-report.md`, md);
     native.enqueue(JSON.stringify({ key: `report:${b.tripUuid}`, localPath: pathOf(rf.uri), name: name.replace(BUNDLE_EXT, '-report.md'), folder: 'trips', mime: 'text/markdown', revision: rev, sha256: `report-${b.checksum.value}`, appProperties: { zlinkTrip: b.tripUuid, zlinkReport: '1' } }), c.unmeteredOnly);
   }

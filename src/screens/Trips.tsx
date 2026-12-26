@@ -7,7 +7,8 @@ import { fmt, useUnits } from '../ui/units';
 import { getBookmarks, getTripEvents, listMods, listTrips, ModEntry, TripSummary } from '../db/trips';
 import { captureLabels, DriveMoment, lastDriveMoments, partitionTripHistory } from '../telemetry/lastDrive';
 import { useEngineSel } from './useEngine';
-import { plausibleCarG } from '../telemetry/gForce';
+import { fixImpossibleG } from '../telemetry/recheckTrips';
+import { MAX_REAL_G } from '../../packages/telemetry-core/src/recorded';
 
 export function Trips({ open }: { open: (t: TripSummary, moment?: DriveMoment) => void }) {
   const u = useUnits();
@@ -18,15 +19,15 @@ export function Trips({ open }: { open: (t: TripSummary, moment?: DriveMoment) =
   const [loading, setLoading] = useState(false);
   const [filter, setFilter] = useState<TripFilter>('all');
   const [mods, setMods] = useState<ModEntry[]>([]);
-  const load = useCallback(async () => { setLoading(true); setAll(await listTrips().catch(() => [])); setMods(await listMods().catch(() => [])); setLoading(false); }, []);
+  const load = useCallback(async () => { setLoading(true); await fixImpossibleG(); setAll(await listTrips().catch(() => [])); setMods(await listMods().catch(() => [])); setLoading(false); }, []);
   useEffect(() => { load(); }, [load, st.recording]);
   const pool = filterTrips(all, filter, mods);
   const trips = hideShort ? pool.filter((x) => !x.short) : pool;
   const shortCount = pool.length - pool.filter((x) => !x.short).length;
 
   const { recap, history } = partitionTripHistory(trips, all);
-  const peakG = trips.length ? Math.max(...trips.map((x) => x.maxG)) : null;
-  const suspectPeak = peakG != null && !plausibleCarG(peakG);
+  const realG = trips.map((x) => x.maxG).filter((g) => g <= MAX_REAL_G); // a drive that couldn't be corrected doesn't set the record
+  const peakG = realG.length ? Math.max(...realG) : null;
   const total = trips.reduce((a, t) => a + t.distanceKm, 0);
   return (
     <ScrollView style={{ flex: 1, backgroundColor: C.bg }} contentContainerStyle={{ padding: 16, paddingBottom: 60 }}
@@ -34,10 +35,9 @@ export function Trips({ open }: { open: (t: TripSummary, moment?: DriveMoment) =
       <ScreenHeader title="TRIPS" sub={`${trips.length} DRIVE${trips.length === 1 ? '' : 'S'} · ${fmt.dist(total, u).toFixed(0)} ${fmt.distUnit(u).toUpperCase()}`} />
       <View style={[t.card, t.summary]}>
         <Sum v={trips.length ? fmt.speed(Math.max(...trips.map((x) => x.maxSpeed)), u).toFixed(0) : '--'} l={`TOP ${fmt.speedUnit(u).toUpperCase()}`} />
-        <Sum v={peakG != null ? peakG.toFixed(2) : '--'} l={suspectPeak ? 'PEAK G?' : 'PEAK G'} c={suspectPeak ? C.warn : C.accent2} />
+        <Sum v={peakG != null ? peakG.toFixed(2) : '--'} l="PEAK G" c={C.accent2} />
         <Sum v={trips.length ? String(Math.max(...trips.map((x) => x.hardScore))) : '--'} l="BEST PUSH" c={C.accent} />
       </View>
-      {suspectPeak && <Text style={{ color: C.warn, fontSize: 11, marginBottom: 8 }}>Peak G exceeds the vehicle plausibility limit. Original recording preserved; treat it as suspect.</Text>}
       <View style={{ marginBottom: 8 }}>
         <Chips value={filter} options={TRIP_FILTERS} onChange={setFilter} />
       </View>

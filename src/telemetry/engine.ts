@@ -44,7 +44,7 @@ import { AutoEff, AutoMode, AutoModeOut } from '../../packages/telemetry-core/sr
 import { cueKind, CueLead, HeatGuard, type HeatState, ShiftTargetHold } from '../../packages/telemetry-core/src/shiftCues';
 import { AutoConnector, AutoConnectState } from './autoConnect';
 import { coachLag } from './lagProbe';
-import { GearTracker } from './gearRatio';
+import { GearSpeed, GearTracker } from './gearRatio';
 import { CRITICAL_LABEL, type CriticalEvent, type CriticalKind, CriticalMonitor } from '../../packages/telemetry-core/src/domain/health/critical';
 import { healthText } from '../../packages/telemetry-core/src/domain/health/schema';
 import { backfillDna, processDna, setDnaBusy } from './driverDna';
@@ -239,6 +239,9 @@ class TelemetryEngine {
   private wAlerts = new WatchAlerts();
   private peakBoost = 0;
   private gearT = new GearTracker();
+  private gearSpeed = new GearSpeed();
+  /** driving mode last written to the drive's log */
+  private modeNoted: string | null = null;
   private shiftDet = new StandaloneShiftDetector();
   /** wrist throw vs ratio gear (telemetry-core wristGear.ts) */
   readonly wristGear = new WristGearCheck();
@@ -497,7 +500,7 @@ class TelemetryEngine {
     this.downAdv = new DownshiftAdvisor();
     this.pedals = new PedalTracker();
     this.boostW = new BoostWatch();
-    this.gearT = new GearTracker();
+    this.gearT = new GearTracker(); this.gearSpeed = new GearSpeed();
     this.wristGear.reset();
     this.shiftDet = new StandaloneShiftDetector();
     this.baro = new BaroGrade();
@@ -771,7 +774,7 @@ class TelemetryEngine {
     this.values = {}; this.seenAt = {}; this.interval = {}; this.freshKeys.clear();
     this.speedAcceleration.reset(); this.gLonObd = 0;
     this.ecuSilentSince = null; this.zeroRpmSince = null; this.stillSince = null; this.startCheckAt = Infinity;
-    this.shiftT = new ShiftTracker(); this.shiftDet = new StandaloneShiftDetector(); this.gearT = new GearTracker(); this.wristGear.reset();
+    this.shiftT = new ShiftTracker(); this.shiftDet = new StandaloneShiftDetector(); this.gearT = new GearTracker(); this.gearSpeed = new GearSpeed(); this.wristGear.reset();
     this.set({ status: 'live', source: 'Phone sensors', supported: [], reconnecting: false, hz: 0, adapter: '', message: 'Adapter lost: recording with the phone, still looking for it', phone: { gear: null, shifts: 0, lastShiftMs: null, avgShiftMs: null, gradePct: null, gainM: 0, db: null, dbPeak: null, best060: null, last060: null, best600: null } });
     const take: NonNullable<TelemetryEngine['takeover']> = { kind, timer: null, stillSince: null };
     this.takeover = take;
@@ -934,7 +937,9 @@ class TelemetryEngine {
     this.mark({ _imu: 1 }, t);
     const phoneOnly = this.kind === 'phone';
     // speed alone can't tell gears apart: phone-only shows -- rather than guess (gearSelect.ts)
-    const pick = selectGear(this.gearT, phoneOnly ? 'phone' : this.sim ? 'sim' : 'obd', rpm, speed, t, settings());
+    // the car's speed trails its rpm: without carrying it forward the gear, and the shift cue, went blank on the gas (GearSpeed)
+    const gearKmh = this.sim || phoneOnly || src?.speedFrom === 'gps' || v.speed == null ? speed : this.gearSpeed.feed(speed, this.seenAt.speed ?? t, t, settings().speedSteps === true);
+    const pick = selectGear(this.gearT, phoneOnly ? 'phone' : this.sim ? 'sim' : 'obd', rpm, speed, t, settings(), gearKmh);
     this.wristGear.calibrated = !!settings().gateProfile && this.watchUp === true && !phoneOnly;
     // GPS speed trails by a second: no gear from it
     const gear = src?.speedFrom === 'gps' && !phoneOnly ? null : pick.known ? this.wristGear.filter(pick.gear, t) : pick.gear;
@@ -1156,6 +1161,7 @@ class TelemetryEngine {
       this.rec.add(s);
     }
     // time spent in each drive mode: a trip is filed under the mode it was mostly driven in
+    if (this.modeNoted !== set.driveMode) { if (this.modeNoted != null && this.tripModeAt) blackBox.event('note', `Driving mode: ${this.modeNoted} → ${set.driveMode}`, s.t); this.modeNoted = set.driveMode; }
     if (this.tripModeAt && s.t > this.tripModeAt) this.tripModeMs.set(set.driveMode, (this.tripModeMs.get(set.driveMode) ?? 0) + Math.min(5000, s.t - this.tripModeAt));
     this.tripModeAt = s.t;
     if (s.t >= this.startCheckAt && this.state.tripStartedAt != null) {
@@ -1231,7 +1237,7 @@ class TelemetryEngine {
     const run = (async () => {
       await recoverOpenTrips(() => this.rec.ownedTrips()).catch(() => undefined);
       await catchUpDrive().catch(() => undefined);
-      setTimeout(() => void backfill().then(backfillDna).then(recheckTrips).then((n) => (n ? catchUpDrive() : undefined)).catch(() => undefined), 5000); // earlier drives: Engine Health, Driver DNA, corrected numbers; out of the way of app start
+      setTimeout(() => void backfill().then(backfillDna).catch(() => undefined).then(recheckTrips).then((n) => (n ? catchUpDrive() : undefined)).catch(() => undefined), 5000); // earlier drives: Engine Health, Driver DNA, corrected numbers; out of the way of app start
     })();
     this.recovery = run;
     void run.finally(() => { if (this.recovery === run) this.recovery = null; });

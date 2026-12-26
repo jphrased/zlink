@@ -77,6 +77,15 @@ export class CueLead {
   }
 }
 
+/** "What Coach said" for <trip>-report.md: every cue with the rpm it came at. Empty when there was none. */
+export function cueReport(events: readonly { t: number; kind: string }[], t0: number): string {
+  const rows = events.filter((e) => e.kind.startsWith('cue:')).map((e) => {
+    const s = Math.max(0, e.t - t0) / 1000;
+    return `- \`${String(Math.floor(s / 60)).padStart(2, '0')}:${(s % 60).toFixed(1).padStart(4, '0')}\` ${cueLabel(e.kind) ?? e.kind}`;
+  });
+  return rows.length ? `\n\n## What Coach said\n\n${rows.join('\n')}\n` : '';
+}
+
 export type HeatIn = {
   t: number;
   coolC: number | null; oilC: number | null;
