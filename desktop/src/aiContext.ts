@@ -12,6 +12,7 @@ import { analyzeDriveDna, type DriveDna } from '@core/domain/driver/shifts';
 import { correlateHex } from '@core/mode22';
 import { computeTrends, measuredOnly, trustedG, trustedMoments, type TrendTrip } from '@core/trends';
 import { askAllSystem, fleetPrompt, fleetSections, localStamp, type FleetMod, type FleetTrip } from '@core/askAll';
+import { coachMoments, momentLines, type CoachMoment as ReplayMoment, type DriveMoments } from '@core/moments';
 import { cleanRecorded } from '@core/recorded';
 import { bundleSamples, type TripBundle } from '@core/bundle';
 import { analyze, idxAt, type Trip } from './analysis';
@@ -80,27 +81,41 @@ function tidy(x: unknown, t0: number): unknown {
   return x;
 }
 
+/** The moments of one drive Coach may point at. */
+export function driveMoments(A: Trip, units: StudioUnits): DriveMoments {
+  const b = A.b, from = { startedAt: b.trip.startedAt, source: b.trip.source };
+  const s = (b.summary ?? {}) as Parameters<typeof withoutShiftGrades>[0] & { events?: { kind: string; t: number; value: number }[] };
+  const moments = ((canCoachRevMatch(analyzeDriveDna(A.s).revMatchBy) ? s : withoutShiftGrades(s)).moments ?? []) as { category: string; label: string; startTimeMs: number; endTimeMs: number }[];
+  return { t0: A.t0, list: coachMoments({ samples: A.s, moments: trustedMoments(moments, from), peaks: s.events, events: b.events, imperial: units === 'us' }) };
+}
+
+/** For the chat inside a trip: Coach's list, every shift it was shown samples of, and where the driver was when they asked. */
+export function tripChatMoments(A: Trip, units: StudioUnits, asked: [number, number][]): DriveMoments {
+  const m = driveMoments(A, units);
+  const shown = A.b.events.filter((e) => e.kind === 'shift' || e.kind === 'shiftLight').map((e): ReplayMoment => ({ kind: 'shift', at: e.t, from: e.t - 2000, to: e.t + 2000, label: `Shift ${/^\d→\d/.exec(e.label ?? '')?.[0] ?? ''}`.trim() }));
+  const here = asked.map(([a, b]): ReplayMoment => ({ kind: 'other', at: A.t0 + a, from: A.t0 + a - (a === b ? 3000 : 0), to: A.t0 + b + (a === b ? 3000 : 0), label: 'Where you were when you asked' }));
+  return { t0: m.t0, list: [...m.list, ...shown, ...here] };
+}
+
 export type AskInputs = { A: Trip; B: Trip | null; library: TripBundle[] };
 
-export function studioSections({ A, B, library }: AskInputs): Record<string, unknown> {
+export function studioSections({ A, B, library }: AskInputs, units: StudioUnits = 'metric'): Record<string, unknown> {
   const b = A.b, by = analyzeDriveDna(A.s).revMatchBy;
   const trends = computeTrends({ ...trendTrip(b), revMatchBy: by }, library.filter((x) => x.tripUuid !== b.tripUuid).map(trendTrip));
   return {
-    ...driveSections(A, B),
+    ...driveSections(A, B, driveMoments(A, units)),
     'Trend vs recent drives': trends.trips ? trends.lines.join('\n') : 'No earlier comparable trips in the Studio library.',
     ...fleetSections(fleetTrips(library), { mods: setupChanges(library), current: driveRef(b) }),
   };
 }
 
 /** One drive in detail. */
-function driveSections(A: Trip, B: Trip | null): Record<string, unknown> {
+function driveSections(A: Trip, B: Trip | null, listed: DriveMoments, ref?: string): Record<string, unknown> {
   const b = A.b;
   const at = (t: number) => clock((t - A.t0) / 1000);
   const ev = b.events;
   const by = analyzeDriveDna(A.s).revMatchBy, canGrade = canCoachRevMatch(by);
   const label = (e: { kind: string; label?: string }) => (e.kind === 'shift' && !canGrade ? ungradedLabel(e.label ?? '') : e.label ?? '');
-  const moments = ev.slice(0, 80)
-    .map((e) => `[${at(e.t)}] ${e.kind}${e.label ? ': ' + label(e) : ''}${e.value != null && e.kind !== 'shift' ? ` (${e.value})` : ''}`);
   const graded = ev.filter((e) => e.kind === 'shiftLight');
   const shiftEv = (graded.length ? graded : ev.filter((e) => e.kind === 'shift')).slice(0, 16);
   const recov = ev.filter((e) => e.kind === 'boostRecovery').slice(0, 8);
@@ -141,7 +156,7 @@ function driveSections(A: Trip, B: Trip | null): Record<string, unknown> {
     'This drive (metric JSON)': { title: b.trip.title, mode: b.trip.mode, source: b.trip.source, setupTags: b.trip.setupTags, notes: b.trip.notes, durationSec: Math.round(A.sec[A.sec.length - 1] ?? 0), recordingGaps: A.gaps.length, ...(tidy(stripGps(rest), A.t0) as object) },
     'Shifts in order': tidy(shifts, A.t0),
     'Post-drive debrief': canGrade ? debrief : scrubDebrief(debrief),
-    'Moments (time from trip start)': moments.join('\n'),
+    'Moments (time from trip start)': momentLines(listed.list, listed.t0, ref),
     'Sample windows around shifts (2 s either side)': shiftEv.map((e) => `[${at(e.t)}] ${e.label ? label(e) : e.kind}${e.kind === 'shiftLight' && e.value != null ? ` cue→lock ${e.value} ms` : ''}: ${window(A, e.t)}`).join('\n'),
     'Boost recovery after shifts': [
       ...A.boost.slice(0, 12).map((x) => `[${at(x.t)}] ${x.from}→${x.to}: ${x.ms} ms back to 90 % (dip ${r(x.dipKpa)} kPa from ${r(x.preBoost)} kPa)`),
@@ -155,18 +170,18 @@ function driveSections(A: Trip, B: Trip | null): Record<string, unknown> {
 }
 
 export function studioPrompt(inp: AskInputs, units: StudioUnits) {
-  const context = contextBlock(studioSections(inp));
+  const context = contextBlock(studioSections(inp, units));
   return { system: askSystem(STUDIO_UNITS[units], 'studio', analyzeDriveDna(inp.A.s).revMatchBy) + '\n\n' + context, context };
 }
 
 /** Ask Coach without a trip: every drive in the library, and the named ones in detail. */
-export function studioFleetPrompt(library: TripBundle[], units: StudioUnits, detail: string[], o: { tags: boolean; final?: boolean }): string {
+export function studioFleetPrompt(library: TripBundle[], units: StudioUnits, detail: string[], o: { tags: boolean; final?: boolean }, moments: Record<string, DriveMoments> = {}): string {
   const sections = fleetSections(fleetTrips(library), { mods: setupChanges(library), refs: o.tags });
   for (const ref of detail) {
     const b = library.find((x) => driveRef(x) === ref);
     if (!b) continue;
     const A = analyze(b), name = `Details of ${o.tags ? `#${ref}` : localStamp(b.trip.startedAt)}: `;
-    for (const [k, v] of Object.entries(driveSections(A, null))) if (k !== 'Mode 22 findings') sections[name + k] = v;
+    for (const [k, v] of Object.entries(driveSections(A, null, moments[ref] = driveMoments(A, units), o.tags ? ref : undefined))) if (k !== 'Mode 22 findings') sections[name + k] = v;
     const rule = revMatchRule(analyzeDriveDna(A.s).revMatchBy);
     if (rule) sections[`${name}rule`] = rule;
   }

@@ -5,6 +5,7 @@
  */
 import { contextBlock } from './askZ';
 import type { ChatTurn } from './llm';
+import { MOMENT_RULES, momentAt, type CoachMoment, type DriveMoments } from './moments';
 import { MAX_REAL_G } from './recorded';
 import { trendRow, trustedG, type TrendTrip } from './trends';
 
@@ -160,17 +161,21 @@ ${FLEET_RULES}
 - Do not grade or coach rev-matching or shift smoothness on a drive whose roughShiftPct is blank.
 - Treat knock and high temperatures as safety items and mention them first when relevant.
 - Stored data is metric. Answer in the owner's units: ${units}.
-${o.tags ? `- Name a drive only by its tag, like [#12]; the app shows the tag as that drive's date and time, so don't write the date next to it. For a moment in a drive use [#12 9:31] (minutes:seconds from its start), only with times listed in CONTEXT.
+${o.tags ? `- Name a drive only by its tag, like [#12]; the app shows the tag as that drive's date and time, so don't write the date next to it. For a moment in a drive use [#12 9:31] (minutes:seconds from its start).
+${MOMENT_RULES}
 ${o.final ? '- The details you asked for are in CONTEXT now. Answer the question.' : '- If the question needs shift-by-shift or moment-by-moment details of drives that are not under "Details", reply with only: NEED #12 #14 (up to 2 drives). You will get them and can then answer.'}` : '- Name a drive by its date and time.'}
 - There is no GPS or location data and you must not ask for it.`;
 }
 
 export const fleetPrompt = (system: string, sections: Record<string, unknown>) => `${system}\n\n${contextBlock(sections)}`;
 
-export type DrivePart = { text: string } | { ref: string; sec: number | null };
+export type DrivePart = { text: string } | { ref: string; sec: number | null; moment?: CoachMoment };
 const TAG = /^#([0-9a-z]+)(?:\s+(?:at\s+)?\[?(?:(\d{1,2}):)?(\d{1,3}):([0-5]\d)\]?)?$/i;
-/** Split a reply into text and drive tags: [#12], [#12 9:31], [#12, #14]. A tag for an unknown drive stays as text. */
-export function parseDriveTags(text: string, known: (ref: string) => boolean): DrivePart[] {
+/**
+ * Split a reply into text and drive tags: [#12], [#12 9:31], [#12, #14]. A tag for an unknown drive stays as text.
+ * With `moments`, a time that is not one of that drive's moments is dropped and the tag opens the drive itself.
+ */
+export function parseDriveTags(text: string, known: (ref: string) => boolean, moments?: (ref: string) => DriveMoments | undefined): DrivePart[] {
   const out: DrivePart[] = [];
   let last = 0;
   for (const m of text.matchAll(/\[(#[0-9a-z][^\]]*)\]/gi)) {
@@ -179,7 +184,10 @@ export function parseDriveTags(text: string, known: (ref: string) => boolean): D
     if (m.index > last) out.push({ text: text.slice(last, m.index) });
     tags.forEach((t, i) => {
       if (i) out.push({ text: ', ' });
-      out.push({ ref: t![1].toLowerCase(), sec: t![4] != null ? (t![2] ? +t![2] * 3600 : 0) + +t![3] * 60 + +t![4] : null });
+      const ref = t![1].toLowerCase(), sec = t![4] != null ? (t![2] ? +t![2] * 3600 : 0) + +t![3] * 60 + +t![4] : null;
+      if (!moments || sec == null) { out.push({ ref, sec }); return; }
+      const m = moments(ref), moment = m && momentAt(m.list, m.t0, sec);
+      out.push(moment ? { ref, sec, moment } : { ref, sec: null });
     });
     last = m.index + m[0].length;
   }
