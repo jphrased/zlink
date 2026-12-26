@@ -10,11 +10,9 @@ object WatchPrefs {
 
     /** Light / Medium / Strong for non-shift buzzes (shift cues always play at full strength). Default Strong since v1.0. */
     fun intensity(context: Context?): String { context?.let { init(it) }; return prefs?.getString("intensity", "strong") ?: "strong" }
-    fun setIntensity(v: String) = prefs?.edit()?.putString("intensity", v)?.apply()
 
     /** auto: unlock / go solo by itself. manual: stay on the gate until you choose. */
     fun linkMode(): String = prefs?.getString("linkMode", "auto") ?: "auto"
-    fun setLinkMode(v: String) = prefs?.edit()?.putString("linkMode", v)?.apply()
 
     /** Last measured watch-minus-phone clock difference (ms), so the first cues of a drive are aged correctly. */
     fun clockSkew(): Long? = prefs?.let { if (it.contains("clockSkew")) it.getLong("clockSkew", 0L) else null }
@@ -24,23 +22,23 @@ object WatchPrefs {
     fun setGateJson(v: String?) = prefs?.edit()?.putString("gates", v)?.apply()
 
     fun directObd(): Boolean = prefs?.getBoolean("directObd", false) ?: false
-    fun setDirectObd(v: Boolean) = prefs?.edit()?.putBoolean("directObd", v)?.apply()
 
     /** Shift-light ring brightness: auto (night-dim 7 pm–7 am), full, night (dimmed, red instead of white flash). */
     fun ringBrightness(): String = prefs?.getString("ringBrightness", "auto") ?: "auto"
-    fun setRingBrightness(v: String) = prefs?.edit()?.putString("ringBrightness", v)?.apply()
 
-    /** Shift buzz preset: standard (2 taps / 1 firm pulse), strong (double pulse / long pulse, default), triple. */
+    /** Settings that left the watch screen go back to their defaults: a saved "manual" or "night" would have no way back. */
+    fun forgetRemovedSettings() = prefs?.edit()?.remove("linkMode")?.remove("directObd")?.remove("ringBrightness")?.remove("intensity")?.remove("keepScreenOn")?.apply()
+
     /** Driving mode last picked on the phone (DriveMode); null = never heard. */
     fun driveMode(): String? = prefs?.getString("driveMode", null)
     fun setDriveMode(v: String) = prefs?.edit()?.putString("driveMode", v)?.apply()
 
+    /** Shift buzz preset: standard (2 taps / 1 firm pulse), strong (double pulse / long pulse, default), triple. */
     fun hapticPreset(): String = prefs?.getString("hapticPreset", "strong") ?: "strong"
     fun setHapticPreset(v: String) { if (v in HapticWaves.PRESETS) prefs?.edit()?.putString("hapticPreset", v)?.apply() }
 
     /** Keep the screen on while the drive cockpit is showing (FLAG_KEEP_SCREEN_ON; costs battery). */
     fun keepScreenOn(): Boolean = prefs?.getBoolean("keepScreenOn", true) ?: true
-    fun setKeepScreenOn(v: Boolean) = prefs?.edit()?.putBoolean("keepScreenOn", v)?.apply()
 
     /** Shifter calibration profile, schema 2 (ShifterProfile JSON). The older `gates` save is the fallback. */
     fun shifterProfileJson(): String? = prefs?.getString("shifterProfile", null)

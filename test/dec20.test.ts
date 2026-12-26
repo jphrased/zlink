@@ -83,7 +83,7 @@ describe('watch "knock" buzz only on real knock or real wheelspin', () => {
   });
   test('an alert in the same frame no longer swallows the SHIFT cue', () => {
     const src = read('src/telemetry/engine.ts');
-    expect(src).toContain("if (al.cues.length) watchBuzz(al.cues[0]);\n    if (cue && set.shiftHaptics !== 'phone')");
+    expect(src).toContain("if (danger) watchBuzz(danger);\n    if (cue && set.shiftHaptics !== 'phone')");
     expect(src).toContain('sent while the watch app was quiet');
   });
 });

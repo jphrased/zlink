@@ -103,18 +103,6 @@ data class CalibUi(
     val active get() = phase != "idle" && phase != "intro"
 }
 
-/** The watch on its own: it needs a mode, because there is no phone to follow. */
-val SHIFT_MODES = listOf(
-    "street" to "STREET / CRUISE",
-    "spirited" to "SPIRITED / CANYON",
-    "track" to "TRACK / REDLINE",
-    "auto" to "AUTO-SMART",
-    "stealth" to "STEALTH / MUTE",
-)
-
-/** With the phone the driving mode is the phone's; the watch only chooses whether its shift buzzes play. */
-val LINKED_MODES = listOf("auto" to "BUZZES ON", "stealth" to "STEALTH / MUTE")
-
 /**
  * Gate vs. unlocked state machine and every watch → phone command. Debouncing of alerts lives
  * on the phone (it has the data) with a safety net in HapticEngine.
@@ -136,6 +124,7 @@ class ZLinkWatchViewModel(app: Application) : AndroidViewModel(app) {
 
     fun onStart(heartRateAllowed: Boolean) {
         WatchPrefs.init(getApplication())
+        WatchPrefs.forgetRemovedSettings()
         if (LiveState.driveMode.value == null) LiveState.driveMode.value = WatchPrefs.driveMode()
         // a calibration saved on the watch reaches the phone even if the phone was away when it was saved
         GateCalibration.profile()?.let { p -> viewModelScope.launch { delay(4000); link.sendGateProfile(p) } }
@@ -169,19 +158,10 @@ class ZLinkWatchViewModel(app: Application) : AndroidViewModel(app) {
     /** PING PHONE / Retry Phone Link: restarts the 5-second probe. */
     fun ping() { probeStartedAt = System.currentTimeMillis(); link.handshake() }
 
-    fun setLinkMode(m: String) { WatchPrefs.setLinkMode(m); refresh() }
-
-    /** Parked Demo Drive: Ready, Shift Now, Post-Shift and Link Lost through the real cue path, no phone or car needed. */
-    fun toggleDemo() { if (DemoDrive.running) DemoDrive.stop("you stopped the demo") else if (parked() || DemoDrive.running) DemoDrive.start(getApplication()); refresh() }
-    /** Parked Test Haptics: READY / SHIFT NOW / URGENT with the current preset. */
-    fun testSample(kind: String) { if (parked()) HapticEngine.testSample(getApplication(), kind) }
     fun dismissRecap() { LiveState.recap.value = null; WatchPrefs.setRecapJson(null); refresh() }
-    fun setRingBrightness(v: String) { WatchPrefs.setRingBrightness(v); refresh() }
-    fun setIntensity(v: String) { WatchPrefs.setIntensity(v); HapticEngine.play(getApplication(), "spiritedShift"); refresh() }
     fun setHapticPreset(v: String) { WatchPrefs.setHapticPreset(v); refresh() }
     /** Get Ready then Shift Now with the current preset (parked check is in the UI: hidden while moving). */
     fun testPreset() = HapticEngine.testPreset(getApplication(), WatchPrefs.hapticPreset())
-    fun setKeepScreenOn(v: Boolean) { WatchPrefs.setKeepScreenOn(v); refresh() }
     private var openCalibAt = 0L
     private var lastFresh = false
     private var closeCalibAt = 0L
@@ -196,12 +176,7 @@ class ZLinkWatchViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch { LiveState.calibCmd.collect { c -> if (c != null) { LiveState.calibCmd.value = null; onPhoneCmd(c.second) } } }
     }
 
-    /** Manual mode: start solo on demand. */
-    fun startSolo() { if (locationAllowed || WatchPrefs.directObd()) WearBackgroundSessionService.start(getApplication()) }
     fun endSolo() = WearBackgroundSessionService.stop(getApplication(), "you ended solo mode")
-
-    /** Local only: plays the selected mode's pattern so you can check strength and Do Not Disturb. */
-    fun testBuzz() = HapticEngine.play(getApplication(), HapticEngine.forMode(LiveState.shiftMode.value))
 
     fun selectMode(mode: String) {
         link.setShiftMode(mode)
@@ -236,13 +211,6 @@ class ZLinkWatchViewModel(app: Application) : AndroidViewModel(app) {
         else link.armLaunch()
     }
     fun clearLaunch() { LiveState.launch.value = LaunchState() }
-
-    fun setDirectObd(on: Boolean) {
-        WatchPrefs.setDirectObd(on)
-        // restart the solo service so it picks the adapter up (or lets go of it)
-        if (WearBackgroundSessionService.solo) { WearBackgroundSessionService.stop(getApplication(), "direct OBD switched"); lastSoloTry = 0L }
-        refresh()
-    }
 
     // ---- Calibrate Shifter (parked, two passes, schema-2 profile) ----
     private var calibEngine: RightWristKinematicsEngine? = null
