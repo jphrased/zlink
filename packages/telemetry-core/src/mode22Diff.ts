@@ -1,14 +1,16 @@
 /**
- * Pedal scan (brake or clutch): compares Mode 22 readings taken with the pedal up, pressed and up again, and ranks what
+ * Pedal scan (brake, clutch or parking brake lever): compares Mode 22 readings taken with the pedal up, pressed and up again, and ranks what
  * followed it. An optional half press splits the clutch's upper switch from the lower one. Pure (no Bluetooth); the
- * asking is src/obd/pedalScan.ts.
+ * asking is src/obd/pedalScan.ts. For the parking brake "up" is the lever ON (the safe way to park) and "down" is lowered.
  *
  * Each pass reads a code several times, and it is judged per BIT: a bit counts only when it held still through a pass, so
  * a switch that shares its byte with a counter is still found, one place lower.
  */
 import { candidateFormula } from './canDiff';
 
-export type PedalKind = 'brake' | 'clutch';
+export type PedalKind = 'brake' | 'clutch' | 'park';
+/** what each pass is called on screen and in the copied text */
+export const PASS_NAMES: Record<PedalKind, { up: string; down: string }> = { brake: { up: 'up', down: 'down' }, clutch: { up: 'up', down: 'floor' }, park: { up: 'on', down: 'off' } };
 export type ScanTarget = { header: string; start: number; end: number };
 /** One code that answered: every reading of its data bytes, per pass. */
 export type ScanHit = { header: string; did: number; up: number[][]; half: number[][]; down: number[][]; again: number[][] };
@@ -116,10 +118,10 @@ export function diffPasses(hits: ScanHit[]): { matches: M22Match[]; background: 
 }
 
 /**
- * Custom-channel formula (1 = pressed) for the clutch slot, or null when it can't be one: a level isn't a switch, and
+ * Custom-channel formula (1 = pressed; for the parking brake 1 = on) for a slot, or null when it can't be one: a level isn't a switch, and
  * formulas reach the first eight bytes only.
  */
-export const matchFormula = (m: M22Match): string | null => (m.kind === 'level' || m.byte > 7 ? null : candidateFormula({ byte: m.byte, mask: m.mask & -m.mask, down: m.down }));
+export const matchFormula = (m: M22Match, pedal: PedalKind = 'clutch'): string | null => (m.kind === 'level' || m.byte > 7 ? null : candidateFormula({ byte: m.byte, mask: m.mask & -m.mask, down: pedal === 'park' ? m.up : m.down }));
 
 const hx = (n: number, w = 2) => n.toString(16).toUpperCase().padStart(w, '0');
 export const didHex = (did: number) => hx(did, 4);
@@ -130,12 +132,13 @@ const KIND: Record<M22Match['kind'], string> = { bit: 'one bit', bits: 'several 
 
 export type ScanReport = { pedal: PedalKind; at: number; adapter: string; build: string; demo: boolean; results: ModuleResult[]; hits: ScanHit[] };
 
-const MODULE_NAMES: Record<string, string> = { '740': 'ABS', '745': 'BCM', '7E0': 'ECM', '7E1': 'TCM' };
+const MODULE_NAMES: Record<string, string> = { '740': 'ABS', '743': 'Meter', '745': 'BCM', '7E0': 'ECM', '7E1': 'TCM' };
 export const moduleName = (header: string) => (MODULE_NAMES[header] ? `${MODULE_NAMES[header]} ${header}` : header);
 
 /** The whole result as short plain text for pasting into a chat. No location, no VIN. */
 export function reportText(r: ScanReport): string {
-  const L = [`ZLink ${r.pedal} scan${r.demo ? ' (DEMO, made-up data)' : ''} · ${new Date(r.at).toISOString().slice(0, 16)}Z · ${r.build} · ${r.adapter || 'adapter unknown'}`, 'Read-only Mode 22. Hex, first reading of each pass.'];
+  const nm = PASS_NAMES[r.pedal];
+  const L = [`ZLink ${r.pedal === 'park' ? 'parking brake' : r.pedal} scan${r.demo ? ' (DEMO, made-up data)' : ''} · ${new Date(r.at).toISOString().slice(0, 16)}Z · ${r.build} · ${r.adapter || 'adapter unknown'}`, 'Read-only Mode 22. Hex, first reading of each pass.'];
   for (const m of r.results) {
     const v = verdict(m);
     L.push('', `## ${moduleName(m.header)} · ${didHex(m.start)}-${didHex(m.end)}${m.answerId != null ? ` · answers on ${hx(m.answerId, 3)}` : ''}${m.stopped ? ' · STOPPED EARLY' : ''}`);
@@ -143,15 +146,15 @@ export function reportText(r: ScanReport): string {
     const hits = r.hits.filter(inTarget(m));
     if (m.test) {
       const { matches } = diffPasses(hits);
-      L.push(`PEDAL TEST: ${matches.length} followed the pedal, ${m.test.background} changed by themselves`);
+      L.push(`TEST: ${matches.length} followed the ${r.pedal === 'park' ? 'lever' : 'pedal'}, ${m.test.background} changed by themselves`);
       matches.forEach((x, i) => {
         const h = hits.find((y) => y.did === x.did)!;
         const n = Math.max(width(h), x.byte + 1);
         const mask = Array.from({ length: n }, (_, k) => (k === x.byte ? x.mask : 0));
-        L.push(`${i + 1}. ${m.header}:${didHex(x.did)} ${matchPlace(x)} (${KIND[x.kind]}${x.at ? `, ${x.at === 'half' ? 'UPPER' : 'LOWER'}` : ''}${x.noisy ? ', noisy byte' : ''}) | up ${bytesHex(h.up[0])}${h.half.length ? ` | half ${bytesHex(h.half[0])}` : ''} | ${r.pedal === 'clutch' ? 'floor' : 'down'} ${bytesHex(h.down[0])} | up ${bytesHex(h.again[0])} | mask ${bytesHex(mask)}`);
+        L.push(`${i + 1}. ${m.header}:${didHex(x.did)} ${matchPlace(x)} (${KIND[x.kind]}${x.at ? `, ${x.at === 'half' ? 'UPPER' : 'LOWER'}` : ''}${x.noisy ? ', noisy byte' : ''}) | ${nm.up} ${bytesHex(h.up[0])}${h.half.length ? ` | half ${bytesHex(h.half[0])}` : ''} | ${nm.down} ${bytesHex(h.down[0])} | ${nm.up} ${bytesHex(h.again[0])} | mask ${bytesHex(mask)}`);
       });
-    } else if (hits.length) L.push('PEDAL TEST: not done');
-    if (hits.length) L.push('ALL READABLE (pedal up): ' + hits.map((h) => `${didHex(h.did)}=${h.up[0].map((x) => hx(x)).join('')}`).join(' '));
+    } else if (hits.length) L.push('TEST: not done');
+    if (hits.length) L.push('ALL READABLE (' + nm.up + '): ' + hits.map((h) => `${didHex(h.did)}=${h.up[0].map((x) => hx(x)).join('')}`).join(' '));
   }
   return L.join('\n');
 }

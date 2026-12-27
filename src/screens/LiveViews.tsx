@@ -77,7 +77,7 @@ function adapterLine(st: { status: string; reconnecting: boolean; source: string
 
 /** Showroom readiness: adapter, watch and trip capture, each on its own row. */
 export function ReadinessCard({ width, onGarage }: { width: number; onGarage: () => void }) {
-  const st = useEngineSel((e) => ({ status: e.status, reconnecting: e.reconnecting, source: e.source, recording: e.recording, tripStartedAt: e.tripStartedAt, autoConnect: e.autoConnect }), 500);
+  const st = useEngineSel((e) => ({ status: e.status, reconnecting: e.reconnecting, source: e.source, recording: e.recording, tripStartedAt: e.tripStartedAt, autoConnect: e.autoConnect, park: e.status === 'live' && !e.reconnecting ? e.sample?.v.parkBrake ?? null : null }), 500);
   const set = useSettings();
   const w = useWatchLink();
   const d = useS();
@@ -108,6 +108,13 @@ export function ReadinessCard({ width, onGarage }: { width: number; onGarage: ()
         <Text style={d.rKey}>TRIP</Text>
         <Text style={d.rVal} numberOfLines={1}>{rec.text}</Text>
       </View>
+      {st.park != null && ( // only once the car's own switch is bound and answering
+        <View style={d.rRow} accessibilityLabel={st.park ? 'Parked: parking brake on' : 'Parking brake off'}>
+          <View style={[d.dot, { backgroundColor: st.park ? C.good : C.warn }]} />
+          <Text style={d.rKey}>BRAKE</Text>
+          <Text style={d.rVal} numberOfLines={1}>{st.park ? 'PARKED · parking brake on' : 'Parking brake off'}</Text>
+        </View>
+      )}
     </View>
   );
 }

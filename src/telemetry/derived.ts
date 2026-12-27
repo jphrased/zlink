@@ -29,6 +29,7 @@ export const SLOTS: { key: string; name: string; unit: string; fallback: string 
   { key: 'opcSol', name: 'Oil pump high-pressure stage command (1 = high)', unit: '', fallback: 'Inferred from the pressure step' },
   { key: 'clutchSw', name: 'Clutch pedal switch (1 = pressed)', unit: '', fallback: 'None: the pedal strip shows the clutch as N/A until found' },
   { key: 'brakeSw', name: 'Brake pedal switch (1 = pressed)', unit: '', fallback: 'Inferred from braking G' },
+  { key: 'parkBrake', name: 'Parking brake (1 = on)', unit: '', fallback: 'Not shown until found on the car' },
   { key: 'fuelPressHi', name: 'High-pressure fuel rail', unit: 'MPa', fallback: '' },
   { key: 'hxTemp', name: 'Charge-cooler coolant temp', unit: '°C', fallback: 'Estimated from CAT recovery' },
   // v0.8

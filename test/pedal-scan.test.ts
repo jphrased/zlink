@@ -6,6 +6,7 @@ import { Elm327, parse22 } from '../src/obd/elm327';
 import { capturePass, scanModule, SILENT_AFTER } from '../src/obd/pedalScan';
 import { SIM_REPLY_MS, simTransport } from '../src/obd/sim';
 import type { Transport } from '../src/obd/transport';
+import { PARK_EVERY_MS, parkRead } from '../src/telemetry/parkBrake';
 import { SimModel } from '../src/telemetry/simModel';
 
 SIM_REPLY_MS.min = 0; SIM_REPLY_MS.spread = 0;
@@ -154,4 +155,29 @@ test('Demo Drive clutch scan at the engine computer: upper and lower switch, hal
 test('a report says SILENT for a computer that never answered', () => {
   const r = { header: '745', start: 0x1100, end: 0x11ff, asked: 24, readable: 0, refused: {}, silent: 24, unclear: 0, answerId: null, stopped: false, test: null };
   expect(reportText({ pedal: 'brake', at: 0, adapter: '', build: '1', demo: false, results: [r], hits: [] })).toContain('SILENT: no reply to 24 requests');
+});
+
+describe('parking brake', () => {
+  const still = { speed: 0, rpm: 750, throttle: 0, clutchIn: false, drag: false, ecuSilent: false };
+  test('only asked while standing still and idle, every 5 s; the reading is dropped once the car moves or the ECU is off', () => {
+    expect(parkRead(still, PARK_EVERY_MS)).toBe('read');
+    expect(parkRead({ ...still, rpm: 0 }, 1e9)).toBe('read'); // ignition on, engine off
+    expect(parkRead(still, PARK_EVERY_MS - 1)).toBe('keep');
+    for (const busy of [{ throttle: 20 }, { clutchIn: true }, { drag: true }, { rpm: 3500 }]) expect(parkRead({ ...still, ...busy }, 1e9)).toBe('keep');
+    for (const gone of [{ speed: 2 }, { speed: undefined }, { ecuSilent: true }]) expect(parkRead({ ...still, ...gone }, 1e9)).toBe('drop');
+  });
+  test('Demo Drive: lever on, lowered, on again finds the switch, and the bound formula reads 1 when it is ON', async () => {
+    const { model, e } = await demo(), o = { demo: true };
+    const { result, hits } = await scanModule(e, { header: '743', start: 0x1100, end: 0x1138 }, o);
+    model.parkOn = false;
+    let h = await capturePass(e, hits, 'down', o);
+    model.parkOn = true;
+    h = await capturePass(e, h, 'again', o);
+    const { matches } = diffPasses(h), formula = matchFormula(matches[0], 'park')!;
+    expect(matches.map((m) => [m.did, m.mask, m.kind])).toEqual([[0x1105, 2, 'bit']]);
+    expect([evalFormula(formula, [0x42, 0x19]), evalFormula(formula, [0x40, 0x19])]).toEqual([1, 0]);
+    const text = reportText({ pedal: 'park', at: 0, adapter: 'STN', build: '1', demo: true, results: [{ ...result, test: { matches: 1, background: 0 } }], hits: h });
+    expect(text).toContain('| on 42 19 | off 40 19 | on 42 19 | mask 02 00');
+    expect(text).toContain('Meter 743');
+  });
 });

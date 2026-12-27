@@ -17,12 +17,13 @@ import { engine } from '../telemetry/engine';
 import { channelSource, customChannels, CustomChannel, evalFormula, saveCustomChannels } from '../telemetry/custom';
 import { CanDiffFinder } from './CanDiffFinder';
 import { openPedalScan, PedalScan } from './PedalScan';
+import type { PedalKind } from '../../packages/telemetry-core/src/mode22Diff';
 import { LOG_SLOTS, SLOTS } from '../telemetry/derived';
 import { useEngineSel } from './useEngine';
 import { groupReadings, healthSummary, readingAge } from '../telemetry/dataGroups';
 
 const MODULES = [
-  { key: '7E0', label: 'Engine 7E0' }, { key: '7E1', label: 'Trans 7E1' }, { key: '7E2', label: '7E2' }, { key: '7E3', label: '7E3' }, { key: '740', label: 'Brakes / ABS 740' }, { key: '745', label: 'Body / BCM 745' },
+  { key: '7E0', label: 'Engine 7E0' }, { key: '7E1', label: 'Trans 7E1' }, { key: '7E2', label: '7E2' }, { key: '7E3', label: '7E3' }, { key: '740', label: 'Brakes / ABS 740' }, { key: '743', label: 'Meter 743' }, { key: '745', label: 'Body / BCM 745' },
 ] as const;
 
 /** Every parameter the car reported as supported, live, plus the Mode 22 scanner. */
@@ -126,7 +127,7 @@ export function AllData({ initialPage = 'overview' }: { initialPage?: DataPage }
           {live && engine.connectKind !== 'phone' && <>
             <SectionTitle>VERIFY SENSORS</SectionTitle>
             <VerifySensors />
-            <Scanner onAdd={(c) => { const next = [...channels.filter((x) => x.key !== c.key), c]; saveCustomChannels(next); setChannels(next); }} clutch={channels.find((c) => c.key === 'clutchSw')} onRemove={() => remove('clutchSw')} />
+            <Scanner onAdd={(c) => { const next = [...channels.filter((x) => x.key !== c.key), c]; saveCustomChannels(next); setChannels(next); }} bound={(key) => channels.find((c) => c.key === key)} onRemove={remove} />
           </>}
           <SectionTitle>DRIVE BLACK BOX</SectionTitle>
           <DriveBlackBox />
@@ -139,7 +140,7 @@ export function AllData({ initialPage = 'overview' }: { initialPage?: DataPage }
   );
 }
 
-type ScanMode = 'mode22' | 'brake' | 'clutch' | 'can';
+type ScanMode = 'mode22' | PedalKind | 'can';
 type Hit = { mod: string; did: number; bytes: number[] };
 const sameHit = (x: { mod: string; did: number }, y: { mod: string; did: number }) => x.mod === y.mod && x.did === y.did;
 
@@ -148,7 +149,7 @@ const sameHit = (x: { mod: string; did: number }, y: { mod: string; did: number 
  * answer. Use it parked, engine running, to hunt for oil pressure, knock, wastegate
  * duty, transmission temp, etc.: rev the engine or let it warm and watch which values move.
  */
-function Scanner({ onAdd, clutch, onRemove }: { onAdd: (c: CustomChannel) => void; clutch: CustomChannel | undefined; onRemove: () => void }) {
+function Scanner({ onAdd, bound, onRemove }: { onAdd: (c: CustomChannel) => void; bound: (key: string) => CustomChannel | undefined; onRemove: (key: string) => void }) {
   const a = useS();
   const [mode, setMode] = useState<ScanMode>(() => openPedalScan() ?? 'mode22'); // back to a guided scan that was left open
   const [mod, setMod] = useState<string>('7E0');
@@ -167,7 +168,7 @@ function Scanner({ onAdd, clutch, onRemove }: { onAdd: (c: CustomChannel) => voi
   const [slot, setSlot] = useState('custom');
   const [more, setMore] = useState(false);
   const [listOpen, setListOpen] = useState(false);
-  const pedal = mode === 'brake' || mode === 'clutch' ? mode : null;
+  const pedal = mode === 'mode22' || mode === 'can' ? null : mode;
   const [hits, setHits] = pedal ? [guided, setGuided] as const : [manual, setManual] as const;
   const go = (m: ScanMode) => { if (busy || m === mode) return; setDec(null); setAdding(null); setGuided([]); setListOpen(false); setMode(m); };
 
@@ -211,8 +212,8 @@ function Scanner({ onAdd, clutch, onRemove }: { onAdd: (c: CustomChannel) => voi
   return (
     <>
       <SectionTitle>ENHANCED PID SCANNER</SectionTitle>
-      <Chips value={mode} options={[{ key: 'mode22', label: 'Mode 22 scan' }, { key: 'brake', label: 'Brake pedal' }, { key: 'clutch', label: 'Clutch pedal' }, { key: 'can', label: 'CAN Diff Finder (clutch)' }]} onChange={go} />
-      {mode === 'can' ? <CanDiffFinder bound={clutch} onBind={onAdd} onRemove={onRemove} /> : <>
+      <Chips value={mode} options={[{ key: 'mode22', label: 'Mode 22 scan' }, { key: 'brake', label: 'Brake pedal' }, { key: 'clutch', label: 'Clutch pedal' }, { key: 'park', label: 'Parking brake' }, { key: 'can', label: 'CAN Diff Finder (clutch)' }]} onChange={go} />
+      {mode === 'can' ? <CanDiffFinder bound={bound('clutchSw')} onBind={onAdd} onRemove={() => onRemove('clutchSw')} /> : <>
       {!pedal && <View style={a.card}>
         <Text style={a.p}>Nissan keeps turbo-health data (oil pressure, knock retard, wastegate duty, transmission temp) behind its own codes that aren't published for the RZ34. Scan while parked with the engine running, then re-read a hit while revving or warming up to see what it tracks. Live polling pauses during a scan.</Text>
         <Text style={[a.small, { marginBottom: 8 }]}>Waiting on codes: {SLOTS.filter((x) => !customChannels().some((c) => c.key === x.key)).map((x) => x.key).join(', ') || 'none'}. Until then ZLink estimates knock, intercooler and slip, and shows "needs code" for the rest.</Text>
@@ -225,7 +226,7 @@ function Scanner({ onAdd, clutch, onRemove }: { onAdd: (c: CustomChannel) => voi
         </View>
         {!!progress && <Text style={a.small}>{progress} {hits.length ? `${hits.length} found.` : ''}</Text>}
       </View>}
-      {pedal && <PedalScan key={pedal} pedal={pedal} onBusy={setBusy} onHits={(hs) => setGuided(hs.map((h) => ({ mod: h.header, did: h.did, bytes: h.up[0] })))} bound={clutch} onBind={onAdd} onRemove={onRemove} />}
+      {pedal && <PedalScan key={pedal} pedal={pedal} onBusy={setBusy} onHits={(hs) => setGuided(hs.map((h) => ({ mod: h.header, did: h.did, bytes: h.up[0] })))} bound={bound(pedal === 'park' ? 'parkBrake' : 'clutchSw')} onBind={onAdd} onRemove={() => onRemove(pedal === 'park' ? 'parkBrake' : 'clutchSw')} />}
       {pedal && hits.length > 0 && !busy && <Button small kind="ghost" style={{ marginTop: 8, alignSelf: 'flex-start' }} title={`${listOpen ? 'HIDE' : 'SHOW'} ALL ${hits.length} SAVED READINGS`} onPress={() => setListOpen((x) => !x)} />}
       {(!pedal || (listOpen && !busy)) && hits.map((h) => (
         <View key={`${h.mod}.${h.did}`} style={a.hit}>

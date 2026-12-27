@@ -23,6 +23,7 @@ import type { CanFrame } from '../../packages/telemetry-core/src/canDiff';
 import { BoostWatch, HeatSoakPredictor, icEfficiency, isWheelSlot, KnockGuard, PedalScale, ShiftEvent, ShiftHud, ShiftTracker, turboCooldownSec, warmupEta, wheelSlip } from './derived';
 import { getSamples, listDtcCases, recordDtcScan } from '../db/trips';
 import { notifyCaution } from './phoneNative';
+import { parkRead } from './parkBrake';
 import { ParkedCheck, parkedVerdict } from './parked';
 import { shiftPointFor, type ShiftMode } from '../../packages/telemetry-core/src/shiftPoints';
 import { shiftTableId } from './shiftCalib';
@@ -361,6 +362,8 @@ class TelemetryEngine {
   simPedal(pos: PedalPos | null) { if (this.sim) this.sim.pedalPos = pos; }
   /** Pedal scan in Demo Drive: the simulated brake pedal */
   simBrake(on: boolean) { if (this.sim) this.sim.brakeHeld = on; }
+  /** Parking brake scan in Demo Drive: the simulated lever */
+  simPark(on: boolean) { if (this.sim) this.sim.parkOn = on; }
   setSimDrag(on: boolean) { if (this.sim) this.sim.dragDemo = on; }
 
   /** one connection attempt at a time (auto-connect, car Bluetooth and Garage all come through here) */
@@ -603,7 +606,7 @@ class TelemetryEngine {
         const all = customChannels();
         const drag = settings().driveMode === 'drag';
         const wheels = drag ? all.filter((c) => isWheelSlot(c.key) && !c.can) : [];
-        const cc = all.filter((c) => !isWheelSlot(c.key) && c.key !== 'clutchSw' && !c.can);
+        const cc = all.filter((c) => !isWheelSlot(c.key) && c.key !== 'clutchSw' && c.key !== 'parkBrake' && !c.can);
         // the clutch switch (once found on the car) is read every cycle: a shift lasts ~0.3-0.6 s, so the shared
         // 1 query/s would miss most presses
         if (clutchCh?.can) {
@@ -632,6 +635,7 @@ class TelemetryEngine {
           const v = b ? evalFormula(ch.formula, b) : null;
           if (v != null) { this.values[ch.key] = v; this.mark({ [ch.key]: v }); }
         }
+        if (!this.sim) await this.readPark(all.find((c) => c.key === 'parkBrake'), drag, (this.values.clutchSw ?? 0) >= 0.5);
         if (!this.paused) await this.scanCodesQuietly();
         failures = 0;
       } catch (e) {
@@ -685,6 +689,22 @@ class TelemetryEngine {
   canStream = false;
   private flip: { t: number; resMs: number } | null = null;
   private lastFrameAt: number | null = null;
+
+  private parkAt = 0;
+  private parkMiss = 0;
+  /** Parking brake, standing still only (rules: parkBrake.ts). */
+  private async readPark(ch: CustomChannel | undefined, drag: boolean, clutchIn: boolean) {
+    const now = Date.now(), v = this.values;
+    const todo = ch && !ch.can ? parkRead({ speed: v.speed, rpm: v.rpm, throttle: this.state.sample?.throttle ?? 0, clutchIn, drag, ecuSilent: this.ecuSilentSince != null }, now - this.parkAt) : 'drop';
+    if (todo === 'drop') { delete v.parkBrake; this.parkAt = 0; }
+    if (todo !== 'read' || this.paused) return;
+    this.parkAt = now;
+    const b = await this.elm!.query22(ch!.did, ch!.header);
+    await this.elm!.engineHeader();
+    const x = b ? evalFormula(ch!.formula, b) : null;
+    if (x != null) { this.parkMiss = 0; v.parkBrake = x; this.mark({ parkBrake: x }); }
+    else if (++this.parkMiss >= 2) delete v.parkBrake;
+  }
 
   /** foot down with the engine working: the moment mixture, timing and turbo speed matter */
   private pulling() { return isPull(this.state.sample?.throttle ?? 0, this.values.rpm ?? 0); }
@@ -751,12 +771,13 @@ class TelemetryEngine {
     const r = rest.length ? await elm.readMany(rest) : {};
     Object.assign(this.values, r); this.mark(r);
     for (const c of customChannels()) {
-      if (c.can || isWheelSlot(c.key)) continue;
+      if (c.can || isWheelSlot(c.key) || c.key === 'parkBrake') continue;
       const b = await elm.query22(c.did, c.header);
       const v = b ? evalFormula(c.formula, b) : null;
       if (v != null) { this.values[c.key] = v; this.mark({ [c.key]: v }); }
     }
     await elm.engineHeader();
+    await this.readPark(customChannels().find((c) => c.key === 'parkBrake'), settings().driveMode === 'drag', (this.values.clutchSw ?? 0) >= 0.5);
     if (!this.paused) await this.scanCodesQuietly();
     show(await elm.readFast(tiers(this.state.supported).high.slice(0, 1))); // fresh rpm going into the next setup
     return true;
