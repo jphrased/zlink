@@ -59,6 +59,8 @@ export class SimModel {
   pedalPos: PedalPos | null = null;
   /** Pedal scan demo: the simulated brake pedal */
   brakeHeld = false;
+  /** Parking brake scan demo: the simulated lever */
+  parkOn = true;
   /** tests: read the clutch through the simulated CAN frame like on the car, instead of the direct value */
   realCan = false;
   st: SimState;
@@ -216,7 +218,7 @@ export class SimModel {
   private canN = 0;
   /**
    * Made-up enhanced codes for the pedal scan demo: a brake switch with a pressure that follows it and two counters at
-   * the brake computer, two clutch switches in one byte at the engine computer. Not RZ34 data. null = no such code.
+   * the brake computer, two clutch switches in one byte at the engine computer, the parking brake at the meter. Not RZ34 data. null = no such code.
    */
   pedalDids(header: string, did: number): number[] | null {
     const n = ++this.didN, on = this.brakeHeld;
@@ -227,6 +229,8 @@ export class SimModel {
       case 0x1115: return [0x5a, (n >> 4) & 255];
       case 0x1120: return [0x33, 0x00, 0x7f, 0x10];
     }
+    if (header === '743' && did === 0x1105) return [0x40 | (this.parkOn ? 0x02 : 0), 0x19];
+    if (header === '743' && did === 0x1130) return [0x5a, (n >> 3) & 255];
     if (header === '7E0' && did === 0x1114) { const p = this.pedal(); return [0x80 | (p !== 'up' ? 0x04 : 0) | (p === 'floor' ? 0x20 : 0), 0x07]; }
     return null;
   }
