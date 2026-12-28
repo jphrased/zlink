@@ -51,7 +51,8 @@ function usePlayback() {
     return () => cancelAnimationFrame(h);
   }, [cs.playing, clock]);
   const act = useCallback((f: (c: PlaybackClock) => void) => { f(clock); setCs(clock.state()); }, [clock]);
-  return { cs, act };
+  const now = useCallback(() => clock.elapsed(), [clock]);
+  return { cs, act, now };
 }
 
 /** Trip B lined up with A: shifted so the chosen pulls (or the starts) coincide. */
@@ -91,7 +92,7 @@ export function App() {
   const [tab, setTab] = useState<Tab>('replay');
   const [preset, setPreset] = usePref<Preset>('preset', 'engine');
   const [xMode, setX] = useState<XMode>('time');
-  const { cs, act } = usePlayback();
+  const { cs, act, now } = usePlayback();
   const [pullSel, setPullSel] = useState<[number, number]>([0, 0]);
   const [toast, setToast] = useState<string | null>(null);
   const [pinnedK, setPinnedK] = useState<number | null>(null);
@@ -375,8 +376,8 @@ export function App() {
           <div className="askall-wrap" hidden={tab !== 'coach'}><AskCoach library={library} units={units} openTrip={openFromCoach} /></div>
           {tab === 'coach' ? null : tab === 'health' ? <EngineHealth entries={lib.entries} units={units} openTrip={(id) => { pickTrip(id); setTab('replay'); }} /> : !A ? <NoTrip libraryOpen={layout.sidebar === 'open' || sideOverlay} onOpenTrips={openTrips} /> : tab === 'replay' ? (
             <Replay tr={A} units={units} idx={cursor ?? 0} elapsedMs={elapsed} playing={cs.playing} seekIdx={seekIdx} shifts={shifts} pinnedK={pinnedK} onPickShift={pickShift}
-              view={stageView} setView={setStageView} timelineOpen={timelineOpen} tl={tl} setTl={setTl} accent={accent} setAccent={setAccent} demoPull={demoPull} setDemoPull={setDemoPull}
-              ghost={ghostHere} ghostOn={ghostOn} setGhostOn={setGhostOn} seekMs={seekMs} />
+              view={stageView} setView={(v) => { setStageView(v); if (v === 'road') setDemoPull(false); }} timelineOpen={timelineOpen} tl={tl} setTl={setTl} accent={accent} setAccent={setAccent} demoPull={demoPull} setDemoPull={setDemoPull}
+              ghost={ghostHere} ghostOn={ghostOn} setGhostOn={setGhostOn} seekMs={seekMs} clock={now} />
           ) : tab === 'report' ? (
             <ReportView b={A.b} comp={eA ? lib.companions[eA.id] : undefined} durationS={(durMs + (A.t0 - A.b.trip.startedAt)) / 1000} onSeek={seekReport} />
           ) : tab === 'workbench' ? (
@@ -460,7 +461,7 @@ export function App() {
             setRate={(r) => act((c) => c.setRate(r))} setLoop={(on) => act((c) => c.setLoop(on))}
             stepFrames={stepFrames} onMarker={goMarker}
             label={`${new Date(eA.bundle.trip.startedAt).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })} · ${eA.bundle.trip.mode} · ${eA.bundle.tripUuid.slice(0, 8)}`} demo={isDemo(eA)}
-            demoPull={demoPull} toggleDemoPull={tab === 'replay' && stageView !== 'map' ? () => { if (!demoPull) act((c) => c.pause()); setReel(null); setDemoPull(!demoPull); } : null}
+            demoPull={demoPull} toggleDemoPull={tab === 'replay' && (stageView === '3d' || stageView === 'both') ? () => { if (!demoPull) act((c) => c.pause()); setReel(null); setDemoPull(!demoPull); } : null}
             zoomOpen={zoomOpen} setZoomOpen={setZoomOpen} zoomSpan={zoomSpan} setZoomSpan={setZoomSpan} mac={isMac} />
         </div>
       )}
