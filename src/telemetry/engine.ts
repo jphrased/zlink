@@ -18,7 +18,7 @@ import { concreteMode, setSettings, settings } from './settings';
 import { RunResult, RunTracker } from './runs';
 import { CustomChannel, customChannels, evalFormula } from './custom';
 import { RecordThin } from './recordThin';
-import { isPull, periodics, PriorityPlan, pullPids, RARE, tiers } from '../obd/priority';
+import { clutchDue, isPull, periodics, PriorityPlan, pullPids, RARE, tiers } from '../obd/priority';
 import type { CanFrame } from '../../packages/telemetry-core/src/canDiff';
 import { BoostWatch, HeatSoakPredictor, icEfficiency, isWheelSlot, KnockGuard, PedalScale, ShiftEvent, ShiftHud, ShiftTracker, turboCooldownSec, warmupEta, wheelSlip } from './derived';
 import { getSamples, listDtcCases, recordDtcScan } from '../db/trips';
@@ -551,7 +551,7 @@ class TelemetryEngine {
     // Medium (e.g. actual torque): one every third cycle. A 7th "fast" PID would cost a whole extra request per cycle
     // because the adapter batches at most 6 (first drive: 5.2 Hz with torque every cycle).
     const medium = this.state.supported.filter((p) => p.rate === 'medium');
-    let clutchMiss = 0, slowIdx = 0, mediumIdx = 0, customIdx = 0, wheelIdx = 0, failures = 0, lastCustom = 0, lastWheel = 0, cycleN = 0;
+    let clutchMiss = 0, clutchAsked = 0, clutchAt = 0, slowIdx = 0, mediumIdx = 0, customIdx = 0, wheelIdx = 0, failures = 0, lastCustom = 0, lastWheel = 0, cycleN = 0;
     let cycles = 0, cycleT0 = Date.now(), lastCycleEnd: number | null = null;
     this.plan = null; this.canStream = !!this.elm?.isStn;
     while (this.running && this.elm) {
@@ -608,16 +608,22 @@ class TelemetryEngine {
         const wheels = drag ? all.filter((c) => isWheelSlot(c.key) && !c.can) : [];
         const cc = all.filter((c) => !isWheelSlot(c.key) && c.key !== 'clutchSw' && c.key !== 'parkBrake' && !c.can);
         // the clutch switch (once found on the car) is read every cycle: a shift lasts ~0.3-0.6 s, so the shared
-        // 1 query/s would miss most presses
+        // 1 query/s would miss most presses. On the gas with the pedal up, rpm needs the time more (clutchDue)
         if (clutchCh?.can) {
           // a broadcast frame can't be asked for: only streaming (above) reads it. Otherwise N/A, never a frozen pedal
           if (!this.sim || this.sim.realCan) delete this.values.clutchSw;
         } else if (clutchCh) {
-          const b = await this.elm.query22(clutchCh.did, clutchCh.header);
-          await this.elm.engineHeader();
-          const v = b ? evalFormula(clutchCh.formula, b) : null;
-          if (v != null) { clutchMiss = 0; this.values.clutchSw = v; this.mark({ clutchSw: v }); }
-          else if (++clutchMiss >= 3) delete this.values.clutchSw; // stopped answering: N/A, not a frozen pedal
+          if (clutchDue(Date.now() - clutchAsked, this.state.sample?.throttle ?? 0, clutchOf(this.values))) {
+            clutchAsked = Date.now();
+            const b = await this.elm.query22Fast(clutchCh.did, clutchCh.header);
+            await this.elm.engineHeader();
+            const v = b ? evalFormula(clutchCh.formula, b) : null, at = Date.now();
+            if (v != null) {
+              // the switch moved between the previous answer and this one, which can be further apart than two samples
+              if (this.values.clutchSw != null && this.values.clutchSw !== v) this.flip = { t: at - (at - clutchAt) / 2, resMs: Math.max(1, at - clutchAt) };
+              clutchMiss = 0; clutchAt = at; this.values.clutchSw = v; this.mark({ clutchSw: v });
+            } else if (++clutchMiss >= 3) delete this.values.clutchSw; // stopped answering: N/A, not a frozen pedal
+          }
         } else if (!this.sim) delete this.values.clutchSw;
         if (!drag) for (const c of all) if (isWheelSlot(c.key)) delete this.values[c.key]; // stale wheel speeds must not feed slip
         if (wheels.length && Date.now() - lastWheel > 100 / wheels.length) {
@@ -963,7 +969,7 @@ class TelemetryEngine {
     // speed alone can't tell gears apart: phone-only shows -- rather than guess (gearSelect.ts)
     // the car's speed trails its rpm: without carrying it forward the gear, and the shift cue, went blank on the gas (GearSpeed)
     const gearKmh = this.sim || phoneOnly || src?.speedFrom === 'gps' || v.speed == null ? speed : this.gearSpeed.feed(speed, this.seenAt.speed ?? t, t, settings().speedSteps === true);
-    const pick = selectGear(this.gearT, phoneOnly ? 'phone' : this.sim ? 'sim' : 'obd', rpm, speed, t, settings(), gearKmh);
+    const pick = selectGear(this.gearT, phoneOnly ? 'phone' : this.sim ? 'sim' : 'obd', rpm, speed, t, settings(), gearKmh, clutchOf(v) === true);
     this.wristGear.calibrated = !!settings().gateProfile && this.watchUp === true && !phoneOnly;
     // GPS speed trails by a second: no gear from it
     const gear = src?.speedFrom === 'gps' && !phoneOnly ? null : pick.known ? this.wristGear.filter(pick.gear, t) : pick.gear;
@@ -1381,7 +1387,7 @@ class TelemetryEngine {
     if (this.sim) { if (target == null) this.sim.shiftRpm = 6600; else if (s.throttle >= 20) this.sim.shiftRpm = target; } // demo drives shift on the light (one in three late)
     // downshift advice: real rpm only, never while the upshift light is armed or the engine is too hot, not in Stealth
     const down = this.kind === 'phone' || stale || aim.heat || mode === 'stealth' || (sl.stage !== 'off' && sl.stage !== 'approach') ? null
-      : this.downAdv.feed({ t: s.t, rpm: s.rpm, gear: s.gear, kph: s.speed, pedal: s.throttle, gLon: s.gLon, mode: concreteMode(set.driveMode), tireCircM: set.tireCircM });
+      : this.downAdv.feed({ t: s.t, rpm: s.rpm, gear: s.gear, kph: s.speed, pedal: s.throttle, gLon: s.gLon, mode: concreteMode(set.driveMode), tireCircM: set.tireCircM, clutchIn: clutchOf(v) === true });
     const prevDown = this.state.downshift;
     if (down && (!prevDown || prevDown.gear !== down.gear) && set.shiftHaptics !== 'watch' && this.coachOpen && set.haptics) Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => undefined);
     const downChanged = (down?.gear ?? null) !== (prevDown?.gear ?? null) || (down != null && Math.abs(down.blipRpm - (prevDown?.blipRpm ?? 0)) >= 50);

@@ -18,10 +18,12 @@ import android.hardware.SensorManager
 import android.location.Location
 import android.location.LocationListener
 import android.location.LocationManager
+import android.os.BatteryManager
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.PowerManager
 import android.os.SystemClock
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
@@ -157,6 +159,7 @@ class WearBackgroundSessionService : Service(), LocationListener, SensorEventLis
             }
             if (mode == MODE_DEMO && !DemoDrive.running) { stopSelf(); return }
             DriveSession.check(now)
+            if (mode == MODE_LINKED) logVitals(now)
             // session log to the phone every 30 s while linked (lands in the drive black box)
             if (mode == MODE_LINKED && now - lastLogSent >= 30_000) { lastLogSent = now; link.sendLog(SessionLog.takeUnsent()) }
             if (now - lastDwellAt >= 30_000) { lastDwellAt = now; flushDwell(now) }
@@ -164,6 +167,15 @@ class WearBackgroundSessionService : Service(), LocationListener, SensorEventLis
             goAt?.let { g -> if (now - g > 20_000) { goAt = null; LiveState.launch.value = LiveState.launch.value.copy(phase = "result", reactionMs = reactionMs, at = now) } }
             main.postDelayed(this, 5000)
         }
+    }
+
+    private val vitals = WatchVitals()
+    /** Battery, power saving, freezes and missing phone numbers, for the drive's black box. */
+    private fun logVitals(now: Long) {
+        val pct = getSystemService(BatteryManager::class.java)?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)?.takeIf { it in 0..100 }
+        val saver = getSystemService(PowerManager::class.java)?.isPowerSaveMode == true
+        vitals.tick(SystemClock.elapsedRealtime(), pct, saver, LiveState.onScreen.value, LiveState.frame.value?.let { now - it.receivedAt })
+            .forEach { SessionLog.add("power", it, now) }
     }
 
     private fun speedNow(): Double = when (mode) {
