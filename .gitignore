@@ -34,3 +34,7 @@ map-probe/
 # Generated outputs from local Expo modules
 /modules/*/android/build/
 /modules/*/android/.cxx/
+
+.codegraph/
+
+.serena/

@@ -39,3 +39,10 @@ Docs: https://docs.expo.dev/eas/index.md
 - If `ios/` and `android/` directories do not exist, they are generated (Continuous Native Generation). Never create or edit them by hand — configure native behavior in `app.json` and config plugins.
 - Expo Go only includes its bundled native modules. After adding a library with native code, the app needs a development build: `npx expo run:ios|android` locally, or `eas build --profile development`.
 - Prefer recommended Expo modules over third-party libraries, and check your available skills before adding dependencies. Docs: https://docs.expo.dev/versions/latest/index.md
+
+## Tool Routing & Token Guardrails
+- When CodeGraph MCP tools are available, use CodeGraph first for cross-file exploration, call chains, impact analysis, and Expo/RN-to-native tracing.
+- When Serena MCP tools are available, use Serena for exact LSP symbol lookup, type-aware references, diagnostics, or targeted symbol edits.
+- When the `find-docs` skill (`ctx7` CLI) is available, use it for current Expo, React Native, or Tauri docs.
+- Do not full-read or broadly grep vendored Three.js files (`shared/viewer/three.*.js`, `GLTFLoader.js`, `OrbitControls.js`, `BufferGeometryUtils.js`, `SkeletonUtils.js`, `RoomEnvironment.js`), bundled pages (`preview/index.html`), or large fixtures (`packages/telemetry-core/fixtures/shift-light-vectors.txt`, `test/fixtures/*.zlink-trip`).
+- Avoid reading large source files whole (`src/telemetry/engine.ts`, `shared/xray-v2/powertrain.py`, `shared/showroom/cabin.py`, `desktop/src/styles.css`, `preview/app.jsx`); use CodeGraph, Serena, or line-ranged reads instead.
