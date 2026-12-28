@@ -20,10 +20,3 @@ The script builds the debug APK (`cd wear && ./gradlew :app:assembleDebug`), fin
 Coach's shift points (`packages/telemetry-core/src/shiftPoints.ts`) and the AUTO mode rules (`AUTO_MODE` in `autoMode.ts`) are Jay's, approved 2026-12-24. Never change a number, or add a setting, default or learned value that overrides one, without Jay's explicit permission for that exact change. `test/shift-points.test.ts` pins every number: if it fails, restore the table, don't edit the test.
 
 The one exception is Jay's own confirmed edit in Garage → Shift Coach (`src/telemetry/shiftCalib.ts`). It sits on top of the locked table, on that phone only, and nothing else (watch, update, backup, AI, learned value) may write it.
-
-## Tool Routing & Token Guardrails
-- When CodeGraph MCP tools are available, use CodeGraph first for cross-file exploration, call chains, impact analysis, and Expo/RN-to-native tracing.
-- When Serena MCP tools are available, use Serena for exact LSP symbol lookup, type-aware references, diagnostics, or targeted symbol edits.
-- When the `find-docs` skill (`ctx7` CLI) is available, use it for current Expo, React Native, or Tauri docs.
-- Do not full-read or broadly grep vendored Three.js files (`shared/viewer/three.*.js`, `GLTFLoader.js`, `OrbitControls.js`, `BufferGeometryUtils.js`, `SkeletonUtils.js`, `RoomEnvironment.js`), bundled pages (`preview/index.html`), or large fixtures (`packages/telemetry-core/fixtures/shift-light-vectors.txt`, `test/fixtures/*.zlink-trip`).
-- Avoid reading large source files whole (`src/telemetry/engine.ts`, `shared/xray-v2/powertrain.py`, `shared/showroom/cabin.py`, `desktop/src/styles.css`, `preview/app.jsx`); use CodeGraph, Serena, or line-ranged reads instead.
