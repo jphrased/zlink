@@ -79,6 +79,7 @@ async function head(url) {
     'OpenFreeMap dark style': await head('https://tiles.openfreemap.org/styles/dark'),
     'OpenFreeMap TileJSON': await head('https://tiles.openfreemap.org/planet'),
     'Esri keyless imagery tile': await head('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/12/1635/701'),
+    'Studio Road view: elevation tile': await head('https://s3.amazonaws.com/elevation-tiles-prod/terrarium/12/701/1635.png'),
     'CARTO dark_all tile (old Studio map)': await head('https://a.basemaps.cartocdn.com/dark_all/12/701/1635.png'),
   };
   let md = '# Map probe\n\n| run | result | detail |\n|---|---|---|\n';

@@ -3,16 +3,16 @@
  * route map marker, the telemetry strip, the live diagnostics, the shift lane and the charts, so every view
  * shows the same trip timestamp while scrubbing, playing, pausing or changing speed.
  *
- *   ┌ stage bar: 3D | Both | Map · source · status chips ───────────────────────┐
+ *   ┌ stage bar: 3D | Both | Map | Road · source · status chips ───────────────────────┐
  *   │ 3D Nissan Z (offline viewer, ?embed=1)  ┃  Route Map (Leaflet)            │  50/50, draggable divider,
  *   └──────────────────────────────────────────────────────────────────────────┘  stacked when narrow
  *   telemetry timeline (collapsible): window · lanes · shift lane · synchronised charts
  *
  * Both panes stay mounted through view switches, sidebar toggles and window resizes (hidden, not removed), so
  * playback, the 3D camera and the map view survive. A trip without GPS shows "No GPS recorded" in the map
- * pane and replay carries on.
+ * pane and replay carries on. Road (the drive on its rebuilt road) fills the stage; it loads when first opened.
  */
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { viewerPacket } from '@core/viewer';
 import { COLORS, type Lane } from '../channels';
 import { inGap, fmtClock } from '../playback';
@@ -28,7 +28,9 @@ import { ACCENTS, has, pedalKey, SEM, sourceLabel, tempCol } from './readouts';
 import { hasGps, ReplayMap } from './ReplayMap';
 import { LEFT, RIGHT, Workbench, type View } from './Workbench';
 
-export type StageView = '3d' | 'both' | 'map';
+const RoadView = lazy(() => import('./RoadView'));
+
+export type StageView = '3d' | 'both' | 'map' | 'road';
 export type Win = 60 | 300 | 0; // seconds shown; 0 = whole trip
 type LaneId = 'rpm' | 'boost' | 'pedal' | 'speed' | 'gear' | 'temps' | 'g';
 
@@ -61,7 +63,7 @@ export function timelineView(tl: TimelineState, durS: number, sec: number, playi
   return { x0, x1: x0 + tl.win };
 }
 
-export function Replay({ tr: raw, units, idx, elapsedMs, playing, seekIdx, shifts, pinnedK, onPickShift, view, setView: setStageView, timelineOpen, tl, setTl, accent, setAccent, demoPull, setDemoPull, ghost, ghostOn, setGhostOn, seekMs }: {
+export function Replay({ tr: raw, units, idx, elapsedMs, playing, seekIdx, shifts, pinnedK, onPickShift, view, setView: setStageView, timelineOpen, tl, setTl, accent, setAccent, demoPull, setDemoPull, ghost, ghostOn, setGhostOn, seekMs, clock }: {
   tr: Trip; units: Units; idx: number; elapsedMs: number; playing: boolean; seekIdx: (i: number) => void;
   shifts: StudioShift[]; pinnedK: number | null; onPickShift: (w: StudioShift) => void;
   view: StageView; setView: (v: StageView) => void; timelineOpen: boolean;
@@ -70,6 +72,8 @@ export function Replay({ tr: raw, units, idx, elapsedMs, playing, seekIdx, shift
   demoPull: boolean; setDemoPull: (on: boolean) => void;
   /** an earlier drive of the same road; null when there is none */
   ghost: Ghost | null; ghostOn: boolean; setGhostOn: (on: boolean) => void; seekMs: (ms: number) => void;
+  /** the replay clock between renders: the Road view reads it every frame */
+  clock: () => number;
 }) {
   const tr = useMemo(() => withUnits(raw, units), [raw, units]);
   const [laneOn, setLaneOn] = useState<LaneId[]>(prefs.get('replayLanes', ['rpm', 'boost', 'pedal']));
@@ -114,7 +118,9 @@ export function Replay({ tr: raw, units, idx, elapsedMs, playing, seekIdx, shift
   const accentColor = (ACCENTS.find((a) => a.id === accent) ?? ACCENTS[0]).color;
   // a recording gap clears every reading (null, shown as --); the packet always comes from THIS trip's cursor
   const g = useMemo(() => (ghost && ghostOn && !gap && !demoPull ? ghost.at(elapsedMs) : null), [ghost, ghostOn, gap, demoPull, elapsedMs]);
-  const packet = useMemo(() => ({ ...viewerPacket(gap ? null : raw.s[idx] ?? null), ghost: g && !g.done ? { aheadM: g.aheadM } : null, metric: units === 'metric' }), [raw, idx, gap, g, units]);
+  // behind the Road view the twin gets nothing, so it rests and the graphics card draws one 3D view, not two
+  const resting = gap || view === 'road';
+  const packet = useMemo(() => ({ ...viewerPacket(resting ? null : raw.s[idx] ?? null), ghost: g && !g.done && !resting ? { aheadM: g.aheadM } : null, metric: units === 'metric' }), [raw, resting ? -1 : idx, resting, resting ? null : g, units]); // eslint-disable-line react-hooks/exhaustive-deps
   const ghostPin = useMemo(() => (ghost && g ? { tr: analyze(ghost.bundle), idx: g.idx } : null), [ghost, g?.idx]); // eslint-disable-line react-hooks/exhaustive-deps
   const ghostDay = ghost ? new Date(ghost.bundle.trip.startedAt).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : '';
   const toggleGhost = () => {
@@ -122,13 +128,15 @@ export function Replay({ tr: raw, units, idx, elapsedMs, playing, seekIdx, shift
     if (!ghostOn && (elapsedMs < ghost.from || elapsedMs > ghost.to)) seekMs(ghost.from);
     setGhostOn(!ghostOn);
   };
+  const [roadUsed, setRoadUsed] = useState(false);
+  useEffect(() => { if (view === 'road') setRoadUsed(true); }, [view]);
   const paneStyle = view === 'both' && !stacked ? { flexBasis: `${split * 100}%` } : undefined;
 
   return (
     <div className="replay cockpit" style={{ ['--acc' as string]: accentColor }}>
       <div className="stagebar">
         <div className="seg glass" role="tablist" aria-label="Stage view">
-          {([['3d', '3D Nissan Z'], ['both', 'Both'], ['map', 'Route Map']] as [StageView, string][]).map(([k, l]) => (
+          {([['3d', '3D Nissan Z'], ['both', 'Both'], ['map', 'Route Map'], ['road', 'Road']] as [StageView, string][]).map(([k, l]) => (
             <button key={k} role="tab" aria-selected={view === k} className={view === k ? 'on' : ''} onClick={() => setStageView(k)}>{l}</button>
           ))}
         </div>
@@ -141,7 +149,7 @@ export function Replay({ tr: raw, units, idx, elapsedMs, playing, seekIdx, shift
         {demoPull && <span className="statuschip warn">3D: Demo Pull (simulated)</span>}
         {gap && <span className="gapnote">NO DATA · recording gap</span>}
         {!gps && <span className="statuschip">No GPS recorded</span>}
-        {gps && view !== '3d' && tileFail && <span className="statuschip warn" title="Map tiles could not load (offline or blocked). The route and car marker are still drawn.">Basemap unavailable</span>}
+        {gps && (view === 'both' || view === 'map') && tileFail && <span className="statuschip warn" title="Map tiles could not load (offline or blocked). The route and car marker are still drawn.">Basemap unavailable</span>}
         <span className="grow" />
         <div className="accpick">
           <button className="mini ghost" onClick={() => setPickAccent(!pickAccent)} title="Accent colour"><i className="sw" style={{ background: accentColor }} /></button>
@@ -154,7 +162,7 @@ export function Replay({ tr: raw, units, idx, elapsedMs, playing, seekIdx, shift
         </div>
       </div>
       <div ref={stageRef} className={`stagebody v-${view} ${stacked ? 'stacked' : ''}`} onPointerMove={onDividerMove} onPointerUp={() => { dragging.current = false; }}>
-        <div className="pane pane-3d" style={paneStyle} aria-hidden={view === 'map'}>
+        <div className="pane pane-3d" style={paneStyle} aria-hidden={view === 'map' || view === 'road'}>
           <DigitalTwin packet={packet} demo={demoPull} onDemo={setDemoPull} />
           <span className="panetag">3D NISSAN Z</span>
         </div>
@@ -162,10 +170,15 @@ export function Replay({ tr: raw, units, idx, elapsedMs, playing, seekIdx, shift
           <div className="divider" role="separator" aria-orientation="vertical" aria-label="Resize 3D and map panes" title="Drag to resize · double-click for 50/50"
             onPointerDown={onDivider} onDoubleClick={() => setSplit(0.5)} />
         )}
-        <div className={`pane pane-map ${demoPull ? 'demo-dim' : ''}`} aria-hidden={view === '3d'}>
+        <div className={`pane pane-map ${demoPull ? 'demo-dim' : ''}`} aria-hidden={view === '3d' || view === 'road'}>
           <ReplayMap tr={raw} idx={idx} onSeek={seekIdx} units={units} onTiles={setTileFail} ghost={ghostPin} />
           {demoPull && <div className="mapnote" role="status">Demo Pull is simulated: it has no route. The map stays on the trip.</div>}
         </div>
+        {roadUsed && (
+          <div className="pane pane-road" aria-hidden={view !== 'road'}>
+            <Suspense fallback={null}><RoadView tr={raw} clock={clock} on={view === 'road'} ghost={ghostOn ? ghost : null} /></Suspense>
+          </div>
+        )}
       </div>
       {timelineOpen && (
         <div className="timeline">
