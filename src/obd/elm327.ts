@@ -300,6 +300,23 @@ export class Elm327 {
     const r = await this.read22(did, header);
     return r.kind === 'data' ? r.bytes : null;
   }
+  /**
+   * The same read for a channel asked many times a second (the clutch switch): the adapter is told to expect one reply,
+   * as in readFast. Without it, it waits out its timeout every time, which held rpm back (Dec 26: 11.1 -> 6.9 rounds a second).
+   * A computer that needs more than one frame, or an adapter that refuses the digit, gets the plain request for good.
+   */
+  async query22Fast(did: number, header = '7E0'): Promise<number[] | null> {
+    if (this.isCan && this.countOk !== false && this.fast22Miss < 3) {
+      if (header !== this.header) await this.useHeader(header);
+      const reply = await this.send('22' + hex4(did) + '1', 1000), r = parse22(reply, did);
+      if (r.kind === 'data' && !/^\s*[0-9A-F]:/im.test(reply)) { this.fast22Miss = 0; return r.bytes; }
+      const plain = await this.query22(did, header);
+      if (plain) this.fast22Miss++;
+      return plain;
+    }
+    return this.query22(did, header);
+  }
+  private fast22Miss = 0;
   /** Same read, but says why there is no data: the computer refused (with its reason), or nobody answered. */
   async read22(did: number, header = '7E0'): Promise<Read22> {
     if (!this.isCan) return { kind: 'silent' };

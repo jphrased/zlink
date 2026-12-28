@@ -36,19 +36,29 @@ export type GearState = { gear: number | null; neutral: boolean };
 /** Streaming reads rpm every ~41 ms, so "the next sample" alone would let a blip through again. At 50 ms and slower: unchanged. */
 const CONFIRM_MS = 45;
 /**
+ * Clutch down but one gear's ratio fits this long without a break: the engine is turning with the wheels, so the pedal is
+ * only being rested on, or the switch is stuck. The longest real fit with the clutch down was 2.8 s (Dec 26 drives).
+ */
+const RESTING_MS = 4000;
+/**
  * Debounced gear: a new gear must match on two samples in a row at least CONFIRM_MS apart (a heel-toe blip sweeps the rpm through
  * other gears' ratios for one sample, which used to log phantom shifts); holds the last gear through brief
  * mismatches; flags neutral / clutch-in after 150 ms.
+ * clutchIn (the car's own switch): the rpm is not tied to the wheels, so no gear is read from it until the pedal is up
+ * (Dec 26 evening drive, 27:12: rev-matching to a stop showed 5, 6, 5, 3, 2, 3 in 4 s and fired three downshift cues).
  */
 export class GearTracker {
   private last: number | null = null;
   private outSince: number | null = null;
   private pending: number | null = null;
   private pendingAt = 0;
+  private fits: { gear: number; since: number } | null = null; // the gear that has matched all along with the clutch down
   /** nowKmh: the speed carried forward to this rpm reading (GearSpeed); left out, the reading itself */
-  feed(rpm: number, speedKmh: number, tireCircM: number, t: number, nowKmh = speedKmh): GearState {
+  feed(rpm: number, speedKmh: number, tireCircM: number, t: number, nowKmh = speedKmh, clutchIn = false): GearState {
     const g = speedKmh > 0 ? matchGear(rpm, nowKmh, tireCircM) : null;
-    if (g != null && (g === this.last || (g === this.pending && t - this.pendingAt >= CONFIRM_MS))) { this.last = g; this.pending = null; this.outSince = null; return { gear: g, neutral: false }; }
+    if (!clutchIn || g == null) this.fits = null; else if (g !== this.fits?.gear) this.fits = { gear: g, since: t };
+    const tied = !clutchIn || (this.fits != null && t - this.fits.since >= RESTING_MS);
+    if (tied && g != null && (g === this.last || (g === this.pending && t - this.pendingAt >= CONFIRM_MS))) { this.last = g; this.pending = null; this.outSince = null; return { gear: g, neutral: false }; }
     if (g !== this.pending) { this.pending = g; this.pendingAt = t; } // first sighting of a different gear: confirm it on a later sample
     if (speedKmh < 8) { this.outSince = null; this.last = null; return { gear: null, neutral: false } } // < 5 mph: stopped / creeping
     this.outSince ??= t;

@@ -13,6 +13,11 @@ const MID = ['speed', 'map', 'load', 'throttle', 'torqueActual'];
 /** Read fast during a pull: they change with every rpm there and came only once in ~5 s (Dec 24: 3 mixture, 2 timing, 0 turbo readings in 6 pulls). */
 export const PULL = ['timing', 'lambda1', 'lambda5', 'afr1', 'afr2', 'turboRpm'];
 export const isPull = (throttle: number, rpm: number) => throttle >= 70 && rpm >= 2000;
+/**
+ * Is the clutch switch due this round? Every round, except with the foot on the gas and the pedal up: then 5 a second, so
+ * rpm and the shift cue get the time. Lifting for a shift brings it back to every round at once.
+ */
+export const clutchDue = (sinceMs: number, throttle: number, pressed: boolean | null) => pressed !== false || throttle < 20 || sinceMs >= 200;
 /** one mixture sensor per bank: 24/28 and 34/38 are the same sensors */
 export const pullPids = (s: PidDef[]) => { const has = (k: string) => s.some((p) => p.key === k); return s.filter((p) => PULL.includes(p.key) && !(p.key === 'afr1' && has('lambda1')) && !(p.key === 'afr2' && has('lambda5'))); };
 /** these barely change during a drive */

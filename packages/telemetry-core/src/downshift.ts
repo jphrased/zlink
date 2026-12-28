@@ -9,6 +9,8 @@
  *      → the next lower gear (one at a time, heel-toe / rev-match), shown with its blip rpm. Not in Daily mode.
  *   3. Never a money shift: a gear whose landing rpm would pass the mode's ceiling (and redline − 500) is never
  *      suggested, even if you are lugging. Under 15 km/h nothing is suggested (clutch in, rolling to a stop).
+ *   4. Never 1st while rolling, and nothing new with the clutch already down: 12 of the 16 cues on the Dec 26 drives pointed
+ *      at 1st while pulling away, 7 of 16 came with the pedal down.
  * A cue is held at least 600 ms so it can be read, and clears once the gear changes or the reason goes away for 1 s.
  * Pure: tested in test/downshift.test.ts.
  */
@@ -17,7 +19,7 @@ import { FS6R31A, REDLINE, rpmAt } from './gearRatio';
 export type DownMode = 'daily' | 'backroad' | 'circuit' | 'drag';
 export type DownReason = 'lugging' | 'braking';
 export type DownCue = { gear: number; blipRpm: number; reason: DownReason };
-export type DownIn = { t: number; rpm: number; gear: number | null; kph: number; pedal: number; gLon: number; mode: DownMode; tireCircM: number };
+export type DownIn = { t: number; rpm: number; gear: number | null; kph: number; pedal: number; gLon: number; mode: DownMode; tireCircM: number; /** the car's clutch switch: pressed */ clutchIn?: boolean };
 
 /** floor = below this is "too low", pull = where a lugging downshift should land, ceiling = highest safe landing rpm */
 export const DOWN_BANDS: Record<DownMode, { floor: number; pull: number; ceiling: number }> = {
@@ -28,10 +30,10 @@ export const DOWN_BANDS: Record<DownMode, { floor: number; pull: number; ceiling
 };
 export const DOWN = { minKph: 15, lugPedal: 35, decelG: 0.2, decelMs: 400, coastPedal: 5, holdMs: 600, clearMs: 1_000, redlineMargin: 500 } as const;
 
-/** Landing rpm for each lower gear at this speed; the safe ones only. */
+/** Landing rpm for each lower gear (down to 2nd) at this speed; the safe ones only. */
 export function safeLowerGears(gear: number, kph: number, tireCircM: number, ceiling: number): { gear: number; rpm: number }[] {
   const out: { gear: number; rpm: number }[] = [];
-  for (let g = gear - 1; g >= 1; g--) {
+  for (let g = gear - 1; g >= 2; g--) {
     const rpm = Math.round(rpmAt(g, kph, tireCircM));
     if (rpm > Math.min(ceiling, REDLINE - DOWN.redlineMargin)) break; // lower gears only rev higher
     out.push({ gear: g, rpm });
@@ -42,7 +44,7 @@ export function safeLowerGears(gear: number, kph: number, tireCircM: number, cei
 /** One decision for this sample, no memory (the class below adds hold/clear timing). */
 export function downshiftNow(i: Omit<DownIn, 't'>, decelHeld: boolean): DownCue | null {
   const g = i.gear;
-  if (g == null || g <= 1 || g > FS6R31A.ratios.length || i.kph < DOWN.minKph) return null;
+  if (g == null || g <= 2 || i.clutchIn || g > FS6R31A.ratios.length || i.kph < DOWN.minKph) return null;
   const b = DOWN_BANDS[i.mode];
   if (i.rpm >= b.floor) return null;
   const safe = safeLowerGears(g, i.kph, i.tireCircM, b.ceiling);
