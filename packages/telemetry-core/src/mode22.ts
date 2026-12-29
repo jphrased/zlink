@@ -2,7 +2,7 @@
  * Mode 22 (manufacturer DID) decoding, shared by the phone's scanner and ZLink Studio's AI coach:
  *  - HexCapture: one DID polled for a while with reference PIDs sampled in between
  *  - correlateHex: on-device correlator (every byte and byte pair vs every reference)
- *  - evalFormula: a small safe parser for custom-channel formulas (bytes A–H, + − × ÷, & | << >>, parentheses).
+ *  - evalFormula: a small safe parser for custom-channel formulas (bytes A–Z, + − × ÷, & | << >>, parentheses).
  *    No eval / new Function, so it behaves the same in Hermes, Node and the Studio webview.
  */
 const avg = (v: number[]) => (v.length ? v.reduce((a, b) => a + b, 0) / v.length : NaN);
@@ -117,7 +117,7 @@ function tokenize(src: string): Tok[] | null {
       out.push({ k: 'num', v }); i += m[0].length; continue;
     }
     const up = ch.toUpperCase();
-    if (up >= 'A' && up <= 'H') { out.push({ k: 'byte', i: up.charCodeAt(0) - 65 }); i++; continue; }
+    if (up >= 'A' && up <= 'Z') { out.push({ k: 'byte', i: up.charCodeAt(0) - 65 }); i++; continue; }
     const two = src.slice(i, i + 2);
     if (two === '<<' || two === '>>') { out.push({ k: 'op', v: two }); i += 2; continue; }
     if ('+-*/()&|'.includes(ch)) { out.push({ k: 'op', v: ch }); i++; continue; }
