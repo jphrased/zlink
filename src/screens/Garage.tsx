@@ -237,7 +237,7 @@ const useS = themed(() => StyleSheet.create({
 
 /** "5,800-6,000": lowest to highest upshift rpm of the mode picked on Live */
 const shiftRange = (m: ShiftMode, t: ShiftTable) => {
-  const r = m === 'daily' ? [...t.dailyLight, ...t.dailyFull] : t[m];
+  const r = m === 'daily' ? [...t.dailyLight, ...t.dailyFull] : m === 'spirited' ? [...t.spiritedLight, ...t.spiritedFull] : t[m];
   return [Math.min(...r), Math.max(...r)].map((x) => x.toLocaleString()).join('-');
 };
 

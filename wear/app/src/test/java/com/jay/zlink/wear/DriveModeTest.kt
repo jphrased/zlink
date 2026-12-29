@@ -9,6 +9,7 @@ class DriveModeTest {
         assertEquals("AUTO", DriveMode.label("auto"))
         assertEquals("AUTO · DAILY", DriveMode.label("auto-daily"))
         assertEquals("AUTO · BACKROAD", DriveMode.label("auto-backroad"))
+        assertEquals("AUTO · SPIRITED", DriveMode.label("auto-spirited"))
         assertEquals("CIRCUIT", DriveMode.label("circuit"))
     }
 
@@ -18,10 +19,10 @@ class DriveModeTest {
     }
 
     @Test fun demoAndOlderPhonesAreNotADrivingMode() {
-        for (d in listOf(null, "", "demo", "spirited")) { assertNull(DriveMode.base(d)); assertNull(DriveMode.label(d)); assertNull(DriveMode.launches(d)) }
+        for (d in listOf(null, "", "demo", "track")) { assertNull(DriveMode.base(d)); assertNull(DriveMode.label(d)); assertNull(DriveMode.launches(d)) }
     }
 
     @Test fun launchTimerBelongsToCircuitAndDrag() {
-        assertEquals(listOf(false, false, false, true, true), listOf("auto", "daily", "backroad", "circuit", "drag").map { DriveMode.launches(it) })
+        assertEquals(listOf(false, false, false, false, true, true), listOf("auto", "daily", "spirited", "backroad", "circuit", "drag").map { DriveMode.launches(it) })
     }
 }

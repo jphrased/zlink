@@ -54,7 +54,7 @@ export function rpmInGear(gear: number, speedKmh: number, s: GearMathSetup) {
 }
 
 /** AUTO trips are summarised as Daily (AUTO only moves the live shift point). */
-const dailyish = (mode: string) => mode === 'daily' || mode === 'auto';
+const dailyish = (mode: string) => mode === 'daily' || mode === 'spirited' || mode === 'auto';
 export { asShiftMode };
 
 export type ShiftEvent = {

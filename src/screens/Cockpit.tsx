@@ -40,7 +40,7 @@ import { useWatchLink } from './LiveViews';
 import type { Sample } from '../telemetry/types';
 
 const MODES: { key: ModeChoice; label: string }[] = [
-  { key: 'auto', label: 'AUTO' }, { key: 'daily', label: 'DAILY' }, { key: 'backroad', label: 'BACKROAD' }, { key: 'circuit', label: 'CIRCUIT' }, { key: 'drag', label: 'DRAG' },
+  { key: 'auto', label: 'AUTO' }, { key: 'daily', label: 'DAILY' }, { key: 'spirited', label: 'SPIRITED' }, { key: 'backroad', label: 'BACKROAD' }, { key: 'circuit', label: 'CIRCUIT' }, { key: 'drag', label: 'DRAG' },
 ];
 type Tab = 'drive' | 'shifts' | 'thermals' | 'diag';
 const QUALITY: Record<string, { label: string; color: string }> = {
