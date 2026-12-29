@@ -229,6 +229,7 @@ export function icEfficiency(v: Record<string, number>, boostKpa: number, iatLoc
  * learns normal timing advance for each rpm/load cell and flags when timing
  * under boost suddenly drops 2° or more below what that cell normally runs.
  */
+const KNOCK_MAX_DEG = 15;
 export class KnockGuard {
   private base = new Map<string, number>();
   private recent: { t: number; throttle: number; gear: number | null }[] = [];
@@ -250,6 +251,9 @@ export class KnockGuard {
     const b = this.base.get(key);
     if (b == null) { this.base.set(key, tim); return this.retard; }
     const r = b - tim;
+    // knock control takes a few degrees; more is another way of running the engine (Dec 28: cruising at 54°, then on the
+    // gas at 3.5° in the same load step was shown as a 50° drop)
+    if (r > KNOCK_MAX_DEG) { this.base.set(key, tim); this.retard *= 0.9; return this.retard; }
     if (r >= 2 && s.boost > 10) this.retard = r; // sudden pull under boost: don't learn it as normal
     else { this.base.set(key, b + (tim - b) * 0.03); this.retard *= 0.9; }
     return this.retard;

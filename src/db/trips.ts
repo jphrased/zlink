@@ -35,12 +35,28 @@ export type DynoRun = {
   curve: { rpm: number; whp: number; tq: number }[];
 };
 
+/**
+ * Every write transaction, one at a time. Stopping a drive starts three at once (heart rate, shift habits, the last
+ * samples), and two connections writing together fail at once with "database is locked": three of the five drives of
+ * Dec 27-28 were left unfinished that way until the app was opened again. Don't start one inside another.
+ */
+let writing: Promise<unknown> = Promise.resolve();
+function writeTxn(d: SQLite.SQLiteDatabase, run: (txn: SQLite.SQLiteDatabase) => Promise<void>): Promise<void> {
+  const p = writing.then(() => d.withExclusiveTransactionAsync(async (txn) => {
+    await txn.execAsync('PRAGMA busy_timeout = 4000'); // its own connection: wait for a single write elsewhere, too
+    await run(txn);
+  }));
+  writing = p.catch(() => undefined);
+  return p;
+}
+
 let dbp: Promise<SQLite.SQLiteDatabase> | null = null;
 function db() {
   return (dbp ??= (async () => {
     const d = await SQLite.openDatabaseAsync('zlink.db');
     await d.execAsync(`
       PRAGMA journal_mode = WAL;
+      PRAGMA busy_timeout = 4000;
       CREATE TABLE IF NOT EXISTS trips (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         started_at INTEGER NOT NULL, ended_at INTEGER, mode TEXT, short INTEGER DEFAULT 0, summary TEXT
@@ -253,7 +269,7 @@ async function insertFrames(d: SQLite.SQLiteDatabase, tripId: number, samples: S
 export async function appendSamples(tripId: number, samples: Sample[], seq?: number) {
   if (!samples.length) return;
   const d = await db();
-  await d.withExclusiveTransactionAsync(async txn => {
+  await writeTxn(d, async txn => {
     if (seq != null && !(await txn.runAsync('INSERT OR IGNORE INTO frame_batches (trip_id,seq) VALUES (?,?)', tripId, seq)).changes) return;
     await insertFrames(txn, tripId, samples);
   });
@@ -271,7 +287,7 @@ export async function tripByImportKey(key: string) {
 export async function importRecording(r: ImportRecord): Promise<{ id: number; existed: boolean }> {
   const d = await db();
   let result: { id: number; existed: boolean } | null = null;
-  await d.withExclusiveTransactionAsync(async txn => {
+  await writeTxn(d, async txn => {
     const prev = await txn.getFirstAsync<{ id: number }>('SELECT id FROM trips WHERE import_key = ?', r.key);
     if (prev) { result = { id: prev.id, existed: true }; return; }
     const t = await txn.runAsync('INSERT INTO trips (started_at, mode, start_reason, end_reason, import_key) VALUES (?, ?, ?, ?, ?)', r.startedAt, r.mode, r.startReason, r.endReason, r.key);
@@ -408,7 +424,7 @@ export async function finishTrip(tripId: number, endedAt: number, mode: string, 
   if (bio.length) { summary.hrMax = Math.max(...bio.map((b) => b.hr)); summary.hrAvg = Math.round(bio.reduce((a, b) => a + b.hr, 0) / bio.length); }
   // Commit finalization and its dependent dyno rows together; a failed insert must not leave a closed trip behind.
   let result: TripSummary | null = summary;
-  await d.withExclusiveTransactionAsync(async txn => {
+  await writeTxn(d, async txn => {
     const updated = await txn.runAsync('UPDATE trips SET ended_at = ?, short = ?, summary = ?, density_altitude = ?, mode = ?, drive_pending = ? WHERE id = ? AND summary IS NULL', endedAt, summary.short ? 1 : 0, JSON.stringify(summary), summary.densityAltFt ?? null, mode, summary.short ? null : 1, tripId);
     if (!updated.changes) {
       const current = await txn.getFirstAsync<{ summary: string | null }>('SELECT summary FROM trips WHERE id = ?', tripId);
@@ -447,9 +463,9 @@ export async function loadHabits(): Promise<{ cells: HabitCell[]; trips: number 
 }
 export async function saveHabits(cells: HabitCell[], trips: number) {
   const d = await db();
-  await d.withTransactionAsync(async () => {
+  await writeTxn(d, async txn => {
     for (const c of cells) {
-      await d.runAsync('INSERT OR REPLACE INTO shift_habits (key, gear, thr_bucket, grade_bucket, n, mean_rpm, m2, updated_at) VALUES (?,?,?,?,?,?,?,?)', c.key, c.gear, c.thr, c.grade, c.n, c.mean, c.m2, c.updatedAt);
+      await txn.runAsync('INSERT OR REPLACE INTO shift_habits (key, gear, thr_bucket, grade_bucket, n, mean_rpm, m2, updated_at) VALUES (?,?,?,?,?,?,?,?)', c.key, c.gear, c.thr, c.grade, c.n, c.mean, c.m2, c.updatedAt);
     }
     await d.runAsync("INSERT OR REPLACE INTO app_meta (key, value) VALUES ('habit_trips', ?)", String(trips));
   });
@@ -486,8 +502,8 @@ export async function healthDirty() { await (await db()).runAsync("INSERT OR REP
 export async function appendBiometrics(tripId: number | null, rows: { t: number; hr: number }[], source = 'wear') {
   if (!rows.length) return;
   const d = await db();
-  await d.withTransactionAsync(async () => {
-    for (const r of rows) await d.runAsync('INSERT INTO biometrics (trip_id, t, hr, source) VALUES (?,?,?,?)', tripId, r.t, r.hr, source);
+  await writeTxn(d, async txn => {
+    for (const r of rows) await txn.runAsync('INSERT INTO biometrics (trip_id, t, hr, source) VALUES (?,?,?,?)', tripId, r.t, r.hr, source);
   });
 }
 export async function getBiometrics(tripId: number) {
