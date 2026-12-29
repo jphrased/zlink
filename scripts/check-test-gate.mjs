@@ -69,6 +69,8 @@ const REQUIRED_JUNIT = [
   'com.jay.zlink.wear.ShifterCalibrationTest', // two-pass calibration, ambiguity, Unknown, profile v2 fixture
   'com.jay.zlink.wear.WristAgreementTest', // wrist-vs-OBD agreement vectors shared with TypeScript
   'com.jay.zlink.wear.CalibRemoteTest', // phone-guided calibration protocol (commands, state mirror, heartbeat)
+  'com.jay.zlink.wear.DriveModeTest', // mode picked on the watch: used at once, last pick wins, old phones
+  'com.jay.zlink.wear.StayOnTopTest', // coming back after the music player, and when to stay away
   'com.jay.zlink.wear.WakeNoticeTest', // Android 14 full-screen intent gate: granted, denied, legacy, failing check
 ];
 

@@ -16,7 +16,7 @@
  *     it is sideloaded to the watch over Wi-Fi ADB (docs/watch-sideload.md).
  * If the module is missing (e.g. Expo Go or web), every call here is a safe no-op.
  */
-import { setSettings } from '../telemetry/settings';
+import { DRIVE_MODES, setSettings } from '../telemetry/settings';
 import { parseShifterProfile, ShifterProfile } from '../../packages/telemetry-core/src/shifterProfile';
 import { requireOptionalNativeModule } from 'expo';
 import type { CueKind } from '../telemetry/cues';
@@ -31,7 +31,9 @@ export const PATHS = {
   handshake: '/zlink/handshake', // watch → phone (answered natively with /zlink/handshake_ack)
   hello: '/zlink/hello', // legacy handshake
   setShiftMode: '/zlink/set_shift_mode', // watch → phone: { mode }
-  driveMode: '/zlink/drive_mode', // phone → watch: { drive, t } the driving mode picked on the phone (auto | daily | spirited | backroad | circuit | drag)
+  driveMode: '/zlink/drive_mode', // phone → watch: { drive, t, at, re? } the phone's driving mode (auto | daily | spirited | backroad | circuit | drag), when it was changed here, and the watch pick this answers
+  pickDriveMode: '/zlink/pick_drive_mode', // watch → phone: { drive, t } a driving mode picked on the watch (t in the phone's clock)
+  openWatch: '/zlink/open_watch', // watch → phone: { t } something covers ZLink on the watch mid-drive: open it there again
   bookmark: '/zlink/bookmark_event', // watch → phone: { t }
   markIssue: '/zlink/mark_issue', // watch → phone: { t } "something felt off": drive black box mark with rpm/gear/boost
   diag: '/zlink/_diag', // phone native → JS only: { kind, error, stack } (Data Layer send failures); not a watch message
@@ -50,13 +52,12 @@ export const PATHS = {
 } as const;
 
 /**
- * The watch has no driving mode of its own while the phone is there: it follows the one picked on the phone
- * (PATHS.driveMode). What is left to choose is whether its shift buzzes play. Street / Spirited / Track still exist
- * on the watch for drives without the phone.
+ * The driving mode is one choice shared by both: picked on the phone (PATHS.driveMode) or on the watch
+ * (PATHS.pickDriveMode), the last pick counts. This one is only whether the watch's shift buzzes play.
  */
 export type WatchShiftMode = 'auto' | 'stealth';
 export const WATCH_MODES: { id: WatchShiftMode; label: string; detail: string }[] = [
-  { id: 'auto', label: 'ON', detail: 'The watch follows the drive mode you pick on this phone: its shift points, its name on the watch face, and buzzes for Get Ready and Shift Now.' },
+  { id: 'auto', label: 'ON', detail: 'The watch uses the same drive mode as this phone, picked on either one: its shift points, its name on the watch face, and buzzes for Get Ready and Shift Now.' },
   { id: 'stealth', label: 'STEALTH', detail: 'No shift buzzes. Safety and heat alerts stay on.' },
 ];
 /** Older versions let the watch keep Street, Spirited or Track over the phone's mode: those now follow the phone. */
@@ -293,7 +294,11 @@ export function setWatchSession(active: boolean) {
   if (!active) send(PATHS.session, { active: false, t: Date.now() });
 }
 /** Tells the watch a session started, so it can offer the cockpit even if its app is closed. */
-export function sendWake() { send('/zlink/wake_session', { t: Date.now() }); }
+export function sendWake() {
+  openDriveOnWatch(); // no tap needed; the watch only shows its "drive started" notification when this didn't work
+  send('/zlink/wake_session', { t: Date.now() });
+}
+function openDriveOnWatch() { native?.openOnWatch?.('zlinkwatch://drive'); }
 export function cooldownPrompt(sec: number) {
   send(PATHS.cooldown, { sec, t: Date.now() });
 }
@@ -307,21 +312,33 @@ export function setWatchShiftMode(m: WatchShiftMode, fromWatch = false) {
   if (!fromWatch) native?.setShiftMode?.(m);
   modeListeners.forEach((l) => l(m));
 }
-// ---- driving mode: picked on the phone, followed by the watch ----
+// ---- driving mode: picked on the phone or on the watch; the last pick counts ----
 let driveMode: string | null = null;
+let driveModeAt = 0; // when it was last changed; 0 = not since the app started
 let driveModeSent: string | null = null; // what the watch was last told; null = tell it again
-function pushDriveMode() {
+function pushDriveMode(re?: number) {
   if (!native || driveMode == null) return;
   if (!paired) { send(PATHS.driveMode, {}); return; } // only looks for the watch again; the mode goes out when it answers
   const m = driveMode;
   driveModeSent = m;
-  native.sendMessage(PATHS.driveMode, JSON.stringify({ drive: m, t: Date.now() })).catch(() => { driveModeSent = null; });
+  native.sendMessage(PATHS.driveMode, JSON.stringify({ drive: m, t: Date.now(), at: driveModeAt, ...(re != null ? { re } : {}) })).catch(() => { driveModeSent = null; });
 }
 /** The driving mode changed on the phone (or the app started): the watch shows and follows the same one. */
 export function setWatchDriveMode(m: string) {
   if (m === driveMode) return;
+  if (driveMode != null) driveModeAt = Date.now();
   driveMode = m;
   pushDriveMode();
+}
+/** A mode picked on the watch, maybe while the phone was away: used unless the phone's was changed after it. Always answered. */
+function pickedOnWatch(m: { drive?: unknown; t?: unknown }) {
+  const t = Number(m.t) || Date.now();
+  const mode = DRIVE_MODES.find((x) => x === m.drive);
+  if (mode && t >= driveModeAt) {
+    if (mode !== driveMode) setSettings({ driveMode: mode });
+    driveModeAt = t;
+  }
+  pushDriveMode(t);
 }
 export function onWatchShiftMode(fn: (m: WatchShiftMode) => void) { modeListeners.add(fn); return () => { modeListeners.delete(fn); }; }
 
@@ -386,6 +403,12 @@ function handle(path: string, json: string, replay: boolean) {
     case PATHS.setShiftMode:
       setWatchShiftMode(followPhone(m.mode), followPhone(m.mode) === m.mode); // an older watch app's Track goes back as auto
       break;
+    case PATHS.pickDriveMode:
+      pickedOnWatch(m);
+      return;
+    case PATHS.openWatch:
+      if (!replay) openDriveOnWatch();
+      return;
     case PATHS.hapticPreset: // picked on the watch: Garage shows the same choice (nothing is sent back)
       if (m.preset === 'standard' || m.preset === 'strong' || m.preset === 'triple') setSettings({ watchHaptic: m.preset });
       return;

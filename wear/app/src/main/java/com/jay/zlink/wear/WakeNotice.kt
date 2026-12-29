@@ -13,7 +13,12 @@ import android.os.Build
  * this posts a notification with one tap to open the cockpit (cues already work without it).
  */
 object WakeNotice {
-    fun show(c: Context) {
+    private const val OPEN_WAIT_MS = 4_000L
+    private val main by lazy { android.os.Handler(android.os.Looper.getMainLooper()) }
+    /** The phone also opens the cockpit by itself (zlinkwatch://drive): this is only for when that didn't work. */
+    fun showUnlessOpen(c: Context) { val app = c.applicationContext; main.postDelayed({ show(app) }, OPEN_WAIT_MS) }
+
+    private fun show(c: Context) {
         if (LiveState.onScreen.value) return // already open: this notification would only buzz (once for every connect)
         val nm = c.getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(NotificationChannel("wake", "Drive started", NotificationManager.IMPORTANCE_HIGH))
@@ -49,6 +54,7 @@ object WakeNotice {
         try { nm.notify(6, b.build()) } catch (_: SecurityException) {}
     }
 
+    fun clear(c: Context) { c.getSystemService(NotificationManager::class.java)?.cancel(5) }
     fun clearCalibrate(c: Context) { c.getSystemService(NotificationManager::class.java)?.cancel(6) }
 
     /** Calibration asked for from the phone while the watch screen is dark: light it (the app then keeps it on). */

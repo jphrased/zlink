@@ -17,6 +17,9 @@
     <!-- phone "Calibrate watch" (Coach tab) pops Calibrate Shifter up via a full-screen notification -->
     <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
+    <!-- StayOnTop: come back by itself when the music player covers a drive. Off until allowed on the watch
+         (docs/watch-dev-deploy.md); without it the phone is asked to open ZLink there. -->
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <!-- normal permission: lets the linked drive session use the connectedDevice service type (the phone link)
          when heart-rate permission isn't granted, so the session and its Ongoing Activity still run -->
     <uses-permission android:name="android.permission.CHANGE_NETWORK_STATE" />
@@ -62,6 +65,13 @@
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="zlinkwatch" android:host="calibrate" />
+            </intent-filter>
+            <!-- the phone opens the cockpit: a drive started, or something covered it: zlinkwatch://drive -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="zlinkwatch" android:host="drive" />
             </intent-filter>
         </activity>
 
