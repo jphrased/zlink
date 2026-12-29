@@ -23,6 +23,8 @@ export type Settings = {
   cabinDb: boolean;
   /** start a phone-only session when the car's Bluetooth connects */
   carAutoStart: boolean;
+  /** odometer at the end of the last recording with the adapter, km (sessionGuard.missedStart) */
+  lastOdoKm?: number | null;
   theme: 'night' | 'day';
   transmission: 'MT' | 'AT';
   tireCircM: number; // rear (driven) rolling circumference, derived from tires.rear, then learned from drives

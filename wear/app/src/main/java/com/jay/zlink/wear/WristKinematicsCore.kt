@@ -47,6 +47,23 @@ class WristKinematicsCore(
     var wheelMs = 0L; private set
     var otherMs = 0L; private set
 
+    // hand movements that weren't counted, by reason: goes in the drive log, so a drive with 0 shifts says why
+    private var tooLong = 0
+    private var tooShort = 0
+    private var offGate = 0
+    private var noCalm = 0
+    private var wasActive = false
+
+    /** "movements not counted as shifts: …" since the last call, then reset (null = none). */
+    fun takeRejected(): String? {
+        val parts = listOfNotNull(
+            tooLong.takeIf { it > 0 }?.let { "$it kept moving too long" }, tooShort.takeIf { it > 0 }?.let { "$it too short" },
+            offGate.takeIf { it > 0 }?.let { "$it ended away from the shifter" }, noCalm.takeIf { it > 0 }?.let { "$it with no still moment before" },
+        )
+        tooLong = 0; tooShort = 0; offGate = 0; noCalm = 0
+        return if (parts.isEmpty()) null else "movements not counted as shifts: " + parts.joinToString(" · ")
+    }
+
     fun gyro(mag: Float) { gyroMag = mag }
     fun orientation(q: FloatArray) { System.arraycopy(q, 0, quat, 0, 4); haveQuat = true }
 
@@ -81,20 +98,23 @@ class WristKinematicsCore(
         if (!moving) {
             if (calm) { if (calmSince == 0L) calmSince = t } else if (!active) calmSince = 0L
             if (active && calmSince != 0L && t - calmSince > 300) { moving = true; onset = t; peakJerk = 0f }
+            else if (active && !wasActive) noCalm++
         } else {
             if (calm) {
                 if (calmSince == 0L) calmSince = t
                 if (t - calmSince > 150) {
                     moving = false
                     val ms = calmSince - onset
-                    if (ms in MIN_THROW_MS..MAX_THROW_MS && endsInGate() && t - lastThrowAt > 800) {
+                    if (ms > MAX_THROW_MS) tooLong++ else if (ms < MIN_THROW_MS) tooShort++ else if (!endsInGate()) offGate++
+                    else if (t - lastThrowAt > 800) {
                         lastThrowAt = t
                         onShift(t, ms, smoothness(peakJerk))
                     }
                 }
             } else calmSince = 0L
-            if (t - onset > 2500) moving = false // waving, not shifting
+            if (moving && t - onset > 2500) { moving = false; tooLong++ } // waving, not shifting
         }
+        wasActive = active
         // shifter rest
         val g = gates()
         if (g.isNotEmpty() && haveQuat && speedKmh() > 40 && !moving) {

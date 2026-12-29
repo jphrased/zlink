@@ -35,7 +35,15 @@ class ZLinkTripService : Service() {
       if (Build.VERSION.SDK_INT < 31 || has(Manifest.permission.BLUETOOTH_CONNECT)) type = type or ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE
     }
     try {
-      if (Build.VERSION.SDK_INT >= 29 && type != 0) { startForeground(9, n, type); state = "running (" + typeLabel(type) + ")" }
+      if (Build.VERSION.SDK_INT >= 29 && type != 0) {
+        // opened by the car with the phone locked, Android refuses the location part: keep the drive running without it
+        // (engine.onAppState asks again once ZLink is on screen)
+        try { startForeground(9, n, type) } catch (e: Exception) {
+          val rest = type and ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION.inv()
+          if (rest == 0 || rest == type) throw e
+          startForeground(9, n, rest); type = rest
+        }
+        state = "running (" + typeLabel(type) + ")" }
       else if (Build.VERSION.SDK_INT < 29) { startForeground(9, n); state = "running" }
       else { state = "not started: no location or Bluetooth permission"; stopSelf() }
     } catch (e: Exception) { state = "refused by Android: " + (e.javaClass.simpleName) + (e.message?.let { " " + it.take(120) } ?: ""); stopSelf() }

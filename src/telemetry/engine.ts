@@ -56,7 +56,7 @@ import { backfill, processTrip, setHealthBusy, stampHealth } from './healthLog';
 import { learnTireCirc, nextTireCirc } from '../../packages/telemetry-core/src/gearRatio';
 import { selectGear } from './gearSelect';
 import { BaroGrade, StandaloneShiftDetector } from './standalone';
-import { askNotifications, backgroundRestricted, batteryUnrestricted, canAutoOpen, carConnected, carDevice, consumeAutoStart, screenOn, soundLevel, startSoundMeter, stopSoundMeter, tripServiceState } from './phoneNative';
+import { askNotifications, backgroundRestricted, batteryUnrestricted, canAutoOpen, carConnected, carDevice, consumeAutoStart, headUnit, screenOn, setCarDevice, soundLevel, startSoundMeter, stopSoundMeter, tripServiceState } from './phoneNative';
 import { AppState } from 'react-native';
 import { appVersionLabel } from '../update/updater';
 import { watchAppBuild } from '../wear/watchBridge';
@@ -68,6 +68,7 @@ import { onCarBt, onGateProfile, onSoloTrip, onWatchEvent, onWatchLog, sendToWat
 import * as Haptics from 'expo-haptics';
 import { Vibration } from 'react-native';
 import { MOVING_KMH, setCarForSounds, sound } from '../audio/sounds';
+import { headUnitText, learnCar } from './carLearn';
 import { CueGate, rpmFresh, ShiftCue } from '../../packages/telemetry-core/src/coach';
 import { WristGearCheck } from '../../packages/telemetry-core/src/wristGear';
 import { buildDebriefInput, debriefTrip, spokenRecap } from '../ai/raceEngineer';
@@ -890,7 +891,7 @@ class TelemetryEngine {
   onAppState(next: string) {
     if (!this.running || this.kind === 'sim') return;
     const service = tripServiceState();
-    if (next === 'active' && !serviceRunning(service)) setWatchSession(true);
+    if (next === 'active' && (!serviceRunning(service) || service === 'running (connectedDevice)')) setWatchSession(true); // started behind a locked screen: now with location
     if (this.state.recording) blackBox.event('note', `${next === 'active' ? 'App back on screen' : 'App left the screen'} (${runtimeText({ ...this.runtime(), appState: null })})`);
   }
 
@@ -1198,7 +1199,7 @@ class TelemetryEngine {
     this.tripModeAt = s.t;
     if (s.t >= this.startCheckAt && this.state.tripStartedAt != null) {
       this.startCheckAt = Infinity;
-      const missed = missedStart(this.values.runTime, (s.t - this.state.tripStartedAt) / 1000);
+      const missed = missedStart(this.values.runTime, (s.t - this.state.tripStartedAt) / 1000, this.values.odometer, set.lastOdoKm);
       if (missed) blackBox.event('note', missed, s.t);
     }
     if (s.t - this.lastFlush > 2000) {
@@ -1257,10 +1258,20 @@ class TelemetryEngine {
       this.restartSensors('both', 'trip start').catch(() => undefined); this.refreshWatch().catch(() => undefined);
       // which build recorded this, and whether Android is set up to let it run in the background
       blackBox.app = appVersionLabel();
-      const wb = watchAppBuild();
-      blackBox.event('note', `Recording with ZLink ${blackBox.app}${wb != null && wb > 0 ? `, watch app build ${wb}` : ''}: ${runtimeText(this.runtime())}, ${autoStartText(settings().carAutoStart && settings().linkMode === 'auto', carDevice().name != null, canAutoOpen())}`, t);
+      const wb = watchAppBuild(), bt = headUnitText(headUnit(), t);
+      blackBox.event('note', `Recording with ZLink ${blackBox.app}${wb != null && wb > 0 ? `, watch app build ${wb}` : ''}: ${runtimeText(this.runtime())}, ${autoStartText(settings().carAutoStart && settings().linkMode === 'auto', carDevice().name != null, canAutoOpen())}${bt ? `, ${bt}` : ''}`, t);
+      if (this.tripKind === 'obd') this.learnCar(t);
       this.startCheckAt = this.kind === 'phone' ? Infinity : t + 15_000; // by then the slow readings have come round once
     }
+  }
+  /** The adapter answers, so this is the Z: the connected head unit becomes the picked car (never over your own pick). */
+  private learnCar(now: number) {
+    const c = carDevice();
+    if (c.name != null || c.address != null) return;
+    const car = learnCar(headUnit(), now);
+    if (!car) return;
+    setCarDevice(car.name, car.address);
+    blackBox.event('note', `Picked ${car.name} as the car: ZLink now starts when it connects (Garage → Car Bluetooth to change it)`, now);
   }
   private recovery: Promise<void> | null = null;
   recover(): Promise<void> {
@@ -1281,6 +1292,8 @@ class TelemetryEngine {
     if (this.startingTrip) await this.startingTrip;
     const id = this.state.tripId, startedAt = this.state.tripStartedAt;
     if (manual) this.manualStop = true;
+    // where the odometer stood, for the next recording; a drive (or its end) timed by GPS alone leaves it unknown
+    if (id != null && this.tripKind !== 'sim') setSettings({ lastOdoKm: this.tripKind === 'obd' && !this.takeover && this.values.odometer > 0 ? this.values.odometer : null });
     if (id == null) {
       return;
     }
@@ -1849,8 +1862,10 @@ onCarBt((connected) => {
   carStop = setTimeout(async () => {
     carStop = null;
     if (carConnected()) return;
+    // with the adapter answering, the engine says when the drive is over: a head unit that drops out must not cut it in two
+    if (engine.connectKind !== 'phone') return;
     if (engine.state.recording) await engine.stopTrip(false, 'bt_disconnect');
-    if (engine.connectKind === 'phone') await engine.disconnect();
+    await engine.disconnect();
   }, 90000);
 });
 setTimeout(() => { if (consumeAutoStart() === 'car' || carConnected()) startForCar().catch(() => undefined); }, 1500);

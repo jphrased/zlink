@@ -3,6 +3,7 @@ package com.jay.zlinkwear
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.bluetooth.BluetoothClass
 import android.bluetooth.BluetoothDevice
 import android.content.BroadcastReceiver
 import android.content.Context
@@ -21,6 +22,8 @@ object CarLink {
   private const val PREFS = "zlink_car"
   @Volatile var connectedAt: Long = 0L
   @Volatile var disconnectedAt: Long = 0L
+  /** ZLink is the app in front right now (set by ZLinkWearModule). */
+  @Volatile var onScreen = false
 
   fun carName(c: Context) = c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString("name", null)
   fun carAddress(c: Context) = c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString("address", null)
@@ -36,10 +39,32 @@ object CarLink {
     else name.contains("NISSAN", true) || name.contains("MY-CAR", true) || name.contains("MY CAR", true)
   }
 
+  /**
+   * The last car head unit (by its Bluetooth device class) that connected or left, whether or not it is the picked car.
+   * Kept on disk: the receiver often runs before the app does. ZLink learns the Z's own name from it (carLearn.ts).
+   */
+  fun noteHeadUnit(c: Context, d: BluetoothDevice, connected: Boolean) {
+    try {
+      val k = d.bluetoothClass?.deviceClass
+      if (k != BluetoothClass.Device.AUDIO_VIDEO_HANDSFREE && k != BluetoothClass.Device.AUDIO_VIDEO_CAR_AUDIO) return
+      val p = c.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+      if (connected) p.edit().putString("seenName", d.name ?: d.address).putString("seenAddress", d.address).putLong("seenAt", System.currentTimeMillis()).putLong("goneAt", 0L).apply()
+      else if (p.getString("seenAddress", null) == d.address) p.edit().putLong("goneAt", System.currentTimeMillis()).apply()
+    } catch (_: SecurityException) {} // Nearby devices not allowed
+  }
+  fun headUnit(c: Context): Map<String, Any?>? {
+    val p = c.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+    val a = p.getString("seenAddress", null) ?: return null
+    return mapOf("name" to p.getString("seenName", a), "address" to a, "seenAt" to p.getLong("seenAt", 0L).toDouble(), "goneAt" to p.getLong("goneAt", 0L).toDouble())
+  }
+
   fun onCarConnected(c: Context) {
     connectedAt = System.currentTimeMillis()
+    val loaded = ZLinkBridge.sink != null
     ZLinkBridge.dispatch("/zlink/car_bt", "{\"connected\":true}")
-    if (ZLinkBridge.sink != null) return // app is running: JS handles it
+    // JS starts the session when it is loaded, but ZLink usually sits loaded behind other apps and must still come to the
+    // front. Not in the middle of a drive: a head unit that reconnects must not cover Maps.
+    if (onScreen || (loaded && ZLinkBridge.session)) return
     val launch = c.packageManager.getLaunchIntentForPackage(c.packageName)?.apply {
       addFlags(Intent.FLAG_ACTIVITY_NEW_TASK); putExtra("zlinkAutoStart", "car")
     } ?: return
@@ -65,6 +90,7 @@ class CarBluetoothReceiver : BroadcastReceiver() {
   override fun onReceive(c: Context, i: Intent) {
     val d: BluetoothDevice = (if (Build.VERSION.SDK_INT >= 33) i.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE, BluetoothDevice::class.java)
       else @Suppress("DEPRECATION") i.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE)) ?: return
+    if (i.action == BluetoothDevice.ACTION_ACL_CONNECTED || i.action == BluetoothDevice.ACTION_ACL_DISCONNECTED) CarLink.noteHeadUnit(c, d, i.action == BluetoothDevice.ACTION_ACL_CONNECTED)
     if (!CarLink.matches(c, d)) return
     when (i.action) {
       BluetoothDevice.ACTION_ACL_CONNECTED -> CarLink.onCarConnected(c)

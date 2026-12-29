@@ -35,7 +35,9 @@ class ZLinkWearModule : Module() {
     // Everything from the watch arrives through ZLinkPhoneWearableService (background-safe);
     // while the React app is alive it is forwarded here as "message" events.
     OnCreate { ZLinkBridge.sink = { path, json -> sendEvent("message", mapOf("path" to path, "json" to json)) } }
-    OnDestroy { ZLinkBridge.sink = null; sensors?.stop(); sensors = null }
+    OnActivityEntersForeground { CarLink.onScreen = true }
+    OnActivityEntersBackground { CarLink.onScreen = false }
+    OnDestroy { CarLink.onScreen = false; ZLinkBridge.sink = null; sensors?.stop(); sensors = null }
 
     // ---- drive GPS + G-sensor: keep running while another app is in front (see DriveSensors.kt) ----
     Function("startMotion") {
@@ -76,6 +78,7 @@ class ZLinkWearModule : Module() {
     }
     Function("setCar") { name: String?, address: String? -> CarLink.setCar(context, name, address) }
     Function("getCar") { mapOf("name" to CarLink.carName(context), "address" to CarLink.carAddress(context)) }
+    Function("headUnit") { CarLink.headUnit(context) }
     Function("carState") { mapOf("connectedAt" to CarLink.connectedAt.toDouble(), "disconnectedAt" to CarLink.disconnectedAt.toDouble()) }
     Function("canDrawOverlays") { android.provider.Settings.canDrawOverlays(context) }
     Function("openOverlaySettings") {
