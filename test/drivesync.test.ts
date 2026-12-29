@@ -10,6 +10,7 @@ import { csvText } from '../src/db/export';
 import { pullSession } from '../src/telemetry/simScript';
 import { appendSamples, createTrip, finishTrip, setDebrief, tripsPendingDrive } from '../src/db/trips';
 import { setSettings } from '../src/telemetry/settings';
+import { saveScanReport } from '../src/telemetry/custom';
 import { __setDriveNative, applyResults, onTripFinished, catchUpDrive, queueDocs, queueTrip, syncNow, syncStatus, tripUuid } from '../src/sync/driveSync';
 import { parseTripBundle } from '../packages/telemetry-core/src/bundle';
 
@@ -103,6 +104,11 @@ describe('Drive trip inbox (phone side)', () => {
     const q = await queueDocs();
     expect(q.sort()).toEqual(['baseline', 'maintenance', 'mode22']);
     expect(jobs.map((j) => j.folder).sort()).toEqual(['baseline', 'baseline', 'maintenance']);
+    uploadAll(); await applyResults();
+    expect(await queueDocs()).toEqual([]);
+    // a guided scan that found nothing goes up too, so it can be looked into without Copy Result
+    saveScanReport('park', 'ZLink parking brake scan');
+    expect(await queueDocs()).toEqual(['scans']);
     uploadAll(); await applyResults();
     expect(await queueDocs()).toEqual([]);
   });

@@ -6,7 +6,7 @@
  * Each pass reads a code several times, and it is judged per BIT: a bit counts only when it held still through a pass, so
  * a switch that shares its byte with a counter is still found, one place lower.
  */
-import { candidateFormula } from './canDiff';
+import { BYTE_LETTERS, candidateFormula } from './canDiff';
 
 export type PedalKind = 'brake' | 'clutch' | 'park';
 /** what each pass is called on screen and in the copied text */
@@ -119,15 +119,15 @@ export function diffPasses(hits: ScanHit[]): { matches: M22Match[]; background: 
 
 /**
  * Custom-channel formula (1 = pressed; for the parking brake 1 = on) for a slot, or null when it can't be one: a level isn't a switch, and
- * formulas reach the first eight bytes only.
+ * formulas reach the first 26 bytes only.
  */
-export const matchFormula = (m: M22Match, pedal: PedalKind = 'clutch'): string | null => (m.kind === 'level' || m.byte > 7 ? null : candidateFormula({ byte: m.byte, mask: m.mask & -m.mask, down: pedal === 'park' ? m.up : m.down }));
+export const matchFormula = (m: M22Match, pedal: PedalKind = 'clutch'): string | null => (m.kind === 'level' || m.byte >= BYTE_LETTERS.length ? null : candidateFormula({ byte: m.byte, mask: m.mask & -m.mask, down: pedal === 'park' ? m.up : m.down }));
 
 const hx = (n: number, w = 2) => n.toString(16).toUpperCase().padStart(w, '0');
 export const didHex = (did: number) => hx(did, 4);
 export const bytesHex = (b: number[] | undefined) => (b ? b.map((x) => hx(x)).join(' ') : '--');
-/** "byte B · bit 3". Letters match the custom-channel formulas; those stop at H, so later bytes are numbered. */
-export const matchPlace = (m: Pick<M22Match, 'byte' | 'mask' | 'kind'>) => `byte ${'ABCDEFGH'[m.byte] ?? m.byte + 1}${m.kind === 'bit' ? ` · bit ${Math.log2(m.mask)}` : ''}`;
+/** "byte B · bit 3". Letters match the custom-channel formulas; those stop at Z, so later bytes are numbered. */
+export const matchPlace = (m: Pick<M22Match, 'byte' | 'mask' | 'kind'>) => `byte ${BYTE_LETTERS[m.byte] ?? m.byte + 1}${m.kind === 'bit' ? ` · bit ${Math.log2(m.mask)}` : ''}`;
 const KIND: Record<M22Match['kind'], string> = { bit: 'one bit', bits: 'several bits', level: 'level' };
 
 export type ScanReport = { pedal: PedalKind; at: number; adapter: string; build: string; demo: boolean; results: ModuleResult[]; hits: ScanHit[] };

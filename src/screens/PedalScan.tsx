@@ -10,7 +10,7 @@ import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import { bytesHex, didHex, diffPasses, inTarget, M22Match, matchFormula, matchPlace, moduleName, ModuleResult, movedWhenPressed, PASS_NAMES, PedalKind, refusedText, reportText, ScanHit, ScanTarget, verdict } from '../../packages/telemetry-core/src/mode22Diff';
 import { NISSAN } from '../obd/elm327';
 import { capturePass, Pass, rounds, scanModule } from '../obd/pedalScan';
-import type { CustomChannel } from '../telemetry/custom';
+import { type CustomChannel, saveScanReport } from '../telemetry/custom';
 import { engine } from '../telemetry/engine';
 import { settings } from '../telemetry/settings';
 import type { PedalPos } from '../telemetry/simModel';
@@ -23,9 +23,9 @@ const SHOWN = 8;
 type Row = { header: string; from: string; to: string; on: boolean };
 type PassStep = { pass: Pass; pos: PedalPos; title: string; say: string; button: string; optional?: boolean };
 const PARKED = 'Parked, in neutral, parking brake on. Ignition ON, engine OFF. It only reads; live gauges pause during each step.';
-const PEDALS: Record<PedalKind, { headers: string[]; intro: string; safety: string; /** how the first step starts */ rest: string; again: string; more?: string[]; steps: PassStep[] }> = {
+const PEDALS: Record<PedalKind, { /** computers in the order they are tried; one range each, 1100–11FF unless given */ scan: (string | [header: string, from: string, to: string])[]; intro: string; safety: string; /** how the first step starts */ rest: string; again: string; steps: PassStep[] }> = {
   brake: {
-    headers: ['740', '7E0', '745'], rest: 'Foot off the brake', again: 'Take your foot off the brake before the next scan.', safety: PARKED,
+    scan: ['740', '7E0', '745'], rest: 'Foot off the brake', again: 'Take your foot off the brake before the next scan.', safety: PARKED,
     intro: 'Finds the brake pedal switch. ZLink reads every code the car answers with your foot off the brake, then checks only those at each pedal position.',
     steps: [
       { pass: 'down', pos: 'floor', title: 'Hold the brake pedal down', say: 'Press and hold the brake', button: 'CAPTURE PRESSED' },
@@ -33,7 +33,7 @@ const PEDALS: Record<PedalKind, { headers: string[]; intro: string; safety: stri
     ],
   },
   clutch: {
-    headers: ['7E0', '745'], rest: 'Foot off the clutch', again: 'Take your foot off the clutch before the next scan.', safety: PARKED,
+    scan: ['7E0', '745'], rest: 'Foot off the clutch', again: 'Take your foot off the clutch before the next scan.', safety: PARKED,
     intro: 'Finds the clutch pedal switch. ZLink reads every code the car answers with your foot off the clutch, then checks only those at each pedal position. Use it if the CAN Diff Finder stays empty.',
     steps: [
       { pass: 'half', pos: 'half', title: 'Clutch half way · optional', say: 'This finds the upper switch, which times shifts best. Hold the clutch about half way down', button: 'CAPTURE HALF-PRESS', optional: true },
@@ -42,8 +42,10 @@ const PEDALS: Record<PedalKind, { headers: string[]; intro: string; safety: stri
     ],
   },
   // starts with the lever ON: the car is only free to roll during one short step, with a foot on the brake
+  // The lever's switch is wired to the meter. The Z's meter keeps its codes at 0Exx (OBDb Nissan-Z: 0E01 odometer, 0E25-0E28
+  // tires), not at 11xx like the engine. Other Nissans also list a parking brake at the engine computer: 2079 and 222B.
   park: {
-    headers: ['743', '740', '745'], rest: 'Parking brake ON', again: 'Parking brake back ON before the next scan.', more: ['1200'],
+    scan: [['743', '0E00', '0EFF'], ['7E0', '2000', '22FF'], ['740', '1100', '12FF'], ['745', '1100', '12FF']], rest: 'Parking brake ON', again: 'Parking brake back ON before the next scan.',
     safety: 'Flat ground, 1st gear, ignition ON, engine OFF. Keep your foot on the brake pedal the whole time: step 2 lowers the parking brake.',
     intro: 'Finds the parking brake switch, so ZLink can show the car as parked. It reads every code with the lever up, then checks only those with it down and up again.',
     steps: [
@@ -62,8 +64,8 @@ type Session = {
   phase: 'idle' | 'scan' | 'step' | 'done'; step: number; running: boolean; skipped: boolean; msPerRead: number;
 };
 const fresh = (pedal: PedalKind): Session => ({
-  at: Date.now(), sim: engine.connectKind === 'sim', adapter: engine.state.adapter, more: PEDALS[pedal].more ?? [], cur: null, results: [], hits: [], phase: 'idle', step: 0, running: false, skipped: false, msPerRead: 70,
-  rows: PEDALS[pedal].headers.map((header) => ({ header, from: '1100', to: '11FF', on: true })),
+  at: Date.now(), sim: engine.connectKind === 'sim', adapter: engine.state.adapter, more: [], cur: null, results: [], hits: [], phase: 'idle', step: 0, running: false, skipped: false, msPerRead: 70,
+  rows: PEDALS[pedal].scan.map((x) => (typeof x === 'string' ? [x, '1100', '11FF'] : x)).map(([header, from, to]) => ({ header, from, to, on: true })),
 });
 /** Outlives the screen, so leaving the Data tab or a short adapter dropout doesn't lose a scan. */
 const kept: Partial<Record<PedalKind, Session>> = {};
@@ -100,6 +102,9 @@ export function PedalScan({ pedal, onBusy, onHits, bound, onBind, onRemove }: Pr
   const [boundNow, setBoundNow] = useState<string | null>(null);
   const ref = useRef(s), alive = useRef(true), stop = useRef(false);
   const put = (p: Partial<Session>) => { ref.current = kept[pedal] = { ...ref.current, ...p }; if (alive.current) setS(ref.current); };
+  const report = (x: Session) => reportText({ pedal, at: x.at, adapter: x.adapter, build: appVersionLabel(), demo: x.sim, results: x.results, hits: x.hits });
+  /** After every scan and step, so a scan that finds nothing can still be looked into later. */
+  const save = () => { if (!ref.current.sim && ref.current.results.length) saveScanReport(pedal, report(ref.current)); };
   const simFeet = (pos: PedalPos | null) => { if (pedal === 'park') { engine.simPark(pos !== 'floor'); engine.simPedal(pos && 'up'); } else if (pedal === 'brake') { engine.simBrake(pos === 'floor'); engine.simPedal(pos && 'up'); } else engine.simPedal(pos); };
   const busy = s.phase === 'scan' || s.running;
   useEffect(() => { alive.current = true; last = pedal; return () => { alive.current = false; stop.current = true; simFeet(null); onBusy(false); }; }, []);
@@ -134,7 +139,7 @@ export function PedalScan({ pedal, onBusy, onHits, bound, onBind, onRemove }: Pr
         if (result.stopped) break;
       }
       put({ phase: 'done' });
-    } catch (e: any) { say(e); put({ phase: ref.current.results.length ? 'done' : 'idle' }); }
+    } catch (e: any) { say(e); put({ phase: ref.current.results.length ? 'done' : 'idle' }); } finally { save(); }
   };
 
   const capture = async (st: PassStep) => {
@@ -152,7 +157,7 @@ export function PedalScan({ pedal, onBusy, onHits, bound, onBind, onRemove }: Pr
         ...(done ? { phase: 'done' as const } : { step: ref.current.step + 1 }),
       });
       buzz();
-    } catch (e: any) { say(e); } finally { put({ running: false }); }
+    } catch (e: any) { say(e); } finally { put({ running: false }); save(); }
   };
   const skipHalf = () => {
     const cur = s.cur!;
@@ -160,7 +165,7 @@ export function PedalScan({ pedal, onBusy, onHits, bound, onBind, onRemove }: Pr
   };
 
   const copy = async () => {
-    const text = reportText({ pedal, at: s.at, adapter: s.adapter, build: appVersionLabel(), demo: s.sim, results: s.results, hits: s.hits });
+    const text = report(s);
     try { await Clipboard.setStringAsync(text); setCopied(true); } catch { setMsg('Android refused the copy. Try again.'); }
   };
   const bind = (m: M22Match, formula: string) => {

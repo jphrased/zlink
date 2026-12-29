@@ -3,7 +3,7 @@
  * trips, mod tags and service logs; Studio only reads.
  *
  *   My Drive / ZLink / trips        <date> <mode> <uuid8>.zlink-trip   (+ optional .csv)
- *                    / baseline     my-z-baseline.json, mode22-channels.json
+ *                    / baseline     my-z-baseline.json, mode22-channels.json, pedal-scans.json
  *                    / maintenance  service-log.json
  *
  * Every trip has a stable UUID. The bundle (telemetry-core) carries a revision and a SHA-256; the sync manifest
@@ -21,7 +21,7 @@ import { sha256 } from '../../packages/telemetry-core/src/sha256';
 import { getDebrief, getInsights, getSamples, getTripDiagnosticsJson, getTripEvents, getVehicleSetupSnapshot, listMods, listTrips, rawDb, TripSummary, clearDrivePending, tripsPendingDrive } from '../db/trips';
 import { listService } from '../db/garage';
 import { buildProfile } from '../telemetry/baseline';
-import { customChannels } from '../telemetry/custom';
+import { customChannels, scanReports } from '../telemetry/custom';
 import { DRIVE_DEFAULTS, DriveSyncSettings, setSettings, settings } from '../telemetry/settings';
 import { csvText } from '../db/export';
 import { blackBox, tripDiagnostics } from '../telemetry/blackBox';
@@ -174,6 +174,7 @@ export async function queueDocs(): Promise<string[]> {
   const docs: { key: string; folder: string; file: string; body: unknown }[] = [
     { key: 'baseline', folder: 'baseline', file: 'my-z-baseline.json', body: { kind: 'zlink-baseline', profile: buildProfile(trips, mods), mods } },
     { key: 'mode22', folder: 'baseline', file: 'mode22-channels.json', body: { kind: 'zlink-mode22-channels', channels: customChannels() } },
+    ...(Object.keys(scanReports()).length ? [{ key: 'scans', folder: 'baseline', file: 'pedal-scans.json', body: { kind: 'zlink-pedal-scans', scans: scanReports() } }] : []),
     { key: 'maintenance', folder: 'maintenance', file: 'service-log.json', body: { kind: 'zlink-service-log', schedule: settings().serviceSchedule, entries: service, fuel: mods.filter((m) => m.kind === 'fuel') } },
   ];
   const d = await rawDb();

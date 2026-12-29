@@ -229,8 +229,8 @@ export class SimModel {
       case 0x1115: return [0x5a, (n >> 4) & 255];
       case 0x1120: return [0x33, 0x00, 0x7f, 0x10];
     }
-    if (header === '743' && did === 0x1105) return [0x40 | (this.parkOn ? 0x02 : 0), 0x19];
-    if (header === '743' && did === 0x1130) return [0x5a, (n >> 3) & 255];
+    if (header === '743' && did === 0x0e12) return [0x40 | (this.parkOn ? 0x02 : 0), 0x19];
+    if (header === '743' && did === 0x0e30) return [0x5a, (n >> 3) & 255];
     if (header === '7E0' && did === 0x1114) { const p = this.pedal(); return [0x80 | (p !== 'up' ? 0x04 : 0) | (p === 'floor' ? 0x20 : 0), 0x07]; }
     return null;
   }

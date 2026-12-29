@@ -109,8 +109,10 @@ export const candidateName = (c: Pick<CanCandidate, 'id' | 'byte' | 'mask'>) => 
 /** e.g. "0x64 → 0x6C (100 → 108)" */
 export const candidateChange = (c: CanCandidate) => `0x${hx(c.up)} → 0x${hx(c.down)} (${c.up} → ${c.down})`;
 
+/** Letters for reply bytes in formulas. CAN frames use the first eight; a meter's Mode 22 answer can be longer. */
+export const BYTE_LETTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
 /** Custom-channel formula on the frame's bytes: 1 = pressed, whichever way round the switch is wired. */
 export function candidateFormula(c: Pick<CanCandidate, 'byte' | 'mask' | 'down'>): string {
-  const bit = `((${'ABCDEFGH'[c.byte]}>>${Math.log2(c.mask)})&1)`;
+  const bit = `((${BYTE_LETTERS[c.byte]}>>${Math.log2(c.mask)})&1)`;
   return c.down & c.mask ? bit : `1-${bit}`;
 }
