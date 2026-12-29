@@ -467,7 +467,7 @@ export async function saveHabits(cells: HabitCell[], trips: number) {
     for (const c of cells) {
       await txn.runAsync('INSERT OR REPLACE INTO shift_habits (key, gear, thr_bucket, grade_bucket, n, mean_rpm, m2, updated_at) VALUES (?,?,?,?,?,?,?,?)', c.key, c.gear, c.thr, c.grade, c.n, c.mean, c.m2, c.updatedAt);
     }
-    await d.runAsync("INSERT OR REPLACE INTO app_meta (key, value) VALUES ('habit_trips', ?)", String(trips));
+    await txn.runAsync("INSERT OR REPLACE INTO app_meta (key, value) VALUES ('habit_trips', ?)", String(trips));
   });
 }
 

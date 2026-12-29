@@ -1,5 +1,6 @@
 /** Faults in the five drives of Dec 27-28: trips left unfinished, temperatures starved in Coach, a 50° "timing drop". */
 import { expect, test } from '@jest/globals';
+import { readFileSync } from 'fs';
 import { appendBiometrics, appendSamples, createTrip, finishTrip, getBiometrics, getSamples, saveHabits } from '../src/db/trips';
 import { PIDS } from '../src/obd/pids';
 import { PriorityPlan, tiers } from '../src/obd/priority';
@@ -19,6 +20,13 @@ test('ending a drive: heart rate, habits and the last samples are written one af
   expect(await getBiometrics(id)).toHaveLength(2);
   expect(await getSamples(id)).toHaveLength(40);
   expect(await finishTrip(id, 5000, 'daily', 'obd')).not.toBeNull();
+});
+
+test('inside a write transaction nothing goes through the outer connection: it would wait for itself', () => {
+  const src = readFileSync('src/db/trips.ts', 'utf8');
+  const blocks = src.match(/await writeTxn\(d, async txn => \{[\s\S]*?\n  \}\);/g) ?? [];
+  expect(blocks).toHaveLength(5);
+  for (const b of blocks) expect(b).not.toMatch(/\bd\.\w+Async/);
 });
 
 test('a failed write does not block the next one', async () => {
