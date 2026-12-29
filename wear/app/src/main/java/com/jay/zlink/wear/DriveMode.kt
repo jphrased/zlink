@@ -1,12 +1,12 @@
 package com.jay.zlink.wear
 
 /**
- * The driving mode Coach uses (auto | daily | backroad | circuit | drag). It can be picked on the phone or on the watch;
+ * The driving mode Coach uses (auto | daily | spirited | backroad | circuit | drag). It can be picked on the phone or on the watch;
  * the last pick counts on both (ModePick). During a drive AUTO also says which shift points it is on: "auto-daily",
- * "auto-backroad".
+ * "auto-spirited", "auto-backroad". Not the old watch buzz mode "spirited" (ShiftPoints).
  */
 object DriveMode {
-    private val NAMES = linkedMapOf("auto" to "AUTO", "daily" to "DAILY", "backroad" to "BACKROAD", "circuit" to "CIRCUIT", "drag" to "DRAG")
+    private val NAMES = linkedMapOf("auto" to "AUTO", "daily" to "DAILY", "spirited" to "SPIRITED", "backroad" to "BACKROAD", "circuit" to "CIRCUIT", "drag" to "DRAG")
     /** What the watch's picker offers, in the phone's order. */
     val ALL: List<String> = NAMES.keys.toList()
 

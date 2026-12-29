@@ -6,7 +6,7 @@
  *   1. Lugging: rpm below the mode's floor while you ask for power (pedal > 35 %), e.g. 1,300 rpm in 6th flooring it.
  *      Off boost, slow to respond. → the highest lower gear that lands at or above the "pull" rpm.
  *   2. Slowing down: braking or coasting hard (≥ 0.2 g for ~0.4 s, foot off) with rpm falling under the floor.
- *      → the next lower gear (one at a time, heel-toe / rev-match), shown with its blip rpm. Not in Daily mode.
+ *      → the next lower gear (one at a time, heel-toe / rev-match), shown with its blip rpm. Not in Daily or Spirited mode.
  *   3. Never a money shift: a gear whose landing rpm would pass the mode's ceiling (and redline − 500) is never
  *      suggested, even if you are lugging. Under 15 km/h nothing is suggested (clutch in, rolling to a stop).
  *   4. Never 1st while rolling, and nothing new with the clutch already down: 12 of the 16 cues on the Dec 26 drives pointed
@@ -16,7 +16,7 @@
  */
 import { FS6R31A, REDLINE, rpmAt } from './gearRatio';
 
-export type DownMode = 'daily' | 'backroad' | 'circuit' | 'drag';
+export type DownMode = 'daily' | 'spirited' | 'backroad' | 'circuit' | 'drag';
 export type DownReason = 'lugging' | 'braking';
 export type DownCue = { gear: number; blipRpm: number; reason: DownReason };
 export type DownIn = { t: number; rpm: number; gear: number | null; kph: number; pedal: number; gLon: number; mode: DownMode; tireCircM: number; /** the car's clutch switch: pressed */ clutchIn?: boolean };
@@ -24,6 +24,7 @@ export type DownIn = { t: number; rpm: number; gear: number | null; kph: number;
 /** floor = below this is "too low", pull = where a lugging downshift should land, ceiling = highest safe landing rpm */
 export const DOWN_BANDS: Record<DownMode, { floor: number; pull: number; ceiling: number }> = {
   daily: { floor: 1_300, pull: 2_200, ceiling: 4_500 },
+  spirited: { floor: 2_000, pull: 3_000, ceiling: 5_200 },
   backroad: { floor: 2_800, pull: 3_800, ceiling: 6_000 },
   circuit: { floor: 3_800, pull: 4_800, ceiling: 6_300 },
   drag: { floor: 3_800, pull: 4_800, ceiling: 6_300 },
@@ -54,8 +55,8 @@ export function downshiftNow(i: Omit<DownIn, 't'>, decelHeld: boolean): DownCue 
     const pick = safe.find((s) => s.rpm >= b.pull) ?? safe[safe.length - 1];
     return { gear: pick.gear, blipRpm: pick.rpm, reason: 'lugging' };
   }
-  // braking cues only when you're driving for it: in Daily they'd nag at every red light you coast up to
-  if (i.mode !== 'daily' && decelHeld && i.pedal <= DOWN.coastPedal) return { gear: safe[0].gear, blipRpm: safe[0].rpm, reason: 'braking' };
+  // braking cues only when you're driving for it: in Daily and Spirited they'd nag at every red light you coast up to
+  if (i.mode !== 'daily' && i.mode !== 'spirited' && decelHeld && i.pedal <= DOWN.coastPedal) return { gear: safe[0].gear, blipRpm: safe[0].rpm, reason: 'braking' };
   return null;
 }
 

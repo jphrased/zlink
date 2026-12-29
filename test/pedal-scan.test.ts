@@ -59,12 +59,15 @@ describe('ranking', () => {
     expect(diffPasses([{ ...h, half: [[0x80], [0x84]] }]).matches.map((m) => [m.mask, m.at])).toEqual([[0x04, null], [0x20, 'floor']]);
     expect(diffPasses([{ ...h, half: [] }]).matches.map((m) => [m.at, m.mask])).toEqual([[null, 0x24]]);
   });
-  test('clutch formula reads 1 when pressed, whichever way round the switch is wired; no formula for a level or past byte H', () => {
+  test('clutch formula reads 1 when pressed, whichever way round the switch is wired; no formula for a level or past byte Z', () => {
     const [on] = diffPasses([hit(1, x3([0, 0x10]), x3([0, 0x18]), x3([0, 0x10]))]).matches, [off] = diffPasses([hit(1, x3([0x18]), x3([0x10]), x3([0x18]))]).matches;
     expect([evalFormula(matchFormula(on)!, [0, 0x10]), evalFormula(matchFormula(on)!, [0, 0x18])]).toEqual([0, 1]);
     expect([evalFormula(matchFormula(off)!, [0x18]), evalFormula(matchFormula(off)!, [0x10])]).toEqual([0, 1]);
     expect(matchFormula({ ...on, kind: 'level' })).toBeNull();
-    expect(matchFormula({ ...on, byte: 8 })).toBeNull();
+    // a meter answer can be longer than eight bytes: byte 18 is letter S
+    const far = matchFormula({ ...on, byte: 18 })!, long = Array(24).fill(0);
+    expect([evalFormula(far, long), evalFormula(far, long.map((_, i) => (i === 18 ? 0x18 : 0)))]).toEqual([0, 1]);
+    expect(matchFormula({ ...on, byte: 26 })).toBeNull();
   });
   test('a code that never answered with the pedal down is not a match', () => {
     expect(movedWhenPressed(hit(1, x3([1]), [], []))).toBe(false);
@@ -168,13 +171,13 @@ describe('parking brake', () => {
   });
   test('Demo Drive: lever on, lowered, on again finds the switch, and the bound formula reads 1 when it is ON', async () => {
     const { model, e } = await demo(), o = { demo: true };
-    const { result, hits } = await scanModule(e, { header: '743', start: 0x1100, end: 0x1138 }, o);
+    const { result, hits } = await scanModule(e, { header: '743', start: 0x0e00, end: 0x0e38 }, o);
     model.parkOn = false;
     let h = await capturePass(e, hits, 'down', o);
     model.parkOn = true;
     h = await capturePass(e, h, 'again', o);
     const { matches } = diffPasses(h), formula = matchFormula(matches[0], 'park')!;
-    expect(matches.map((m) => [m.did, m.mask, m.kind])).toEqual([[0x1105, 2, 'bit']]);
+    expect(matches.map((m) => [m.did, m.mask, m.kind])).toEqual([[0x0e12, 2, 'bit']]);
     expect([evalFormula(formula, [0x42, 0x19]), evalFormula(formula, [0x40, 0x19])]).toEqual([1, 0]);
     const text = reportText({ pedal: 'park', at: 0, adapter: 'STN', build: '1', demo: true, results: [{ ...result, test: { matches: 1, background: 0 } }], hits: h });
     expect(text).toContain('| on 42 19 | off 40 19 | on 42 19 | mask 02 00');

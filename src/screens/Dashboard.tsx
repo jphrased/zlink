@@ -32,7 +32,7 @@ import { sound } from '../audio/sounds';
 import { LiveView, liveViewState, pickLiveView, setLiveViewState, stepLiveView } from '../ui/liveView';
 
 const MODES: { key: ModeChoice; label: string }[] = [
-  { key: 'auto', label: 'AUTO' }, { key: 'daily', label: 'DAILY' }, { key: 'backroad', label: 'BACKROAD' }, { key: 'circuit', label: 'CIRCUIT' }, { key: 'drag', label: 'DRAG' },
+  { key: 'auto', label: 'AUTO' }, { key: 'daily', label: 'DAILY' }, { key: 'spirited', label: 'SPIRITED' }, { key: 'backroad', label: 'BACKROAD' }, { key: 'circuit', label: 'CIRCUIT' }, { key: 'drag', label: 'DRAG' },
 ];
 
 export function StatusPill() {
@@ -302,7 +302,7 @@ export function Dashboard({ goGarage, openCockpit, askCoach, openCoach, openTrip
   );
 }
 
-/** Drive modes as one compact segmented bar (never wraps). */
+/** Drive modes as one compact segmented bar (never wraps); each is as wide as its name is long, so six fit. */
 function ModeBar({ value, onChange }: { value: ModeChoice; onChange: (m: ModeChoice) => void }) {
   const d = useS();
   const eff = useEngineSel((e) => e.auto?.eff ?? null);
@@ -310,9 +310,10 @@ function ModeBar({ value, onChange }: { value: ModeChoice; onChange: (m: ModeCho
     <View style={d.modeBar}>
       {MODES.map((m) => {
         const on = m.key === value;
+        const label = m.key === 'auto' && on ? autoLabel(eff ?? 'daily') : m.label;
         return (
-          <Pressable key={m.key} onPress={() => onChange(m.key)} style={[d.modeSeg, on && d.modeOn, on && m.key === 'auto' && { flex: 2.2 }]} accessibilityLabel={`${m.key === 'auto' && on ? autoLabel(eff ?? 'daily') : m.label} drive mode`}>
-            <Text style={[d.modeT, on && { color: C.accent }]} numberOfLines={1} adjustsFontSizeToFit>{m.key === 'auto' && on ? autoLabel(eff ?? 'daily') : m.label}</Text>
+          <Pressable key={m.key} onPress={() => onChange(m.key)} style={[d.modeSeg, { flex: label.length }, on && d.modeOn]} accessibilityLabel={`${label} drive mode`}>
+            <Text style={[d.modeT, on && { color: C.accent }]} numberOfLines={1} adjustsFontSizeToFit>{label}</Text>
           </Pressable>
         );
       })}

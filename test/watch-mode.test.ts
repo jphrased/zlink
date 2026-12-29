@@ -1,5 +1,6 @@
 /** One drive mode on phone and watch, picked on either (Jay, 2026-12-25 and 2026-12-29). */
 import { afterEach, expect, jest, test } from '@jest/globals';
+import { readFileSync } from 'fs';
 import type * as Bridge from '../src/wear/watchBridge';
 import type * as Settings from '../src/telemetry/settings';
 
@@ -133,4 +134,10 @@ test('the cockpit opens on the watch at drive start and when the watch asks for 
   p.bridge.sendWake();
   p.fromWatch('/zlink/open_watch', { t: 1 });
   expect(p.opened).toEqual(['zlinkwatch://drive', 'zlinkwatch://drive']);
+});
+
+test('the watch offers exactly the modes the phone accepts, in the same order', () => {
+  const kt = readFileSync('wear/app/src/main/java/com/jay/zlink/wear/DriveMode.kt', 'utf8');
+  const names = kt.match(/NAMES = linkedMapOf\((.*)\)/)![1];
+  expect([...names.matchAll(/"(\w+)" to/g)].map((m) => m[1])).toEqual([...phone().st.DRIVE_MODES]);
 });

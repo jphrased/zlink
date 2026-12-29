@@ -31,7 +31,7 @@ export const PATHS = {
   handshake: '/zlink/handshake', // watch → phone (answered natively with /zlink/handshake_ack)
   hello: '/zlink/hello', // legacy handshake
   setShiftMode: '/zlink/set_shift_mode', // watch → phone: { mode }
-  driveMode: '/zlink/drive_mode', // phone → watch: { drive, t, at, re? } the phone's driving mode (auto | daily | backroad | circuit | drag), when it was changed here, and the watch pick this answers
+  driveMode: '/zlink/drive_mode', // phone → watch: { drive, t, at, re? } the phone's driving mode (auto | daily | spirited | backroad | circuit | drag), when it was changed here, and the watch pick this answers
   pickDriveMode: '/zlink/pick_drive_mode', // watch → phone: { drive, t } a driving mode picked on the watch (t in the phone's clock)
   openWatch: '/zlink/open_watch', // watch → phone: { t } something covers ZLink on the watch mid-drive: open it there again
   bookmark: '/zlink/bookmark_event', // watch → phone: { t }

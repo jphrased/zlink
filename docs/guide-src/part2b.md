@@ -25,6 +25,7 @@
 
 - **Mode-aware shift coach.**
     - **Daily:** a point for each gear that rises with the gas pedal between 25 % and 75 %.
+    - **Spirited:** higher than Daily in every gear, and it also rises with the gas pedal.
     - **Backroad:** a sportier point for each gear.
     - **Circuit / Drag:** near the top of the rev range. Every point is locked: only your own confirmed change in Garage moves one, between 2,500 and 6,700 rpm, and one tap restores the locked table.
     - **Timing:** in every mode the cue comes early by how fast the revs climb, how old the rpm reading is and your reaction lead (Garage). Easing off the gas to shift keeps the target where it was for 1.5 seconds.

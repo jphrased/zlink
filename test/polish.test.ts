@@ -75,6 +75,8 @@ describe("AUTO drive mode: Jay's rules, 2026-12-24", () => {
     expect(AUTO_MODE).toMatchObject({ gas: 70, gasMs: 1000, upshiftRpm: 4800, upshifts: 2, calmGas: 40, calmMs: 45_000 });
     expect(AUTO_MODE.coolantWarmC * 1.8 + 32).toBeCloseTo(170);
     expect(AUTO_MODE.oilWarmC * 1.8 + 32).toBeCloseTo(175);
+    expect(AUTO_MODE).toMatchObject({ spiritedGas: 45, spiritedGasMs: 1000, spiritedUpshiftRpm: 3500 });
+    expect(AUTO_MODE.spiritedOilC * 1.8 + 32).toBeCloseTo(140);
     expect(AUTO_MODE.boostSpikeKpa / 6.895).toBeCloseTo(3, 1);
   });
   test('explicit modes are kept; AUTO behaves as Daily outside the shift point', () => {
@@ -87,19 +89,20 @@ describe("AUTO drive mode: Jay's rules, 2026-12-24", () => {
   test('Backroad after 1.0 s above 70 % gas, not before, and 70 % itself is not above', () => {
     expect(run(warmed(), 12_100, 14_000, gas(12_500, 1000)).eff).toBe('daily'); // 0.9 s
     expect(run(warmed(), 12_100, 14_000, gas(12_500, 1100))).toMatchObject({ eff: 'backroad', reason: 'gas over 70 % for 1.0 s' });
-    expect(run(warmed(), 12_100, 20_000, () => ({ throttle: 70 })).eff).toBe('daily');
+    expect(run(warmed(), 12_100, 20_000, () => ({ throttle: 70 })).eff).toBe('spirited');
   });
   test('or after two upshifts in a row above 4,800 rpm', () => {
     const two = (a: number | 'down', b: number | 'down', c?: number) => run(warmed(), 12_100, 30_000, (t) => ({ ...upshift(13_000, a)(t), ...upshift(16_000, b)(t), ...(c ? upshift(19_000, c)(t) : {}) })).eff;
     expect(two(4900, 4850)).toBe('backroad');
-    expect(two(4900, 4800)).toBe('daily');
-    expect(two(4900, 3000, 4900)).toBe('daily');
-    expect(two(4900, 'down', 4900)).toBe('daily');
+    expect(two(4900, 4800)).toBe('spirited');
+    expect(two(4900, 3000, 4900)).toBe('spirited');
+    expect(two(4900, 'down', 4900)).toBe('spirited');
   });
   test('coolant under 170 °F (or no reading) locks light gas; oil under 175 °F only holds back Backroad', () => {
     const push = (o: Partial<In>) => run(new AutoMode(), 0, 30_000, (t) => ({ ...o, ...gas(20_000, 5000)(t), ...upshift(26_000, 5000)(t), ...upshift(28_000, 5000)(t) }));
     expect(push({ coolC: 76 })).toMatchObject({ eff: 'daily', cold: true });
-    expect(push({ oilC: 79 })).toMatchObject({ eff: 'daily', cold: false });
+    expect(push({ oilC: 79 })).toMatchObject({ eff: 'spirited', cold: false });
+    expect(push({ oilC: 59 })).toMatchObject({ eff: 'daily', cold: false });
     expect(push({ coolC: null })).toMatchObject({ eff: 'daily', cold: true });
     expect(push({ coolC: 77, oilC: 80 })).toMatchObject({ eff: 'backroad', cold: false });
     expect(push({ oilC: null })).toMatchObject({ eff: 'daily', cold: false }); // no reading yet
@@ -122,6 +125,30 @@ describe("AUTO drive mode: Jay's rules, 2026-12-24", () => {
       expect(run(a, 14_100, 80_000, (t) => (t === 40_000 ? o : {})).eff).toBe('backroad'); // starts over at 40.1 s
       expect(run(a, 80_100, 85_200).eff).toBe('daily');
     }
+  });
+  test('Spirited: gas over 45 % for a second or one upshift above 3,500 rpm, then up to Backroad or back to Daily', () => {
+    const push = (f: (t: number) => Partial<In>) => run(warmed(), 12_100, 20_000, f);
+    const at = (throttle: number, ms: number) => (t: number) => (t >= 13_000 && t < 13_000 + ms ? { throttle } : {});
+    expect(push(at(46, 1100))).toMatchObject({ eff: 'spirited', reason: 'gas over 45 % for 1.0 s' });
+    expect(push(at(46, 900)).eff).toBe('daily');
+    expect(push(at(45, 5000)).eff).toBe('daily');
+    expect(push(upshift(13_000, 3501))).toMatchObject({ eff: 'spirited', reason: 'upshift above 3,500 rpm' });
+    expect(push(upshift(13_000, 3500)).eff).toBe('daily');
+    expect(push(upshift(13_000, 'down')).eff).toBe('daily');
+    const a = warmed();
+    expect(run(a, 12_100, 14_000, () => ({ throttle: 60 })).eff).toBe('spirited');
+    expect(run(a, 14_100, 16_000, () => ({ throttle: 80 }))).toMatchObject({ eff: 'backroad', reason: 'gas over 70 % for 1.0 s' });
+    expect(run(a, 16_100, 62_000).eff).toBe('daily');
+    const b = warmed();
+    expect(run(b, 12_100, 13_000, upshift(12_500, 5000)).eff).toBe('spirited');
+    expect(run(b, 13_100, 14_000, upshift(13_500, 5000)).eff).toBe('backroad'); // the first one still counts
+    const d = warmed(); // calm for over 45 s already, then one upshift on light gas
+    expect(run(d, 12_100, 80_000, upshift(70_000, 3600)).eff).toBe('spirited');
+    expect(run(d, 80_100, 115_100).eff).toBe('daily');
+    const c = warmed();
+    run(c, 12_100, 14_000, () => ({ throttle: 60 }));
+    expect(run(c, 14_100, 59_000).eff).toBe('spirited');
+    expect(run(c, 59_100, 59_100)).toMatchObject({ eff: 'daily', reason: '45 s of calm driving' });
   });
   test('never switches while a cue is armed: it waits for the pull to end', () => {
     const a = warmed();

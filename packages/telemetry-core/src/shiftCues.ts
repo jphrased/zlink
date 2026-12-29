@@ -125,7 +125,7 @@ export class HeatGuard {
  * One cue as it's saved with the trip. The event kind carries it all, so old trips and old Studio builds are unaffected:
  *   cue:<shift|ready|overRev|down>:<from><to>:<mode>:<points>:<target>:<rpm>:<lead rpm>
  *   cue:heat:<coolant|oil>:<°C>:<limit °C>    cue:heatEnd
- * mode is what Coach was using: daily, cold (Daily locked to light gas), backroad, circuit or drag; points names the shift table.
+ * mode is what Coach was using: daily, cold (Daily locked to light gas), spirited, backroad, circuit or drag; points names the shift table.
  */
 export type CueRecord = { stage: 'ready' | 'shift' | 'overRev' | 'down'; from: number; to: number; mode: string; points: string; target: number; rpm: number; lead: number };
 export const cueKind = (c: CueRecord) => `cue:${c.stage}:${c.from}${c.to}:${c.mode}:${c.points}:${Math.round(c.target)}:${Math.round(c.rpm)}:${Math.round(c.lead)}`;
