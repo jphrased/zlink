@@ -22,6 +22,8 @@ object CarLink {
   private const val PREFS = "zlink_car"
   @Volatile var connectedAt: Long = 0L
   @Volatile var disconnectedAt: Long = 0L
+  /** ZLink is the app in front right now (set by ZLinkWearModule). */
+  @Volatile var onScreen = false
 
   fun carName(c: Context) = c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString("name", null)
   fun carAddress(c: Context) = c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString("address", null)
@@ -58,8 +60,11 @@ object CarLink {
 
   fun onCarConnected(c: Context) {
     connectedAt = System.currentTimeMillis()
+    val loaded = ZLinkBridge.sink != null
     ZLinkBridge.dispatch("/zlink/car_bt", "{\"connected\":true}")
-    if (ZLinkBridge.sink != null) return // app is running: JS handles it
+    // JS starts the session when it is loaded, but ZLink usually sits loaded behind other apps and must still come to the
+    // front. Not in the middle of a drive: a head unit that reconnects must not cover Maps.
+    if (onScreen || (loaded && ZLinkBridge.session)) return
     val launch = c.packageManager.getLaunchIntentForPackage(c.packageName)?.apply {
       addFlags(Intent.FLAG_ACTIVITY_NEW_TASK); putExtra("zlinkAutoStart", "car")
     } ?: return

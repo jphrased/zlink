@@ -97,7 +97,7 @@ ZLink picks the setup by itself in **AUTO** (Garage → Advanced on the phone, S
 If the phone doesn't answer within 5 seconds, the watch goes **SOLO** by itself (AUTO) and starts recording once you're above about 10 mph. When the phone is back, the trip is sent to it and shows up in Trips as a watch trip.
 
 ### Phone without an adapter
-- **PHONE ONLY (NO ADAPTER)** on the Live tab, or let it start by itself: Garage → Advanced → **Car auto-start**, pick your car's Bluetooth (anything with NISSAN or MY-CAR in the name is found automatically). Allow **Display over other apps** so ZLink can open itself; otherwise you get a notification to tap.
+- **PHONE ONLY (NO ADAPTER)** on the Live tab, or let it start by itself: Garage → Advanced → **Car Bluetooth** (ZLink picks your car by itself after one drive with the adapter; you can also pick it there). Allow **Display over other apps** so ZLink can open itself; otherwise you get a notification to tap.
 - Shifts are found from the G-force dip when you clutch in, the gear from speed and the FS6R31A ratios. 0–60, 1/8 and 1/4 mile, 60–0 braking, road grade from the barometer, and an optional cabin noise level (the microphone level is measured in memory only; no sound is ever recorded or saved).
 - When an adapter is connected later, the trip carries on with engine data.
 

@@ -891,7 +891,7 @@ class TelemetryEngine {
   onAppState(next: string) {
     if (!this.running || this.kind === 'sim') return;
     const service = tripServiceState();
-    if (next === 'active' && !serviceRunning(service)) setWatchSession(true);
+    if (next === 'active' && (!serviceRunning(service) || service === 'running (connectedDevice)')) setWatchSession(true); // started behind a locked screen: now with location
     if (this.state.recording) blackBox.event('note', `${next === 'active' ? 'App back on screen' : 'App left the screen'} (${runtimeText({ ...this.runtime(), appState: null })})`);
   }
 
@@ -1264,15 +1264,14 @@ class TelemetryEngine {
       this.startCheckAt = this.kind === 'phone' ? Infinity : t + 15_000; // by then the slow readings have come round once
     }
   }
-  /** The adapter answers, so this is the Z: the head unit connected on two such drives becomes the picked car (never over your own pick). */
+  /** The adapter answers, so this is the Z: the connected head unit becomes the picked car (never over your own pick). */
   private learnCar(now: number) {
     const c = carDevice();
     if (c.name != null || c.address != null) return;
-    const got = learnCar(settings().carSeen ?? null, headUnit(), now);
-    if (got.seen !== (settings().carSeen ?? null)) setSettings({ carSeen: got.seen });
-    if (!got.pick) return;
-    setCarDevice(got.pick.name, got.pick.address);
-    blackBox.event('note', `Picked ${got.pick.name} as the car: ZLink now starts when it connects (Garage → Car Bluetooth to change it)`, now);
+    const car = learnCar(headUnit(), now);
+    if (!car) return;
+    setCarDevice(car.name, car.address);
+    blackBox.event('note', `Picked ${car.name} as the car: ZLink now starts when it connects (Garage → Car Bluetooth to change it)`, now);
   }
   private recovery: Promise<void> | null = null;
   recover(): Promise<void> {

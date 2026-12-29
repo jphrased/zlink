@@ -36,9 +36,10 @@
             android:exported="false"
             android:foregroundServiceType="location|connectedDevice" />
 
-        <!-- Not exported: ACL connect/disconnect are protected system broadcasts, which still reach
-             non-exported receivers; other apps can't send fake "car connected" intents. -->
-        <receiver android:name="com.jay.zlinkwear.CarBluetoothReceiver" android:exported="false">
+        <!-- Must be exported: Android's Bluetooth runs as its own app, not as the system, and its broadcasts never reach a
+             receiver that isn't (developer.android.com/guide/components/broadcasts). With "false" the car's Bluetooth
+             never once opened ZLink. Both actions are protected: only Android can send them, so other apps can't fake them. -->
+        <receiver android:name="com.jay.zlinkwear.CarBluetoothReceiver" android:exported="true">
             <intent-filter>
                 <action android:name="android.bluetooth.device.action.ACL_CONNECTED" />
                 <action android:name="android.bluetooth.device.action.ACL_DISCONNECTED" />

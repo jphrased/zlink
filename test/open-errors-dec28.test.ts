@@ -1,4 +1,5 @@
 import { describe, expect, it } from '@jest/globals';
+import { readFileSync } from 'fs';
 import { headUnitText, learnCar, SEEN_MAX_MS } from '../src/telemetry/carLearn';
 import { missedStart } from '../src/telemetry/sessionGuard';
 
@@ -22,15 +23,13 @@ describe('driving that was not recorded (odometer readings of Dec 27-28)', () =>
 });
 
 describe('learning which Bluetooth is the car', () => {
-  it('needs two drives with the same head unit connected', () => {
-    const a = learnCar(null, car, T);
-    expect(a).toEqual({ seen: { address: 'AA', drives: 1 }, pick: null });
-    expect(learnCar(a.seen, car, T).pick).toBe(car);
+  it('picks the head unit connected while the adapter answers', () => {
+    expect(learnCar(car, T)).toBe(car);
+    for (const h of [null, undefined, { ...car, goneAt: T - MIN }, { ...car, seenAt: T - SEEN_MAX_MS - 1 }]) expect(learnCar(h, T)).toBeNull();
   });
-  it('starts over for another head unit and ignores one that left or is a leftover', () => {
-    const seen = { address: 'BB', drives: 1 };
-    expect(learnCar(seen, car, T)).toEqual({ seen: { address: 'AA', drives: 1 }, pick: null });
-    for (const h of [null, undefined, { ...car, goneAt: T - MIN }, { ...car, seenAt: T - SEEN_MAX_MS - 1 }]) expect(learnCar(seen, h, T)).toEqual({ seen, pick: null });
+  it('the receiver can hear Android\'s Bluetooth (not exported = it never fires)', () => {
+    const m = readFileSync('modules/zlink-wear/android/src/main/AndroidManifest.xml', 'utf8');
+    expect(m).toMatch(/CarBluetoothReceiver" android:exported="true"/);
   });
   it('the drive log says whether the car reached ZLink', () => {
     expect(headUnitText(car, T)).toBe('car Bluetooth: MY Z connected 5 min before');

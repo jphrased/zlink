@@ -179,10 +179,10 @@ export function CarSection() {
     <>
       <SectionTitle>CAR BLUETOOTH & PHONE-ONLY</SectionTitle>
       <View style={g.card}>
-        <Row label="Start a phone-only session when the car's Bluetooth connects">
+        <Row label="Open ZLink and record when the car's Bluetooth connects">
           <Switch value={set.carAutoStart} onValueChange={(x) => setSettings({ carAutoStart: x })} trackColor={{ true: C.accent }} />
         </Row>
-        <Text style={g.hint}>Car: {car.name ?? (car.address ? car.address : 'any device named NISSAN or MY-CAR, until ZLink has seen your car on two drives')}. Records GPS, G-force, shifts, 0-60 and grade with no adapter, and upgrades to OBD-II when your last adapter answers. Saved 90 s after the car disconnects.</Text>
+        <Text style={g.hint}>Car: {car.name ?? (car.address ? car.address : 'any device named NISSAN or MY-CAR, until ZLink has recorded one drive with your adapter')}. Records GPS, G-force, shifts, 0-60 and grade with no adapter, and upgrades to OBD-II when your last adapter answers. Saved 90 s after the car disconnects.</Text>
         <Button small kind="ghost" title={list ? 'HIDE DEVICES' : 'PICK YOUR CAR'} onPress={() => setList(list ? null : bondedDevices())} style={{ marginTop: 6 }} />
         {list?.map((d) => (
           <Button key={d.address} small kind={car.address === d.address ? 'primary' : 'ghost'} title={d.name} onPress={() => { setCarDevice(d.name, d.address); setCar({ name: d.name, address: d.address }); setList(null); }} style={{ marginTop: 4 }} />
