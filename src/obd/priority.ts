@@ -61,11 +61,17 @@ export class PriorityPlan {
   }
   /** pulling: mixture, timing and turbo speed join the ~5 a second group; the rest keeps its slow turn */
   next(now: number, pulling = false): PidDef[] | null {
+    // On a slow link the mid group is due again every round, and temperatures never got a turn (Dec 27: 34 s without
+    // coolant or oil in Coach). Twice overdue goes first.
+    const lowEvery = LOW_MS / this.low.length;
+    this.lowAt ||= now - lowEvery;
+    if (this.low.length && now - this.lowAt >= lowEvery * 2) return this.takeLow(now);
     if (this.mid.length && now - this.midAt >= MID_MS / this.mid.length) { this.midAt = now; return this.mid[this.midI++ % this.mid.length]; }
     if (pulling && this.pull.length && now - this.pullAt >= MID_MS / this.pull.length) { this.pullAt = now; return this.pull[this.pullI++ % this.pull.length]; }
-    if (this.low.length && now - this.lowAt >= LOW_MS / this.low.length) { this.lowAt = now; return this.low[this.lowI++ % this.low.length]; }
+    if (this.low.length && now - this.lowAt >= lowEvery) return this.takeLow(now);
     return null;
   }
+  private takeLow(now: number) { this.lowAt = now; return this.low[this.lowI++ % this.low.length]; }
 }
 
 /** One request the adapter repeats by itself while it listens (STN chips, STPPMA): 8 raw bytes, PCI length first. */
