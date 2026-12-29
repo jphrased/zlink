@@ -88,6 +88,10 @@ export class ShiftCoach {
     if (mode === 'daily') {
       cue = 'shiftDaily';
       if (s.throttle < 5) return { ...off, target };
+    } else if (mode === 'spirited') {
+      cue = 'shiftSport';
+      if (Math.abs(s.gLat) > 0.35) return { ...off, target: null }; // never mid-corner
+      if (s.throttle < 5) return { ...off, target }; // the point follows the pedal, as in Daily
     } else if (mode === 'backroad') {
       cue = 'shiftSport';
       if (Math.abs(s.gLat) > 0.35) return { ...off, target: null }; // never mid-corner

@@ -4,7 +4,7 @@ import { ratioGear } from '../../packages/telemetry-core/src/gearRatio';
 import { COOLANT_HOT_C, OIL_HOT_C } from '../../packages/telemetry-core/src/domain/health/limits';
 import { DEFAULT_TIRES, migrateTires, TireSetup } from './tires';
 
-export type DriveMode = 'daily' | 'backroad' | 'circuit' | 'drag';
+export type DriveMode = 'daily' | 'spirited' | 'backroad' | 'circuit' | 'drag';
 /** What the mode bar holds: AUTO (smart, default for fresh installs) or an explicit drive mode. */
 export type ModeChoice = 'auto' | DriveMode;
 /** The drive mode features run with: AUTO behaves as Daily everywhere except the shift point (telemetry-core autoMode). */
@@ -33,7 +33,7 @@ export type Settings = {
   tiresV?: number;
   autoRecord: boolean;
   flipLateral: boolean;
-  /** AUTO adapts the shift point (Daily / Backroad); explicit modes behave exactly as before */
+  /** AUTO adapts the shift point (Daily / Spirited / Backroad); explicit modes behave exactly as before */
   driveMode: ModeChoice;
   oilWarmC: number; // below this, oil is "still warming up"
   oilHotC: number;

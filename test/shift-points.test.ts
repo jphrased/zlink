@@ -11,7 +11,7 @@ import { migrateSaved, settings } from '../src/telemetry/settings';
 import { WatchShiftCues, type Frame } from '../src/wear/watchCoach';
 import type { Sample } from '../src/telemetry/types';
 
-const MODES: ShiftMode[] = ['daily', 'backroad', 'circuit', 'drag'];
+const MODES: ShiftMode[] = ['daily', 'spirited', 'backroad', 'circuit', 'drag'];
 
 describe('locked shift points: never changed without Jay', () => {
   test('every number, by mode and gear', () => {
@@ -19,13 +19,20 @@ describe('locked shift points: never changed without Jay', () => {
       //            1→2   2→3   3→4   4→5   5→6
       dailyLight: [3100, 2800, 2850, 2900, 2950],
       dailyFull: [4600, 4500, 4400, 4300, 4300],
+      spiritedLight: [3900, 3700, 3600, 3500, 3500],
+      spiritedFull: [5200, 5150, 5050, 4950, 4900],
       backroad: [5850, 5800, 5650, 5600, 5500],
       circuit: [6600, 6550, 6500, 6450, 6400],
       drag: [6500, 6700, 6700, 6700, 6700],
     });
   });
-  test('Daily rises with the pedal between the two rows, the other modes ignore it', () => {
+  test('Daily and Spirited rise with the pedal between their two rows, the other modes ignore it', () => {
     expect([0, 25, 50, 75, 100].map((thr) => shiftPointFor('daily', 2, thr))).toEqual([2800, 2800, 3650, 4500, 4500]);
+    expect([0, 25, 50, 75, 100].map((thr) => shiftPointFor('spirited', 2, thr))).toEqual([3700, 3700, 4425, 5150, 5150]);
+    for (const thr of [0, 40, 60, 100]) for (const g of [1, 2, 3, 4, 5]) {
+      expect(shiftPointFor('spirited', g, thr)!).toBeGreaterThan(shiftPointFor('daily', g, thr)!);
+      expect(shiftPointFor('spirited', g, thr)!).toBeLessThan(shiftPointFor('backroad', g, thr)!);
+    }
     for (const m of ['backroad', 'circuit', 'drag'] as const) expect(shiftPointFor(m, 3, 0)).toBe(shiftPointFor(m, 3, 100));
   });
   test('no point in 6th, in neutral or without a gear; gauges still get a marker', () => {

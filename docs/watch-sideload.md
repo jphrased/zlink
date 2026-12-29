@@ -56,7 +56,7 @@ adb install ZLink-Wear.apk
 ### The cockpit
 - **RPM ring** around the edge: green, then amber near the shift point, red past it. The white tick is the shift point, the amber tick the pre-shift warning.
 - **Centre**: gear, RPM, mode and shift point, speed and heart rate.
-- **Drive mode**: the watch follows the one you pick on the phone (Auto, Daily, Backroad, Circuit, Drag) and shows its name at the top. In Auto it also shows which shift points are in use. Tap the centre → DRIVE MODE to mute the shift buzzes (**Stealth**; heat and knock alerts stay on).
+- **Drive mode**: the watch follows the one you pick on the phone (Auto, Daily, Spirited, Backroad, Circuit, Drag) and shows its name at the top. In Auto it also shows which shift points are in use. Tap the centre → DRIVE MODE to mute the shift buzzes (**Stealth**; heat and knock alerts stay on).
 - **Without the phone** the watch has its own SHIFT MODE list (Street, Spirited, Track, Auto-Smart, Stealth).
 - **Thermal & Boost**: oil (COLD / READY / HOT), coolant, intake air, and boost with peak hold. Swipe right to go back.
 - **Bookmark**: double-press the **Back** button (or tap BOOKMARK). It marks that moment in the trip with a light tick, and the drive debrief comments on it.

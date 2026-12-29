@@ -31,7 +31,7 @@ export const PATHS = {
   handshake: '/zlink/handshake', // watch → phone (answered natively with /zlink/handshake_ack)
   hello: '/zlink/hello', // legacy handshake
   setShiftMode: '/zlink/set_shift_mode', // watch → phone: { mode }
-  driveMode: '/zlink/drive_mode', // phone → watch: { drive, t } the driving mode picked on the phone (auto | daily | backroad | circuit | drag)
+  driveMode: '/zlink/drive_mode', // phone → watch: { drive, t } the driving mode picked on the phone (auto | daily | spirited | backroad | circuit | drag)
   bookmark: '/zlink/bookmark_event', // watch → phone: { t }
   markIssue: '/zlink/mark_issue', // watch → phone: { t } "something felt off": drive black box mark with rpm/gear/boost
   diag: '/zlink/_diag', // phone native → JS only: { kind, error, stack } (Data Layer send failures); not a watch message

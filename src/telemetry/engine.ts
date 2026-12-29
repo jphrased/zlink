@@ -1335,7 +1335,7 @@ class TelemetryEngine {
 
   /** The shift target for this sample and how early to call it: one answer for the screen, the phone and the watch. */
   private aimShift(s: Sample, v: Record<string, number>, set: ReturnType<typeof settings>, shift: ShiftEvent | null): Aim {
-    // AUTO drive mode: picks the Daily or Backroad shift points (rules: telemetry-core autoMode). It never switches
+    // AUTO drive mode: picks the Daily, Spirited or Backroad shift points (rules: telemetry-core autoMode). It never switches
     // while a cue is armed. The rpm comes from the driving mode and gear alone (shiftPoints.ts);
     // the watch follows the driving mode, and Stealth silences its shift buzzes.
     const armed = this.slStage === 'ready' || this.slStage === 'shift' || this.slStage === 'overRev'; // Get Ready cue given
@@ -1344,7 +1344,7 @@ class TelemetryEngine {
       shift: shift ? (shift.kind === 'up' ? shift.rpmBefore : 'down') : null, armed,
     }) : null;
     this.autoOut = auto;
-    if (auto?.changed) blackBox.event('note', `AUTO drive mode → ${auto.eff === 'backroad' ? 'Backroad' : 'Daily'} shift points (${auto.reason})`, s.t);
+    if (auto?.changed) blackBox.event('note', `AUTO drive mode → ${auto.eff[0].toUpperCase()}${auto.eff.slice(1)} shift points (${auto.reason})`, s.t);
     if ((auto?.eff ?? null) !== (this.state.auto?.eff ?? null)) this.set({ auto: auto ? { eff: auto.eff, since: auto.since, reason: auto.reason } : null }, false);
     const drive: ShiftMode = auto ? auto.eff : concreteMode(set.driveMode);
     // clutch in: the gear reads blank for a moment, and the light still needs the point of the gear being left
@@ -1373,8 +1373,8 @@ class TelemetryEngine {
     if (!this.sim && tempLost(f.oilC, this.ageOf('oil', s.t))) f.oilC = null;
     if (!this.sim && tempLost(f.coolC, this.ageOf('coolant', s.t))) f.coolC = null;
     this.wShift.shiftRpm = () => aim.target;
-    // Daily keeps the firm Get Ready / Shift Now buzzes: the old Street tick (35 ms) is too faint to feel while driving
-    const cueMode = mode === 'stealth' ? mode : drive === 'daily' || drive === 'backroad' ? 'spirited' : 'track';
+    // 'spirited' here is a buzz pattern, not the Spirited driving mode. Daily keeps the firm Get Ready / Shift Now buzzes: the old Street tick (35 ms) is too faint to feel while driving
+    const cueMode = mode === 'stealth' ? mode : drive === 'circuit' || drive === 'drag' ? 'track' : 'spirited';
     const sh = this.wShift.feed(f, cueMode); // the pattern; its own buzzes are replaced by the shift light's
     const lim = watchTempLimits(set); // Garage limits: same numbers for the phone banner, watch buzz and watch face
     const al = this.wAlerts.feed(f, lim);

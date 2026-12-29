@@ -7,7 +7,7 @@ import { editShiftPoint, restoreLockedShiftPoints, useShiftCalib } from '../tele
 import { Button } from '../ui/components';
 import { C, F, themed } from '../ui/theme';
 
-const ROWS: [ShiftRow, string][] = [['dailyLight', 'Daily, light gas'], ['dailyFull', 'Daily, full gas'], ['backroad', 'Backroad'], ['circuit', 'Circuit'], ['drag', 'Drag']];
+const ROWS: [ShiftRow, string][] = [['dailyLight', 'Daily, light gas'], ['dailyFull', 'Daily, full gas'], ['spiritedLight', 'Spirited, light gas'], ['spiritedFull', 'Spirited, full gas'], ['backroad', 'Backroad'], ['circuit', 'Circuit'], ['drag', 'Drag']];
 const NAME = Object.fromEntries(ROWS) as Record<ShiftRow, string>;
 const n = (x: number) => x.toLocaleString('en-US');
 const spot = (row: ShiftRow, i: number) => `${NAME[row]} ${i + 1}→${i + 2}`;
