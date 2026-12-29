@@ -135,6 +135,7 @@ class WearBackgroundSessionService : Service(), LocationListener, SensorEventLis
     override fun onDestroy() {
         SessionLog.add("service", "ended (${mode ?: "?"} mode)")
         DriveSession.check(System.currentTimeMillis())
+        wrist?.takeRejected()?.let { SessionLog.add("wrist", it) }
         link.sendLog(SessionLog.takeUnsent())
         main.removeCallbacksAndMessages(null)
         flushDwell(System.currentTimeMillis())

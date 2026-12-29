@@ -9,7 +9,7 @@ import org.json.JSONObject
 import kotlin.math.sqrt
 
 /**
- * Right-wrist (shift hand) kinematics at 50 Hz: linear acceleration, gyroscope, rotation vector.
+ * Right-wrist (shift hand) kinematics at 50 Hz: accelerometer, gyroscope, rotation vector.
  *
  *  - Shift throw: calm → hand moves (gyro > 1.5 rad/s or accel > 2.5 m/s²) → calm again.
  *    Throw time = onset to settle (120–1500 ms). Smoothness 0–100 from the peak jerk (dA/dt):
@@ -42,6 +42,8 @@ class RightWristKinematicsEngine(
     private val hand = HandAccel()
     private var startedAt = 0L
     private var checked = false
+    private var loggedTurn = 0
+    private var turnLogs = 0
 
     // calibration capture
     private var capture: MutableList<FloatArray>? = null
@@ -52,10 +54,14 @@ class RightWristKinematicsEngine(
 
     fun start() {
         val us = 20_000 // 50 Hz
-        sm.getDefaultSensor(Sensor.TYPE_LINEAR_ACCELERATION)?.let { sm.registerListener(this, it, us) }
+        // the plain accelerometer; the watch's own "linear acceleration" is wrong on Jay's watch (HandAccel)
+        (sm.getDefaultSensor(Sensor.TYPE_ACCELEROMETER) ?: sm.getDefaultSensor(Sensor.TYPE_LINEAR_ACCELERATION))?.let { sm.registerListener(this, it, us) }
         sm.getDefaultSensor(Sensor.TYPE_GYROSCOPE)?.let { sm.registerListener(this, it, us) }
         sm.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR)?.let { sm.registerListener(this, it, us) }
     }
+
+    /** Hand movements that weren't counted as shifts since the last call, and why (null = none). */
+    fun takeRejected(): String? = core.takeRejected()
 
     fun stop() = sm.unregisterListener(this)
 
@@ -65,14 +71,16 @@ class RightWristKinematicsEngine(
         val t = System.currentTimeMillis()
         val v = e.values
         when (e.sensor.type) {
-            Sensor.TYPE_LINEAR_ACCELERATION -> {
+            Sensor.TYPE_ACCELEROMETER, Sensor.TYPE_LINEAR_ACCELERATION -> {
                 if (!haveQ) return // gravity can't be told from the hand until the orientation is in
-                hand.feed(t, v, q)
+                val plain = e.sensor.type == Sensor.TYPE_ACCELEROMETER
+                if (plain) hand.feedRaw(t, v, q) else hand.feed(t, v, q)
                 lastAcc = hand.mag.toDouble()
                 core.accel(t, hand.mag, hand.sharp)
                 // once per start, a moment in and with the wrist still: says in the drive log what this watch's sensor really gives
                 if (startedAt == 0L) startedAt = t
-                if (!checked && t - startedAt > 1_000 && lastGyro < 0.2) { checked = true; SessionLog.add("sensors", HandAccel.check(v, q)) }
+                if (!checked && t - startedAt > 1_000 && lastGyro < 0.2) { checked = true; loggedTurn = hand.turn; SessionLog.add("sensors", if (plain) hand.line() else HandAccel.check(v, q)) }
+                if (checked && hand.turn != loggedTurn && turnLogs < 3) { turnLogs++; loggedTurn = hand.turn; SessionLog.add("sensors", hand.line()) }
                 sampleSink?.invoke(t, lastGyro, lastAcc, null)
             }
             Sensor.TYPE_GYROSCOPE -> { val m = sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]); lastGyro = m.toDouble(); core.gyro(m); sampleSink?.invoke(t, lastGyro, lastAcc, null) }

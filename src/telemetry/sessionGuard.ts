@@ -94,9 +94,21 @@ export function autoStartText(on: boolean, carPicked: boolean, mayOpen: boolean)
 }
 /** Engine run time (PID 1F) says it ran well before this recording began. */
 export const MISSED_START_S = 120;
-export function missedStart(runTimeS: number | null | undefined, recordedS: number): string | null {
+/** The odometer (0.1 km steps) moved more than this between two recordings: that driving is missing. */
+export const MISSED_KM = 0.3;
+/**
+ * The odometer against the end of the last recording tells idling from missed driving. Dec 27: "the start of this drive
+ * is missing" was wrong twice, the car had only idled. Dec 28: 5 miles between two recordings went unnoticed.
+ */
+export function missedStart(runTimeS: number | null | undefined, recordedS: number, odoKm?: number | null, lastOdoKm?: number | null): string | null {
   const before = runTimeS == null ? 0 : runTimeS - recordedS;
-  return before < MISSED_START_S ? null : `The engine had already run ${Math.round(before / 60)} min when recording began: the start of this drive is missing`;
+  const ran = before < MISSED_START_S ? null : Math.round(before / 60);
+  if (odoKm != null && lastOdoKm != null && odoKm >= lastOdoKm) {
+    const km = odoKm - lastOdoKm;
+    if (km > MISSED_KM) return `${(km / 1.609344).toFixed(1)} mi were driven since the last recording without ZLink recording them${ran == null ? '' : ` (the engine had already run ${ran} min)`}`;
+    return ran == null ? null : `The engine had already idled ${ran} min when recording began. No driving is missing: the odometer hasn't moved since the last recording`;
+  }
+  return ran == null ? null : `The engine had already run ${ran} min when recording began: the start of this drive is missing`;
 }
 
 /** The foreground service should be running while a session is: anything else is worth retrying and logging. */

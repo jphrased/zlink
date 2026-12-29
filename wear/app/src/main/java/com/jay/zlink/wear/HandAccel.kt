@@ -15,6 +15,12 @@ import kotlin.math.sqrt
  *   3. average the rest over FAST_MS as a VECTOR, so engine buzz cancels out (its magnitude never would)
  *
  * Works the same when gravity really is removed. Pure: JVM-tested.
+ *
+ * Dec 27-28: still 0 of 24 shifts. Six "at rest" readings (8.9 to 18.2 m/s², 28° to 65° from straight up) fit one cause
+ * within 9°: the watch takes gravity away in a frame that is turned against its own orientation sensor, so what is left
+ * changes with every tilt of the wrist and step 2 needs 2 s to catch up: each shift looked like waving. So the watch now
+ * feeds the plain accelerometer (feedRaw): gravity there is always 9.81 straight up, which also shows how the two sensors
+ * are turned against each other.
  */
 class HandAccel {
     private val slow = DoubleArray(3)
@@ -27,9 +33,34 @@ class HandAccel {
     /** the sensor's own reading, only for the log */
     var raw = 0.0; private set
 
+    /** How far (quarter turns about the screen's axis) the accelerometer is turned against the orientation sensor. */
+    var turn = 0; private set
+    private val turnErr = DoubleArray(4)
+    private var turnT = 0L
+    /** How far from "gravity straight up" the readings are with the chosen turn (m/s², running average). */
+    val gravityErr get() = turnErr[turn]
+
+    /** The plain accelerometer (gravity included) with the wrist orientation. */
+    fun feedRaw(t: Long, v: FloatArray, q: FloatArray) {
+        val dt = t - turnT
+        val k = if (turnT == 0L || dt < 0) 1.0 else dt.coerceAtMost(GAP_MS) / (TURN_MS + dt.coerceAtMost(GAP_MS))
+        turnT = t
+        for (n in 0..3) { val w = toWorld(q, turned(v, n)); turnErr[n] += (len(w[0], w[1], w[2] - G).toDouble() - turnErr[n]) * k }
+        val best = (0..3).minByOrNull { turnErr[it] }!!
+        // with the screen level all four look alike: only a clear difference decides
+        if (best != turn && turnErr[best] + TURN_MARGIN < turnErr[turn]) { turn = best; lastT = 0L }
+        val w = toWorld(q, turned(v, turn)); w[2] -= G
+        raw = len(v[0].toDouble(), v[1].toDouble(), v[2].toDouble()).toDouble()
+        filter(t, w)
+    }
+
+    /** The watch's own "linear acceleration", only for a watch without a plain accelerometer. */
     fun feed(t: Long, v: FloatArray, q: FloatArray?) {
         raw = sqrt((v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).toDouble())
-        val w = if (q != null) toWorld(q, v) else doubleArrayOf(v[0].toDouble(), v[1].toDouble(), v[2].toDouble())
+        filter(t, if (q != null) toWorld(q, v) else doubleArrayOf(v[0].toDouble(), v[1].toDouble(), v[2].toDouble()))
+    }
+
+    private fun filter(t: Long, w: DoubleArray) {
         val dt = t - lastT
         if (lastT == 0L || dt < 0 || dt > GAP_MS) { w.copyInto(slow); fast.fill(0.0) } // first reading, or a pause: start over
         else {
@@ -41,10 +72,18 @@ class HandAccel {
         mag = len(fast[0], fast[1], fast[2])
     }
 
+    /** Log line for feedRaw: does the accelerometer agree with the orientation about which way is up? */
+    fun line() = "accelerometer reads ${"%.1f".format(raw)} m/s², " + (if (turn == 0) "same way round as the orientation sensor" else "turned ${turn * 90}° against the orientation sensor (corrected)") + ", gravity off by ${"%.1f".format(gravityErr)} m/s²"
+
     companion object {
         const val SLOW_MS = 1_000.0
         const val FAST_MS = 60.0
         const val GAP_MS = 500L
+        const val G = 9.81
+        const val TURN_MS = 2_000.0
+        const val TURN_MARGIN = 1.0
+        /** v turned by n quarter turns about the screen's axis. */
+        fun turned(v: FloatArray, n: Int): FloatArray = when (n) { 1 -> floatArrayOf(-v[1], v[0], v[2]); 2 -> floatArrayOf(-v[0], -v[1], v[2]); 3 -> floatArrayOf(v[1], -v[0], v[2]); else -> v }
         private fun len(x: Double, y: Double, z: Double) = sqrt(x * x + y * y + z * z).toFloat()
 
         /** q = device → world (w, x, y, z), as SensorManager.getQuaternionFromVector gives it. */

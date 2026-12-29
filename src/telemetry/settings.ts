@@ -21,6 +21,10 @@ export type Settings = {
   cabinDb: boolean;
   /** start a phone-only session when the car's Bluetooth connects */
   carAutoStart: boolean;
+  /** the head unit seen while the adapter answered, and on how many drives (carLearn.ts) */
+  carSeen?: { address: string; drives: number } | null;
+  /** odometer at the end of the last recording with the adapter, km (sessionGuard.missedStart) */
+  lastOdoKm?: number | null;
   theme: 'night' | 'day';
   transmission: 'MT' | 'AT';
   tireCircM: number; // rear (driven) rolling circumference, derived from tires.rear, then learned from drives

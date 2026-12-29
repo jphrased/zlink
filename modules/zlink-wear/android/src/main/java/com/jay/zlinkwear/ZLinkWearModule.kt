@@ -76,6 +76,7 @@ class ZLinkWearModule : Module() {
     }
     Function("setCar") { name: String?, address: String? -> CarLink.setCar(context, name, address) }
     Function("getCar") { mapOf("name" to CarLink.carName(context), "address" to CarLink.carAddress(context)) }
+    Function("headUnit") { CarLink.headUnit(context) }
     Function("carState") { mapOf("connectedAt" to CarLink.connectedAt.toDouble(), "disconnectedAt" to CarLink.disconnectedAt.toDouble()) }
     Function("canDrawOverlays") { android.provider.Settings.canDrawOverlays(context) }
     Function("openOverlaySettings") {

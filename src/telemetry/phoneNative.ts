@@ -2,12 +2,15 @@
 import { requireOptionalNativeModule } from 'expo';
 import { PermissionsAndroid, Platform } from 'react-native';
 
+/** The last car head unit that connected over Bluetooth: when, and when it left (0 = still connected). */
+export type HeadUnit = { name: string; address: string; seenAt: number; goneAt: number };
 export type NativeFix = { lat: number; lon: number; alt: number | null; speed: number | null; heading: number | null; t: number; /** alt is above mean sea level (older builds and phones: plain GPS height) */ msl?: boolean; /** how far off the position may be, m (older builds: missing) */ acc?: number | null; altAcc?: number | null };
 type N = {
   startSoundMeter?(): boolean; stopSoundMeter?(): void; getSoundLevel?(): number | null;
   listBondedDevices?(): { name: string; address: string }[];
   setCar?(name: string | null, address: string | null): void;
   getCar?(): { name: string | null; address: string | null };
+  headUnit?(): HeadUnit | null;
   carState?(): { connectedAt: number; disconnectedAt: number };
   canDrawOverlays?(): boolean; openOverlaySettings?(): void;
   consumeAutoStart?(): string | null;
@@ -55,6 +58,8 @@ export function startNativeLocation(intervalMs: number, fn: (f: NativeFix) => vo
 export const bondedDevices = () => n?.listBondedDevices?.() ?? [];
 export const setCarDevice = (name: string | null, address: string | null) => n?.setCar?.(name, address);
 export const carDevice = () => n?.getCar?.() ?? { name: null, address: null };
+/** undefined = this build can't tell; null = no head unit has connected yet */
+export const headUnit = (): HeadUnit | null | undefined => (n?.headUnit ? n.headUnit() : undefined);
 export const carState = () => n?.carState?.() ?? { connectedAt: 0, disconnectedAt: 0 };
 export const carConnected = () => { const s = carState(); return s.connectedAt > 0 && s.connectedAt > s.disconnectedAt; };
 export const canAutoOpen = () => n?.canDrawOverlays?.() ?? false;

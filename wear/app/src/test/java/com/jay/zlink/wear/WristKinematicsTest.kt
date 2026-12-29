@@ -67,6 +67,56 @@ class WristKinematicsTest {
         }
     }
 
+    /**
+     * Dec 27-28, 0 of 24 shifts: the watch's gravity-free reading had gravity taken away in a frame turned against the
+     * orientation sensor. A shift tilts the wrist, so what was left jumped by several m/s² and never settled in time.
+     */
+    private fun shiftOnThisWatch(turn: Int, plain: Boolean): Pair<List<Long>, HandAccel> {
+        val shifts = mutableListOf<Long>()
+        val core = WristKinematicsCore({ emptyMap() }, { 60.0 }, { _, ms, _ -> shifts += ms }, {})
+        val f = HandAccel()
+        for (i in 0 until 400) {
+            val ms = i * 20; val t = 1_000_000L + ms
+            val inThrow = ms in 4_000 until 4_300
+            val x = (ms - 4_000) / 300.0
+            val push = if (inThrow) 9.0 * sin(2 * PI * x) else 0.0
+            val q = quat(if (ms < 4_000) 40.0 else if (inThrow) 40.0 - 30.0 * x else 10.0)
+            val buzz = 0.8 * sin(2 * PI * 37.5 * ms / 1000.0 + 0.4)
+            val real = HandAccel.toDevice(q, doubleArrayOf(push + buzz, buzz, 9.81 + buzz)) // what the case feels
+            val up = HandAccel.toDevice(q, doubleArrayOf(0.0, 0.0, 9.81))
+            core.gyro(if (inThrow) 2.2f else 0.2f); core.orientation(q)
+            if (plain) f.feedRaw(t, HandAccel.turned(real, (4 - turn) % 4), q)
+            else { val g = HandAccel.turned(up, turn); f.feed(t, FloatArray(3) { real[it] - g[it] }, q) }
+            core.accel(t, f.mag, f.sharp)
+        }
+        return shifts to f
+    }
+
+    @Test fun shiftsAreSeenWhateverWayRoundTheAccelerometerIs() {
+        assertEquals("the watch's own gravity-free reading, as on Dec 27", 0, shiftOnThisWatch(2, plain = false).first.size)
+        for (turn in 0..3) {
+            val (shifts, f) = shiftOnThisWatch(turn, plain = true)
+            assertEquals("turned ${turn * 90}°: found", turn, f.turn)
+            assertEquals("turned ${turn * 90}°: shifts $shifts", 1, shifts.size)
+            assertTrue("throw ${shifts[0]} ms", shifts[0] in 200..700)
+            assertTrue("gravity off by ${f.gravityErr}", f.gravityErr < 2.0)
+        }
+    }
+
+    /** The six "at rest" readings of Dec 27-28: size and angle belong together only if gravity was taken away the wrong way round. */
+    @Test fun theLoggedReadingsAreGravityTakenAwayTheWrongWayRound() {
+        for ((size, angle) in listOf(12.6 to 49, 12.0 to 49, 10.6 to 52, 17.7 to 28, 8.9 to 65, 18.2 to 31))
+            assertEquals("$size m/s²", angle.toDouble(), Math.toDegrees(kotlin.math.acos(size / (2 * 9.81))), 10.0)
+    }
+
+    @Test fun theDriveLogSaysWhyMovementsWereNotShifts() {
+        val r = Rig(mapOf("WHEEL" to quat(90.0), "3" to quat(0.0)))
+        r.calm(500, quat(85.0)); r.throwHand(1_800, 4f, end = quat(5.0)); r.calm(500, quat(5.0))
+        r.throwHand(300, 6f, end = quat(80.0)); r.calm(500, quat(80.0))
+        assertEquals("movements not counted as shifts: 1 kept moving too long · 1 ended away from the shifter", r.core.takeRejected())
+        assertNull(r.core.takeRejected())
+    }
+
     @Test fun aShiftStillCountsAfterTheCarTurns() {
         val gates = mapOf("WHEEL" to quat(90.0), "3" to quat(0.0), "4" to quat(-40.0))
         for (heading in listOf(0.0, 45.0, 90.0, 180.0, 270.0)) {
