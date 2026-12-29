@@ -65,6 +65,8 @@ class MainActivity : ComponentActivity() {
         super.onStart()
         SessionLog.add("activity", "on screen")
         LiveState.onScreen.value = true
+        StayOnTop.onShown()
+        WakeNotice.clear(this)
         WatchPrefs.init(this)
         val granted = has(Manifest.permission.BODY_SENSORS)
         vm.locationAllowed = has(Manifest.permission.ACCESS_FINE_LOCATION)
@@ -105,7 +107,15 @@ class MainActivity : ComponentActivity() {
         SessionLog.add("activity", if (isFinishing) "closed (finishing)" else "left the screen (watch face / other app)")
         LiveState.onScreen.value = false
         vm.onStop()
+        // closed with Back or a swipe is a choice; covered by the music player or a notification isn't
+        if (!isFinishing && !isChangingConfigurations) StayOnTop.onLeft(this)
         super.onStop()
+    }
+
+    /** A notification or panel drawn over the cockpit without closing it: logged, so the next drive shows which it was. */
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (vm.ui.value.cockpit && LiveState.onScreen.value) SessionLog.add("screen", if (hasFocus) "in front" else "something opened over the cockpit")
     }
 
     override fun onDestroy() {

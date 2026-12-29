@@ -74,6 +74,9 @@ APK="$ROOT/wear/app/build/outputs/apk/debug/app-debug.apk"
 say "Installing $APK"
 adb -s "$SERIAL" install -r -d "$APK"
 
+# Lets ZLink come back by itself when the music player covers a drive (StayOnTop.kt); no screen for it on most watches.
+adb -s "$SERIAL" shell appops set "$APP_ID" SYSTEM_ALERT_WINDOW allow || say "Could not allow display over other apps (the phone brings ZLink back instead)."
+
 say "Launching $APP_ID"
 adb -s "$SERIAL" shell am start -n "$APP_ID/$ACTIVITY" >/dev/null
 say "Done: ZLink is running on the watch."

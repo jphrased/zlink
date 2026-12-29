@@ -43,3 +43,6 @@ The first build downloads Gradle and Android libraries and takes a few minutes; 
 - `INSTALL_FAILED_UPDATE_INCOMPATIBLE` means the watch has a build signed with another key. Uninstalling fixes it
   but deletes watch-only (SOLO) trips that haven't reached the phone, so sync them first.
 - Wireless debugging drains the battery; turn it off when you're done. The pairing stays.
+- The script also allows "display over other apps" (`appops set com.jay.zlink SYSTEM_ALERT_WINDOW allow`), so ZLink can
+  come back by itself when the music player covers a drive, also without the phone. With an APK installed another way,
+  run that line once with `adb shell`; until then the phone brings ZLink back.

@@ -56,8 +56,9 @@ adb install ZLink-Wear.apk
 ### The cockpit
 - **RPM ring** around the edge: green, then amber near the shift point, red past it. The white tick is the shift point, the amber tick the pre-shift warning.
 - **Centre**: gear, RPM, mode and shift point, speed and heart rate.
-- **Drive mode**: the watch follows the one you pick on the phone (Auto, Daily, Backroad, Circuit, Drag) and shows its name at the top. In Auto it also shows which shift points are in use. Tap the centre → DRIVE MODE to mute the shift buzzes (**Stealth**; heat and knock alerts stay on).
-- **Without the phone** the watch has its own SHIFT MODE list (Street, Spirited, Track, Auto-Smart, Stealth).
+- **Drive mode**: Coach's mode (Auto, Daily, Backroad, Circuit, Drag) is one choice for phone and watch, and the last pick counts. On the watch: tap **COACH** on the parked or watch-only screen, or tap the centre of the cockpit first. Picked without the phone, the watch keeps it and the phone takes it over when they connect. In Auto the top line also shows which shift points are in use.
+- **Mute**: tap the centre → MUTE BUZZES (heat and knock alerts stay on).
+- **Covered by the music player**: ZLink comes back by itself after about 4 seconds during a drive. Leave it twice right after it comes back and it stays away until you open it. To stop the player from opening at all: watch **Settings → Display → Show media controls** off (some models have it under Advanced features).
 - **Thermal & Boost**: oil (COLD / READY / HOT), coolant, intake air, and boost with peak hold. Swipe right to go back.
 - **Bookmark**: double-press the **Back** button (or tap BOOKMARK). It marks that moment in the trip with a light tick, and the drive debrief comments on it.
 

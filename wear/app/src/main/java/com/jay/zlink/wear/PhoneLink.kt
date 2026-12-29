@@ -71,6 +71,15 @@ class PhoneLink(private val context: Context) {
         send("/zlink/set_shift_mode", JSONObject().put("mode", mode).put("t", System.currentTimeMillis()))
     }
 
+    /** The mode picked on the watch, until the phone confirms it (sent when picked and with every handshake). */
+    fun sendModePick() {
+        val p = LiveState.modePick.pending ?: return
+        send("/zlink/pick_drive_mode", JSONObject().put("drive", p.mode).put("t", p.t), onSent = { LiveState.modePick.delivered(p, System.currentTimeMillis()) })
+    }
+
+    /** Something covers ZLink during a drive and the watch may not open itself: the phone may. */
+    fun askToOpen() = send("/zlink/open_watch", JSONObject().put("t", System.currentTimeMillis()))
+
     /** A buzz strength picked on the watch: the phone's Garage shows the same one. */
     fun sendHapticPreset(preset: String) = send("/zlink/haptic_preset", JSONObject().put("preset", preset))
 
@@ -190,10 +199,11 @@ class PhoneLink(private val context: Context) {
             .addOnFailureListener { LiveState.phoneName.value = null; LiveState.phoneChecked.value = true }
     }
 
-    fun send(path: String, body: JSONObject, onFail: (() -> Unit)? = null) {
+    fun send(path: String, body: JSONObject, onSent: (() -> Unit)? = null, onFail: (() -> Unit)? = null) {
         val id = target
-        if (id == null) { discover { send(path, body, onFail) }; return }
+        if (id == null) { discover { send(path, body, onSent, onFail) }; return }
         messages.sendMessage(id, path, body.toString().toByteArray(Charsets.UTF_8))
+            .addOnSuccessListener { onSent?.invoke() }
             .addOnFailureListener { target = null; onFail?.invoke() }
     }
 

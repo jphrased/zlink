@@ -27,9 +27,13 @@ object WatchPrefs {
     /** Settings that left the watch screen go back to their defaults: a saved "manual" or "night" would have no way back. */
     fun forgetRemovedSettings() = prefs?.edit()?.remove("linkMode")?.remove("directObd")?.remove("ringBrightness")?.remove("intensity")?.remove("keepScreenOn")?.apply()
 
-    /** Driving mode last picked on the phone (DriveMode); null = never heard. */
+    /** Driving mode last picked, on the phone or here (DriveMode); null = never heard. */
     fun driveMode(): String? = prefs?.getString("driveMode", null)
     fun setDriveMode(v: String) = prefs?.edit()?.putString("driveMode", v)?.apply()
+
+    /** A mode picked on the watch that the phone doesn't have yet, and when (phone clock). */
+    fun pendingMode(): Pair<String, Long>? = prefs?.getString("pendingMode", null)?.let { it to (prefs?.getLong("pendingModeAt", 0L) ?: 0L) }
+    fun setPendingMode(v: Pair<String, Long>?) = prefs?.edit()?.putString("pendingMode", v?.first)?.putLong("pendingModeAt", v?.second ?: 0L)?.apply()
 
     /** Shift buzz preset: standard (2 taps / 1 firm pulse), strong (double pulse / long pulse, default), triple. */
     fun hapticPreset(): String = prefs?.getString("hapticPreset", "strong") ?: "strong"

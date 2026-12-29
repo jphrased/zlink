@@ -19,8 +19,14 @@ class ZLinkWearListenerService : WearableListenerService() {
         when (e.path) {
             // shift / alert cue: CueGate (once, not stale) → ring + buzz, all inside playJson
             "/zlink/cue" -> HapticEngine.playJson(this, json)
-            // driving mode picked on the phone: the watch shows and follows the same one
-            "/zlink/drive_mode" -> LiveState.onDriveMode(try { JSONObject(json).optString("drive") } catch (_: Exception) { null })
+            // driving mode picked on the phone: the watch shows and follows the same one (unless a newer pick was made here)
+            "/zlink/drive_mode" -> {
+                val o = try { JSONObject(json) } catch (_: Exception) { JSONObject() }
+                fun time(k: String) = if (o.has(k) && !o.isNull(k)) o.optLong(k) else null
+                LiveState.loadDriveMode()
+                LiveState.onDriveMode(o.optString("drive"), time("at"), time("re"))
+                PhoneLink(this).sendModePick() // only when a pick made here is still waiting: the phone just showed up
+            }
             "/zlink/haptic_preset" -> WatchPrefs.setHapticPreset(try { JSONObject(json).optString("preset", "strong") } catch (_: Exception) { "strong" })
             // parked Test on Watch from the phone: Get Ready then Shift Now with that preset
             "/zlink/haptic_test" -> { HapticEngine.testPreset(this, (try { JSONObject(json).optString("preset") } catch (_: Exception) { "" }).ifEmpty { WatchPrefs.hapticPreset() }) }
@@ -39,7 +45,7 @@ class ZLinkWearListenerService : WearableListenerService() {
             "/zlink/ping" -> com.google.android.gms.wearable.Wearable.getMessageClient(this).sendMessage(e.sourceNodeId, "/zlink/pong", e.data)
             "/zlink/handshake_ack" -> LiveState.onAck(json)
             "/zlink/launch_result" -> LiveState.launch.value = LaunchState.fromJson(json)
-            "/zlink/wake_session" -> WakeNotice.show(this)
+            "/zlink/wake_session" -> WakeNotice.showUnlessOpen(this)
             "/zlink/solo_trip_ack" -> (try { JSONObject(json).optString("id") } catch (_: Exception) { "" }).takeIf { it.isNotEmpty() }?.let { SoloSync.onAck(this, it) }
             "/zlink/session" -> if (!(try { JSONObject(json).optBoolean("active") } catch (_: Exception) { false })) {
                 SessionLog.add("link", "phone ended the drive session")

@@ -65,8 +65,10 @@ object LiveState {
     val phoneChecked = MutableStateFlow(false)
     val ack = MutableStateFlow<Ack?>(null)
     val shiftMode = MutableStateFlow("auto")
-    /** driving mode picked on the phone (DriveMode.base); null = not heard yet */
+    /** driving mode in use, picked on the phone or the watch (DriveMode.base); null = not heard yet */
     val driveMode = MutableStateFlow<String?>(null)
+    /** a mode picked on the watch that the phone hasn't confirmed yet */
+    val modePick = ModePick()
     /** Epoch ms when the turbo cool-down countdown ends (0 = none). */
     val cooldownUntil = MutableStateFlow(0L)
     val cooldownSec = MutableStateFlow(60)
@@ -135,12 +137,35 @@ object LiveState {
 
     fun heard() { lastHeard.value = System.currentTimeMillis() }
 
-    /** The phone's driving mode, from /zlink/drive_mode or a live frame. Kept for the next time the app opens. */
-    fun onDriveMode(drive: String?) {
+    /**
+     * The phone's driving mode, from /zlink/drive_mode ([at] = when it was changed there, [re] = the watch pick it answers) or a live frame. A newer pick
+     * on the watch wins until the phone has it. Kept for the next time the app opens.
+     */
+    fun onDriveMode(drive: String?, at: Long? = null, re: Long? = null) {
         val m = DriveMode.base(drive) ?: return
+        val waiting = modePick.pending != null
+        if (!modePick.phoneSays(m, at, System.currentTimeMillis(), re)) return
+        if (waiting) WatchPrefs.setPendingMode(null)
         if (m == driveMode.value) return
         driveMode.value = m
         WatchPrefs.setDriveMode(m)
+    }
+
+    /** The mode saved from last time, and a pick the phone never got (it was away, or the watch app was closed since). */
+    fun loadDriveMode() {
+        if (driveMode.value == null) driveMode.value = WatchPrefs.driveMode()
+        if (modePick.pending == null) WatchPrefs.pendingMode()?.let { (m, t) -> if (DriveMode.base(m) == m) modePick.pick(m, t) }
+    }
+
+    /** Picked on the watch: in use at once, phone or not. PhoneLink takes it to the phone. */
+    fun pickDriveMode(mode: String) {
+        if (mode !in DriveMode.ALL) return
+        val t = bookmarkClock.phoneTime(System.currentTimeMillis())
+        modePick.pick(mode, t)
+        WatchPrefs.setPendingMode(mode to t)
+        driveMode.value = mode
+        WatchPrefs.setDriveMode(mode)
+        SessionLog.add("mode", "$mode picked on the watch")
     }
 
     fun onAck(json: String) {

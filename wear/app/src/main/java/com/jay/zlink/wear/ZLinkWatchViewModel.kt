@@ -29,8 +29,10 @@ data class WatchUi(
     val lastHeard: Long? = null,
     val heartRate: Int? = null,
     val shiftMode: String = "auto",
-    /** driving mode picked on the phone; "auto-backroad" while a drive is live */
+    /** driving mode picked on the phone or here; "auto-backroad" while a drive is live */
     val driveMode: String? = null,
+    /** picked here, and the phone doesn't have it yet */
+    val modeWaits: Boolean = false,
     val cue: Pair<String, Long>? = null,
     val cooldownLeftSec: Int = 0,
     val cooldownTotalSec: Int = 60,
@@ -121,12 +123,14 @@ class ZLinkWatchViewModel(app: Application) : AndroidViewModel(app) {
     fun onStart(heartRateAllowed: Boolean) {
         WatchPrefs.init(getApplication())
         WatchPrefs.forgetRemovedSettings()
-        if (LiveState.driveMode.value == null) LiveState.driveMode.value = WatchPrefs.driveMode()
+        LiveState.loadDriveMode()
+        if (LiveState.bookmarkClock.seeded == null) LiveState.bookmarkClock.seeded = WatchPrefs.clockSkew()
         // a calibration saved on the watch reaches the phone even if the phone was away when it was saved
         GateCalibration.profile()?.let { p -> viewModelScope.launch { delay(4000); link.sendGateProfile(p) } }
         DriveSession.loadRecap()
         probeStartedAt = System.currentTimeMillis()
         link.start()
+        link.sendModePick()
         if (heartRateAllowed) bio.start()
         ticker?.cancel()
         ticker = viewModelScope.launch {
@@ -137,7 +141,7 @@ class ZLinkWatchViewModel(app: Application) : AndroidViewModel(app) {
         }
         // re-handshake every 10 s while open: wakes the phone side and doubles as "watch app open"
         keepAlive?.cancel()
-        keepAlive = viewModelScope.launch { while (true) { delay(10_000); link.handshake() } }
+        keepAlive = viewModelScope.launch { while (true) { delay(10_000); link.handshake(); link.sendModePick() } }
     }
 
     fun onStop() {
@@ -177,6 +181,14 @@ class ZLinkWatchViewModel(app: Application) : AndroidViewModel(app) {
     fun selectMode(mode: String) {
         link.setShiftMode(mode)
         HapticEngine.play(getApplication(), HapticEngine.forMode(mode))
+        refresh()
+    }
+
+    /** Coach's driving mode, picked on the watch: used at once, and the phone changes to it as soon as it hears. */
+    fun pickDriveMode(mode: String) {
+        LiveState.pickDriveMode(mode)
+        link.sendModePick()
+        HapticEngine.play(getApplication(), "soft")
         refresh()
     }
 
@@ -544,7 +556,9 @@ class ZLinkWatchViewModel(app: Application) : AndroidViewModel(app) {
             lastHeard = LiveState.lastHeard.value,
             heartRate = LiveState.heartRate.value,
             shiftMode = LiveState.shiftMode.value,
-            driveMode = (if (fresh) f?.drive?.takeIf { DriveMode.base(it) != null } else null) ?: LiveState.driveMode.value,
+            // the live frame adds what AUTO is on; right after a pick here it still says the old mode
+            driveMode = (if (fresh) f?.drive?.takeIf { d -> DriveMode.base(d).let { it != null && it == LiveState.driveMode.value } } else null) ?: LiveState.driveMode.value,
+            modeWaits = LiveState.modePick.pending != null,
             cue = LiveState.cue.value,
             cooldownLeftSec = if (cdUntil > now) ((cdUntil - now + 999) / 1000).toInt() else 0,
             cooldownTotalSec = LiveState.cooldownSec.value,

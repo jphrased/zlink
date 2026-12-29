@@ -7,6 +7,8 @@ import { DEFAULT_TIRES, migrateTires, TireSetup } from './tires';
 export type DriveMode = 'daily' | 'backroad' | 'circuit' | 'drag';
 /** What the mode bar holds: AUTO (smart, default for fresh installs) or an explicit drive mode. */
 export type ModeChoice = 'auto' | DriveMode;
+/** Every mode the watch may pick (wear DriveMode.kt has the same list). */
+export const DRIVE_MODES: readonly ModeChoice[] = ['auto', 'daily', 'backroad', 'circuit', 'drag'];
 /** The drive mode features run with: AUTO behaves as Daily everywhere except the shift point (telemetry-core autoMode). */
 export const concreteMode = (m: ModeChoice): DriveMode => (m === 'auto' ? 'daily' : m);
 export type Settings = {
