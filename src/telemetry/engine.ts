@@ -27,7 +27,7 @@ import { parkRead } from './parkBrake';
 import { ParkedCheck, parkedVerdict } from './parked';
 import { shiftPointFor, type ShiftMode } from '../../packages/telemetry-core/src/shiftPoints';
 import { shiftTableId } from './shiftCalib';
-import { brakeOf, clutchOf, gasOf, PedalFrame, PedalTracker } from '../../packages/telemetry-core/src/pedals';
+import { clutchOf, gasOf, PedalFrame, PedalTracker } from '../../packages/telemetry-core/src/pedals';
 import { CooldownTracker } from './cooldown';
 import { decodeReadiness, Readiness, readinessWorthLogging } from '../obd/readiness';
 import { addReadiness, discardRun, listReadiness, saveLabeledPull } from '../db/garage';
@@ -1058,7 +1058,7 @@ class TelemetryEngine {
     if (shiftTgt != null) s.v.shiftTgt = shiftTgt;
     const down = this.pendingPatch && 'downshift' in this.pendingPatch ? this.pendingPatch.downshift ?? null : this.state.downshift;
     const pedals = phoneOnly ? null : this.pedals.feed({
-      t, gas: gasOf(s), clutch: clutchOf(v), brake: brakeOf(v), rpm, gear, kph: speed, gLon, target: shiftTgt, down,
+      t, gas: gasOf(s), clutch: clutchOf(v), rpm, gear, kph: speed, gLon, target: shiftTgt, down,
       shift: shift ? { from: shift.from, to: shift.to, quality: shift.quality } : null, flip: this.flip, tireCircM: set.tireCircM,
     });
     this.flip = null;

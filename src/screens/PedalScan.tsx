@@ -269,7 +269,7 @@ function BoundCheck({ pedal }: { pedal: PedalKind }) {
   return (
     <View style={[a.line, { marginTop: 8 }]}>
       <Text style={[a.pill, v ? { backgroundColor: C.accent, color: C.bg } : { color: C.accent }]}>{v == null ? '--' : pedal !== 'clutch' ? (v ? 'ON' : 'OFF') : v ? 'IN' : 'OUT'}</Text>
-      <Text style={[a.small, { flex: 1, marginTop: 0 }]}>{pedal === 'brake' ? 'Saved as the brake pedal. Coach shows it next to the clutch. Press the brake a few times: if OFF / ON doesn’t follow your foot, remove it and bind the next one.' : pedal === 'park' ? 'Saved as the parking brake. Lower and raise the lever with your foot on the brake pedal; it follows within about 5 s. If it doesn’t, remove it and bind the next one.' : 'Saved as the clutch switch. Press the clutch a few times: if OUT / IN doesn’t follow your foot, remove it and bind the next one.'}</Text>
+      <Text style={[a.small, { flex: 1, marginTop: 0 }]}>{pedal === 'brake' ? 'Saved as the brake pedal and recorded with every drive. Press the brake a few times: if OFF / ON doesn’t follow your foot, remove it and bind the next one.' : pedal === 'park' ? 'Saved as the parking brake. Lower and raise the lever with your foot on the brake pedal; it follows within about 5 s. If it doesn’t, remove it and bind the next one.' : 'Saved as the clutch switch. Press the clutch a few times: if OUT / IN doesn’t follow your foot, remove it and bind the next one.'}</Text>
     </View>
   );
 }
