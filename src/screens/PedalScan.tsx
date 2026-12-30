@@ -25,7 +25,8 @@ type PassStep = { pass: Pass; pos: PedalPos; title: string; say: string; button:
 const PARKED = 'Parked, in neutral, parking brake on. Ignition ON, engine OFF. It only reads; live gauges pause during each step.';
 const PEDALS: Record<PedalKind, { /** computers in the order they are tried; one range each, 1100–11FF unless given */ scan: (string | [header: string, from: string, to: string])[]; intro: string; safety: string; /** how the first step starts */ rest: string; again: string; steps: PassStep[] }> = {
   brake: {
-    scan: ['740', '7E0', '745'], rest: 'Foot off the brake', again: 'Take your foot off the brake before the next scan.', safety: PARKED,
+    // the engine computer first: only a switch found there can be read while driving (the clutch is there, at 12B6)
+    scan: [['7E0', '1100', '12FF'], '740', '745'], rest: 'Foot off the brake', again: 'Take your foot off the brake before the next scan.', safety: PARKED,
     intro: 'Finds the brake pedal switch. ZLink reads every code the car answers with your foot off the brake, then checks only those at each pedal position.',
     steps: [
       { pass: 'down', pos: 'floor', title: 'Hold the brake pedal down', say: 'Press and hold the brake', button: 'CAPTURE PRESSED' },
@@ -54,6 +55,8 @@ const PEDALS: Record<PedalKind, { /** computers in the order they are tried; one
     ],
   },
 };
+/** Where a found switch is saved. The app reads and shows it from there. */
+export const SLOT: Record<PedalKind, { key: string; label: string }> = { brake: { key: 'brakeSw', label: 'Brake pedal' }, clutch: { key: 'clutchSw', label: 'Clutch' }, park: { key: 'parkBrake', label: 'Parking brake' } };
 /** Further blocks other Nissans use for live status. Whether the RZ34 does is unknown, so they are off until tapped. */
 const MORE = ['1200', '1300'];
 const blockEnd = (from: string) => from.slice(0, 2) + 'FF';
@@ -88,7 +91,7 @@ const label = (t: ScanTarget) => `${moduleName(t.header)} · ${didHex(t.start)}�
 type Props = { pedal: PedalKind; onBusy: (b: boolean) => void; onHits: (h: ScanHit[]) => void; bound: CustomChannel | undefined; onBind: (c: CustomChannel) => void; onRemove: () => void };
 export function PedalScan({ pedal, onBusy, onHits, bound, onBind, onRemove }: Props) {
   const a = useS();
-  const sim = engine.connectKind === 'sim', { intro, safety, rest, again, steps } = PEDALS[pedal], slot = pedal === 'brake' ? null : pedal, nm = PASS_NAMES[pedal];
+  const sim = engine.connectKind === 'sim', { intro, safety, rest, again, steps } = PEDALS[pedal], slot = SLOT[pedal], nm = PASS_NAMES[pedal];
   const engineOn = useEngineSel((e) => (e.sample?.rpm ?? 0) > 300, 1000);
   const [s, setS] = useState<Session>(() => {
     const k = keptFor(pedal);
@@ -169,7 +172,7 @@ export function PedalScan({ pedal, onBusy, onHits, bound, onBind, onRemove }: Pr
     try { await Clipboard.setStringAsync(text); setCopied(true); } catch { setMsg('Android refused the copy. Try again.'); }
   };
   const bind = (m: M22Match, formula: string) => {
-    onBind({ key: pedal === 'park' ? 'parkBrake' : 'clutchSw', name: pedal === 'park' ? 'Parking brake' : `Clutch pedal switch${m.at === 'half' ? ' (upper)' : m.at === 'floor' ? ' (lower)' : ''}`, header: m.header, did: m.did, formula, unit: '' });
+    onBind({ key: slot.key, name: pedal !== 'clutch' ? slot.label : `Clutch pedal switch${m.at === 'half' ? ' (upper)' : m.at === 'floor' ? ' (lower)' : ''}`, header: m.header, did: m.did, formula, unit: '' });
     setBoundNow(matchKey(m));
   };
 
@@ -193,7 +196,7 @@ export function PedalScan({ pedal, onBusy, onHits, bound, onBind, onRemove }: Pr
       <Text style={[a.small, { color: C.warn, marginTop: 0 }]}>{safety}{safety === PARKED ? '' : ' It only reads; live gauges pause during each step.'}</Text>
       {engineOn && !sim && <Text style={[a.small, { color: C.warn }]}>The engine is running. Switch it off (ignition on) for a cleaner result.</Text>}
       {sim && <Text style={[a.small, { color: C.accent }]}>Demo Drive: made-up codes and a simulated pedal. Nothing is saved.</Text>}
-      {slot && bound && <View style={a.line}><Text style={[a.small, { flex: 1, marginTop: 0 }]}>In use now: {bound.can ? `CAN ${bound.header}` : `Mode 22 ${bound.header}:${didHex(bound.did)}`} · {bound.formula}</Text><Button small kind="ghost" title="REMOVE" onPress={() => { setBoundNow(null); onRemove(); }} /></View>}
+      {bound && <View style={a.line}><Text style={[a.small, { flex: 1, marginTop: 0 }]}>In use now: {bound.can ? `CAN ${bound.header}` : `Mode 22 ${bound.header}:${didHex(bound.did)}`} · {bound.formula}</Text><Button small kind="ghost" title="REMOVE" onPress={() => { setBoundNow(null); onRemove(); }} /></View>}
 
       <Step n={1} at={at} title={s.phase === 'scan' && s.cur ? `${rest}. Scanning ${label(s.cur)}` : `${rest}, scan`}>
         {s.phase === 'idle' && <>
@@ -232,14 +235,14 @@ export function PedalScan({ pedal, onBusy, onHits, bound, onBind, onRemove }: Pr
 
       {matches.length > 0 && <Text style={[a.title, { marginTop: 10 }]}>{matches.length} followed the {pedal === 'park' ? 'lever' : 'pedal'}, best first</Text>}
       {(all ? matches : matches.slice(0, SHOWN)).map((m, i) => {
-        const formula = slot ? matchFormula(m, slot) : null, isBound = boundNow === matchKey(m);
+        const formula = matchFormula(m, pedal), isBound = boundNow === matchKey(m);
         return (
           <Match key={matchKey(m)} m={m} h={mine.find((h) => h.did === m.did)!} best={i === 0 && m.kind === 'bit' && !m.noisy} nm={nm}>
-            {formula && (pedal === 'clutch' && NISSAN.test(m.header)
+            {formula && (pedal !== 'park' && NISSAN.test(m.header)
               ? <Text style={a.small}>Can’t be bound: reading this computer while driving would slow rpm and the shift lights. Copy the result instead.</Text>
               : sim ? <Text style={a.small}>Demo: can’t be bound.</Text>
-              : isBound ? <BoundCheck park={pedal === 'park'} />
-              : <View style={a.btns}><Button small kind={i === 0 ? 'primary' : 'ghost'} title={`${bound ? 'REPLACE' : 'BIND TO'} ${pedal === 'park' ? 'PARKING BRAKE' : 'CLUTCH'} SLOT`} onPress={() => bind(m, formula)} /></View>)}
+              : isBound ? <BoundCheck pedal={pedal} />
+              : <View style={a.btns}><Button small kind={i === 0 ? 'primary' : 'ghost'} title={`${bound ? 'REPLACE' : 'BIND TO'} ${slot.label.toUpperCase()} SLOT`} onPress={() => bind(m, formula)} /></View>)}
           </Match>
         );
       })}
@@ -259,14 +262,14 @@ export function PedalScan({ pedal, onBusy, onHits, bound, onBind, onRemove }: Pr
 }
 const matchKey = (m: M22Match) => `${m.header}.${m.did}.${m.byte}.${m.mask}`;
 
-/** After binding: shows what the engine reads. The clutch every round, the parking brake every 5 s. */
-function BoundCheck({ park }: { park: boolean }) {
+/** After binding: shows what the engine reads. The clutch every round, the brake a few times a second, the parking brake every 5 s. */
+function BoundCheck({ pedal }: { pedal: PedalKind }) {
   const a = useS();
-  const v = useEngineSel((e) => e.sample?.v[park ? 'parkBrake' : 'clutchSw'] ?? null, 100);
+  const v = useEngineSel((e) => e.sample?.v[SLOT[pedal].key] ?? null, 100);
   return (
     <View style={[a.line, { marginTop: 8 }]}>
-      <Text style={[a.pill, v ? { backgroundColor: C.accent, color: C.bg } : { color: C.accent }]}>{v == null ? '--' : park ? (v ? 'ON' : 'OFF') : v ? 'IN' : 'OUT'}</Text>
-      <Text style={[a.small, { flex: 1, marginTop: 0 }]}>{park ? 'Saved as the parking brake. Lower and raise the lever with your foot on the brake pedal; it follows within about 5 s. If it doesn’t, remove it and bind the next one.' : 'Saved as the clutch switch. Press the clutch a few times: if OUT / IN doesn’t follow your foot, remove it and bind the next one.'}</Text>
+      <Text style={[a.pill, v ? { backgroundColor: C.accent, color: C.bg } : { color: C.accent }]}>{v == null ? '--' : pedal !== 'clutch' ? (v ? 'ON' : 'OFF') : v ? 'IN' : 'OUT'}</Text>
+      <Text style={[a.small, { flex: 1, marginTop: 0 }]}>{pedal === 'brake' ? 'Saved as the brake pedal. Coach shows it next to the clutch. Press the brake a few times: if OFF / ON doesn’t follow your foot, remove it and bind the next one.' : pedal === 'park' ? 'Saved as the parking brake. Lower and raise the lever with your foot on the brake pedal; it follows within about 5 s. If it doesn’t, remove it and bind the next one.' : 'Saved as the clutch switch. Press the clutch a few times: if OUT / IN doesn’t follow your foot, remove it and bind the next one.'}</Text>
     </View>
   );
 }

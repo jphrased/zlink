@@ -8,6 +8,7 @@
  *  - Clutch: v.clutchSw, the car's on/off pedal switch (1 = pressed). null when there is no such reading: a clutch state
  *    is NEVER worked out from rpm and shown as if it were the pedal. Durations are timed between the readings around
  *    each change, so they are only as sharp as the polling (resMs says how sharp).
+ *  - Brake: v.brakeSw, the car's brake pedal switch (1 = pressed), only ever shown; null when there is no such reading.
  *  - Ghost: a coaching target from simple rules (lift at the shift point, hold off while the gear is out, feed back in,
  *    or a blip on the way down). It is not a recording of an ideal driver and the numbers are below, in PEDAL.
  *
@@ -52,6 +53,8 @@ export type PedalFrame = {
   gas: number | null; peak: number | null;
   /** true = pressed (IN), false = released (OUT), null = the car / recording doesn't report it */
   clutch: boolean | null;
+  /** same for the brake pedal switch */
+  brake: boolean | null;
   /** when the current press started; ms so far */
   inAt: number | null; heldMs: number | null;
   /** the last finished press */
@@ -65,7 +68,7 @@ export type PedalFrame = {
   edge: PedalEdge | null;
 };
 export type PedalIn = {
-  t: number; gas: number | null; clutch: boolean | null;
+  t: number; gas: number | null; clutch: boolean | null; brake?: boolean | null;
   rpm: number; gear: number | null; kph: number; gLon: number;
   /** shift point for this gear (null = no shift light) */
   target: number | null;
@@ -85,6 +88,7 @@ export const APPROX_MS = 100;
 export const gasOf = (s: Pick<Sample, 'throttle' | 'v'>): number | null =>
   (s.v.pedal == null && s.v.throttle == null ? null : Math.max(0, Math.min(100, s.throttle)));
 export const clutchOf = (v: Record<string, number>): boolean | null => (v.clutchSw == null ? null : v.clutchSw >= 0.5);
+export const brakeOf = (v: Record<string, number>): boolean | null => (v.brakeSw == null ? null : v.brakeSw >= 0.5);
 
 const clamp = (x: number) => Math.max(0, Math.min(100, x));
 type Kind = 'up' | 'down' | 'launch';
@@ -226,7 +230,7 @@ export class PedalTracker {
     const timing = this.timing && t - this.timingAt < 2500 ? this.timing.toUpperCase() : '';
     const note = red || held(this.warnGas) ? this.why : held(this.warnClutch) ? 'LATE' : green ? 'CLEAN SHIFT' : timing;
     return {
-      t, gas, peak: gas == null ? null : this.peak, clutch: i.clutch, inAt: this.inAt, heldMs: this.inAt != null ? Math.max(0, Math.round(t - this.inAt)) : null,
+      t, gas, peak: gas == null ? null : this.peak, clutch: i.clutch, brake: i.brake ?? null, inAt: this.inAt, heldMs: this.inAt != null ? Math.max(0, Math.round(t - this.inAt)) : null,
       heldRes: this.inRes, last: this.last, ring, ghost: gas == null ? null : ghost, gasTone, clutchTone, note, edge,
     };
   }
@@ -254,7 +258,7 @@ export function buildPedalTrack(samples: Sample[], shifts: ShiftRow[] | undefine
     const next = rows[k];
     const near = next && samples[next.idx].t - s.t <= 3000 ? next : null;
     return tr.feed({
-      t: s.t, gas: gasOf(s), clutch: clutchOf(s.v), rpm: s.rpm, gear: s.gear, kph: s.speed, gLon: s.gLon,
+      t: s.t, gas: gasOf(s), clutch: clutchOf(s.v), brake: brakeOf(s.v), rpm: s.rpm, gear: s.gear, kph: s.speed, gLon: s.gLon,
       target: s.v.shiftTgt ?? null, hint: near ? { dir: near.to > near.from ? 'up' : 'down', gear: near.to } : null,
       shift: next?.idx === idx ? next : null, tireCircM,
     });

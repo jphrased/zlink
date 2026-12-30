@@ -18,6 +18,11 @@ export const isPull = (throttle: number, rpm: number) => throttle >= 70 && rpm >
  * rpm and the shift cue get the time. Lifting for a shift brings it back to every round at once.
  */
 export const clutchDue = (sinceMs: number, throttle: number, pressed: boolean | null) => pressed !== false || throttle < 20 || sinceMs >= 200;
+/**
+ * Is the brake switch due? Off the gas about 7 times a second (a stop lasts seconds, nothing is timed by it); on the gas
+ * once a second. Another computer than the engine's takes several commands to reach, so that one is never asked more often.
+ */
+export const brakeDue = (sinceMs: number, throttle: number, engineEcu = true) => sinceMs >= (engineEcu && throttle < 5 ? 150 : 1000);
 /** one mixture sensor per bank: 24/28 and 34/38 are the same sensors */
 export const pullPids = (s: PidDef[]) => { const has = (k: string) => s.some((p) => p.key === k); return s.filter((p) => PULL.includes(p.key) && !(p.key === 'afr1' && has('lambda1')) && !(p.key === 'afr2' && has('lambda5'))); };
 /** these barely change during a drive */

@@ -1,6 +1,6 @@
 /**
- * PEDAL TELEMETRY strip: CLUTCH pill + shift timer on the left, GAS bar on the right. The same PedalBar is used live in
- * Coach (fed by the engine) and in Trip Replay (fed by the shared replay cursor); the rules, colours and ghost targets
+ * PEDAL TELEMETRY strip: CLUTCH pill + shift timer (and BRAKE pill, once that switch is saved) on the left, GAS bar on
+ * the right. The same PedalBar is used live in Coach (fed by the engine) and in Trip Replay (fed by the shared replay cursor); the rules, colours and ghost targets
  * all come from one place, packages/telemetry-core/src/pedals.ts. Each host subscribes on its own, so a new reading
  * re-renders this strip and nothing around it.
  *
@@ -10,6 +10,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import Animated, { Easing, useAnimatedStyle, useReducedMotion, useSharedValue, withRepeat, withTiming } from 'react-native-reanimated';
 import { buildPedalTrack, clutchReadout, PedalFrame, PedalTone } from '../../packages/telemetry-core/src/pedals';
+import { customChannels } from '../telemetry/custom';
 import { engine } from '../telemetry/engine';
 import type { Sample } from '../telemetry/types';
 import type { TripSummary } from '../db/trips';
@@ -25,14 +26,14 @@ export const PEDAL_H = 58;
 /** one-row version for the short landscape replay */
 export const PEDAL_COMPACT_H = 34;
 
-export function PedalBar({ frame, unit = 's', still = false, dim = false, onClutch, extraMs = 0, compact = false, hz, clutchShown = frame?.clutch != null }: {
+export function PedalBar({ frame, unit = 's', still = false, dim = false, onClutch, extraMs = 0, compact = false, hz, clutchShown = frame?.clutch != null, brakeShown = frame?.brake != null }: {
   frame: PedalFrame | null; unit?: 's' | 'ms';
   /** replay: no easing or pulsing, every value is exactly the sample at the cursor */
   still?: boolean; dim?: boolean; onClutch?: () => void; extraMs?: number; compact?: boolean;
   /** live: gas readings a second, shown so the real rate on this adapter is never a guess */
   hz?: number;
-  /** the clutch half appears only when the car reports its pedal switch; a lost reading mid-drive still says N/A */
-  clutchShown?: boolean;
+  /** a pedal appears once its switch is saved or reports; without a reading (ignition off, not connected) it says N/A */
+  clutchShown?: boolean; brakeShown?: boolean;
 }) {
   const reduced = useReducedMotion();
   const calm = still || reduced;
@@ -55,24 +56,39 @@ export function PedalBar({ frame, unit = 's', still = false, dim = false, onClut
       </View>
     </View>
   );
-  const label = `Pedal telemetry.${clutchShown ? ` Clutch ${clutch == null ? 'not reported' : clutch ? 'in' : 'out'}${time ? ` ${time}` : ''}.` : ''} Gas ${gas == null ? 'not recorded' : `${Math.round(gas)} percent`}.${frame?.note ? ` ${frame.note.toLowerCase()}` : ''}`;
+  const brake = frame?.brake ?? null, bc = PEDAL_TONE.base;
+  const brakePill = (
+    <View style={s.pillBox}>
+      <View style={[s.pill, brake == null ? s.pillNa : { borderColor: bc }, brake === true && { backgroundColor: bc }]}>
+        <Text style={[s.pillT, { color: brake == null ? SUB : brake ? '#07111C' : bc }]}>{brake == null ? 'N/A' : brake ? 'ON' : 'OFF'}</Text>
+      </View>
+    </View>
+  );
+  // three pedals don't fit next to their names on a phone: the names move up into the title row
+  const named = brakeShown && !compact;
+  const label = `Pedal telemetry.${clutchShown ? ` Clutch ${clutch == null ? 'not reported' : clutch ? 'in' : 'out'}${time ? ` ${time}` : ''}.` : ''}${brakeShown ? ` Brake ${brake == null ? 'not reported' : brake ? 'on' : 'off'}.` : ''} Gas ${gas == null ? 'not recorded' : `${Math.round(gas)} percent`}.${frame?.note ? ` ${frame.note.toLowerCase()}` : ''}`;
   return (
     <View style={[s.box, compact && s.compact, dim && { opacity: 0.45 }]} accessible={!onClutch} accessibilityLabel={label}>
       {!compact && (
         <View style={s.head}>
-          <Text style={s.title}>PEDAL TELEMETRY{hz ? ` · ${Math.round(hz)} HZ` : ''}</Text>
+          {named ? <>
+            {clutchShown && <Text style={[s.title, s.colClutch]}>CLUTCH</Text>}
+            <Text style={[s.title, s.colBrake]}>BRAKE</Text>
+            <Text style={[s.title, { flex: 1 }]} numberOfLines={1}>GAS{hz ? ` · ${Math.round(hz)} HZ` : ''}</Text>
+          </> : <Text style={s.title}>PEDAL TELEMETRY{hz ? ` · ${Math.round(hz)} HZ` : ''}</Text>}
           <Text style={[s.note, { color: noteTone }]} numberOfLines={1}>{frame?.note ?? ''}</Text>
         </View>
       )}
       <View style={s.row}>
-        {clutchShown && <><View style={s.left}>
-          <Text style={s.lab}>CLUTCH</Text>
+        {clutchShown && <><View style={named ? [s.left, s.colClutch] : s.left}>
+          {!named && <Text style={s.lab}>CLUTCH</Text>}
           {onClutch ? <Pressable onPress={onClutch} hitSlop={12} accessibilityLabel="Simulated clutch pedal, tap to press or release">{pill}</Pressable> : pill}
           <Text style={[s.time, { color: clutch ? INK : SUB }]} numberOfLines={1}>{time}</Text>
         </View>
-        <View style={s.sep} /></>}
+        {!named && <View style={s.sep} />}</>}
+        {brakeShown && <View style={[s.left, named ? s.colBrake : { width: 106 }]}>{!named && <Text style={s.lab}>BRAKE</Text>}{brakePill}</View>}
         <View style={s.right}>
-          <Text style={s.lab}>GAS</Text>
+          {!named && <Text style={s.lab}>GAS</Text>}
           <View style={s.track}>
             {ghost && <View style={[s.ghost, { left: `${ghost.lo}%`, width: `${Math.max(3, ghost.hi - ghost.lo)}%` }]} />}
             {gas != null && (calm ? <View style={[s.fill, { backgroundColor: gc, width: `${gas}%` }]} /> : <Animated.View style={[s.fill, { backgroundColor: gc }, fillStyle]} />)}
@@ -88,13 +104,11 @@ export function PedalBar({ frame, unit = 's', still = false, dim = false, onClut
 
 /** Coach: follows the engine directly. In Demo Drive the CLUTCH pill can be tapped to press the simulated pedal. */
 export function LivePedalStrip() {
-  const [clutchSeen, setClutchSeen] = useState(false);
   const [frame, setFrame] = useState<PedalFrame | null>(() => engine.getSnapshot().pedals);
   useEffect(() => { const off = engine.subscribe(() => setFrame(engine.getSnapshot().pedals)); return () => { off(); }; }, []);
   // the shift timer keeps counting between readings (slower adapters: ~5 a second)
   const [now, setNow] = useState(0);
   const hz = useEngineSel((e) => e.hz, 1000);
-  useEffect(() => { if (frame?.clutch != null) setClutchSeen(true); }, [frame?.clutch]);
   const pressed = frame?.inAt != null;
   useEffect(() => {
     if (!pressed) return;
@@ -102,7 +116,9 @@ export function LivePedalStrip() {
     return () => clearInterval(id);
   }, [pressed]);
   const extra = pressed && frame ? Math.max(0, Math.min(400, now - frame.t)) : 0;
-  return <PedalBar clutchShown={clutchSeen} frame={frame} hz={hz} extraMs={extra} onClutch={engine.connectKind === 'sim' ? () => engine.toggleSimClutch() : undefined} />;
+  // a saved switch keeps its place, connected or not: hiding it until the first reading looked like it was deleted (Dec 29)
+  const saved = (key: string) => customChannels().some((c) => c.key === key);
+  return <PedalBar clutchShown={saved('clutchSw') || frame?.clutch != null} brakeShown={saved('brakeSw') || frame?.brake != null} frame={frame} hz={hz} extraMs={extra} onClutch={engine.connectKind === 'sim' ? () => engine.toggleSimClutch() : undefined} />;
 }
 
 export const usePedalTrack = (samples: Sample[] | null, trip: TripSummary, tireCircM: number) =>
@@ -112,7 +128,8 @@ export const usePedalTrack = (samples: Sample[] | null, trip: TripSummary, tireC
 export function ReplayPedalStrip({ cursor, track, compact }: { cursor: ReplayCursor; track: PedalFrame[]; compact?: boolean }) {
   const { idx, inGap } = useCursor(cursor);
   const clutchShown = useMemo(() => track.some((f) => f.clutch != null), [track]);
-  return <PedalBar clutchShown={clutchShown} frame={track[idx] ?? null} unit="ms" still dim={inGap} compact={compact} />;
+  const brakeShown = useMemo(() => track.some((f) => f.brake != null), [track]);
+  return <PedalBar clutchShown={clutchShown} brakeShown={brakeShown} frame={track[idx] ?? null} unit="ms" still dim={inGap} compact={compact} />;
 }
 
 const s = StyleSheet.create({
@@ -123,6 +140,7 @@ const s = StyleSheet.create({
   note: { fontFamily: F.label, fontSize: 10, letterSpacing: 1.2, lineHeight: 12 },
   row: { flex: 1, flexDirection: 'row', alignItems: 'center' },
   left: { width: 154, flexDirection: 'row', alignItems: 'center', gap: 6 },
+  colClutch: { width: 104 }, colBrake: { width: 58 },
   right: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 8 },
   sep: { width: 1, height: 20, backgroundColor: 'rgba(148,163,184,0.25)', marginRight: 9 },
   lab: { color: SUB, fontFamily: F.label, fontSize: 10, letterSpacing: 1 },

@@ -18,7 +18,7 @@ import { concreteMode, setSettings, settings } from './settings';
 import { RunResult, RunTracker } from './runs';
 import { CustomChannel, customChannels, evalFormula } from './custom';
 import { RecordThin } from './recordThin';
-import { clutchDue, isPull, periodics, PriorityPlan, pullPids, RARE, tiers } from '../obd/priority';
+import { brakeDue, clutchDue, isPull, periodics, PriorityPlan, pullPids, RARE, tiers } from '../obd/priority';
 import type { CanFrame } from '../../packages/telemetry-core/src/canDiff';
 import { BoostWatch, HeatSoakPredictor, icEfficiency, isWheelSlot, KnockGuard, PedalScale, ShiftEvent, ShiftHud, ShiftTracker, turboCooldownSec, warmupEta, wheelSlip } from './derived';
 import { getSamples, listDtcCases, recordDtcScan } from '../db/trips';
@@ -27,7 +27,7 @@ import { parkRead } from './parkBrake';
 import { ParkedCheck, parkedVerdict } from './parked';
 import { shiftPointFor, type ShiftMode } from '../../packages/telemetry-core/src/shiftPoints';
 import { shiftTableId } from './shiftCalib';
-import { clutchOf, gasOf, PedalFrame, PedalTracker } from '../../packages/telemetry-core/src/pedals';
+import { brakeOf, clutchOf, gasOf, PedalFrame, PedalTracker } from '../../packages/telemetry-core/src/pedals';
 import { CooldownTracker } from './cooldown';
 import { decodeReadiness, Readiness, readinessWorthLogging } from '../obd/readiness';
 import { addReadiness, discardRun, listReadiness, saveLabeledPull } from '../db/garage';
@@ -552,7 +552,7 @@ class TelemetryEngine {
     // Medium (e.g. actual torque): one every third cycle. A 7th "fast" PID would cost a whole extra request per cycle
     // because the adapter batches at most 6 (first drive: 5.2 Hz with torque every cycle).
     const medium = this.state.supported.filter((p) => p.rate === 'medium');
-    let clutchMiss = 0, clutchAsked = 0, clutchAt = 0, slowIdx = 0, mediumIdx = 0, customIdx = 0, wheelIdx = 0, failures = 0, lastCustom = 0, lastWheel = 0, cycleN = 0;
+    let clutchMiss = 0, brakeMiss = 0, brakeAsked = 0, clutchAsked = 0, clutchAt = 0, slowIdx = 0, mediumIdx = 0, customIdx = 0, wheelIdx = 0, failures = 0, lastCustom = 0, lastWheel = 0, cycleN = 0;
     let cycles = 0, cycleT0 = Date.now(), lastCycleEnd: number | null = null;
     this.plan = null; this.canStream = !!this.elm?.isStn;
     while (this.running && this.elm) {
@@ -607,7 +607,14 @@ class TelemetryEngine {
         const all = customChannels();
         const drag = settings().driveMode === 'drag';
         const wheels = drag ? all.filter((c) => isWheelSlot(c.key) && !c.can) : [];
-        const cc = all.filter((c) => !isWheelSlot(c.key) && c.key !== 'clutchSw' && c.key !== 'parkBrake' && !c.can);
+        const cc = all.filter((c) => !isWheelSlot(c.key) && c.key !== 'clutchSw' && c.key !== 'brakeSw' && c.key !== 'parkBrake' && !c.can);
+        const brakeCh = all.find((c) => c.key === 'brakeSw' && !c.can);
+        const setBrake = (b: number[] | null) => {
+          brakeAsked = Date.now();
+          const v = b ? evalFormula(brakeCh!.formula, b) : null;
+          if (v != null) { brakeMiss = 0; this.values.brakeSw = v; this.mark({ brakeSw: v }); }
+          else if (++brakeMiss >= 3) delete this.values.brakeSw; // N/A, not a pedal frozen on or off
+        };
         // the clutch switch (once found on the car) is read every cycle: a shift lasts ~0.3-0.6 s, so the shared
         // 1 query/s would miss most presses. On the gas with the pedal up, rpm needs the time more (clutchDue)
         if (clutchCh?.can) {
@@ -619,6 +626,7 @@ class TelemetryEngine {
             const b = await this.elm.query22Fast(clutchCh.did, clutchCh.header);
             await this.elm.engineHeader();
             const v = b ? evalFormula(clutchCh.formula, b) : null, at = Date.now();
+            if (brakeCh && brakeCh.did === clutchCh.did && brakeCh.header === clutchCh.header) setBrake(b); // both switches in one answer
             if (v != null) {
               // the switch moved between the previous answer and this one, which can be further apart than two samples
               if (this.values.clutchSw != null && this.values.clutchSw !== v) this.flip = { t: at - (at - clutchAt) / 2, resMs: Math.max(1, at - clutchAt) };
@@ -626,6 +634,12 @@ class TelemetryEngine {
             } else if (++clutchMiss >= 3) delete this.values.clutchSw; // stopped answering: N/A, not a frozen pedal
           }
         } else if (!this.sim) delete this.values.clutchSw;
+        if (!brakeCh) delete this.values.brakeSw;
+        else if (brakeDue(Date.now() - brakeAsked, this.state.sample?.throttle ?? 0, brakeCh.header === '7E0')) {
+          const b = await this.elm.query22Fast(brakeCh.did, brakeCh.header);
+          await this.elm.engineHeader();
+          setBrake(b);
+        }
         if (!drag) for (const c of all) if (isWheelSlot(c.key)) delete this.values[c.key]; // stale wheel speeds must not feed slip
         if (wheels.length && Date.now() - lastWheel > 100 / wheels.length) {
           lastWheel = Date.now();
@@ -744,6 +758,7 @@ class TelemetryEngine {
     const { list, rest } = periodics(tiers(this.state.supported));
     let t0 = 0, lastRpm = 0, lastClutch = 0, n = 0, rateAt = 0, stalled = false;
     this.lastFrameAt = null;
+    delete this.values.brakeSw; // can't be asked for while streaming: N/A, never a frozen pedal
     const quiet = () => (this.values.clutchSw ?? 0) < 0.5 && (this.state.sample?.throttle ?? 0) < 40 && (this.values.rpm ?? 0) < 4000;
     const done = () => {
       const now = Date.now();
@@ -778,7 +793,7 @@ class TelemetryEngine {
     const r = rest.length ? await elm.readMany(rest) : {};
     Object.assign(this.values, r); this.mark(r);
     for (const c of customChannels()) {
-      if (c.can || isWheelSlot(c.key) || c.key === 'parkBrake') continue;
+      if (c.can || isWheelSlot(c.key) || c.key === 'parkBrake' || c.key === 'brakeSw') continue;
       const b = await elm.query22(c.did, c.header);
       const v = b ? evalFormula(c.formula, b) : null;
       if (v != null) { this.values[c.key] = v; this.mark({ [c.key]: v }); }
@@ -1043,7 +1058,7 @@ class TelemetryEngine {
     if (shiftTgt != null) s.v.shiftTgt = shiftTgt;
     const down = this.pendingPatch && 'downshift' in this.pendingPatch ? this.pendingPatch.downshift ?? null : this.state.downshift;
     const pedals = phoneOnly ? null : this.pedals.feed({
-      t, gas: gasOf(s), clutch: clutchOf(v), rpm, gear, kph: speed, gLon, target: shiftTgt, down,
+      t, gas: gasOf(s), clutch: clutchOf(v), brake: brakeOf(v), rpm, gear, kph: speed, gLon, target: shiftTgt, down,
       shift: shift ? { from: shift.from, to: shift.to, quality: shift.quality } : null, flip: this.flip, tireCircM: set.tireCircM,
     });
     this.flip = null;
