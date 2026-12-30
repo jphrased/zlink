@@ -16,7 +16,7 @@ import { display, useUnits } from '../ui/units';
 import { engine } from '../telemetry/engine';
 import { channelSource, customChannels, CustomChannel, evalFormula, saveCustomChannels } from '../telemetry/custom';
 import { CanDiffFinder } from './CanDiffFinder';
-import { openPedalScan, PedalScan } from './PedalScan';
+import { openPedalScan, PedalScan, SLOT } from './PedalScan';
 import type { PedalKind } from '../../packages/telemetry-core/src/mode22Diff';
 import { LOG_SLOTS, SLOTS } from '../telemetry/derived';
 import { useEngineSel } from './useEngine';
@@ -226,7 +226,7 @@ function Scanner({ onAdd, bound, onRemove }: { onAdd: (c: CustomChannel) => void
         </View>
         {!!progress && <Text style={a.small}>{progress} {hits.length ? `${hits.length} found.` : ''}</Text>}
       </View>}
-      {pedal && <PedalScan key={pedal} pedal={pedal} onBusy={setBusy} onHits={(hs) => setGuided(hs.map((h) => ({ mod: h.header, did: h.did, bytes: h.up[0] })))} bound={bound(pedal === 'park' ? 'parkBrake' : 'clutchSw')} onBind={onAdd} onRemove={() => onRemove(pedal === 'park' ? 'parkBrake' : 'clutchSw')} />}
+      {pedal && <PedalScan key={pedal} pedal={pedal} onBusy={setBusy} onHits={(hs) => setGuided(hs.map((h) => ({ mod: h.header, did: h.did, bytes: h.up[0] })))} bound={bound(SLOT[pedal].key)} onBind={onAdd} onRemove={() => onRemove(SLOT[pedal].key)} />}
       {pedal && hits.length > 0 && !busy && <Button small kind="ghost" style={{ marginTop: 8, alignSelf: 'flex-start' }} title={`${listOpen ? 'HIDE' : 'SHOW'} ALL ${hits.length} SAVED READINGS`} onPress={() => setListOpen((x) => !x)} />}
       {(!pedal || (listOpen && !busy)) && hits.map((h) => (
         <View key={`${h.mod}.${h.did}`} style={a.hit}>

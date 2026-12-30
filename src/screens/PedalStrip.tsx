@@ -10,6 +10,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import Animated, { Easing, useAnimatedStyle, useReducedMotion, useSharedValue, withRepeat, withTiming } from 'react-native-reanimated';
 import { buildPedalTrack, clutchReadout, PedalFrame, PedalTone } from '../../packages/telemetry-core/src/pedals';
+import { customChannels } from '../telemetry/custom';
 import { engine } from '../telemetry/engine';
 import type { Sample } from '../telemetry/types';
 import type { TripSummary } from '../db/trips';
@@ -31,7 +32,7 @@ export function PedalBar({ frame, unit = 's', still = false, dim = false, onClut
   still?: boolean; dim?: boolean; onClutch?: () => void; extraMs?: number; compact?: boolean;
   /** live: gas readings a second, shown so the real rate on this adapter is never a guess */
   hz?: number;
-  /** the clutch half appears only when the car reports its pedal switch; a lost reading mid-drive still says N/A */
+  /** the clutch half appears once its switch is saved or reports; without a reading (ignition off, not connected) it says N/A */
   clutchShown?: boolean;
 }) {
   const reduced = useReducedMotion();
@@ -88,13 +89,11 @@ export function PedalBar({ frame, unit = 's', still = false, dim = false, onClut
 
 /** Coach: follows the engine directly. In Demo Drive the CLUTCH pill can be tapped to press the simulated pedal. */
 export function LivePedalStrip() {
-  const [clutchSeen, setClutchSeen] = useState(false);
   const [frame, setFrame] = useState<PedalFrame | null>(() => engine.getSnapshot().pedals);
   useEffect(() => { const off = engine.subscribe(() => setFrame(engine.getSnapshot().pedals)); return () => { off(); }; }, []);
   // the shift timer keeps counting between readings (slower adapters: ~5 a second)
   const [now, setNow] = useState(0);
   const hz = useEngineSel((e) => e.hz, 1000);
-  useEffect(() => { if (frame?.clutch != null) setClutchSeen(true); }, [frame?.clutch]);
   const pressed = frame?.inAt != null;
   useEffect(() => {
     if (!pressed) return;
@@ -102,7 +101,9 @@ export function LivePedalStrip() {
     return () => clearInterval(id);
   }, [pressed]);
   const extra = pressed && frame ? Math.max(0, Math.min(400, now - frame.t)) : 0;
-  return <PedalBar clutchShown={clutchSeen} frame={frame} hz={hz} extraMs={extra} onClutch={engine.connectKind === 'sim' ? () => engine.toggleSimClutch() : undefined} />;
+  // a saved switch keeps its place, connected or not: hiding it until the first reading looked like it was deleted (Dec 29)
+  const saved = customChannels().some((c) => c.key === 'clutchSw');
+  return <PedalBar clutchShown={saved || frame?.clutch != null} frame={frame} hz={hz} extraMs={extra} onClutch={engine.connectKind === 'sim' ? () => engine.toggleSimClutch() : undefined} />;
 }
 
 export const usePedalTrack = (samples: Sample[] | null, trip: TripSummary, tireCircM: number) =>
