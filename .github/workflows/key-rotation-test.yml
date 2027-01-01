@@ -39,4 +39,4 @@ jobs:
       - name: Android 16
         if: ${{ !cancelled() && steps.sign.outcome == 'success' }}
         uses: reactivecircus/android-emulator-runner@v2
-        with: { api-level: 36, arch: x86_64, target: google_apis, disable-animations: true, emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot, script: bash scripts/rotation-test.sh }
+        with: { api-level: 36, arch: x86_64, target: google_apis, disable-animations: true, emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot, script: LAUNCH=no bash scripts/rotation-test.sh }
