@@ -9,10 +9,10 @@ won't accept a registration for it. Anyone who has both the key and its password
 
 ## 1. Make the key (once, on your PC)
 
-In Git Bash, in the repo folder:
+In Git Bash (any folder):
 
 ```bash
-bash scripts/make-signing-key.sh
+curl -fsSL https://raw.githubusercontent.com/jphrased/zlink/claude/project-thread-7t24hp/scripts/make-signing-key.sh -o make-signing-key.sh && bash make-signing-key.sh
 ```
 
 It writes four files to `.zlink` in your user folder and shows two fingerprints. The fingerprints are public.
@@ -38,6 +38,8 @@ Repo → **Settings → Secrets and variables → Actions → New repository sec
 
 - `ZLINK_KEYSTORE_BASE64`: everything in `github-secret.txt`
 - `ZLINK_KEYSTORE_PASSWORD`: everything in `password.txt`
+
+In Git Bash, `clip < ~/.zlink/github-secret.txt` copies the first one and `clip < ~/.zlink/password.txt` the second.
 
 GitHub never shows a secret again and hides it in logs. Then delete `github-secret.txt`. Without both secrets the
 release build stops and nothing is published.

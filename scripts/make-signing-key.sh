@@ -14,15 +14,17 @@ umask 077
 mkdir -p "$DIR"
 TMP=$(mktemp -d)
 trap 'rm -rf -- "${TMP:?}"' EXIT
-openssl rand -hex 24 > "$DIR/password.txt"
+# Windows' openssl ends lines with CR LF, and Git Bash rewrites "file:/c/..." arguments: so no line end, and env:
+ZP=$(openssl rand -hex 24 | tr -d '\r\n')
+[ ${#ZP} -eq 48 ] || { echo "Could not make a password; nothing was saved."; exit 1; }
+export ZP
+printf '%s' "$ZP" > "$DIR/password.txt"
 # a config file instead of -subj: Git Bash rewrites "/CN=..." into a Windows path
 printf '[req]\ndistinguished_name=dn\nprompt=no\nx509_extensions=ext\n[dn]\nCN=ZLink\n[ext]\nbasicConstraints=CA:FALSE\n' > "$TMP/c.cnf"
-openssl req -x509 -newkey rsa:4096 -sha256 -days 18250 -config "$TMP/c.cnf" -passout "file:$DIR/password.txt" \
+openssl req -x509 -newkey rsa:4096 -sha256 -days 18250 -config "$TMP/c.cnf" -passout env:ZP \
   -keyout "$TMP/k.pem" -out "$TMP/c.pem" 2>/dev/null
-# the password goes in twice as two files: openssl reads one shared file line by line
-cp "$DIR/password.txt" "$TMP/p2"
-openssl pkcs12 -export -name zlink -inkey "$TMP/k.pem" -in "$TMP/c.pem" -passin "file:$DIR/password.txt" -passout "file:$TMP/p2" -out "$TMP/zlink.p12"
-openssl pkcs12 -in "$TMP/zlink.p12" -passin "file:$DIR/password.txt" -nokeys >/dev/null 2>&1 \
+openssl pkcs12 -export -name zlink -inkey "$TMP/k.pem" -in "$TMP/c.pem" -passin env:ZP -passout env:ZP -out "$TMP/zlink.p12"
+openssl pkcs12 -in "$TMP/zlink.p12" -passin env:ZP -nokeys >/dev/null 2>&1 \
   || { echo "The new key could not be read back; nothing was saved."; exit 1; }
 openssl base64 -A -in "$TMP/zlink.p12" > "$DIR/github-secret.txt"
 {
