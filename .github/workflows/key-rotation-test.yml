@@ -16,7 +16,8 @@ jobs:
       - run: npm ci
       - run: npx expo prebuild --platform android --no-install
       - run: cd android && bash ../scripts/gradle-retry.sh assembleRelease --no-daemon -PreactNativeArchitectures=x86_64
-      - name: Sign with the old key, old then new, and only the new one
+      - id: sign
+        name: Sign with the old key, old then new, and only the new one
         run: |
           cp android/app/build/outputs/apk/release/app-release.apk old.apk
           ZLINK_KEY_DIR=$RUNNER_TEMP/z bash scripts/make-signing-key.sh
@@ -36,6 +37,6 @@ jobs:
         uses: reactivecircus/android-emulator-runner@v2
         with: { api-level: 34, arch: x86_64, target: google_apis, disable-animations: true, emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot, script: bash scripts/rotation-test.sh }
       - name: Android 16
-        if: always()
+        if: ${{ !cancelled() && steps.sign.outcome == 'success' }}
         uses: reactivecircus/android-emulator-runner@v2
         with: { api-level: 36, arch: x86_64, target: google_apis, disable-animations: true, emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot, script: bash scripts/rotation-test.sh }

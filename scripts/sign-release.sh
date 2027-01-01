@@ -41,7 +41,8 @@ NEW=(--ks "$ZLINK_KEYSTORE" --ks-key-alias "$NEW_ALIAS" --ks-pass env:ZLINK_KEYS
 "$SIGNER" sign --in "$IN" --out "$OUT" --lineage "$TMP/lineage" --v4-signing-enabled false "${OLD[@]}" --next-signer "${NEW[@]}"
 
 # What Android 13+ sees must be the private key, never the public one.
-sha() { "$SIGNER" verify --print-certs --min-sdk-version 33 "$1" | grep 'certificate SHA-256' | sed 's/.*digest: *//' | tail -1; }
+# (apksigner lists the signer for the newest Android first, then the old key for Android 12 and earlier.)
+sha() { "$SIGNER" verify --print-certs --min-sdk-version 33 "$1" | grep 'certificate SHA-256' | sed 's/.*digest: *//;q'; }
 WAS=$(sha "$IN"); NOW=$(sha "$OUT")
 [ -n "$NOW" ] && [ "$NOW" != "$WAS" ] || fail "$OUT is still signed with the old key."
 echo "$OUT signed. Certificate SHA-256: $NOW"
