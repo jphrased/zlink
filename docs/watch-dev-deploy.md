@@ -16,6 +16,7 @@ Cloud sessions can't reach the watch, so they skip this step.
    Setting `ANDROID_HOME` to the same folder works too.
 4. **Signing key.** The watch must be signed with the phone app's key. From the repo root, once:
    `npm install` then `npx expo prebuild -p android --no-install`. This creates `android/app/debug.keystore`.
+   Once ZLink is on its private key, `~/.zlink` must hold it on this PC too ([signing-key.md](signing-key.md)).
 5. **Windows:** Claude Code runs commands in Git Bash, which the script needs. Nothing extra if Claude Code already works.
 
 ## 2. On the watch (once)
