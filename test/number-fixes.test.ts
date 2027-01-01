@@ -1,6 +1,6 @@
 /** The number audit of 2026-12-25: what the corrected numbers must keep doing. All readings here are made up. */
 import { describe, expect, test } from '@jest/globals';
-import { cleanRecorded, FuelLevel, HandledPhone } from '../packages/telemetry-core/src/recorded';
+import { cleanRecorded, FuelLevel, HandledPhone, LoosePhone } from '../packages/telemetry-core/src/recorded';
 import { liveAir } from '../packages/telemetry-core/src/chargeAir';
 import { replayShiftRpm, TABLE_SINCE } from '../packages/telemetry-core/src/cockpit/replayModel';
 import { COOLANT_HOT_C, cToF, OIL_HOT_C } from '../packages/telemetry-core/src/domain/health/limits';
@@ -13,6 +13,29 @@ import type { Sample } from '../src/telemetry/types';
 
 const S = (p: Partial<Sample>): Sample => ({ t: 0, lat: null, lon: null, alt: null, heading: null, speed: 0, rpm: 800, throttle: 0, boost: 0, gear: null, gLat: 0, gLon: 0, gTot: 0, intensity: 0, v: {}, ...p });
 const revs = (g: number, kph: number) => rpmAt(g, kph, settings().tireCircM);
+
+describe('a loose phone (Dec 31: 1.48 g on a straight road)', () => {
+  /** 10 Hz at 72 km/h; tilt in degrees and turn rate in rad/s (g = 2.04 x yaw) per sample */
+  const rec = (f: (i: number) => { tilt: number; yaw: number }, motion = true) => Array.from({ length: 100 }, (_, i) => {
+    const { tilt, yaw } = f(i), a = (tilt * Math.PI) / 180, g = (20 * yaw) / 9.81;
+    return S({ t: i * 100, speed: 72, gLat: g, gLon: 0.1, gTot: Math.hypot(g, 0.1), v: { turnG: g, ...(motion ? { mGx: 9.81 * Math.sin(a), mGy: 0, mGz: 9.81 * Math.cos(a), mYaw: yaw } : {}) } });
+  });
+  const falls = (i: number) => ({ tilt: i < 50 ? 0 : Math.min(60, (i - 50) * 15), yaw: i >= 50 && i < 54 ? 0.6 : 0 });
+  const weave = (i: number) => ({ tilt: Math.sin(i), yaw: i % 10 < 5 ? 0.45 : -0.45 }); // mounted, 0.92 g left and right
+  test('its turning is not cornering; braking and the rest of the drive stay', () => {
+    const c = cleanRecorded(rec(falls));
+    expect(Math.max(...c.map((x) => Math.abs(x.gLat)))).toBe(0);
+    expect(c[52].v.turnG).toBeUndefined(); expect(c[52].gLon).toBe(0.1); expect(c[52].gTot).toBeCloseTo(0.1);
+    expect(c[10].v.turnG).toBe(0);
+    expect(cleanRecorded(c)).toBe(c); // not twice
+  });
+  test('quick left-right in a mounted phone is real', () => { const s = rec(weave); expect(cleanRecorded(s)).toBe(s); });
+  test('a recording without phone motion stays as it is', () => { const s = rec(falls, false); expect(cleanRecorded(s)).toBe(s); });
+  test('live: off at once, back 1.5 s after the phone lies still', () => {
+    const p = new LoosePhone(), h = new HandledPhone(), off = rec(falls).filter((x) => h.feed(x.t, x.gLat, x.gLon, 0, p.feed(x.t, x.speed, x.v)).handled).map((x) => x.t);
+    expect(off[0]).toBeLessThanOrEqual(5200); expect(off[off.length - 1]).toBeGreaterThan(6500); expect(off[off.length - 1]).toBeLessThan(7500);
+  });
+});
 
 describe('shifts', () => {
   /** 10 Hz: [seconds, km/h from, km/h to, rpm (number or gear's own), pedal] */

@@ -73,6 +73,25 @@ describe('cue lead', () => {
     expect(climb(6000, 100).rpm).toBe(0);
   });
   test('capped even with a stale reading', () => { expect(climb(1000, 100, 600, 900).leadMs).toBe(700); });
+  test('Get Ready comes half a second before Shift Now at full gas, and never moves Shift Now', () => {
+    const cues = (rate: number, climb: boolean, ease = Infinity) => {
+      const sl = new ShiftLight(), c = new CueLead(), out: { e: string; t: number }[] = [];
+      for (let t = 0, rpm = 3000; t < 6000 && !out.some((x) => x.e === 'shift'); t += 50) {
+        rpm += ((t > ease ? rate / 8 : rate) * 50) / 1000;
+        const l = c.feed({ t, rpm, gear: 2, ageMs: 30, handMs: 250 });
+        const o = sl.feed({ t, rpm, gear: 2, throttle: 100, kph: 60, target: 5150, leadRpm: l.rpm, ...(climb ? { climb: l.rate } : {}) });
+        if (o.event) out.push({ e: o.event, t });
+      }
+      return out;
+    };
+    const was = cues(1700, false), now = cues(1700, true);
+    expect(was.map((x) => x.e)).toEqual(['ready', 'shift']); expect(now.map((x) => x.e)).toEqual(['ready', 'shift']);
+    expect(was[1].t - was[0].t).toBeLessThanOrEqual(200);
+    expect(now[1].t - now[0].t).toBeGreaterThanOrEqual(450);
+    expect(now[1].t).toBe(was[1].t);
+    expect(cues(400, true)).toEqual(cues(400, false)); // a gentle climb keeps its 300 rpm
+    expect(cues(1700, true, 800).filter((x) => x.e === 'ready')).toHaveLength(1); // easing off: no second tap
+  });
   test('a hard pull in 3rd reaches the target when the hand moves, not after it', () => {
     const at = (lead: boolean) => { const sl = new ShiftLight(), c = new CueLead(); for (let t = 0; ; t += 40) { const rpm = 5000 + 1.2 * t; const l = c.feed({ t, rpm, gear: 3, ageMs: 3, handMs: 250 }).rpm; const o = sl.feed({ t, rpm, gear: 3, throttle: 100, kph: 120, target: 6700, ...(lead ? { leadRpm: l } : {}) }); if (o.event === 'shift') return rpm + 1.2 * 250; } };
     expect(at(false)).toBeGreaterThan(6800);

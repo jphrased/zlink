@@ -71,6 +71,9 @@ export class PhoneImu {
   onPressure: ((hPa: number) => void) | null = null;
   hasPressure = false;
   private sum = { n: 0, a: { x: 0, y: 0, z: 0 } as V3, yaw: 0, g: { x: 0, y: 0, z: 0 } as V3 };
+  private gravNow: V3 = { x: 0, y: 0, z: 9.81 }; // follows a moving phone within ~50 ms; grav takes seconds
+  /** Gravity and turn rate right now, named as takeMotion records them: for LoosePhone. */
+  pose(): Record<string, number> { return { mGx: this.gravNow.x, mGy: this.gravNow.y, mGz: this.gravNow.z, mYaw: this.yawRate }; }
   /** Mean raw motion (phone axes) since the last call: no learned direction, no bias removed. null = no reading. */
   takeMotion(): Record<string, number> | null {
     const { n, a, g, yaw } = this.sum;
@@ -117,6 +120,7 @@ export class PhoneImu {
     if (g) {
       // first event after (re)start: take gravity as measured (the phone may sit differently than last drive)
       this.grav = this.fresh && Math.abs(norm(g) - 9.81) < 3 ? g : add(this.grav, mul(sub(g, this.grav), now < this.settleUntil ? 0.2 : 0.02));
+      this.gravNow = this.fresh ? g : add(this.gravNow, mul(sub(g, this.gravNow), 0.2));
       this.fresh = false;
     }
     const down = unit(this.grav);
