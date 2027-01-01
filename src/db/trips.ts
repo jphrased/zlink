@@ -327,8 +327,8 @@ export async function getSamples(tripId: number): Promise<Sample[]> {
 }
 
 /** Raised when the rules behind saved trip numbers change; trips below it are worked out again once (telemetry/recheckTrips.ts). */
-export const NUMBERS_VERSION = 2;
-/** The part of a summary that the 2026-12-25 rules change: G, shifts, wheel slip, knock and drag runs (1); speed rounding (2). */
+export const NUMBERS_VERSION = 3;
+/** The part of a summary that the 2026-12-25 rules change: G, shifts, wheel slip, knock and drag runs (1); speed rounding (2); cornering from a loose phone (3). */
 const RECHECKED = ['distanceKm', 'maxSpeed', 'avgSpeed', 'maxG', 'maxLatG', 'maxBrakeG', 'maxAccelG', 'hardScore', 'events', 'shifts', 'corners', 'health', 'runs', 'moments'] as const;
 
 /** Runs you discarded in Drag mode don't count. */

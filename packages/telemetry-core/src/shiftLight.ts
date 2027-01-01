@@ -4,7 +4,8 @@
  * shared test vectors in fixtures/shift-light-vectors.txt keep the two identical).
  *
  *   off → approach (green segments fill over the last 1,500 rpm)
- *       → ready    (≤ 300 rpm to the target, predicted with the gear's lead; single tap)
+ *       → ready    (≤ 300 rpm to the target, predicted with the gear's lead, and at least half a second before the
+ *                   flash on a fast climb; single tap)
  *       → shift    (predicted rpm reaches the target: red/white flash + "↑ 4TH"; double tap)
  *       → overRev  (6,800 rpm, Nissan's published maximum, in every mode; urgent buzz)
  *       → post     (new, higher gear locked: 1 s confirmation tinted by shift quality)
@@ -20,6 +21,12 @@ export const SHIFT_LIGHT = T;
 /** The post-shift tint shows at least this long. Phone only (the watch sends no leadRpm and keeps the full second). */
 export const POST_MIN_MS = 300;
 
+/**
+ * Get Ready comes at least this long before Shift Now. 300 rpm alone is gone in 0.15 s at full gas in 2nd: on Dec 31 the
+ * two came 34 ms apart. Only Get Ready moves, never Shift Now. Phone only, like leadRpm: the watch plays the phone's cues.
+ */
+export const READY_MS = 500;
+
 export type ShiftStage = 'off' | 'approach' | 'ready' | 'shift' | 'overRev' | 'post';
 export type ShiftQuality = 'good' | 'ok' | 'late' | 'early';
 export type ShiftLightIn = {
@@ -30,6 +37,8 @@ export type ShiftLightIn = {
   ageMs?: number;
   /** rpm the cue fires ahead of the target (shiftCues CueLead). Left out: the built-in lead per gear, as on the watch */
   leadRpm?: number;
+  /** climb rate behind leadRpm, rpm a second; 0 = not a pull in gear */
+  climb?: number;
   /** highest gear (6 on the FS6R31A) */
   topGear?: number;
 };
@@ -61,6 +70,7 @@ export class ShiftLight {
   private lockGear: number | null = null; // last gear seen while armed (ready/shift/overRev)
   private armedAt = -Infinity;
   private cueAt: number | null = null;
+  private readyAt = Infinity; // rpm when Get Ready came
   private sawOver = false;
   private peak = 0;
   private lastTarget = 0;
@@ -128,7 +138,10 @@ export class ShiftLight {
       go('shift');
       return out('shift', 1, rpmToShift, null);
     }
-    if (toGo <= T.readyRpm || (this.stage === 'ready' && f.rpm >= target - T.readyRpm - T.readyExitRpm)) {
+    const early = Math.max(T.readyRpm, Math.min(T.approachRpm, ((f.climb ?? 0) * READY_MS) / 1000));
+    // stays on while the rpm holds, also when the climb eases: no second tap for the same shift
+    if (toGo <= early || (this.stage === 'ready' && f.rpm >= Math.min(target - T.readyRpm, this.readyAt) - T.readyExitRpm)) {
+      if (this.stage !== 'ready') this.readyAt = f.rpm;
       go('ready');
       return out('ready', 1, rpmToShift, this.steadySec(toGo, f.ageMs));
     }

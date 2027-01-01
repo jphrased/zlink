@@ -8,7 +8,7 @@ import { Transport } from '../obd/transport';
 import { PedalPos, SimModel } from './simModel';
 import { PhoneGps, PhoneImu } from './sensors';
 import { plausibleCarG, SpeedAcceleration, Standstill, safeFallbackG } from './gForce';
-import { FuelLevel, HandledPhone } from '../../packages/telemetry-core/src/recorded';
+import { FuelLevel, HandledPhone, LoosePhone } from '../../packages/telemetry-core/src/recorded';
 import { GPS_MAX_ERROR_M, SourceCheck, type SourceOut, SpeedSteps } from '../../packages/telemetry-core/src/crossCheck';
 import { tempLost } from '../../packages/telemetry-core/src/domain/health/alerts';
 import { DownCue, DownshiftAdvisor } from '../../packages/telemetry-core/src/downshift';
@@ -89,7 +89,7 @@ import * as tripStore from '../db/trips';
 import { REC_IDLE, type RecStatus, TripRecorder } from './tripRecorder';
 
 /** aimShift's answer. label: what Coach is using, as saved with each cue ('cold' = Daily locked to light gas) */
-type Aim = { drive: ShiftMode; label: string; target: number | null; leadRpm: number; heat: HeatState | null; stale: boolean; rpmAge: number | undefined };
+type Aim = { drive: ShiftMode; label: string; target: number | null; leadRpm: number; climb: number; heat: HeatState | null; stale: boolean; rpmAge: number | undefined };
 
 export type EngineState = {
   rec: RecStatus;
@@ -313,6 +313,7 @@ class TelemetryEngine {
   private weatherTry = { at: 0, n: 0 };
   private speedAcceleration = new SpeedAcceleration();
   private handled = new HandledPhone();
+  private loose = new LoosePhone();
   private tank = new FuelLevel();
   private standstill = new Standstill();
   private gLonObd = 0;
@@ -492,7 +493,7 @@ class TelemetryEngine {
     this.imu.onLon = null;
     stopSoundMeter();
     this.gps.stop();
-    this.handled = new HandledPhone(); this.tank = new FuelLevel();
+    this.handled = new HandledPhone(); this.loose = new LoosePhone(); this.tank = new FuelLevel();
     this.fix = null; this.fixAt = null; this.ecuSilentSince = null;
     await this.elm?.close().catch(() => undefined);
     this.elm = null;
@@ -976,7 +977,7 @@ class TelemetryEngine {
     }
     // the raw reading decides, also when the lines above already refused it. While the phone is handled: speed change only.
     const imuLive = !this.sim && fresh(this.imu.lastAt, Date.now(), IMU_STALE_MS);
-    const held = this.handled.feed(t, gLat, gLon, imuLive ? Math.abs(((speed / 3.6) * this.imu.yawRate) / 9.81) : 0);
+    const held = this.handled.feed(t, gLat, gLon, imuLive ? Math.abs(((speed / 3.6) * this.imu.yawRate) / 9.81) : 0, this.loose.feed(t, speed, imuLive ? this.imu.pose() : {}));
     if (held.handled) { gLat = 0; gLon = plausibleCarG(this.gLonObd) ? this.gLonObd : 0; }
     const gTot = Math.hypot(gLat, gLon);
     if (this.sim) this.mark(v, t);
@@ -1387,7 +1388,7 @@ class TelemetryEngine {
     const label = this.lightGas(set) ? 'cold' : drive;
     const lead = this.cueLead.feed({ t: s.t, rpm: s.rpm, gear: s.gear, ageMs: rpmAge, handMs: set.shiftLeadMs });
     const raw = this.kind === 'phone' || stale || heat ? null : this.gearTarget;
-    return { drive, label, heat, rpmAge, stale, leadRpm: lead.rpm, target: this.targetHold.feed({ t: s.t, target: raw, gear: s.gear, mode: label, armed }) };
+    return { drive, label, heat, rpmAge, stale, leadRpm: lead.rpm, climb: lead.rpm > 0 ? lead.rate : 0, target: this.targetHold.feed({ t: s.t, target: raw, gear: s.gear, mode: label, armed }) };
   }
 
   /** Galaxy Watch: shift-mode cues, eyes-free alerts, cool-down prompt and the live cockpit frame. */
@@ -1410,7 +1411,7 @@ class TelemetryEngine {
     // Shift light (shared state machine): phone cockpit strip, watch ring and the shift haptics, all from one place.
     // Off without real rpm (phone-only) and in Stealth.
     const target = mode === 'stealth' ? null : aim.target;
-    const sl = this.sl.feed({ t: s.t, rpm: s.rpm, gear: s.gear, throttle: s.throttle, kph: s.speed, target, ageMs: rpmAge, leadRpm: aim.leadRpm });
+    const sl = this.sl.feed({ t: s.t, rpm: s.rpm, gear: s.gear, throttle: s.throttle, kph: s.speed, target, ageMs: rpmAge, leadRpm: aim.leadRpm, climb: aim.climb });
     this.slStage = sl.stage;
     if (this.sim) { if (target == null) this.sim.shiftRpm = 6600; else if (s.throttle >= 20) this.sim.shiftRpm = target; } // demo drives shift on the light (one in three late)
     // downshift advice: real rpm only, never while the upshift light is armed or the engine is too hot, not in Stealth
