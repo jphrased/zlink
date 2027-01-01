@@ -1,0 +1,41 @@
+name: Key change test (temporary)
+# Throwaway keys only, nothing published. Removed again once it has passed.
+on:
+  push:
+    branches: [claude/project-thread-7t24hp]
+jobs:
+  rotate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with: { node-version: 22, cache: npm }
+      - uses: actions/setup-java@v5
+        with: { distribution: temurin, java-version: 17 }
+      - run: npm ci
+      - run: npx expo prebuild --platform android --no-install
+      - run: cd android && bash ../scripts/gradle-retry.sh assembleRelease --no-daemon -PreactNativeArchitectures=x86_64
+      - name: Sign with the old key, old then new, and only the new one
+        run: |
+          cp android/app/build/outputs/apk/release/app-release.apk old.apk
+          ZLINK_KEY_DIR=$RUNNER_TEMP/z bash scripts/make-signing-key.sh
+          export ZLINK_KEYSTORE_PASSWORD=$(cat $RUNNER_TEMP/z/password.txt)
+          echo "::add-mask::$ZLINK_KEYSTORE_PASSWORD"
+          OLD_KEYSTORE=android/app/debug.keystore ZLINK_KEYSTORE_BASE64=$(cat $RUNNER_TEMP/z/github-secret.txt) bash scripts/sign-release.sh old.apk new.apk
+          SIGNER=$(ls $ANDROID_HOME/build-tools/*/apksigner | sort -V | tail -1); echo $SIGNER
+          $SIGNER sign --ks $RUNNER_TEMP/z/zlink-release.p12 --ks-key-alias zlink --ks-pass env:ZLINK_KEYSTORE_PASSWORD --out direct.apk old.apk
+          for f in old new direct; do echo "== $f"; $SIGNER verify -v --print-certs $f.apk | grep -E 'scheme v[23]|SHA-256 digest|SHA-1 digest' | grep -v 'public key'; done
+      - name: Free disk
+        run: |
+          rm -rf android node_modules ~/.gradle/caches ~/.npm
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /usr/local/lib/node_modules /opt/hostedtoolcache/CodeQL
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+      - name: Android 14
+        uses: reactivecircus/android-emulator-runner@v2
+        with: { api-level: 34, arch: x86_64, target: google_apis, disable-animations: true, emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot, script: bash scripts/rotation-test.sh }
+      - name: Android 16
+        if: always()
+        uses: reactivecircus/android-emulator-runner@v2
+        with: { api-level: 36, arch: x86_64, target: google_apis, disable-animations: true, emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot, script: bash scripts/rotation-test.sh }

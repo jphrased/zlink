@@ -71,6 +71,13 @@ say "Building watch debug APK (build $BUILD)..."
 ( cd "$ROOT/wear" && ./gradlew :app:assembleDebug -PzlinkBuild="$BUILD" -PzlinkKeystore="$KEYSTORE" --console=plain -q )
 
 APK="$ROOT/wear/app/build/outputs/apk/debug/app-debug.apk"
+# Once ZLink is on Jay's private key, the watch refuses anything else (docs/signing-key.md)
+if [ -f "$HOME/.zlink/zlink-release.p12" ]; then
+  SIGNED="${APK%.apk}-signed.apk"
+  OLD_KEYSTORE="$KEYSTORE" ZLINK_KEYSTORE="$HOME/.zlink/zlink-release.p12" \
+    ZLINK_KEYSTORE_PASSWORD="$(tr -d '\r\n' < "$HOME/.zlink/password.txt")" bash "$ROOT/scripts/sign-release.sh" "$APK" "$SIGNED"
+  APK="$SIGNED"
+fi
 say "Installing $APK"
 adb -s "$SERIAL" install -r -d "$APK"
 

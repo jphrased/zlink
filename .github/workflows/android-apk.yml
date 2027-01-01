@@ -80,9 +80,14 @@ jobs:
       - name: Stamp build number into versionCode
         run: node -e "const fs=require('fs');const j=JSON.parse(fs.readFileSync('app.json','utf8'));j.expo.android.versionCode=Number(process.env.ZLINK_BUILD);fs.writeFileSync('app.json',JSON.stringify(j,null,2)+'\\n');console.log('versionCode',j.expo.android.versionCode)"
       - run: npx expo prebuild --platform android --no-install
-      - name: Assemble release APK (debug-key signed, fine for sideloading; arm64 only = every modern Android phone, smaller and faster)
+      - name: Assemble release APK (signed with the private key in the next step; arm64 only = every modern Android phone, smaller and faster)
         run: cd android && bash ../scripts/gradle-retry.sh assembleRelease --no-daemon -PreactNativeArchitectures=arm64-v8a
-      - run: cp android/app/build/outputs/apk/release/app-release.apk ZLink.apk
+      - name: Sign with ZLink's private key (docs/signing-key.md)
+        env:
+          ZLINK_KEYSTORE_BASE64: ${{ secrets.ZLINK_KEYSTORE_BASE64 }}
+          ZLINK_KEYSTORE_PASSWORD: ${{ secrets.ZLINK_KEYSTORE_PASSWORD }}
+          OLD_KEYSTORE: android/app/debug.keystore
+        run: bash scripts/sign-release.sh android/app/build/outputs/apk/release/app-release.apk ZLink.apk
       - name: R8 used every native module's consumer-rules.pro
         run: |
           CFG=android/app/build/outputs/mapping/release/configuration.txt
@@ -95,7 +100,7 @@ jobs:
         run: |
           # The APK is v2/v3-signed only, so keytool -printcert -jarfile finds nothing; apksigner reads it.
           APKSIGNER=$(ls "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)
-          HEX=$("$APKSIGNER" verify --print-certs ZLink.apk | grep -m1 'certificate SHA-1 digest' | sed 's/.*digest: *//')
+          HEX=$("$APKSIGNER" verify --print-certs --min-sdk-version 33 ZLink.apk | grep -m1 'certificate SHA-1 digest' | sed 's/.*digest: *//')
           [ -n "$HEX" ] || { echo "::error::Could not read the signing certificate"; exit 1; }
           SHA1=$(echo "$HEX" | tr 'a-f' 'A-F' | sed 's/../&:/g; s/:$//')
           echo "ZLink.apk signing SHA-1: $SHA1"
@@ -127,7 +132,7 @@ jobs:
           kjd.reactnative.bluetooth.RNBluetoothClassicModule
       - uses: actions/upload-artifact@v4
         with: { name: ZLink-apk, path: ZLink.apk }
-      - name: Share the signing key with the watch build (Expo's public debug key; the watch app must match it)
+      - name: Share the OLD signing key with the watch build (Expo's public debug key; the private one is only ever in the secrets)
         uses: actions/upload-artifact@v4
         with: { name: signing-key, path: android/app/debug.keystore, retention-days: 1 }
 
@@ -152,7 +157,14 @@ jobs:
       - run: npx expo prebuild --platform android --no-install
       - name: Assemble release APK for the emulator (x86_64)
         run: cd android && bash ../scripts/gradle-retry.sh assembleRelease --no-daemon -PreactNativeArchitectures=x86_64
-      - run: cp android/app/build/outputs/apk/release/app-release.apk ZLink-x86_64.apk
+      - name: Sign it the same way
+        env:
+          ZLINK_KEYSTORE_BASE64: ${{ secrets.ZLINK_KEYSTORE_BASE64 }}
+          ZLINK_KEYSTORE_PASSWORD: ${{ secrets.ZLINK_KEYSTORE_PASSWORD }}
+          OLD_KEYSTORE: android/app/debug.keystore
+        run: bash scripts/sign-release.sh android/app/build/outputs/apk/release/app-release.apk ZLink-x86_64.apk
+      - name: Keep the copy signed with the old key
+        run: cp android/app/build/outputs/apk/release/app-release.apk ZLink-x86_64-old.apk
       - name: Free disk for the emulator (the release build fills the runner)
         run: |
           rm -rf android node_modules ~/.gradle/caches ~/.npm
@@ -172,7 +184,8 @@ jobs:
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot
           # then the advisory device probe (3D twin + Trip Replay map in a real Android WebView); only the smoke result counts
-          script: bash scripts/smoke-launch.sh ZLink-x86_64.apk com.jay.zlink 60; R=$?; bash scripts/webview-probe.sh com.jay.zlink 50; exit $R
+          # installed over a build with the old key first: an update that Android would refuse is never published
+          script: adb install ZLink-x86_64-old.apk && bash scripts/smoke-launch.sh ZLink-x86_64.apk com.jay.zlink 60; R=$?; bash scripts/webview-probe.sh com.jay.zlink 50; exit $R
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: smoke-logcat, path: logcat.txt, if-no-files-found: ignore }
@@ -224,7 +237,7 @@ jobs:
 
   wear:
     # ZLink for Wear OS (Galaxy Watch). Separate Gradle project in wear/, signed with the
-    # phone build's key so Google's Wearable Data Layer lets the two apps talk.
+    # phone app's private key so Google's Wearable Data Layer lets the two apps talk.
     name: Watch APK (release + R8 check)
     needs: apk
     runs-on: ubuntu-latest
@@ -238,7 +251,12 @@ jobs:
         with: { name: signing-key, path: keystore }
       - name: Assemble watch APK
         run: gradle -p wear assembleRelease --no-daemon -PzlinkKeystore=$GITHUB_WORKSPACE/keystore/debug.keystore -PzlinkBuild=$ZLINK_BUILD
-      - run: cp wear/app/build/outputs/apk/release/app-release.apk ZLink-Wear.apk
+      - name: Sign with the same private key as the phone
+        env:
+          ZLINK_KEYSTORE_BASE64: ${{ secrets.ZLINK_KEYSTORE_BASE64 }}
+          ZLINK_KEYSTORE_PASSWORD: ${{ secrets.ZLINK_KEYSTORE_PASSWORD }}
+          OLD_KEYSTORE: keystore/debug.keystore
+        run: bash scripts/sign-release.sh wear/app/build/outputs/apk/release/app-release.apk ZLink-Wear.apk
       - name: Verify R8 kept every component and reflective entry point
         run: >
           scripts/verify-capability.sh ZLink-Wear.apk zlink_wear &&
