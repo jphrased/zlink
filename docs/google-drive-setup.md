@@ -40,7 +40,8 @@ Either:
 - **From a PC with the Android SDK build-tools**: `apksigner verify --print-certs ZLink.apk` and copy the
   `SHA-1 digest` (add a colon between each pair of characters). `keytool -printcert -jarfile` does not work on this APK.
 
-The CI build always signs with the same key, so this only has to be done once.
+The CI build always signs with the same key, so this only has to be done once. (Exception: the move to ZLink's private
+key needs a second client with the new SHA-1, see [signing-key.md](signing-key.md).)
 
 ## 5. Create the Android OAuth client
 
