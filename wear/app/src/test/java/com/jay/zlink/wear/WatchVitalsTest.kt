@@ -15,6 +15,13 @@ class WatchVitalsTest {
         assertEquals(listOf("battery 15 %, power saving off"), v.tick(25_000, 15, false, true, 100))
     }
 
+    @Test fun everyFivePercentIsLogged() {
+        val v = WatchVitals()
+        v.tick(0, 83, false, true, 100)
+        assertTrue(v.tick(5_000, 79, false, true, 100).isEmpty())
+        assertEquals(listOf("battery 78 %, power saving off"), v.tick(10_000, 78, false, true, 100))
+    }
+
     @Test fun aFrozenWatchSaysHowLongAndWithWhatBattery() {
         val v = WatchVitals()
         v.tick(0, 14, true, false, 100)

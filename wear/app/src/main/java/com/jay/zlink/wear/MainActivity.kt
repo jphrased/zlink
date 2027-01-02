@@ -43,16 +43,16 @@ class MainActivity : ComponentActivity() {
         WatchPrefs.init(this) // before handleIntent: the phone can start this app cold, straight into calibration
         SessionLog.add("activity", if (savedInstanceState == null) "opened" else "recreated (restored state)")
         handleIntent(intent)
-        // Calibrating keeps it on too: with the hand on the shifter nobody touches the watch, and it used to time out.
-        // Keep the screen on only while the live drive cockpit is showing (and the setting is on): the drive view
-        // never times out to the watch face mid-drive. Off on the gate, in settings, and when the drive ends.
+        // Only calibrating holds the screen on: with the hand on the shifter nobody touches the watch, and it used to time out.
+        // On a drive it rests with the wrist down (Jay, 2027-01-01: battery). The Ongoing Activity keeps ZLink in front, the
+        // always-on view shows the gear, and buzzes come through the background service.
         lifecycleScope.launch {
             vm.ui.collect { s ->
-                val want = (s.cockpit && s.keepScreenOn) || s.calib.active
+                val want = s.calib.active
                 if (want != screenOn) {
                     screenOn = want
                     if (want) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-                    SessionLog.add("screen", if (want) if (s.calib.active) "keep-screen-on: on (calibrating)" else "keep-screen-on: on (drive cockpit)" else "keep-screen-on: off")
+                    SessionLog.add("screen", if (want) "keep-screen-on: on (calibrating)" else "keep-screen-on: off")
                 }
             }
         }

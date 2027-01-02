@@ -39,7 +39,7 @@ import java.io.File
  *    the 60 mph buzz, launch timer, right-wrist kinematics, and (if enabled) direct BLE OBD-II
  *    with local shift cues. Recording starts once moving (> 15 km/h), stops after 3 min parked
  *    or when the phone link comes back (the trip then syncs to the phone).
- *  - LINKED: phone session running. Heart rate (sent every 5 s) + right-wrist kinematics
+ *  - LINKED: phone session running. Heart rate (sent every 3 s) + right-wrist kinematics
  *    (/zlink/wrist_shift, /zlink/habit), and the phone's frames for road speed. Ends when the
  *    phone ends the session or frames go stale for 2 minutes.
  *
@@ -54,6 +54,8 @@ class WearBackgroundSessionService : Service(), LocationListener, SensorEventLis
     private lateinit var link: PhoneLink
     private var wrist: RightWristKinematicsEngine? = null
     private var gpsOn = false
+    private var motionOn = false
+    private var lastBusyAt = 0L
     private var startedAt = 0L
 
     private var file: File? = null
@@ -85,7 +87,6 @@ class WearBackgroundSessionService : Service(), LocationListener, SensorEventLis
         wrist = RightWristKinematicsEngine(this, ::onThrow, ::onRest).also {
             it.speedKmh = { speedNow() }
             it.carAccel = { carAccelNow() }
-            it.start()
         }
         main.postDelayed(tick, 5000)
     }
@@ -110,6 +111,8 @@ class WearBackgroundSessionService : Service(), LocationListener, SensorEventLis
         if (!startInForeground(solo = true)) return
         mode = MODE_SOLO
         link.stopFramesOnly()
+        lastBusyAt = System.currentTimeMillis()
+        motion()
         val lm = getSystemService(Context.LOCATION_SERVICE) as LocationManager
         if (!gpsOn && has(Manifest.permission.ACCESS_FINE_LOCATION)) requestGps(lm)
     }
@@ -123,6 +126,17 @@ class WearBackgroundSessionService : Service(), LocationListener, SensorEventLis
         mode = MODE_LINKED
         startedAt = System.currentTimeMillis()
         link.startFramesOnly()
+        motion()
+    }
+
+    /** Motion sensors on or off (PowerRules.motionNeeded); checked again every tick, e.g. after a calibration or when the adapter drops. */
+    private fun motion() {
+        val w = wrist ?: return
+        val on = mode != MODE_DEMO && PowerRules.motionNeeded(mode == MODE_LINKED, LiveState.frame.value?.rpm != null, GateCalibration.gates().isNotEmpty())
+        if (on == motionOn) return
+        motionOn = on
+        if (on) w.start() else w.stop()
+        SessionLog.add("power", if (on) "motion sensors on" else "motion sensors resting (shifter not calibrated)")
     }
 
     /** Demo Drive: just the Ongoing Activity (no GPS, no frames from the phone), so the demo survives wrist-down. */
@@ -133,7 +147,7 @@ class WearBackgroundSessionService : Service(), LocationListener, SensorEventLis
     }
 
     override fun onDestroy() {
-        SessionLog.add("service", "ended (${mode ?: "?"} mode)")
+        SessionLog.add("service", "ended (${mode ?: "?"} mode, battery ${batteryPct() ?: "?"} %)")
         DriveSession.check(System.currentTimeMillis())
         wrist?.takeRejected()?.let { SessionLog.add("wrist", it) }
         link.sendLog(SessionLog.takeUnsent())
@@ -159,6 +173,11 @@ class WearBackgroundSessionService : Service(), LocationListener, SensorEventLis
                 if (now - lastFrame > 120_000) { SessionLog.add("service", "drive over: no phone frames for 2 min"); stopSelf(); return }
             }
             if (mode == MODE_DEMO && !DemoDrive.running) { stopSelf(); return }
+            if (mode == MODE_SOLO) {
+                if (LiveState.onScreen.value || file != null) lastBusyAt = now
+                if (PowerRules.soloIdle(LiveState.onScreen.value, file != null, now, lastBusyAt)) { SessionLog.add("service", "watch-only mode ended: closed and not moving for 10 min"); stopSelf(); return }
+            }
+            motion()
             DriveSession.check(now)
             if (mode == MODE_LINKED) logVitals(now)
             // session log to the phone every 30 s while linked (lands in the drive black box)
@@ -170,10 +189,12 @@ class WearBackgroundSessionService : Service(), LocationListener, SensorEventLis
         }
     }
 
+    private fun batteryPct() = getSystemService(BatteryManager::class.java)?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)?.takeIf { it in 0..100 }
+
     private val vitals = WatchVitals()
     /** Battery, power saving, freezes and missing phone numbers, for the drive's black box. */
     private fun logVitals(now: Long) {
-        val pct = getSystemService(BatteryManager::class.java)?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)?.takeIf { it in 0..100 }
+        val pct = batteryPct()
         val saver = getSystemService(PowerManager::class.java)?.isPowerSaveMode == true
         vitals.tick(SystemClock.elapsedRealtime(), pct, saver, LiveState.onScreen.value, LiveState.frame.value?.let { now - it.receivedAt })
             .forEach { SessionLog.add("power", it, now) }
@@ -283,7 +304,9 @@ class WearBackgroundSessionService : Service(), LocationListener, SensorEventLis
         hr = b
         LiveState.heartRate.value = b
         val now = System.currentTimeMillis()
-        if (mode == MODE_LINKED && now - lastHrSent > 5000) { lastHrSent = now; link.sendHeartRate(b) }
+        LiveState.sessionHrAt = now
+        // the phone counts a heart rate as live for 5 s
+        if (mode == MODE_LINKED && now - lastHrSent >= 3000) { lastHrSent = now; link.sendHeartRate(b) }
     }
 
     override fun onAccuracyChanged(s: Sensor?, a: Int) = Unit

@@ -8,6 +8,9 @@ object WatchPrefs {
     private var prefs: SharedPreferences? = null
     fun init(context: Context) { if (prefs == null) prefs = context.applicationContext.getSharedPreferences("zlink_watch", Context.MODE_PRIVATE) }
 
+    /** false until init: an empty answer then means "not loaded yet", not "nothing saved" */
+    val ready get() = prefs != null
+
     /** Light / Medium / Strong for non-shift buzzes (shift cues always play at full strength). Default Strong since v1.0. */
     fun intensity(context: Context?): String { context?.let { init(it) }; return prefs?.getString("intensity", "strong") ?: "strong" }
 
@@ -38,9 +41,6 @@ object WatchPrefs {
     /** Shift buzz preset: standard (2 taps / 1 firm pulse), strong (double pulse / long pulse, default), triple. */
     fun hapticPreset(): String = prefs?.getString("hapticPreset", "strong") ?: "strong"
     fun setHapticPreset(v: String) { if (v in HapticWaves.PRESETS) prefs?.edit()?.putString("hapticPreset", v)?.apply() }
-
-    /** Keep the screen on while the drive cockpit is showing (FLAG_KEEP_SCREEN_ON; costs battery). */
-    fun keepScreenOn(): Boolean = prefs?.getBoolean("keepScreenOn", true) ?: true
 
     /** Shifter calibration profile, schema 2 (ShifterProfile JSON). The older `gates` save is the fallback. */
     fun shifterProfileJson(): String? = prefs?.getString("shifterProfile", null)

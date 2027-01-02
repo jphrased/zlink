@@ -361,7 +361,7 @@ describe('phone calibration wizard (watch captures and saves, phone mirrors)', (
     const app = read('wear/app/src/main/java/com/jay/zlink/wear/ZLinkWatchApp.kt');
     expect(app).toMatch(/val showApp = !s\.ambient \|\| s\.calib\.active/);
     expect(app).not.toMatch(/onDispose \{ if \(vm\.ui\.value\.calib/);
-    expect(read('wear/app/src/main/java/com/jay/zlink/wear/MainActivity.kt')).toMatch(/s\.keepScreenOn\) \|\| s\.calib\.active/);
+    expect(read('wear/app/src/main/java/com/jay/zlink/wear/MainActivity.kt')).toMatch(/val want = s\.calib\.active\b/);
     const mf = read('wear/app/src/main/AndroidManifest.xml');
     expect(mf).toContain('android:screenOrientation="locked"');
     expect(mf).toMatch(/android:scheme="zlinkwatch" android:host="calibrate"/);

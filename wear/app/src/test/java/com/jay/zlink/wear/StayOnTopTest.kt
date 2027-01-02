@@ -45,4 +45,14 @@ class StayOnTopTest {
         r.left(0); r.shown(1_000, ours = false)
         assertFalse(r.due())
     }
+
+    @Test fun aScreenGoingDarkIsNotLeaving() {
+        val r = ReturnRule()
+        var t = 0L
+        repeat(4) { // brought back, then the wrist goes down a few seconds later
+            assertEquals(ReturnRule.BACK_MS, r.left(t, asleep = true)); t += 5_000
+            r.shown(t, ours = true); t += 5_000
+        }
+        assertFalse(r.givenUp)
+    }
 }

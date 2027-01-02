@@ -22,6 +22,7 @@ class DriverBiometricsManager(context: Context, private val onBpm: (Int) -> Unit
     private val sm = context.getSystemService(Context.SENSOR_SERVICE) as SensorManager
     private var lastSent = 0L
     private var usingSensor = false
+    private var on = false
 
     private val callback = object : MeasureCallback {
         override fun onAvailabilityChanged(dataType: DeltaDataType<*, *>, availability: Availability) = Unit
@@ -37,6 +38,8 @@ class DriverBiometricsManager(context: Context, private val onBpm: (Int) -> Unit
     }
 
     fun start() {
+        if (on) return
+        on = true
         try {
             measure.registerMeasureCallback(DataType.HEART_RATE_BPM, callback)
         } catch (_: Exception) {
@@ -48,6 +51,8 @@ class DriverBiometricsManager(context: Context, private val onBpm: (Int) -> Unit
     }
 
     fun stop() {
+        if (!on) return
+        on = false
         try { measure.unregisterMeasureCallbackAsync(DataType.HEART_RATE_BPM, callback) } catch (_: Exception) {}
         if (usingSensor) { sm.unregisterListener(sensorListener); usingSensor = false }
     }

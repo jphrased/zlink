@@ -123,12 +123,17 @@ object GateCalibration {
     private var profileLoaded = false
 
     fun profile(): ShifterProfile? {
+        if (!WatchPrefs.ready) return null // not loaded yet: don't remember that as "not calibrated"
         if (!profileLoaded) { profileCache = ShifterProfile.fromJson(WatchPrefs.shifterProfileJson()); profileLoaded = true }
         return profileCache
     }
 
+    /** For the drive log: tells "never saved (or erased)" from "saved but not readable". */
+    fun savedState(): String = when { !WatchPrefs.ready -> "settings not loaded"; WatchPrefs.shifterProfileJson() != null -> "saved profile can't be read"; WatchPrefs.gateJson() != null -> "older one-pass save"; else -> "nothing saved on this watch" }
+
     fun gates(): Map<String, FloatArray> {
         cache?.let { return it }
+        if (!WatchPrefs.ready) return emptyMap()
         profile()?.let { p -> return p.gates().also { cache = it } }
         val raw = WatchPrefs.gateJson() ?: return emptyMap<String, FloatArray>().also { cache = it }
         val o = try { JSONObject(raw) } catch (_: Exception) { return emptyMap() }
