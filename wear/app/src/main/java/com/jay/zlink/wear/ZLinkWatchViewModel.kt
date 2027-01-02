@@ -119,6 +119,7 @@ class ZLinkWatchViewModel(app: Application) : AndroidViewModel(app) {
     private var lastSoloTry = 0L
     private var calibNote: String? = null
     var locationAllowed = false
+    private var hrAllowed = false
 
     fun onStart(heartRateAllowed: Boolean) {
         WatchPrefs.init(getApplication())
@@ -131,7 +132,7 @@ class ZLinkWatchViewModel(app: Application) : AndroidViewModel(app) {
         probeStartedAt = System.currentTimeMillis()
         link.start()
         link.sendModePick()
-        if (heartRateAllowed) bio.start()
+        hrAllowed = heartRateAllowed
         ticker?.cancel()
         ticker = viewModelScope.launch {
             while (true) {
@@ -153,7 +154,8 @@ class ZLinkWatchViewModel(app: Application) : AndroidViewModel(app) {
         link.stop()
     }
 
-    fun startHeartRate() = bio.start()
+    /** Heart-rate permission just given; refresh starts the reader. */
+    fun startHeartRate() { hrAllowed = true }
 
     /** PING PHONE / Retry Phone Link: restarts the 5-second probe. */
     fun ping() { probeStartedAt = System.currentTimeMillis(); link.handshake() }
@@ -507,6 +509,7 @@ class ZLinkWatchViewModel(app: Application) : AndroidViewModel(app) {
     private fun refresh() {
         val now = System.currentTimeMillis()
         calibTick(now)
+        if (ticker?.isActive == true) { if (hrAllowed && PowerRules.screenHeartRateNeeded(WearBackgroundSessionService.running, now, LiveState.sessionHrAt)) bio.start() else bio.stop() }
         val f = LiveState.frame.value
         val cdUntil = LiveState.cooldownUntil.value
         val ack = LiveState.ack.value

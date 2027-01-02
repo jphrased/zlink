@@ -57,6 +57,8 @@ object LiveState {
     /** Phone said the session ended (or Bluetooth dropped): back to the gate right away. */
     val sessionEndedAt = MutableStateFlow(0L)
     val heartRate = MutableStateFlow<Int?>(null)
+    /** When the background session's own sensor last gave a heart rate (PowerRules.screenHeartRateNeeded). */
+    @Volatile var sessionHrAt = 0L
     val cue = MutableStateFlow<Pair<String, Long>?>(null)
     val lastHeard = MutableStateFlow<Long?>(null)
     /** Bluetooth-linked phone (Wear OS node) and whether the Data Layer sees ZLink installed on it. */

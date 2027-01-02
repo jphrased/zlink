@@ -17,9 +17,8 @@ class WatchVitals {
         lastTick?.let { val gap = elapsed - it; if (gap >= STALL_MS) out += "watch was frozen or asleep for ${gap / 1000} s (ZLink ${if (onScreen) "on screen" else "not on screen"}, battery ${text(pct, saver)})" }
         lastTick = elapsed
         val was = lastPct
-        // the first reading, every 10 % on the way down, every 5 % once it is low
-        val step = if (pct != null && pct <= LOW_PCT) 5 else 10
-        if (pct != null && (was == null || was - pct >= step || pct - was >= 10 || (was > LOW_PCT && pct <= LOW_PCT)) || lastSaver != null && saver != lastSaver) {
+        // the first reading, then every 5 % on the way down: enough to work out the drain per hour
+        if (pct != null && (was == null || was - pct >= STEP_PCT || pct - was >= 10 || (was > LOW_PCT && pct <= LOW_PCT)) || lastSaver != null && saver != lastSaver) {
             out += "battery ${text(pct, saver)}"
             lastPct = pct
         }
@@ -38,5 +37,6 @@ class WatchVitals {
         const val STALL_MS = 12_000L // the 5 s tick came this late
         const val FRAMES_MS = 8_000L // frames normally come ~4 times a second
         const val LOW_PCT = 20
+        const val STEP_PCT = 5
     }
 }

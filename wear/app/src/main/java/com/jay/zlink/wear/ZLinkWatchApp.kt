@@ -148,6 +148,12 @@ private fun CockpitFace(s: WatchUi, ambient: Boolean, onCenter: () -> Unit) {
     ))
     val night = ringNight(s.ringBrightness)
     val dimK = (if (night) 0.55f else 1f) * (if (ambient) 0.6f else 1f)
+    CockpitDrawing(v, dimK, f?.target != null, DriveMode.label(s.driveMode), ambient, onCenter)
+}
+
+/** Only redrawn when something on it changed: the state above ticks 5 times a second all drive, and redrawing each time cost battery. */
+@Composable
+private fun CockpitDrawing(v: CockpitView, dimK: Float, hasTarget: Boolean, modeLabel: String?, ambient: Boolean, onCenter: () -> Unit) {
     Box(Modifier.fillMaxSize().background(Color.Black), contentAlignment = Alignment.Center) {
         Canvas(Modifier.fillMaxSize().padding(3.dp)) {
             val stroke = (if (ambient) 3.dp else if (v.ringThick) 12.dp else 9.dp).toPx()
@@ -164,14 +170,14 @@ private fun CockpitFace(s: WatchUi, ambient: Boolean, onCenter: () -> Unit) {
                 drawArc(if (on) lit else Track, ARC_START + k * seg + gap / 2, seg - gap, false, tl, sz, style = Stroke(stroke, cap = StrokeCap.Butt))
             }
             // shift target tick at the end of the sweep
-            if (!ambient && f?.target != null) drawArc(Ink.copy(alpha = 0.8f * dimK), ARC_START + ARC_SWEEP - 1.2f, 1.2f, false, Offset(0f, 0f), Size(size.width, size.height), style = Stroke(3.dp.toPx()))
+            if (!ambient && hasTarget) drawArc(Ink.copy(alpha = 0.8f * dimK), ARC_START + ARC_SWEEP - 1.2f, 1.2f, false, Offset(0f, 0f), Size(size.width, size.height), style = Stroke(3.dp.toPx()))
         }
         // top: one small link dot (+ DEMO)
         Row(Modifier.align(Alignment.TopCenter).padding(top = 20.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.size(7.dp).clip(CircleShape).background(tone(v.linkTone).copy(alpha = if (ambient) 0.6f else 1f)))
             v.badge?.let { Text("  $it", color = ZYellow, fontSize = 11.sp, fontWeight = FontWeight.Bold, fontFamily = Mono, letterSpacing = 2.sp) }
             // the driving mode
-            if (!ambient) DriveMode.label(s.driveMode)?.let { Text("  $it", color = Dim, fontSize = 10.sp, fontWeight = FontWeight.Bold, fontFamily = Mono, maxLines = 1) }
+            if (!ambient) modeLabel?.let { Text("  $it", color = Dim, fontSize = 10.sp, fontWeight = FontWeight.Bold, fontFamily = Mono, maxLines = 1) }
         }
         Column(Modifier.clickable(enabled = !ambient, onClick = onCenter).padding(horizontal = 24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             Text(v.label ?: " ", color = tone(v.labelTone).copy(alpha = if (ambient) 0.7f else 1f), fontSize = if ((v.label?.length ?: 0) > 18) 9.sp else 12.sp, fontWeight = FontWeight.Bold, fontFamily = Mono, letterSpacing = 1.sp, maxLines = 1)
