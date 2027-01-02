@@ -17,11 +17,14 @@ class ReturnRule {
     private var quickLeaves = 0
     var givenUp = false; private set
 
-    /** ZLink left the screen. Returns how long to wait before coming back, null = stay away. */
-    fun left(now: Long): Long? {
+    /**
+     * ZLink left the screen. Returns how long to wait before coming back, null = stay away.
+     * [asleep] = the screen itself went dark (wrist down, always-on display off): nobody chose another app, so it doesn't count.
+     */
+    fun left(now: Long, asleep: Boolean = false): Long? {
         val back = broughtBackAt
         broughtBackAt = null
-        if (back != null) quickLeaves = if (now - back < QUICK_MS) quickLeaves + 1 else 0
+        if (back != null && !asleep) quickLeaves = if (now - back < QUICK_MS) quickLeaves + 1 else 0
         if (quickLeaves >= MAX_QUICK) givenUp = true
         if (givenUp) { leftAt = null; return null }
         leftAt = now
@@ -69,12 +72,23 @@ object StayOnTop {
         cancel()
         if (!driving()) return
         sameDrive()
-        val wait = rule.left(System.currentTimeMillis())
+        val wait = rule.left(System.currentTimeMillis(), asleep(c))
         if (wait == null) { SessionLog.add("screen", "covered again right after coming back: staying away until ZLink is opened"); return }
-        val r = Runnable { back = null; if (rule.due() && driving() && !LiveState.onScreen.value) comeBack(c) }
+        returnIn(c, wait)
+    }
+
+    private fun returnIn(c: Context, wait: Long) {
+        val r = Runnable {
+            back = null
+            if (!rule.due() || !driving() || LiveState.onScreen.value) return@Runnable
+            // dark screen: coming back would light it up. Look again later; raising the wrist normally shows ZLink by itself
+            if (asleep(c)) returnIn(c, ReturnRule.BACK_MS) else comeBack(c)
+        }
         back = r
         main.postDelayed(r, wait)
     }
+
+    private fun asleep(c: Context) = c.getSystemService(android.os.PowerManager::class.java)?.isInteractive == false
 
     fun onShown() {
         cancel()

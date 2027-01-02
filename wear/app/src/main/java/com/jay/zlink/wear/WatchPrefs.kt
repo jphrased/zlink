@@ -42,9 +42,6 @@ object WatchPrefs {
     fun hapticPreset(): String = prefs?.getString("hapticPreset", "strong") ?: "strong"
     fun setHapticPreset(v: String) { if (v in HapticWaves.PRESETS) prefs?.edit()?.putString("hapticPreset", v)?.apply() }
 
-    /** Keep the screen on while the drive cockpit is showing (FLAG_KEEP_SCREEN_ON; costs battery). */
-    fun keepScreenOn(): Boolean = prefs?.getBoolean("keepScreenOn", true) ?: true
-
     /** Shifter calibration profile, schema 2 (ShifterProfile JSON). The older `gates` save is the fallback. */
     fun shifterProfileJson(): String? = prefs?.getString("shifterProfile", null)
     fun setShifterProfileJson(v: String?) = prefs?.edit()?.putString("shifterProfile", v)?.apply()

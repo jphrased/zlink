@@ -28,7 +28,8 @@ buzz but never take over the face. Older phone builds don't send reading ages, s
 Bookmark: a light 18 ms tap (lighter and shorter than every shift pattern) and `BOOKMARKED`. If the link is down
 the watch stores it and shows `SAVED ON WATCH · PENDING SYNC`; it goes to the phone when frames return.
 
-Wrist down (ambient): thin ring outline and the gear only. Raising the wrist brings back the live state of the
+The screen is not held on during a drive (since PR 102, for battery): it rests when the wrist goes down or after the
+watch's own screen timeout. Wrist down (ambient): thin ring outline and the gear only, with Always On Display on; otherwise dark. Buzzes keep coming. Raising the wrist brings back the live state of the
 same drive. Demo sessions show `DEMO` next to the link dot.
 
 **Parked view**: last-drive recap (duration, shifts, one timestamped best shift, wrist agreement), Test Haptics
