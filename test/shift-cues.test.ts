@@ -92,6 +92,21 @@ describe('cue lead', () => {
     expect(cues(400, true)).toEqual(cues(400, false)); // a gentle climb keeps its 300 rpm
     expect(cues(1700, true, 800).filter((x) => x.e === 'ready')).toHaveLength(1); // easing off: no second tap
   });
+  test('cruising under the shift point: one Get Ready, not one every few seconds (Jan 1: six in a row)', () => {
+    const drive = (climb: boolean) => {
+      const sl = new ShiftLight(), c = new CueLead(), out: { e: string; t: number }[] = [];
+      const go = (ms: number, rpm: (x: number) => number, throttle = 25) => { for (let i = 0; i < ms; i += 100, t += 100) { const r = rpm(i / ms), l = c.feed({ t, rpm: r, gear: 4, ageMs: 30, handMs: 250 }); const o = sl.feed({ t, rpm: r, gear: 4, throttle, kph: 80, target: 2900, leadRpm: l.rpm, ...(climb ? { climb: l.rpm > 0 ? l.rate : 0 } : {}) }); if (o.event) out.push({ e: o.event, t }); } };
+      let t = 0;
+      go(2000, () => 2300);
+      for (let k = 0; k < 4; k++) go(4000, (x) => 2450 + 200 * Math.sin(2 * Math.PI * x)); // over the line and back, four times
+      const cruise = out.length;
+      go(600, (x) => 2450 + 1200 * x, 90); // now a real pull
+      return { cruise, pull: out.slice(cruise).map((x) => x.e) };
+    };
+    expect(drive(false).cruise).toBe(4);
+    expect(drive(true).cruise).toBe(1);
+    expect(drive(true).pull).toEqual(['ready', 'shift']);
+  });
   test('a hard pull in 3rd reaches the target when the hand moves, not after it', () => {
     const at = (lead: boolean) => { const sl = new ShiftLight(), c = new CueLead(); for (let t = 0; ; t += 40) { const rpm = 5000 + 1.2 * t; const l = c.feed({ t, rpm, gear: 3, ageMs: 3, handMs: 250 }).rpm; const o = sl.feed({ t, rpm, gear: 3, throttle: 100, kph: 120, target: 6700, ...(lead ? { leadRpm: l } : {}) }); if (o.event === 'shift') return rpm + 1.2 * 250; } };
     expect(at(false)).toBeGreaterThan(6800);

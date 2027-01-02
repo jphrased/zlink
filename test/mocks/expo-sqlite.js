@@ -54,7 +54,8 @@ class Db {
     const late = pending.find((f) => f.fired < f.times);
     if (late) { late.fired++; throw new Error(late.error || 'SQLITE_BUSY: injected failure after commit'); }
   }
-  async withExclusiveTransactionAsync(fn) { return this.withTransactionAsync(() => fn(this)); }
+  /** On its own connection, as in expo-sqlite: a write elsewhere meanwhile really is "database is locked". */
+  async withExclusiveTransactionAsync(fn) { const t = new Db(this.file); try { return await t.withTransactionAsync(() => fn(t)); } finally { await t.closeAsync(); } }
   async closeAsync() { if (!this.closed) { this.d.close(); this.closed = true; } }
 }
 

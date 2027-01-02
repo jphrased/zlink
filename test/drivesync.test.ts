@@ -8,7 +8,7 @@ import { describe, expect, test } from '@jest/globals';
 import * as fs from 'fs';
 import { csvText } from '../src/db/export';
 import { pullSession } from '../src/telemetry/simScript';
-import { appendSamples, createTrip, finishTrip, setDebrief, tripsPendingDrive } from '../src/db/trips';
+import { appendSamples, createTrip, finishTrip, rawDb, setDebrief, tripsPendingDrive } from '../src/db/trips';
 import { setSettings } from '../src/telemetry/settings';
 import { saveScanReport } from '../src/telemetry/custom';
 import { __setDriveNative, applyResults, onTripFinished, catchUpDrive, queueDocs, queueTrip, syncNow, syncStatus, tripUuid } from '../src/sync/driveSync';
@@ -122,6 +122,25 @@ describe('Drive trip inbox (phone side)', () => {
     await new Promise((res) => setTimeout(res, 50));
     expect(jobs.length).toBe(0); // sync off: nothing leaves the phone
   });
+});
+
+test('a long drive asks for a zipped copy, and the two of Jan 1 go up once more although nothing changed', async () => {
+  setSettings({ drive: { enabled: true, auto: true, unmeteredOnly: true, gps: false, heartRate: false, csv: false } });
+  const S = pullSession({}, 2).samples, id = await createTrip(S[0].t, 'drag');
+  await appendSamples(id, S); await finishTrip(id, S[S.length - 1].t, 'drag', 'obd');
+  expect(await onTripFinished(id)).toBe('queued');
+  const j = jobs.find((x) => x.key.startsWith('trip:')) as Job & { gzipName: string; gzipOver: number };
+  expect(j.gzipName).toMatch(/\.json\.gz$/); expect(j.gzipOver).toBeLessThan(10_000_000);
+  uploadAll(); await applyResults();
+  expect(await onTripFinished(id)).toBe('unchanged');
+  await (await rawDb()).runAsync('UPDATE trips SET drive_pending = 2 WHERE id = ?', id);
+  await catchUpDrive();
+  expect(jobs.filter((x) => x.key.startsWith('trip:')).map((x) => x.revision)).toEqual([1]);
+  expect(await tripsPendingDrive()).toEqual([]);
+  uploadAll(); await applyResults();
+  expect(await onTripFinished(id)).toBe('unchanged');
+  const worker = fs.readFileSync(`${__dirname}/../modules/zlink-drive/android/src/main/java/com/jay/zlinkdrive/DriveSyncWorker.kt`, 'utf8');
+  expect(worker).toContain('"gzipName"'); expect(worker).toContain('"gzipOver"'); expect(worker).toContain('"zipped"');
 });
 
 test('finalized trip handoff survives a failed enqueue and is retried without duplicate upload', async () => {

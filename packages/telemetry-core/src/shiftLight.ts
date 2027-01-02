@@ -27,6 +27,14 @@ export const POST_MIN_MS = 300;
  */
 export const READY_MS = 500;
 
+/**
+ * Cruising just under the shift point crossed the Get Ready line again and again: six taps in a row on Jan 1, no shift.
+ * One tap, then quiet in that gear until Shift Now, a shift, or this long without being near the point. A real pull
+ * (QUIET_CLIMB rpm a second) always taps. The strip still lights; Shift Now is never held back. Phone only, like climb.
+ */
+export const READY_QUIET_MS = 30_000;
+export const QUIET_CLIMB = 400;
+
 export type ShiftStage = 'off' | 'approach' | 'ready' | 'shift' | 'overRev' | 'post';
 export type ShiftQuality = 'good' | 'ok' | 'late' | 'early';
 export type ShiftLightIn = {
@@ -71,6 +79,7 @@ export class ShiftLight {
   private armedAt = -Infinity;
   private cueAt: number | null = null;
   private readyAt = Infinity; // rpm when Get Ready came
+  private tapped: { gear: number; t: number } | null = null; // last Get Ready that no shift cue followed
   private sawOver = false;
   private peak = 0;
   private lastTarget = 0;
@@ -135,6 +144,7 @@ export class ShiftLight {
     const rpmToShift = Math.max(0, Math.round((target - f.rpm) / 50) * 50);
     if (toGo <= 0 || ((this.stage === 'shift' || this.stage === 'overRev') && (f.t - this.stageAt < T.shiftHoldMs || f.rpm >= target - T.readyRpm - T.readyExitRpm))) {
       if (this.cueAt == null) this.cueAt = f.t; // an over-rev before the flash keeps its earlier cue time
+      this.tapped = null;
       go('shift');
       return out('shift', 1, rpmToShift, null);
     }
@@ -142,7 +152,10 @@ export class ShiftLight {
     // stays on while the rpm holds, also when the climb eases: no second tap for the same shift
     if (toGo <= early || (this.stage === 'ready' && f.rpm >= Math.min(target - T.readyRpm, this.readyAt) - T.readyExitRpm)) {
       if (this.stage !== 'ready') this.readyAt = f.rpm;
+      const quiet = f.climb != null && f.climb < QUIET_CLIMB && this.tapped?.gear === gear && f.t - this.tapped.t < READY_QUIET_MS && f.t >= this.tapped.t;
       go('ready');
+      if (quiet && event === 'ready') event = null;
+      this.tapped = { gear, t: f.t };
       return out('ready', 1, rpmToShift, this.steadySec(toGo, f.ageMs));
     }
     const from = target - T.approachRpm;
