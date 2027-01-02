@@ -8,6 +8,9 @@ object WatchPrefs {
     private var prefs: SharedPreferences? = null
     fun init(context: Context) { if (prefs == null) prefs = context.applicationContext.getSharedPreferences("zlink_watch", Context.MODE_PRIVATE) }
 
+    /** false until init: an empty answer then means "not loaded yet", not "nothing saved" */
+    val ready get() = prefs != null
+
     /** Light / Medium / Strong for non-shift buzzes (shift cues always play at full strength). Default Strong since v1.0. */
     fun intensity(context: Context?): String { context?.let { init(it) }; return prefs?.getString("intensity", "strong") ?: "strong" }
 

@@ -16,7 +16,7 @@ object DriveSession {
         val tr = tracker ?: DriveTracker(f.receivedAt, f.sim).also {
             tracker = it
             it.calibrated = !f.sim && GateCalibration.profile() != null
-            SessionLog.add("drive", if (f.sim) "demo drive on the wrist" else "drive on the wrist (${if (it.calibrated) "shifter calibrated v${GateCalibration.profile()?.version}" else "shifter not calibrated"})", f.receivedAt)
+            SessionLog.add("drive", if (f.sim) "demo drive on the wrist" else "drive on the wrist (${if (it.calibrated) "shifter calibrated v${GateCalibration.profile()?.version}" else "shifter not calibrated: ${GateCalibration.savedState()}"})", f.receivedAt)
         }
         tr.frame(f.receivedAt, f.gear, !f.sim && f.rpm != null)
         if (f.sl == ShiftStage.POST.id) tr.quality(f.receivedAt, f.slQ)

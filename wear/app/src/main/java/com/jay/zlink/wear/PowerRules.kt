@@ -7,8 +7,8 @@ package com.jay.zlink.wear
 object PowerRules {
     /**
      * The 50 Hz motion sensors. During a phone drive they only look for shifter movements, and with the car's rpm the
-     * gear change is already known. Without a saved shifter calibration they then add nothing (2 movements matched in
-     * 54 shifts on Jan 1), so they rest. Phone-only drives keep them: there a throw helps confirm a shift.
+     * gear change is already known. Without a saved shifter calibration they then add nothing (2 movements for
+     * 36 gear changes on one Jan 1 drive), so they rest. Phone-only drives keep them: there a throw helps confirm a shift.
      */
     fun motionNeeded(linked: Boolean, carRpm: Boolean, calibrated: Boolean) = !(linked && carRpm && !calibrated)
 
