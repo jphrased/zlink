@@ -2,6 +2,9 @@ import { expect, test } from '@jest/globals';
 import { appendSamples, createTrip, finishTrip, listDynoRuns, rawDb, recheckTrip, tripsToRecheck, tripsWithImpossibleG } from '../src/db/trips';
 import { fixImpossibleG, recheckTrips, RECHECK_WAIT_MS, setRecheckBusy } from '../src/telemetry/recheckTrips';
 import { pullSession } from '../src/telemetry/simScript';
+import * as sqlite from 'expo-sqlite';
+
+const { __faults } = sqlite as unknown as { __faults: { add(f: object): void; clear(): void } };
 
 test('retrying finalization preserves already persisted dyno identities and labels', async () => {
   const samples = pullSession({}, 2).samples;
@@ -85,4 +88,23 @@ test('connected to the car, correcting saved numbers waits instead of giving up 
   try { await recheckTrips(); } finally { global.setTimeout = real; setRecheckBusy(() => false); }
   expect(waits).toContain(RECHECK_WAIT_MS);
   expect(await tripsToRecheck()).not.toContain(id);
+});
+
+test('a single write that meets a long transaction waits its turn (Jan 1: "database is locked")', async () => {
+  const samples = pullSession({}, 2).samples, d = await rawDb();
+  const id = await createTrip(samples[0].t, 'drag');
+  const other = await createTrip(samples[0].t + 1, 'drag');
+  let release = () => {};
+  __faults.add({ match: /INSERT INTO telemetry_frames/, hold: new Promise<void>((r) => { release = r; }) });
+  const saving = appendSamples(id, samples, 1);
+  await new Promise((r) => setTimeout(r, 20)); // the transaction is open and has written its batch number
+  const single = d.runAsync('UPDATE trips SET mode = ? WHERE id = ?', 'daily', other);
+  single.catch(() => undefined);
+  await new Promise((r) => setTimeout(r, 20));
+  release();
+  await Promise.all([saving, single, appendSamples(other, samples)]);
+  __faults.clear();
+  expect((await d.getFirstAsync<{ mode: string }>('SELECT mode FROM trips WHERE id = ?', other))?.mode).toBe('daily');
+  await expect(d.runAsync('UPDATE nothing SET x = 1')).rejects.toThrow(); // a failed write doesn't block the next
+  await d.runAsync('UPDATE trips SET mode = ? WHERE id = ?', 'drag', other);
 });

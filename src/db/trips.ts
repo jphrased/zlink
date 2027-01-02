@@ -41,13 +41,16 @@ export type DynoRun = {
  * Dec 27-28 were left unfinished that way until the app was opened again. Don't start one inside another.
  */
 let writing: Promise<unknown> = Promise.resolve();
+function inTurn<T>(run: () => Promise<T>): Promise<T> {
+  const p = writing.then(run);
+  writing = p.catch(() => undefined);
+  return p;
+}
 function writeTxn(d: SQLite.SQLiteDatabase, run: (txn: SQLite.SQLiteDatabase) => Promise<void>): Promise<void> {
-  const p = writing.then(() => d.withExclusiveTransactionAsync(async (txn) => {
+  return inTurn(() => d.withExclusiveTransactionAsync(async (txn) => {
     await txn.execAsync('PRAGMA busy_timeout = 4000'); // its own connection: wait for a single write elsewhere, too
     await run(txn);
   }));
-  writing = p.catch(() => undefined);
-  return p;
 }
 
 let dbp: Promise<SQLite.SQLiteDatabase> | null = null;
@@ -72,6 +75,10 @@ function db() {
       CREATE INDEX IF NOT EXISTS frames_trip_t ON telemetry_frames(trip_id, t);
     `);
     await migrate(d);
+    // Single writes take their turn too. They used to go straight in, and one that met a long transaction gave up after
+    // 4 s: a drive of Jan 1 was "not finished: database is locked" until the retry.
+    const write = d.runAsync.bind(d) as (...a: unknown[]) => Promise<SQLite.SQLiteRunResult>;
+    d.runAsync = ((...a: unknown[]) => inTurn(() => write(...a))) as typeof d.runAsync;
     return d;
   })());
 }
@@ -204,6 +211,8 @@ const MIGRATIONS: string[] = [
   `
   CREATE TABLE IF NOT EXISTS road_tracks (trip_id INTEGER PRIMARY KEY, track TEXT NOT NULL);
   `,
+  // v15: the two long drives of Jan 1 go to Drive once more, now with the small copy (driveSync.ts). 2 = send even if unchanged.
+  `UPDATE trips SET drive_pending = 2 WHERE started_at >= 1798779600000 AND ended_at - started_at > 3600000 AND summary IS NOT NULL;`,
 ];
 
 export type TripStartReason = 'manual_rec' | 'engine_start' | 'speed_threshold' | 'car_bt_connect' | 'watch_solo';
@@ -302,8 +311,8 @@ export async function importRecording(r: ImportRecord): Promise<{ id: number; ex
   return result;
 }
 
-export async function tripsPendingDrive() {
-  const rows = await (await db()).getAllAsync<{id:number}>('SELECT id FROM trips WHERE drive_pending = 1 AND summary IS NOT NULL ORDER BY started_at');
+export async function tripsPendingDrive(again = false) {
+  const rows = await (await db()).getAllAsync<{id:number}>(`SELECT id FROM trips WHERE drive_pending ${again ? '= 2' : '>= 1'} AND summary IS NOT NULL ORDER BY started_at`);
   return rows.map(r => r.id);
 }
 export async function clearDrivePending(id: number) {

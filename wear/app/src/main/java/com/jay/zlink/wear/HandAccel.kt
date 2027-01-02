@@ -21,6 +21,10 @@ import kotlin.math.sqrt
  * changes with every tilt of the wrist and step 2 needs 2 s to catch up: each shift looked like waving. So the watch now
  * feeds the plain accelerometer (feedRaw): gravity there is always 9.81 straight up, which also shows how the two sensors
  * are turned against each other.
+ *
+ * Jan 1: that fits this watch on no drive either (gravity off by 4 to 7.5 m/s² on all five), so every turn of the wrist
+ * still left a false push for a second or two, and ~1,500 movements came "with no still moment before". While the two
+ * sensors disagree, only the SIZE of the reading counts: gravity is 9.81 however the watch is held.
  */
 class HandAccel {
     private val slow = DoubleArray(3)
@@ -37,6 +41,8 @@ class HandAccel {
     var turn = 0; private set
     private val turnErr = DoubleArray(4)
     private var turnT = 0L
+    /** true = the orientation can't be trusted to say where gravity is */
+    var sizeOnly = false; private set
     /** How far from "gravity straight up" the readings are with the chosen turn (m/s², running average). */
     val gravityErr get() = turnErr[turn]
 
@@ -49,9 +55,10 @@ class HandAccel {
         val best = (0..3).minByOrNull { turnErr[it] }!!
         // with the screen level all four look alike: only a clear difference decides
         if (best != turn && turnErr[best] + TURN_MARGIN < turnErr[turn]) { turn = best; lastT = 0L }
-        val w = toWorld(q, turned(v, turn)); w[2] -= G
         raw = len(v[0].toDouble(), v[1].toDouble(), v[2].toDouble()).toDouble()
-        filter(t, w)
+        val off = if (sizeOnly) gravityErr > AGREE else gravityErr > DISAGREE
+        if (off != sizeOnly) { sizeOnly = off; lastT = 0L }
+        filter(t, if (sizeOnly) doubleArrayOf(0.0, 0.0, raw - G) else toWorld(q, turned(v, turn)).also { it[2] -= G })
     }
 
     /** The watch's own "linear acceleration", only for a watch without a plain accelerometer. */
@@ -73,7 +80,7 @@ class HandAccel {
     }
 
     /** Log line for feedRaw: does the accelerometer agree with the orientation about which way is up? */
-    fun line() = "accelerometer reads ${"%.1f".format(raw)} m/s², " + (if (turn == 0) "same way round as the orientation sensor" else "turned ${turn * 90}° against the orientation sensor (corrected)") + ", gravity off by ${"%.1f".format(gravityErr)} m/s²"
+    fun line() = "accelerometer reads ${"%.1f".format(raw)} m/s², " + (if (turn == 0) "same way round as the orientation sensor" else "turned ${turn * 90}° against the orientation sensor (corrected)") + ", gravity off by ${"%.1f".format(gravityErr)} m/s²" + if (sizeOnly) " (going by the size of the reading)" else ""
 
     companion object {
         const val SLOW_MS = 1_000.0
@@ -82,6 +89,8 @@ class HandAccel {
         const val G = 9.81
         const val TURN_MS = 2_000.0
         const val TURN_MARGIN = 1.0
+        const val DISAGREE = 2.5
+        const val AGREE = 1.2
         /** v turned by n quarter turns about the screen's axis. */
         fun turned(v: FloatArray, n: Int): FloatArray = when (n) { 1 -> floatArrayOf(-v[1], v[0], v[2]); 2 -> floatArrayOf(-v[0], -v[1], v[2]); 3 -> floatArrayOf(v[1], -v[0], v[2]); else -> v }
         private fun len(x: Double, y: Double, z: Double) = sqrt(x * x + y * y + z * z).toFloat()

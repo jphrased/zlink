@@ -17,6 +17,7 @@ import org.json.JSONObject
 import java.io.File
 import java.io.IOException
 import java.util.concurrent.TimeUnit
+import java.util.zip.GZIPOutputStream
 
 const val DRIVE_FILE_SCOPE = "https://www.googleapis.com/auth/drive.file"
 
@@ -106,9 +107,23 @@ class DriveSyncWorker(ctx: Context, params: WorkerParameters) : Worker(ctx, para
     }
     if (from < total) api.putChunks(session!!, file, from) { off -> setProgressAsync(androidx.work.Data.Builder().putString("key", key).putLong("bytes", off).putLong("total", total).build()) }
     DriveStore.setCreated(c, key)
+    val zip = zippedCopy(file, job)
+    if (zip != null) DriveStore.put(c, zip) // on the queue first: an interruption now still sends it later
     DriveStore.remove(c, job)
     if (job.optBoolean("deleteAfter", true)) file.delete()
     DriveStore.addResult(c, JSONObject().put("key", key).put("revision", job.optInt("revision")).put("sha256", job.optString("sha256")).put("fileId", fileId).put("status", "uploaded").put("bytes", total))
+    if (zip != null) uploadOne(c, api, zip, folders)
+  }
+
+  /** The job for a zipped copy of a file over gzipOver bytes (src/sync/driveSync.ts), or null. */
+  private fun zippedCopy(file: File, job: JSONObject): JSONObject? {
+    val name = job.optString("gzipName", "")
+    if (name.isEmpty() || file.length() <= job.optLong("gzipOver", Long.MAX_VALUE)) return null
+    val gz = File(file.path + ".gz")
+    GZIPOutputStream(gz.outputStream()).use { out -> file.inputStream().use { it.copyTo(out) } }
+    return JSONObject().put("key", "gz:" + job.getString("key")).put("localPath", gz.path).put("name", name).put("folder", "zipped") // not in trips: Studio lists every file there
+      .put("mime", "application/gzip").put("revision", job.optInt("revision")).put("sha256", "gz-" + job.optString("sha256"))
+      .put("appProperties", JSONObject().put("zlinkZip", "1"))
   }
 
   companion object {

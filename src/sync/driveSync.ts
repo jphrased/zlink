@@ -125,6 +125,9 @@ export async function exportTripBundle(tripId: number, revision: number, include
   });
 }
 
+/** Bytes: about 35 minutes of driving. */
+export const GZIP_OVER = 9_000_000;
+
 /**
  * Queue one trip for Drive. Skips it if this exact content is already up; an edited trip becomes the next
  * revision. Returns what happened (for the UI and tests).
@@ -138,12 +141,15 @@ export async function queueTrip(tripId: number): Promise<'queued' | 'unchanged' 
   let rev = Math.max(1, base);
   let b = await exportTripBundle(tripId, rev);
   if (!b) return 'missing';
-  if (m?.uploaded_sha && m.uploaded_sha === b.checksum.value) return 'unchanged';
-  if (m?.uploaded_rev) { rev = m.uploaded_rev + 1; b = (await exportTripBundle(tripId, rev))!; } // content changed since it went up
+  const same = !!m?.uploaded_sha && m.uploaded_sha === b.checksum.value;
+  if (same && !(await tripsPendingDrive(true)).includes(tripId)) return 'unchanged';
+  if (m?.uploaded_rev && !same) { rev = m.uploaded_rev + 1; b = (await exportTripBundle(tripId, rev))!; } // content changed since it went up
   if (m?.sha256 === b.checksum.value && m.status === 'queued') return 'queued'; // already waiting
   const name = `${stamp(b.trip.startedAt)} ${b.trip.mode} ${b.tripUuid.slice(0, 8)}${BUNDLE_EXT}`;
   const f = writeFile(`${b.tripUuid}${BUNDLE_EXT}`, JSON.stringify(b));
+  // gzipName: a drive over GZIP_OVER also gets a zipped copy (a ninth of the size). Claude's Drive access stops at 10 MB a file
   native.enqueue(JSON.stringify({
+    gzipName: name.replace(BUNDLE_EXT, '.json.gz'), gzipOver: GZIP_OVER,
     key: `trip:${b.tripUuid}`, localPath: pathOf(f.uri), name, folder: 'trips', mime: 'application/json', revision: rev, sha256: b.checksum.value,
     description: `ZLink trip ${b.tripUuid} revision ${rev}`, appProperties: { zlinkTrip: b.tripUuid, revision: String(rev), sha256: b.checksum.value, schema: String(b.schema) },
   }), c.unmeteredOnly);

@@ -103,6 +103,33 @@ class WristKinematicsTest {
         }
     }
 
+    /** Jan 1: gravity 4 to 7.5 m/s² away from where the orientation says it is. Hand from the wheel to the knob, half a second there, shift. */
+    @Test fun aShiftIsSeenWhenTheOrientationIsWrongAboutUp() {
+        for (wrong in listOf(0.0, 25.0, 35.0, 45.0)) {
+            val shifts = mutableListOf<Long>()
+            val core = WristKinematicsCore({ emptyMap() }, { 60.0 }, { _, ms, _ -> shifts += ms }, {})
+            val f = HandAccel()
+            for (i in 0 until 600) {
+                val ms = i * 20; val t = 1_000_000L + ms
+                val inThrow = ms in 9_000 until 9_300
+                val x = (ms - 9_000) / 300.0
+                val reach = ms in 7_950 until 8_350
+                val wheel = 60.0 * (1 - ((ms - 7_950) / 400.0).coerceIn(0.0, 1.0))
+                val real = quat(wheel + if (ms < 9_000) 0.0 else if (inThrow) -30.0 * x else -30.0)
+                val push = if (inThrow) 9.0 * sin(2 * PI * x) else 0.0
+                val v = HandAccel.toDevice(real, doubleArrayOf(push, 0.0, 9.81 + 0.5 * push))
+                val h = Math.toRadians(wrong) / 2 // the two sensors' axes are turned against each other
+                val q = floatArrayOf((cos(h) * real[0]).toFloat(), (cos(h) * real[1]).toFloat(), (sin(h) * real[0]).toFloat(), (sin(h) * real[1]).toFloat())
+                core.gyro(if (inThrow || reach) 2.2f else 0.2f); core.orientation(q)
+                f.feedRaw(t, v, q); core.accel(t, f.mag, f.sharp)
+            }
+            assertEquals("off by $wrong°", wrong >= 25.0, f.sizeOnly)
+            // the reach is a clean movement too (only a calibration tells it from a shift). Both used to run together
+            assertEquals("off by $wrong°: $shifts", 2, shifts.size)
+            assertTrue("off by $wrong°: $shifts", shifts.all { it in 200..700 })
+        }
+    }
+
     /** The six "at rest" readings of Dec 27-28: size and angle belong together only if gravity was taken away the wrong way round. */
     @Test fun theLoggedReadingsAreGravityTakenAwayTheWrongWayRound() {
         for ((size, angle) in listOf(12.6 to 49, 12.0 to 49, 10.6 to 52, 17.7 to 28, 8.9 to 65, 18.2 to 31))
